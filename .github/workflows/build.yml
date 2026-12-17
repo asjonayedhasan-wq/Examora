@@ -41,6 +41,22 @@ jobs:
           if manifest.exists():
               text = manifest.read_text(encoding="utf-8")
               text = re.sub(r'android:label="[^"]*"', 'android:label="Examelia"', text, count=1)
+              if "android.permission.INTERNET" not in text:
+                  text = text.replace(
+                      "<application",
+                      '<uses-permission android:name="android.permission.INTERNET"/>\n    <application',
+                      1,
+                  )
+              if 'android:scheme="examelia"' not in text:
+                  intent = (
+                      "            <intent-filter>\n"
+                      '                <action android:name="android.intent.action.VIEW"/>\n'
+                      '                <category android:name="android.intent.category.DEFAULT"/>\n'
+                      '                <category android:name="android.intent.category.BROWSABLE"/>\n'
+                      '                <data android:scheme="examelia" android:host="login-callback"/>\n'
+                      "            </intent-filter>\n"
+                  )
+                  text = text.replace("        </activity>", intent + "        </activity>", 1)
               manifest.write_text(text, encoding="utf-8")
               print("Manifest label set to Examelia")
           else:
@@ -237,7 +253,9 @@ jobs:
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }}
+          EXAMELIA_SUPABASE_URL: ${{ secrets.EXAMELIA_SUPABASE_URL }}
+          EXAMELIA_SUPABASE_ANON_KEY: ${{ secrets.EXAMELIA_SUPABASE_ANON_KEY }}
+        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
 
       - name: Remove x86_64 APK (phone-e lage na)
         run: rm -f build/app/outputs/flutter-apk/app-x86_64-release.apk
@@ -421,7 +439,10 @@ jobs:
         run: flutter pub get
 
       - name: Build web release
-        run: flutter build web --release
+        env:
+          EXAMELIA_SUPABASE_URL: ${{ secrets.EXAMELIA_SUPABASE_URL }}
+          EXAMELIA_SUPABASE_ANON_KEY: ${{ secrets.EXAMELIA_SUPABASE_ANON_KEY }}
+        run: flutter build web --release --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
 
 
       - name: firebase.json na thakle baniye nao
