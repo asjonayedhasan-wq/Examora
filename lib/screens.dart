@@ -337,7 +337,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
             }
 
             final List<String> subs = subjectsFor(_classNo, _division);
-            final List<String> chapters = chaptersFor(_subject);
+            final List<String> chapters = chaptersFor(_subject, _classNo);
             return SafeArea(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
@@ -544,7 +544,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
           classNo: _classNo,
           division: _division,
           subject: _subject,
-          chapter: _chapter.isEmpty ? chaptersFor(_subject).first : _chapter,
+          chapter: _chapter.isEmpty
+              ? chaptersFor(_subject, _classNo).first
+              : _chapter,
           source: _source,
           type: _type,
           board: _board,
@@ -811,7 +813,7 @@ class QuestionCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (selectable)
+                if (selectable && !q.id.startsWith('book-'))
                   PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert, color: kMuted),
                     onSelected: (String v) async {
@@ -963,7 +965,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
     final List<String> subs = subjectsFor(_classNo, _division);
     _subject = e?.subject ?? widget.subject;
     if (!subs.contains(_subject)) _subject = subs.first;
-    final List<String> chapters = chaptersFor(_subject);
+    final List<String> chapters = chaptersFor(_subject, _classNo);
     _chapter = e?.chapter ?? widget.chapter;
     if (!chapters.contains(_chapter)) _chapter = chapters.first;
     _source = e?.source ?? widget.source;
@@ -1039,7 +1041,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
   @override
   Widget build(BuildContext context) {
     final List<String> subs = subjectsFor(_classNo, _division);
-    final List<String> chapters = chaptersFor(_subject);
+    final List<String> chapters = chaptersFor(_subject, _classNo);
     return Scaffold(
       appBar: AppBar(
         title: Text(

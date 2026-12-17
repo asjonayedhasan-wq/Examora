@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'book_questions.dart';
+
 class Question {
   Question({
     required this.id,
@@ -144,6 +146,9 @@ class Store extends ChangeNotifier {
         sets = <QuestionSet>[];
       }
     }
+    // বইয়ের built-in প্রশ্ন প্রতিবার যোগ হয়, সেভ করা হয় না,
+    // তাই ডুপ্লিকেট হয় না। নিজের প্রশ্ন আলাদা করে সেভ থাকে।
+    questions = <Question>[...builtInBookQuestions(), ...questions];
     notifyListeners();
   }
 
@@ -151,7 +156,12 @@ class Store extends ChangeNotifier {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _questionsKey,
-      jsonEncode(questions.map((Question q) => q.toJson()).toList()),
+      jsonEncode(
+        questions
+            .where((Question q) => !q.id.startsWith('book-'))
+            .map((Question q) => q.toJson())
+            .toList(),
+      ),
     );
   }
 
