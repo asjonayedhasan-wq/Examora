@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bangla_questions.dart';
+import 'bangla_sahitya_questions.dart';
 import 'book_questions.dart';
 import 'higher_math_questions.dart';
 import 'theme.dart';
@@ -194,6 +195,7 @@ class Store extends ChangeNotifier {
       ...builtInBookQuestions(),
       ...builtInHigherMathQuestions(),
       ...builtInBanglaQuestions(),
+      ...builtInBanglaSahityaQuestions(),
       ...questions,
     ];
     notifyListeners();
