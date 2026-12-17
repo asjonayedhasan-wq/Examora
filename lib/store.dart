@@ -22,6 +22,7 @@ class Question {
     this.board = '',
     this.year = '',
     this.institution = '',
+    this.answer = '',
   });
 
   final String id;
@@ -36,6 +37,7 @@ class Question {
   String board; // source == board হলে বোর্ডের নাম
   String year;
   String institution; // স্কুল/কলেজের নাম
+  String answer; // উত্তর (বইয়ের উত্তরমালা থেকে বা নিজে দেওয়া); না থাকলে ফাঁকা
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
@@ -51,6 +53,7 @@ class Question {
       'board': board,
       'year': year,
       'institution': institution,
+      'answer': answer,
     };
   }
 
@@ -70,6 +73,7 @@ class Question {
       board: (j['board'] ?? '').toString(),
       year: (j['year'] ?? '').toString(),
       institution: (j['institution'] ?? '').toString(),
+      answer: (j['answer'] ?? '').toString(),
     );
   }
 }

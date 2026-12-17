@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'data.dart';
 import 'store.dart';
 
@@ -59,86 +61,109 @@ class ClassPicker extends StatefulWidget {
 }
 
 class _ClassPickerState extends State<ClassPicker> {
-  int _classNo = 9;
-  String _division = divisions.first;
+  int? _classNo; // ডিফল্ট কোনো ক্লাস সিলেক্ট থাকে না
+  String? _division;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: <Widget>[
-        const SectionTitle('ক্লাস বেছে নাও'),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: 12,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 4,
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            childAspectRatio: 0.95,
-          ),
-          itemBuilder: (BuildContext context, int i) {
-            final int c = i + 1;
-            final bool on = _classNo == c;
-            return InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => setState(() => _classNo = c),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: on ? const Color(0xFFFFF6E3) : Colors.white,
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 980),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+            const SectionTitle('ক্লাস বেছে নাও'),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: 12,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: MediaQuery.of(context).size.width >= 900
+                    ? 6
+                    : MediaQuery.of(context).size.width >= 600
+                        ? 6
+                        : 4,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 1.35,
+              ),
+              itemBuilder: (BuildContext context, int i) {
+                final int c = i + 1;
+                final bool on = _classNo == c;
+                return InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: on ? kAmber : kBorder,
-                    width: on ? 2 : 1,
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Text(
-                      bnNum(c),
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: kIndigo,
+                  onTap: () => setState(() => _classNo = c),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: on ? const Color(0xFFFFF6E3) : Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: on ? kAmber : kBorder,
+                        width: on ? 2 : 1,
                       ),
                     ),
-                    Text(
-                      c > 8 ? 'বিভাগ আছে' : 'সাধারণ',
-                      style: const TextStyle(fontSize: 10, color: kMuted),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          bnNum(c),
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: kIndigo,
+                          ),
+                        ),
+                        Text(
+                          c > 8 ? 'বিভাগ আছে' : 'সাধারণ',
+                          style: const TextStyle(fontSize: 10, color: kMuted),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
+                );
+              },
+            ),
+            if ((_classNo ?? 0) > 8) ...<Widget>[
+              const SectionTitle('বিভাগ বেছে নাও'),
+              Wrap(
+                spacing: 8,
+                children: divisions.map((String d) {
+                  final bool on = _division == d;
+                  return ChoiceChip(
+                    label: Text(d),
+                    selected: on,
+                    selectedColor: kIndigo,
+                    labelStyle: TextStyle(color: on ? Colors.white : kIndigo),
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: kBorder),
+                    onSelected: (_) => setState(() => _division = d),
+                  );
+                }).toList(),
+              ),
+            ],
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed:
+                  (_classNo == null || (_classNo! > 8 && _division == null))
+                      ? null
+                      : () => widget.onContinue(
+                            _classNo!,
+                            _classNo! > 8 ? _division! : '',
+                          ),
+              child: Text(widget.buttonText ?? 'বিষয় দেখো →'),
+            ),
+            if (_classNo == null)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'আগে ক্লাস বেছে নাও',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: kMuted, fontSize: 12),
                 ),
               ),
-            );
-          },
+          ],
         ),
-        if (_classNo > 8) ...<Widget>[
-          const SectionTitle('বিভাগ বেছে নাও'),
-          Wrap(
-            spacing: 8,
-            children: divisions.map((String d) {
-              final bool on = _division == d;
-              return ChoiceChip(
-                label: Text(d),
-                selected: on,
-                selectedColor: kIndigo,
-                labelStyle: TextStyle(color: on ? Colors.white : kIndigo),
-                backgroundColor: Colors.white,
-                side: const BorderSide(color: kBorder),
-                onSelected: (_) => setState(() => _division = d),
-              );
-            }).toList(),
-          ),
-        ],
-        const SizedBox(height: 20),
-        ElevatedButton(
-          onPressed: () =>
-              widget.onContinue(_classNo, _classNo > 8 ? _division : ''),
-          child: Text(widget.buttonText ?? 'বিষয় দেখো →'),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -209,45 +234,68 @@ class SubjectScreen extends StatelessWidget {
     final String title = division.isEmpty
         ? className(classNo)
         : '${className(classNo)} · $division';
+    void open(String subject, [String chapter = '']) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => QuestionScreen(
+            classNo: classNo,
+            division: division,
+            subject: subject,
+            chapter: chapter,
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: Text(title)),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: subjects.length,
-        itemBuilder: (BuildContext context, int i) {
-          final String s = subjects[i];
-          return Card(
-            child: ListTile(
-              title: Text(
-                s,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: kIndigo,
-                ),
-              ),
-              subtitle: const Text('অধ্যায় অনুযায়ী প্রশ্ন'),
-              trailing: const Icon(Icons.chevron_right, color: kMuted),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => QuestionScreen(
-                      classNo: classNo,
-                      division: division,
-                      subject: s,
-                    ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980),
+          child: ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: subjects.length,
+            itemBuilder: (BuildContext context, int i) {
+              final String s = subjects[i];
+              final List<String> chapters = chaptersFor(s, classNo);
+              return Card(
+                child: ExpansionTile(
+                  title: Text(
+                    s,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, color: Colors.black),
                   ),
-                );
-              },
-            ),
-          );
-        },
+                  subtitle: Text('${bnNum(chapters.length)}টি অধ্যায়'),
+                  children: <Widget>[
+                    ListTile(
+                      dense: true,
+                      title: const Text('সব অধ্যায়ের প্রশ্ন',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: const Icon(Icons.chevron_right, color: kMuted),
+                      onTap: () => open(s),
+                    ),
+                    ...chapters.map(
+                      (String ch) => ListTile(
+                        dense: true,
+                        title: Text(ch),
+                        trailing:
+                            const Icon(Icons.chevron_right, color: kMuted),
+                        onTap: () => open(s, ch),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
 }
 
-/// এক স্ক্রিনে filter + প্রশ্নের তালিকা।
-/// অধ্যায় / source / type / বোর্ড / search — সব একই স্ক্রিনে বদলানো যায়,
+/// এক স্ক্রিনে filter + প্রশ্নের তালিকা (daricomma ধাঁচে, Examelia রঙে)।
+/// Desktop-এ বামে filter sidebar, মোবাইলে filter sheet।
 /// সিলেক্ট করা প্রশ্ন filter বদলালেও থেকে যায়।
 class QuestionScreen extends StatefulWidget {
   const QuestionScreen({
@@ -255,10 +303,12 @@ class QuestionScreen extends StatefulWidget {
     required this.classNo,
     required this.division,
     required this.subject,
+    this.chapter = '',
   });
   final int classNo;
   final String division;
   final String subject;
+  final String chapter;
 
   @override
   State<QuestionScreen> createState() => _QuestionScreenState();
@@ -268,10 +318,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
   late int _classNo;
   late String _division;
   late String _subject;
-  String _chapter = ''; // '' মানে সব অধ্যায়
-  late String _source;
-  String _type = 'mcq';
-  String _board = ''; // '' মানে সব বোর্ড
+  String _chapter = '';
+  final Set<String> _sources = <String>{};
+  String _type = ''; // '' = সব ধরন
+  final Set<String> _boardsSel = <String>{};
+  String _year = '';
   String _search = '';
 
   @override
@@ -280,7 +331,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _classNo = widget.classNo;
     _division = widget.division;
     _subject = widget.subject;
-    _source = sourcesForClass(_classNo).first;
+    _chapter = widget.chapter;
+    _sources.addAll(sourcesForClass(_classNo));
   }
 
   List<Question> get _filtered {
@@ -290,14 +342,25 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (_classNo > 8 && e.division != _division) return false;
       if (e.subject != _subject) return false;
       if (_chapter.isNotEmpty && e.chapter != _chapter) return false;
-      if (e.source != _source) return false;
-      if (e.type != _type) return false;
-      if (_source == 'board' && _board.isNotEmpty && e.board != _board) {
+      if (_classNo > 8 && !_sources.contains(e.source)) return false;
+      if (_type.isNotEmpty && e.type != _type) return false;
+      if (e.source == 'board' &&
+          _boardsSel.isNotEmpty &&
+          !_boardsSel.contains(e.board)) {
         return false;
       }
+      if (_year.isNotEmpty && e.year != _year) return false;
       if (q.isNotEmpty && !e.stem.toLowerCase().contains(q)) return false;
       return true;
     }).toList();
+  }
+
+  List<String> get _years {
+    final Set<String> ys = <String>{};
+    for (final Question e in Store.instance.questions) {
+      if (e.year.isNotEmpty) ys.add(e.year);
+    }
+    return ys.toList()..sort();
   }
 
   void _setClass(int c) {
@@ -307,10 +370,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (c > 8 && _division.isEmpty) _division = divisions.first;
       final List<String> subs = subjectsFor(_classNo, _division);
       if (!subs.contains(_subject)) _subject = subs.first;
-      final List<String> srcs = sourcesForClass(_classNo);
-      if (!srcs.contains(_source)) _source = srcs.first;
+      _sources
+        ..clear()
+        ..addAll(sourcesForClass(_classNo));
       _chapter = '';
-      _board = '';
+      _boardsSel.clear();
+      _year = '';
     });
   }
 
@@ -319,7 +384,134 @@ class _QuestionScreenState extends State<QuestionScreen> {
       _division = d;
       final List<String> subs = subjectsFor(_classNo, _division);
       if (!subs.contains(_subject)) _subject = subs.first;
+      _chapter = '';
     });
+  }
+
+  Widget _filterPanel(StateSetter refresh) {
+    final List<String> subs = subjectsFor(_classNo, _division);
+    final List<String> chapters = chaptersFor(_subject, _classNo);
+    Widget chip(String label, bool on, VoidCallback tap) {
+      return ChoiceChip(
+        label: Text(label),
+        selected: on,
+        selectedColor: kIndigo,
+        labelStyle: TextStyle(color: on ? Colors.white : kIndigo),
+        backgroundColor: Colors.white,
+        side: const BorderSide(color: kBorder),
+        onSelected: (_) => refresh(tap),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const SectionTitle('ক্লাস'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: List<Widget>.generate(
+              12,
+              (int i) =>
+                  chip(bnNum(i + 1), _classNo == i + 1, () => _setClass(i + 1)),
+            ),
+          ),
+          if (_classNo > 8) ...<Widget>[
+            const SectionTitle('বিভাগ'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: divisions
+                  .map((String d) =>
+                      chip(d, _division == d, () => _setDivision(d)))
+                  .toList(),
+            ),
+          ],
+          const SectionTitle('বিষয়'),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            key: ValueKey<String>('subject-$_subject'),
+            initialValue: subs.contains(_subject) ? _subject : subs.first,
+            items: subs
+                .map((String s) =>
+                    DropdownMenuItem<String>(value: s, child: Text(s)))
+                .toList(),
+            onChanged: (String? v) {
+              if (v == null) return;
+              refresh(() => setState(() {
+                    _subject = v;
+                    _chapter = '';
+                  }));
+            },
+          ),
+          const SectionTitle('অধ্যায়'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              chip('সব অধ্যায়', _chapter.isEmpty,
+                  () => setState(() => _chapter = '')),
+              ...chapters.map((String ch) => chip(
+                  ch, _chapter == ch, () => setState(() => _chapter = ch))),
+            ],
+          ),
+          if (_classNo > 8) ...<Widget>[
+            const SectionTitle('প্রশ্নের উৎস'),
+            ...sourcesForClass(_classNo).map(
+              (String s) => CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                activeColor: kIndigo,
+                title: Text(sourceNames[s] ?? s),
+                value: _sources.contains(s),
+                onChanged: (bool? v) => refresh(() => setState(() {
+                      if (v == true) {
+                        _sources.add(s);
+                      } else {
+                        _sources.remove(s);
+                      }
+                    })),
+              ),
+            ),
+          ],
+          if (_sources.contains('board')) ...<Widget>[
+            const SectionTitle('বোর্ড'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: boards
+                  .map((String b) => chip(
+                      '$b বোর্ড',
+                      _boardsSel.contains(b),
+                      () => setState(() {
+                            if (_boardsSel.contains(b)) {
+                              _boardsSel.remove(b);
+                            } else {
+                              _boardsSel.add(b);
+                            }
+                          })))
+                  .toList(),
+            ),
+            if (_years.isNotEmpty) ...<Widget>[
+              const SectionTitle('সাল'),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  chip('সব সাল', _year.isEmpty,
+                      () => setState(() => _year = '')),
+                  ..._years.map((String y) =>
+                      chip(y, _year == y, () => setState(() => _year = y))),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
   }
 
   Future<void> _openFilter() async {
@@ -332,199 +524,35 @@ class _QuestionScreenState extends State<QuestionScreen> {
       builder: (BuildContext sheetContext) {
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setSheet) {
-            void update(VoidCallback fn) {
-              setSheet(fn);
-            }
-
-            final List<String> subs = subjectsFor(_classNo, _division);
-            final List<String> chapters = chaptersFor(_subject, _classNo);
             return SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+              child: SizedBox(
+                height: MediaQuery.of(context).size.height * 0.85,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        const Text(
-                          'Filter',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: kIndigo,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.of(context).pop(),
-                        ),
-                      ],
-                    ),
-                    const SectionTitle('ক্লাস'),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: List<Widget>.generate(12, (int i) {
-                        final int c = i + 1;
-                        final bool on = _classNo == c;
-                        return ChoiceChip(
-                          label: Text(bnNum(c)),
-                          selected: on,
-                          selectedColor: kIndigo,
-                          labelStyle: TextStyle(
-                            color: on ? Colors.white : kIndigo,
-                          ),
-                          backgroundColor: Colors.white,
-                          side: const BorderSide(color: kBorder),
-                          onSelected: (_) => update(() => _setClass(c)),
-                        );
-                      }),
-                    ),
-                    if (_classNo > 8) ...<Widget>[
-                      const SectionTitle('বিভাগ'),
-                      Wrap(
-                        spacing: 6,
-                        children: divisions.map((String d) {
-                          final bool on = _division == d;
-                          return ChoiceChip(
-                            label: Text(d),
-                            selected: on,
-                            selectedColor: kIndigo,
-                            labelStyle: TextStyle(
-                              color: on ? Colors.white : kIndigo,
-                            ),
-                            backgroundColor: Colors.white,
-                            side: const BorderSide(color: kBorder),
-                            onSelected: (_) => update(() => _setDivision(d)),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                    const SectionTitle('বিষয়'),
-                    DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      key: ValueKey<String>('subject-$_subject'),
-                      initialValue:
-                          subs.contains(_subject) ? _subject : subs.first,
-                      items: subs
-                          .map(
-                            (String s) => DropdownMenuItem<String>(
-                              value: s,
-                              child: Text(s),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (String? v) {
-                        if (v == null) return;
-                        update(
-                          () => setState(() {
-                            _subject = v;
-                            _chapter = '';
-                          }),
-                        );
-                      },
-                    ),
-                    const SectionTitle('অধ্যায়'),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: <Widget>[
-                        ChoiceChip(
-                          label: const Text('সব অধ্যায়'),
-                          selected: _chapter.isEmpty,
-                          selectedColor: kIndigo,
-                          labelStyle: TextStyle(
-                            color: _chapter.isEmpty ? Colors.white : kIndigo,
-                          ),
-                          backgroundColor: Colors.white,
-                          side: const BorderSide(color: kBorder),
-                          onSelected: (_) =>
-                              update(() => setState(() => _chapter = '')),
-                        ),
-                        ...chapters.map((String ch) {
-                          final bool on = _chapter == ch;
-                          return ChoiceChip(
-                            label: Text(ch),
-                            selected: on,
-                            selectedColor: kIndigo,
-                            labelStyle: TextStyle(
-                              color: on ? Colors.white : kIndigo,
-                            ),
-                            backgroundColor: Colors.white,
-                            side: const BorderSide(color: kBorder),
-                            onSelected: (_) =>
-                                update(() => setState(() => _chapter = ch)),
-                          );
-                        }),
-                      ],
-                    ),
-                    if (_classNo > 8) ...<Widget>[
-                      const SectionTitle('প্রশ্নের উৎস'),
-                      Wrap(
-                        spacing: 6,
-                        children: sourcesForClass(_classNo).map((String s) {
-                          final bool on = _source == s;
-                          return ChoiceChip(
-                            label: Text(sourceNames[s] ?? s),
-                            selected: on,
-                            selectedColor: kIndigo,
-                            labelStyle: TextStyle(
-                              color: on ? Colors.white : kIndigo,
-                            ),
-                            backgroundColor: Colors.white,
-                            side: const BorderSide(color: kBorder),
-                            onSelected: (_) => update(
-                              () => setState(() {
-                                _source = s;
-                                _board = '';
-                              }),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                    if (_source == 'board') ...<Widget>[
-                      const SectionTitle('বোর্ড'),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 12, 8, 0),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
-                          ChoiceChip(
-                            label: const Text('সব বোর্ড'),
-                            selected: _board.isEmpty,
-                            selectedColor: kIndigo,
-                            labelStyle: TextStyle(
-                              color: _board.isEmpty ? Colors.white : kIndigo,
-                            ),
-                            backgroundColor: Colors.white,
-                            side: const BorderSide(color: kBorder),
-                            onSelected: (_) =>
-                                update(() => setState(() => _board = '')),
+                          const Text('Filter',
+                              style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: kIndigo)),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.of(context).pop(),
                           ),
-                          ...boards.map((String b) {
-                            final bool on = _board == b;
-                            return ChoiceChip(
-                              label: Text('$b বোর্ড'),
-                              selected: on,
-                              selectedColor: kIndigo,
-                              labelStyle: TextStyle(
-                                color: on ? Colors.white : kIndigo,
-                              ),
-                              backgroundColor: Colors.white,
-                              side: const BorderSide(color: kBorder),
-                              onSelected: (_) =>
-                                  update(() => setState(() => _board = b)),
-                            );
-                          }),
                         ],
                       ),
-                    ],
-                    const SizedBox(height: 18),
-                    ElevatedButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('প্রশ্ন দেখো'),
+                    ),
+                    Expanded(child: _filterPanel(setSheet)),
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('প্রশ্ন দেখো'),
+                      ),
                     ),
                   ],
                 ),
@@ -547,9 +575,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
           chapter: _chapter.isEmpty
               ? chaptersFor(_subject, _classNo).first
               : _chapter,
-          source: _source,
-          type: _type,
-          board: _board,
+          source: _sources.isEmpty
+              ? sourcesForClass(_classNo).first
+              : _sources.first,
+          type: _type.isEmpty ? 'mcq' : _type,
+          board: _boardsSel.isEmpty ? '' : _boardsSel.first,
         ),
       ),
     );
@@ -562,27 +592,177 @@ class _QuestionScreenState extends State<QuestionScreen> {
       builder: (BuildContext context, Widget? child) {
         final List<Question> list = _filtered;
         final int selectedCount = Store.instance.selectedIds.length;
+        final bool wide = MediaQuery.of(context).size.width >= 900;
         final String subtitle = _classNo > 8
             ? '${className(_classNo)} · $_division'
             : className(_classNo);
+        final Widget mainColumn = Column(
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Column(
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          decoration: InputDecoration(
+                            hintText: 'প্রশ্ন খুঁজো…',
+                            prefixIcon: const Icon(Icons.search, color: kMuted),
+                            suffixIcon: wide
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Filter',
+                                    icon: const Icon(Icons.filter_list,
+                                        color: kIndigo),
+                                    onPressed: _openFilter,
+                                  ),
+                          ),
+                          onChanged: (String v) => setState(() => _search = v),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: kAmber,
+                          foregroundColor: kIndigo,
+                          minimumSize: const Size(0, 50),
+                        ),
+                        onPressed: _addQuestion,
+                        icon: const Icon(Icons.add),
+                        label: const Text('প্রশ্ন যোগ করো'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        ChoiceChip(
+                          label: const Text('সব ধরন'),
+                          selected: _type.isEmpty,
+                          selectedColor: kIndigo,
+                          labelStyle: TextStyle(
+                              color: _type.isEmpty ? Colors.white : kIndigo),
+                          backgroundColor: Colors.white,
+                          side: const BorderSide(color: kBorder),
+                          onSelected: (_) => setState(() => _type = ''),
+                        ),
+                        ...questionTypes.entries.map(
+                          (MapEntry<String, String> e) => ChoiceChip(
+                            label: Text(e.value),
+                            selected: _type == e.key,
+                            selectedColor: kIndigo,
+                            labelStyle: TextStyle(
+                                color: _type == e.key ? Colors.white : kIndigo),
+                            backgroundColor: Colors.white,
+                            side: const BorderSide(color: kBorder),
+                            onSelected: (_) => setState(() => _type = e.key),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text('মোট ${bnNum(list.length)}টি প্রশ্ন',
+                              style: const TextStyle(color: kMuted)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: list.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'এই filter-এ কোনো প্রশ্ন নেই।\n'
+                          'Filter বদলে দেখো, অথবা “প্রশ্ন যোগ করো” দিয়ে নিজের প্রশ্ন যোগ করো।',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: kMuted, height: 1.5),
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                      itemCount: list.length,
+                      itemBuilder: (BuildContext context, int i) {
+                        return QuestionCard(
+                          question: list[i],
+                          number: i + 1,
+                          selectable: true,
+                        );
+                      },
+                    ),
+            ),
+            // Sticky সিলেক্ট বার — সবসময় visible, কিছুর নিচে ঢাকা পড়বে না।
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: kIndigo,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '${bnNum(selectedCount)}টি সিলেক্ট করা',
+                      style: const TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (selectedCount > 0)
+                    IconButton(
+                      tooltip: 'সিলেকশন মুছো',
+                      icon:
+                          const Icon(Icons.delete_outline, color: Colors.white),
+                      onPressed: () => Store.instance.clearSelected(),
+                    ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kAmber,
+                      foregroundColor: kIndigo,
+                      minimumSize: const Size(0, 44),
+                    ),
+                    onPressed: selectedCount == 0
+                        ? null
+                        : () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const SortScreen(),
+                              ),
+                            );
+                          },
+                    child: const Text('সেট তৈরি করুন →'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
         return Scaffold(
           appBar: AppBar(
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(_subject, maxLines: 1, overflow: TextOverflow.ellipsis),
-                Text(
-                  subtitle,
-                  style: const TextStyle(fontSize: 12, color: Colors.white70),
-                ),
+                Text(subtitle,
+                    style:
+                        const TextStyle(fontSize: 12, color: Colors.white70)),
               ],
             ),
             actions: <Widget>[
-              IconButton(
-                tooltip: 'Filter',
-                icon: const Icon(Icons.tune),
-                onPressed: _openFilter,
-              ),
+              if (!wide)
+                IconButton(
+                  tooltip: 'Filter',
+                  icon: const Icon(Icons.tune),
+                  onPressed: _openFilter,
+                ),
               IconButton(
                 tooltip: 'প্র্যাকটিস',
                 icon: const Icon(Icons.play_circle_outline),
@@ -601,156 +781,24 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: _addQuestion,
-            backgroundColor: kAmber,
-            foregroundColor: kIndigo,
-            icon: const Icon(Icons.add),
-            label: const Text(
-              'প্রশ্ন যোগ করো',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
-          body: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: Column(
+          body: wide
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    TextField(
-                      decoration: InputDecoration(
-                        hintText: 'প্রশ্ন খুঁজো…',
-                        prefixIcon: const Icon(Icons.search, color: kMuted),
-                        suffixIcon: IconButton(
-                          tooltip: 'Filter',
-                          icon: const Icon(Icons.filter_list, color: kIndigo),
-                          onPressed: _openFilter,
-                        ),
-                      ),
-                      onChanged: (String v) => setState(() => _search = v),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: questionTypes.entries.map((
-                        MapEntry<String, String> e,
-                      ) {
-                        final bool on = _type == e.key;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(e.value),
-                            selected: on,
-                            selectedColor: kIndigo,
-                            labelStyle: TextStyle(
-                              color: on ? Colors.white : kIndigo,
-                            ),
-                            backgroundColor: Colors.white,
-                            side: const BorderSide(color: kBorder),
-                            onSelected: (_) => setState(() => _type = e.key),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: <Widget>[
-                          tagChip(_chapter.isEmpty ? 'সব অধ্যায়' : _chapter),
-                          if (_classNo > 8)
-                            tagChip(sourceNames[_source] ?? _source),
-                          if (_source == 'board')
-                            tagChip(
-                              _board.isEmpty ? 'সব বোর্ড' : '$_board বোর্ড',
-                              amber: true,
-                            ),
-                          tagChip('মোট ${bnNum(list.length)}টি প্রশ্ন'),
-                        ],
+                    SizedBox(
+                      width: 300,
+                      child: Card(
+                        margin: const EdgeInsets.fromLTRB(16, 16, 0, 16),
+                        child: _filterPanel((VoidCallback fn) {
+                          fn();
+                          setState(() {});
+                        }),
                       ),
                     ),
+                    Expanded(child: mainColumn),
                   ],
-                ),
-              ),
-              Expanded(
-                child: list.isEmpty
-                    ? const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text(
-                            'এখনো প্রশ্ন যোগ হয়নি।\n'
-                            'নিচের “প্রশ্ন যোগ করো” বাটনে নিজের প্রশ্ন যোগ করো, '
-                            'অথবা Filter বদলে অন্য অধ্যায়/উৎস দেখো।',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: kMuted, height: 1.5),
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 90),
-                        itemCount: list.length,
-                        itemBuilder: (BuildContext context, int i) {
-                          return QuestionCard(
-                            question: list[i],
-                            number: i + 1,
-                            selectable: true,
-                          );
-                        },
-                      ),
-              ),
-              Container(
-                margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: kIndigo,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        '${bnNum(selectedCount)}টি সিলেক্ট করা',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    if (selectedCount > 0)
-                      IconButton(
-                        tooltip: 'সিলেকশন মুছো',
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: Colors.white,
-                        ),
-                        onPressed: () => Store.instance.clearSelected(),
-                      ),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: kAmber,
-                        foregroundColor: kIndigo,
-                        minimumSize: const Size(0, 44),
-                      ),
-                      onPressed: selectedCount == 0
-                          ? null
-                          : () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const SortScreen(),
-                                ),
-                              );
-                            },
-                      child: const Text('সেট বানাও →'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+                )
+              : mainColumn,
         );
       },
     );
@@ -808,7 +856,7 @@ class QuestionCard extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
-                      color: kIndigo,
+                      color: Colors.black,
                       height: 1.45,
                     ),
                   ),
@@ -882,32 +930,25 @@ class QuestionCard extends StatelessWidget {
                     ),
                     child: Text(
                       '$letter. ${q.options[i]}',
-                      style: const TextStyle(fontSize: 13, color: kIndigo),
+                      style: const TextStyle(fontSize: 13, color: Colors.black),
                     ),
                   );
                 }),
               ),
             ],
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: <Widget>[
-                tagChip(q.chapter),
-                tagChip(questionTypes[q.type] ?? q.type),
-                if (q.classNo > 8) tagChip(sourceNames[q.source] ?? q.source),
-                if (q.source == 'board' && q.board.isNotEmpty)
-                  tagChip(
-                    q.year.isEmpty
-                        ? '${q.board} বোর্ড'
-                        : '${q.board} বোর্ড · ${q.year}',
-                    amber: true,
-                  ),
-                if ((q.source == 'school' || q.source == 'college') &&
-                    q.institution.isNotEmpty)
-                  tagChip(q.institution, amber: true),
-              ],
-            ),
+            if (q.source == 'board' && q.board.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  q.year.isEmpty
+                      ? '${q.board} বোর্ড'
+                      : '${q.board} বোর্ড · ${q.year}',
+                  style: const TextStyle(fontSize: 12, color: kMuted),
+                ),
+              ),
+            ],
+            if (q.answer.isNotEmpty) AnswerToggle(answer: q.answer),
           ],
         ),
       ),
@@ -1374,13 +1415,12 @@ class _SortScreenState extends State<SortScreen> {
                             q.stem,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: kIndigo),
+                            style: const TextStyle(color: Colors.black),
                           ),
-                          subtitle: Text(
-                            '${q.subject} · ${q.chapter} · '
-                            '${questionTypes[q.type] ?? q.type}'
-                            '${q.source == 'board' && q.board.isNotEmpty ? ' · ${q.board} বোর্ড' : ''}',
-                          ),
+                          subtitle: q.source == 'board' && q.board.isNotEmpty
+                              ? Text(
+                                  '${q.board} বোর্ড${q.year.isEmpty ? '' : ' · ${q.year}'}')
+                              : null,
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
@@ -1411,6 +1451,27 @@ class _SortScreenState extends State<SortScreen> {
                       );
                     },
                   ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: OutlinedButton.icon(
+              onPressed: _list.isEmpty
+                  ? null
+                  : () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PaperPreviewScreen(
+                            title: _name.text.trim().isEmpty
+                                ? 'প্রশ্নপত্র'
+                                : _name.text.trim(),
+                            questions: List<Question>.of(_list),
+                          ),
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.description_outlined),
+              label: const Text('A4 প্রশ্নপত্র দেখুন'),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -1558,6 +1619,50 @@ class SetViewScreen extends StatelessWidget {
                           return QuestionCard(question: list[i], number: i + 1);
                         },
                       ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: list.isEmpty
+                            ? null
+                            : () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => PaperPreviewScreen(
+                                      title: set.name,
+                                      questions: list,
+                                    ),
+                                  ),
+                                );
+                              },
+                        icon: const Icon(Icons.description_outlined),
+                        label: const Text('A4 প্রশ্নপত্র'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: list.isEmpty
+                            ? null
+                            : () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => AnswerKeyScreen(
+                                      title: set.name,
+                                      questions: list,
+                                    ),
+                                  ),
+                                );
+                              },
+                        icon: const Icon(Icons.fact_check_outlined),
+                        label: const Text('উত্তরমালা'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -1751,7 +1856,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w600,
-                                  color: kIndigo,
+                                  color: Colors.black,
                                   height: 1.45,
                                 ),
                               ),
@@ -1835,17 +1940,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                   ],
                                 ),
                               ],
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: <Widget>[
-                                  tagChip(q.chapter),
-                                  tagChip(questionTypes[q.type] ?? q.type),
-                                  if (q.source == 'board' && q.board.isNotEmpty)
-                                    tagChip('${q.board} বোর্ড', amber: true),
-                                ],
-                              ),
+                              if (q.answer.isNotEmpty)
+                                AnswerToggle(answer: q.answer),
                             ],
                           ),
                         ),
@@ -1855,6 +1951,386 @@ class _PracticeScreenState extends State<PracticeScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// উত্তর দেখুন/লুকান — বইয়ের উত্তর থাকলেই আসে।
+class AnswerToggle extends StatefulWidget {
+  const AnswerToggle({super.key, required this.answer});
+  final String answer;
+  @override
+  State<AnswerToggle> createState() => _AnswerToggleState();
+}
+
+class _AnswerToggleState extends State<AnswerToggle> {
+  bool _show = false;
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        TextButton.icon(
+          onPressed: () => setState(() => _show = !_show),
+          icon: Icon(_show ? Icons.visibility_off : Icons.visibility,
+              size: 17, color: kIndigo),
+          label: Text(_show ? 'উত্তর লুকান' : 'উত্তর দেখুন',
+              style:
+                  const TextStyle(color: kIndigo, fontWeight: FontWeight.w700)),
+        ),
+        if (_show)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF6E3),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: kAmber),
+            ),
+            child: Text('উত্তর: ${widget.answer}',
+                style: const TextStyle(color: Colors.black, height: 1.45)),
+          ),
+      ],
+    );
+  }
+}
+
+/// A4 প্রশ্নপত্র preview — পৃষ্ঠা অনুযায়ী ভাগ, header editable ও সেভ থাকে।
+class PaperPreviewScreen extends StatefulWidget {
+  const PaperPreviewScreen({
+    super.key,
+    required this.title,
+    required this.questions,
+  });
+  final String title;
+  final List<Question> questions;
+  @override
+  State<PaperPreviewScreen> createState() => _PaperPreviewScreenState();
+}
+
+class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
+  // Header-এর default লেখা — user edit করলে সেভ হয়ে থাকে।
+  final Map<String, String> _header = <String, String>{
+    'institution': 'প্রতিষ্ঠানের নাম',
+    'exam': 'মডেল টেস্ট',
+    'subject': 'বিষয়: গণিত',
+    'classLine': 'শ্রেণি: নবম-দশম',
+    'time': 'সময়: ৩ ঘণ্টা',
+    'marks': 'পূর্ণমান: ১০০',
+  };
+  bool _showAnswers = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHeader();
+  }
+
+  Future<void> _loadHeader() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    bool changed = false;
+    for (final String k in _header.keys.toList()) {
+      final String? v = prefs.getString('examelia_header_$k');
+      if (v != null && v.isNotEmpty) {
+        _header[k] = v;
+        changed = true;
+      }
+    }
+    if (changed && mounted) setState(() {});
+  }
+
+  Future<void> _editHeader() async {
+    final Map<String, TextEditingController> ctrls = _header.map(
+        (String k, String v) => MapEntry<String, TextEditingController>(
+            k, TextEditingController(text: v)));
+    const Map<String, String> labels = <String, String>{
+      'institution': 'প্রতিষ্ঠানের নাম',
+      'exam': 'পরীক্ষার নাম',
+      'subject': 'বিষয়',
+      'classLine': 'শ্রেণি',
+      'time': 'সময়',
+      'marks': 'পূর্ণমান',
+    };
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext c) => AlertDialog(
+        title: const Text('প্রশ্নপত্রের header'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: labels.entries
+                .map(
+                  (MapEntry<String, String> e) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: TextField(
+                      controller: ctrls[e.key],
+                      decoration: InputDecoration(labelText: e.value),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(c).pop(false),
+              child: const Text('বাতিল')),
+          TextButton(
+              onPressed: () => Navigator.of(c).pop(true),
+              child: const Text('সেভ করো')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      for (final String k in _header.keys) {
+        _header[k] = ctrls[k]!.text.trim();
+        await prefs.setString('examelia_header_$k', _header[k]!);
+      }
+      if (mounted) setState(() {});
+    }
+    for (final TextEditingController c in ctrls.values) {
+      c.dispose();
+    }
+  }
+
+  /// A4 পৃষ্ঠায় যতটুকু আটে ততটুকু — লেখার দৈর্ঘ্য ধরে পৃষ্ঠা ভাগ।
+  List<List<Question>> get _pages {
+    final List<List<Question>> pages = <List<Question>>[];
+    List<Question> cur = <Question>[];
+    int used = 0;
+    const int capacity = 2400; // এক A4 পৃষ্ঠার আনুমানিক ধারণক্ষমতা (অক্ষর)
+    for (final Question q in widget.questions) {
+      int cost = q.stem.length + 60;
+      for (final String o in q.options) {
+        cost += o.length + 12;
+      }
+      if (_showAnswers && q.answer.isNotEmpty) cost += q.answer.length + 20;
+      if (cur.isNotEmpty && used + cost > capacity) {
+        pages.add(cur);
+        cur = <Question>[];
+        used = 0;
+      }
+      cur.add(q);
+      used += cost;
+    }
+    if (cur.isNotEmpty) pages.add(cur);
+    return pages.isEmpty ? <List<Question>>[<Question>[]] : pages;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<List<Question>> pages = _pages;
+    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ'];
+    int serial = 0;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Header edit',
+            icon: const Icon(Icons.edit_note),
+            onPressed: _editHeader,
+          ),
+          IconButton(
+            tooltip: _showAnswers ? 'উত্তর লুকান' : 'উত্তর দেখুন',
+            icon: Icon(_showAnswers ? Icons.visibility_off : Icons.visibility),
+            onPressed: () => setState(() => _showAnswers = !_showAnswers),
+          ),
+        ],
+      ),
+      body: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: pages.length,
+        itemBuilder: (BuildContext context, int pi) {
+          final List<Question> page = pages[pi];
+          final int startSerial = serial;
+          serial += page.length;
+          return Center(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 794),
+              margin: const EdgeInsets.only(bottom: 20),
+              padding: const EdgeInsets.fromLTRB(40, 36, 40, 30),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: const <BoxShadow>[
+                  BoxShadow(
+                      color: Color(0x22000000),
+                      blurRadius: 10,
+                      offset: Offset(0, 3)),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (pi == 0) ...<Widget>[
+                    Text(_header['institution']!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black)),
+                    const SizedBox(height: 4),
+                    Text(_header['exam']!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.black)),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        Text(_header['subject']!,
+                            style: const TextStyle(color: Colors.black)),
+                        Text(_header['classLine']!,
+                            style: const TextStyle(color: Colors.black)),
+                      ],
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        Text(_header['time']!,
+                            style: const TextStyle(color: Colors.black)),
+                        Text(_header['marks']!,
+                            style: const TextStyle(color: Colors.black)),
+                      ],
+                    ),
+                    const Divider(color: Colors.black, thickness: 1.2),
+                    const SizedBox(height: 8),
+                  ],
+                  ...List<Widget>.generate(page.length, (int i) {
+                    final Question q = page[i];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  '${bnNum(startSerial + i + 1)}. ${q.stem}',
+                                  style: const TextStyle(
+                                      fontSize: 14.5,
+                                      color: Colors.black,
+                                      height: 1.5),
+                                ),
+                              ),
+                              if (q.source == 'board' && q.board.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: Text(
+                                    q.year.isEmpty
+                                        ? '${q.board} বোর্ড'
+                                        : '${q.board} বোর্ড · ${q.year}',
+                                    style: const TextStyle(
+                                        fontSize: 11, color: kMuted),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (q.options.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 18,
+                              runSpacing: 4,
+                              children: List<Widget>.generate(
+                                q.options.length,
+                                (int j) => SizedBox(
+                                  width: 300,
+                                  child: Text(
+                                    '${j < letters.length ? letters[j] : bnNum(j + 1)}. ${q.options[j]}',
+                                    style: const TextStyle(
+                                        fontSize: 13.5, color: Colors.black),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (_showAnswers && q.answer.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text('উত্তর: ${q.answer}',
+                                  style: const TextStyle(
+                                      fontSize: 13.5,
+                                      color: Colors.black,
+                                      fontWeight: FontWeight.w600)),
+                            ),
+                        ],
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 10),
+                  Text('পৃষ্ঠা ${bnNum(pi + 1)} / ${bnNum(pages.length)}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 11, color: kMuted)),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// উত্তরমালা — সেটের যেসব প্রশ্নের উত্তর আছে শুধু সেগুলো।
+class AnswerKeyScreen extends StatelessWidget {
+  const AnswerKeyScreen({
+    super.key,
+    required this.title,
+    required this.questions,
+  });
+  final String title;
+  final List<Question> questions;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Question> withAnswers =
+        questions.where((Question q) => q.answer.isNotEmpty).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text('$title · উত্তরমালা')),
+      body: withAnswers.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: kMuted, height: 1.5),
+                ),
+              ),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: withAnswers.length,
+              itemBuilder: (BuildContext context, int i) {
+                final Question q = withAnswers[i];
+                final int n = questions.indexOf(q) + 1;
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text('${bnNum(n)}. ${q.stem}',
+                            style: const TextStyle(
+                                color: Colors.black, height: 1.45)),
+                        const SizedBox(height: 6),
+                        Text('উত্তর: ${q.answer}',
+                            style: const TextStyle(
+                                color: Colors.black,
+                                fontWeight: FontWeight.w700,
+                                height: 1.45)),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 }

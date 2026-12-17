@@ -1,5 +1,5 @@
 // Examelia — offline question set maker & practice app.
-// Login/signup নেই, internet লাগবে না, উত্তর আপাতত নেই।
+// Login/signup নেই, internet লাগবে না। বইয়ের উত্তর যেখানে আছে সেখানে দেখা যায়।
 
 import 'package:flutter/material.dart';
 
@@ -93,12 +93,6 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   int _tab = 0;
 
-  static const List<String> _titles = <String>[
-    'Examelia',
-    'সেট বানাও',
-    'প্র্যাকটিস',
-    'সেভ করা সেট',
-  ];
 
   @override
   void initState() {
@@ -118,21 +112,45 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    final bool wide = MediaQuery.of(context).size.width >= 900;
+    const List<String> labels = <String>[
+      'হোম',
+      'সেট বানাও',
+      'প্র্যাকটিস',
+      'সেভ করা',
+    ];
     return Scaffold(
       appBar: AppBar(
-        title: _tab == 0
-            ? const Text.rich(
-                TextSpan(
-                  children: <InlineSpan>[
-                    TextSpan(text: 'Exam'),
-                    TextSpan(
-                      text: 'elia',
-                      style: TextStyle(color: kAmber),
+        title: const Text.rich(
+          TextSpan(
+            children: <InlineSpan>[
+              TextSpan(text: 'Exam'),
+              TextSpan(
+                text: 'elia',
+                style: TextStyle(color: kAmber),
+              ),
+            ],
+          ),
+        ),
+        actions: wide
+            ? List<Widget>.generate(
+                labels.length,
+                (int i) => TextButton(
+                  onPressed: () {
+                    exameliaTab.value = i;
+                    setState(() => _tab = i);
+                  },
+                  child: Text(
+                    labels[i],
+                    style: TextStyle(
+                      color: _tab == i ? kAmber : Colors.white,
+                      fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
+                      fontSize: 15,
                     ),
-                  ],
+                  ),
                 ),
               )
-            : Text(_titles[_tab]),
+            : null,
       ),
       body: IndexedStack(
         index: _tab,
@@ -143,37 +161,39 @@ class _ShellState extends State<Shell> {
           SavedTab(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        backgroundColor: Colors.white,
-        indicatorColor: const Color(0xFFFFF1D6),
-        onDestinationSelected: (int i) {
-          exameliaTab.value = i;
-          setState(() => _tab = i);
-        },
-        destinations: const <NavigationDestination>[
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home, color: kIndigo),
-            label: 'হোম',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.playlist_add_outlined),
-            selectedIcon: Icon(Icons.playlist_add, color: kIndigo),
-            label: 'সেট বানাও',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.school_outlined),
-            selectedIcon: Icon(Icons.school, color: kIndigo),
-            label: 'প্র্যাকটিস',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.folder_outlined),
-            selectedIcon: Icon(Icons.folder, color: kIndigo),
-            label: 'সেভ করা',
-          ),
-        ],
-      ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: _tab,
+              backgroundColor: Colors.white,
+              indicatorColor: const Color(0xFFFFF1D6),
+              onDestinationSelected: (int i) {
+                exameliaTab.value = i;
+                setState(() => _tab = i);
+              },
+              destinations: const <NavigationDestination>[
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home, color: kIndigo),
+                  label: 'হোম',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.playlist_add_outlined),
+                  selectedIcon: Icon(Icons.playlist_add, color: kIndigo),
+                  label: 'সেট বানাও',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.school_outlined),
+                  selectedIcon: Icon(Icons.school, color: kIndigo),
+                  label: 'প্র্যাকটিস',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.folder_outlined),
+                  selectedIcon: Icon(Icons.folder, color: kIndigo),
+                  label: 'সেভ করা',
+                ),
+              ],
+            ),
     );
   }
 }
