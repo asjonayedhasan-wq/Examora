@@ -423,12 +423,6 @@ jobs:
       - name: Build web release
         run: flutter build web --release
 
-      - name: Upload web build
-        uses: actions/upload-artifact@v4
-        with:
-          name: examelia-web
-          path: build/web
-          if-no-files-found: error
 
       - name: firebase.json na thakle baniye nao
         run: |
