@@ -1245,11 +1245,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
                         child: Text(
                           tr('এই filter-এ কোনো প্রশ্ন নেই।\n',
                                   'No questions match this filter.\n') +
-                              widget.makeMode
+                              (widget.makeMode
                                   ? tr('Filter বদলে দেখো, অথবা “প্রশ্ন যোগ করো” দিয়ে নিজের প্রশ্ন যোগ করো।',
                                       'Change the filter, or add your own question with “Add question”.')
                                   : tr('Filter বদলে দেখো।',
-                                      'Try changing the filter.'),
+                                      'Try changing the filter.')),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: kMuted, height: 1.5),
                         ),
