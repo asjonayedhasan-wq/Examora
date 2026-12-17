@@ -1,8 +1,9 @@
 // Examelia account system — Supabase Auth + database sync.
-// Config শুধু build-time dart-define থেকে আসে (GitHub secrets):
+// Project URL আর publishable key প্রকাশ্য মান, অ্যাপে থাকা নিরাপদ;
+// চাইলে build-time dart-define (GitHub secrets) দিয়ে বদলানো যায়:
 //   EXAMELIA_SUPABASE_URL, EXAMELIA_SUPABASE_ANON_KEY
-// service_role key কখনো অ্যাপে থাকে না। Author কিনা সেটা সার্ভার (RLS/RPC)
-// ঠিক করে, অ্যাপে email মিলিয়ে নয়।
+// secret/service_role key কখনো অ্যাপে থাকে না। Author কিনা সেটা সার্ভার
+// (RLS/RPC) ঠিক করে, অ্যাপে email মিলিয়ে নয়।
 
 import 'dart:async';
 import 'dart:convert';
@@ -12,9 +13,23 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'store.dart';
 
-const String kSupabaseUrl = String.fromEnvironment('EXAMELIA_SUPABASE_URL');
-const String kSupabaseAnonKey =
+const String _envSupabaseUrl =
+    String.fromEnvironment('EXAMELIA_SUPABASE_URL');
+const String _envSupabaseAnonKey =
     String.fromEnvironment('EXAMELIA_SUPABASE_ANON_KEY');
+
+// GitHub secret না থাকলে workflow খালি dart-define পাঠায়, তখন এই
+// প্রকাশ্য default মানগুলো ব্যবহার হবে।
+const String _defaultSupabaseUrl =
+    'https://dahivqabuhqnbxzjxzmp.supabase.co';
+const String _defaultSupabasePublishableKey =
+    'sb_publishable_SMV_49C0pLQzrtgy_mjObw_rbotuyxm';
+
+String get kSupabaseUrl =>
+    _envSupabaseUrl.isEmpty ? _defaultSupabaseUrl : _envSupabaseUrl;
+String get kSupabaseAnonKey => _envSupabaseAnonKey.isEmpty
+    ? _defaultSupabasePublishableKey
+    : _envSupabaseAnonKey;
 
 bool get supabaseConfigured =>
     kSupabaseUrl.startsWith('https://') && kSupabaseAnonKey.length > 20;
@@ -61,7 +76,8 @@ class AuthController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    await Supabase.initialize(url: kSupabaseUrl, anonKey: kSupabaseAnonKey);
+    await Supabase.initialize(
+        url: kSupabaseUrl, publishableKey: kSupabaseAnonKey);
     _sub = _db.auth.onAuthStateChange.listen((AuthState state) {
       unawaited(_onSession(state.session));
     });
