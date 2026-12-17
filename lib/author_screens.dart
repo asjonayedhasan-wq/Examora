@@ -859,6 +859,17 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   /// প্রতি ফাইল/paste-এর ফলাফল (কতটি উঠল বা error)।
   final List<String> _results = <String>[];
 
+  /// progress-এর নিচের বাড়তি লাইন (ফাইলের size / কোন ধাপ চলছে)।
+  String _progressDetail = '';
+
+  /// true হলে progress byte-এ (গোনার ধাপ), নাহলে প্রশ্নের সংখ্যায়।
+  bool _progressIsBytes = false;
+
+  /// শেষ import-এ বাদ যাওয়া প্রশ্ন — "আবার চেষ্টা" বাটনে শুধু
+  /// এগুলোই আবার উঠবে, পুরো ফাইল আবার দিতে হবে না।
+  List<Question> _failedQuestions = <Question>[];
+  int _failedTotal = 0;
+
   @override
   void dispose() {
     _json.dispose();
@@ -946,7 +957,186 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     }
   }
 
+  String _fmtSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  void _setProgress({
+    required String label,
+    required int done,
+    required int total,
+    String detail = '',
+    bool isBytes = false,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      _progressLabel = label;
+      _progressDone = done;
+      _progressTotal = total;
+      _progressDetail = detail;
+      _progressIsBytes = isBytes;
+    });
+  }
+
+  /// বড় ফাইল stream করে গোনা: পুরো ফাইল memory-তে ওঠে না,
+  /// শুধু প্রশ্নের সংখ্যা বের হয়, যাতে পরে percent-টা exact হয়।
+  /// ফাইল ভাঙা/অসম্পূর্ণ হলে এখানেই error, upload শুরুই হয় না।
+  Future<int> _countInFile(
+    PlatformFile file,
+    int size,
+    void Function(int bytesRead) onBytes,
+  ) async {
+    final _JsonQuestionScanner scanner = _JsonQuestionScanner();
+    int bytes = 0;
+    final Stream<List<int>> counted =
+        file.readAsByteStream().map((List<int> c) {
+      bytes += c.length;
+      onBytes(bytes);
+      return c;
+    });
+    await for (final String text
+        in const Utf8Decoder(allowMalformed: true).bind(counted)) {
+      scanner.feed(text);
+      scanner.takeReady(); // গোনার সময় object রাখার দরকার নেই
+    }
+    scanner.finish();
+    return scanner.objectCount;
+  }
+
+  /// এক ফাইল stream করে batch ধরে upload। ফেরত ফলাফলের লাইন।
+  Future<String> _importFileStream(
+    PlatformFile file,
+    int size,
+    int count, {
+    required int offset,
+    required int grandTotal,
+  }) async {
+    final _JsonQuestionScanner scanner = _JsonQuestionScanner();
+    int processed = 0; // উঠেছে + বাদ গেছে (percent-এর জন্য)
+    int uploaded = 0;
+    int skipped = 0;
+    final List<Question> batch = <Question>[];
+    final List<Question> failedHere = <Question>[];
+    Object? lastError;
+    int lastPercent = -1;
+
+    void showProgress() {
+      final int done = offset + processed;
+      final int percent = grandTotal > 0 ? (done * 100 ~/ grandTotal) : 0;
+      if (percent == lastPercent && done < grandTotal) return;
+      lastPercent = percent;
+      _setProgress(
+        label: file.name,
+        done: done,
+        total: grandTotal,
+        detail: tr(
+            'ফাইল ${_fmtSize(size)} · এই ফাইলে ${numStr(count)}টি প্রশ্ন',
+            'File ${_fmtSize(size)} · ${numStr(count)} questions in it'),
+      );
+    }
+
+    Future<void> flush() async {
+      if (batch.isEmpty) return;
+      final List<Question> part = List<Question>.of(batch);
+      batch.clear();
+      final int base = processed;
+      final (int up, List<Question> fail, Object? err) =
+          await AuthController.instance.authorBulkImportBatch(
+        part,
+        onProgress: (int inBatch) {
+          processed = base + inBatch;
+          showProgress();
+        },
+      );
+      uploaded += up;
+      failedHere.addAll(fail);
+      if (err != null) lastError = err;
+      processed = base + part.length;
+      showProgress();
+      // UI যেন জমে না যায়, প্রতি batch-এর পর একটু ছাড়।
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await for (final String text in const Utf8Decoder(allowMalformed: true)
+        .bind(file.readAsByteStream())) {
+      scanner.feed(text);
+      for (final String obj in scanner.takeReady()) {
+        try {
+          final dynamic decoded = jsonDecode(obj);
+          if (decoded is! Map) {
+            skipped++;
+            processed++;
+            continue;
+          }
+          final Question q =
+              Question.fromJson(Map<String, dynamic>.from(decoded));
+          if (q.id.isEmpty || q.stem.isEmpty) {
+            skipped++;
+            processed++;
+          } else {
+            batch.add(q);
+            if (batch.length >= 200) await flush();
+          }
+        } catch (_) {
+          skipped++;
+          processed++;
+        }
+      }
+      showProgress();
+    }
+    scanner.finish();
+    skipped += scanner.skippedCount;
+    processed += scanner.skippedCount;
+    await flush();
+
+    if (failedHere.isNotEmpty) {
+      _failedTotal += failedHere.length;
+      // আবার চেষ্টার জন্য রাখা (খুব বেশি হলে প্রথম ৫০০০টা)।
+      if (_failedQuestions.length < 5000) {
+        _failedQuestions
+            .addAll(failedHere.take(5000 - _failedQuestions.length));
+      }
+    }
+    final String sizeText = _fmtSize(size);
+    if (uploaded == 0 && failedHere.isEmpty) {
+      return tr(
+          '${file.name} ($sizeText): ✗ কোনো প্রশ্ন পাওয়া যায়নি '
+              '($skippedটি বাদ গেছে — id/stem নেই)',
+          '${file.name} ($sizeText): ✗ No questions found '
+              '($skipped skipped — missing id/stem)');
+    }
+    final StringBuffer line = StringBuffer(tr(
+        '${file.name} ($sizeText): ${numStr(uploaded)}/${numStr(count)}টি '
+            'প্রশ্ন Supabase-এ উঠেছে',
+        '${file.name} ($sizeText): ${numStr(uploaded)}/${numStr(count)} '
+            'questions uploaded to Supabase'));
+    if (failedHere.isNotEmpty) {
+      line.write(tr(
+          '; ${numStr(failedHere.length)}টি ওঠেনি — কারণ: '
+              '${importErrorDetail(lastError ?? '')} '
+              '(নিচের "আবার চেষ্টা" বাটনে শুধু এগুলো আবার উঠবে)',
+          '; ${numStr(failedHere.length)} failed — reason: '
+              '${importErrorDetail(lastError ?? '')} '
+              '(the retry button below re-uploads only these)'));
+    }
+    if (skipped > 0) {
+      line.write(tr('; $skippedটি বাদ (id/stem নেই)',
+          '; $skipped skipped (missing id/stem)'));
+    }
+    if (failedHere.isEmpty) line.write(' ✓');
+    return line.toString();
+  }
+
   /// সরাসরি .json ফাইল বেছে আপলোড (একসাথে কয়েকটা ফাইলও হয়)।
+  /// বড় ফাইল (কয়েক দশ MB, কয়েক দশ হাজার প্রশ্ন) stream করে
+  /// ওঠে — পুরো ফাইল memory-তে ওঠে না, app আটকায় না। আগে
+  /// stream করেই গুনে নেওয়া হয়, তাই percent exact। মাঝপথে
+  /// থামলে একই ফাইল আবার দিলেই বাকিটা উঠবে (একই id বদলে
+  /// যায়, duplicate হয় না)।
   Future<void> _pickFiles() async {
     setState(() => _busy = true);
     try {
@@ -955,36 +1145,134 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         allowedExtensions: <String>['json'],
       );
       if (files.isEmpty) return; // বাতিল করেছে
-      // আগে সব ফাইল পড়ে মোট প্রশ্ন গুনে নিই, যাতে percent-টা
-      // সব ফাইল মিলিয়ে আসল মোটের ওপর হয়।
-      final List<(String, String, int)> parsed = <(String, String, int)>[];
+      _failedQuestions = <Question>[];
+      _failedTotal = 0;
+      // ধাপ ১: সব ফাইল গোনা (stream, memory ছাড়া) + যাচাই।
+      final List<(PlatformFile, int, int)> counted =
+          <(PlatformFile, int, int)>[];
       int grandTotal = 0;
+      int totalBytes = 0;
+      final List<int> sizes = <int>[];
       for (final PlatformFile file in files) {
-        final List<int> bytes = await file.readAsBytes();
-        final String text = utf8.decode(bytes, allowMalformed: true);
-        int count = 0;
-        try {
-          count = _parse(text).length;
-        } catch (_) {
-          count = 0; // error-টা _importText-ই দেখাবে
-        }
-        grandTotal += count;
-        parsed.add((file.name, text, count));
+        final int size = file.lengthSync() ?? await file.length() ?? 0;
+        sizes.add(size);
+        totalBytes += size;
       }
+      int bytesDone = 0;
+      for (int i = 0; i < files.length; i++) {
+        final PlatformFile file = files[i];
+        final int size = sizes[i];
+        try {
+          final int count = await _countInFile(file, size, (int read) {
+            _setProgress(
+              label: tr('${file.name} — গুনছি…', '${file.name} — counting…'),
+              done: bytesDone + read,
+              total: totalBytes,
+              detail: tr('ফাইল ${_fmtSize(size)} · মোট ${_fmtSize(totalBytes)}',
+                  'File ${_fmtSize(size)} · total ${_fmtSize(totalBytes)}'),
+              isBytes: true,
+            );
+          });
+          counted.add((file, size, count));
+          grandTotal += count;
+        } catch (e) {
+          if (mounted) {
+            setState(() => _results.insert(
+                0, '${file.name} (${_fmtSize(size)}): ✗ ${_errorText(e)}'));
+          }
+        }
+        bytesDone += size;
+      }
+      // ধাপ ২: batch ধরে upload, exact percent।
       int offset = 0;
-      for (final (String name, String text, int count) in parsed) {
-        final String line = await _importText(
-          name,
-          text,
+      for (final (PlatformFile file, int size, int count) in counted) {
+        if (count == 0) {
+          if (mounted) {
+            setState(() => _results.insert(
+                0,
+                tr(
+                    '${file.name} (${_fmtSize(size)}): ✗ কোনো প্রশ্ন '
+                        'পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+                    '${file.name} (${_fmtSize(size)}): ✗ No questions '
+                        'found (is this a questions JSON file?)')));
+          }
+          continue;
+        }
+        final String line = await _importFileStream(
+          file,
+          size,
+          count,
           offset: offset,
           grandTotal: grandTotal,
         );
         offset += count;
         if (mounted) setState(() => _results.insert(0, line));
       }
+      // সব ওঠার পর একবার sync (প্রতি batch-এ নয়)।
+      try {
+        await AuthController.instance.syncQuestions();
+      } catch (_) {}
     } catch (e) {
       if (mounted) {
         setState(() => _results.insert(0, '✗ ${_errorText(e)}'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// বাদ যাওয়া প্রশ্নগুলোই আবার upload (পুরো ফাইল নয়)।
+  Future<void> _retryFailed() async {
+    if (_failedQuestions.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final List<Question> retry = List<Question>.of(_failedQuestions);
+      _failedQuestions = <Question>[];
+      _failedTotal = 0;
+      int processed = 0;
+      int uploaded = 0;
+      Object? lastError;
+      for (int start = 0; start < retry.length; start += 200) {
+        final int end = start + 200 > retry.length ? retry.length : start + 200;
+        final int base = processed;
+        final (int up, List<Question> fail, Object? err) =
+            await AuthController.instance.authorBulkImportBatch(
+          retry.sublist(start, end),
+          onProgress: (int inBatch) {
+            _setProgress(
+              label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
+              done: base + inBatch,
+              total: retry.length,
+            );
+          },
+        );
+        uploaded += up;
+        _failedQuestions.addAll(fail);
+        _failedTotal += fail.length;
+        if (err != null) lastError = err;
+        processed = base + (end - start);
+        _setProgress(
+          label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
+          done: processed,
+          total: retry.length,
+        );
+      }
+      try {
+        await AuthController.instance.syncQuestions();
+      } catch (_) {}
+      if (mounted) {
+        setState(() => _results.insert(
+            0,
+            _failedQuestions.isEmpty
+                ? tr('আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে ✓',
+                    'Retry: ${numStr(uploaded)} uploaded ✓')
+                : tr(
+                    'আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে, '
+                        '${numStr(_failedTotal)}টি এখনো ওঠেনি — কারণ: '
+                        '${importErrorDetail(lastError ?? '')}',
+                    'Retry: ${numStr(uploaded)} uploaded, '
+                        '${numStr(_failedTotal)} still failed — reason: '
+                        '${importErrorDetail(lastError ?? '')}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1013,7 +1301,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           Text(
             tr(
                 'সরাসরি .json ফাইল বেছে আপলোড করো (একসাথে কয়েকটা ফাইলও '
-                    'বাছা যাবে), অথবা নিচে JSON array paste করো। প্রতিটা '
+                    'বাছা যাবে; বড় ফাইল — কয়েক দশ MB / কয়েক দশ হাজার '
+                    'প্রশ্নও চলবে, app আটকাবে না), অথবা নিচে JSON array '
+                    'paste করো। প্রতিটা '
                     'প্রশ্নে থাকবে: id, classNo, division, subject, chapter, '
                     'source, type, stem, options, board, year, answer, '
                     'sourceLabel। একই id থাকলে আগেরটা বদলে যাবে, '
@@ -1082,10 +1372,24 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      tr('${numStr(_progressDone)} / ${numStr(_progressTotal)}টি প্রশ্ন উঠেছে',
-                          '${numStr(_progressDone)} / ${numStr(_progressTotal)} questions uploaded'),
+                      _progressIsBytes
+                          ? tr(
+                              '${_fmtSize(_progressDone)} / '
+                                  '${_fmtSize(_progressTotal)} পড়া হয়েছে',
+                              '${_fmtSize(_progressDone)} / '
+                                  '${_fmtSize(_progressTotal)} read')
+                          : tr(
+                              '${numStr(_progressDone)} / ${numStr(_progressTotal)}টি প্রশ্ন উঠেছে',
+                              '${numStr(_progressDone)} / ${numStr(_progressTotal)} questions uploaded'),
                       style: TextStyle(color: kMuted, fontSize: 12.5),
                     ),
+                    if (_progressDetail.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        _progressDetail,
+                        style: TextStyle(color: kMuted, fontSize: 12.5),
+                      ),
+                    ],
                   ],
                 ),
               );
@@ -1104,6 +1408,16 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             onPressed: _busy ? null : _importPaste,
             child: Text(tr('Paste করা JSON Import করো', 'Import pasted JSON')),
           ),
+          if (!_busy && _failedQuestions.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: _retryFailed,
+              icon: const Icon(Icons.refresh),
+              label: Text(tr(
+                  'বাদ যাওয়া ${numStr(_failedTotal)}টি আবার চেষ্টা করো',
+                  'Retry the ${numStr(_failedTotal)} failed')),
+            ),
+          ],
           if (_results.isNotEmpty) ...<Widget>[
             const SizedBox(height: 18),
             Text(tr('ফলাফল', 'Result'),
@@ -1119,6 +1433,152 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         ],
       ),
     );
+  }
+}
+
+/// বড় JSON ফাইলের stream scanner: পুরো ফাইল memory-তে না তুলে,
+/// টুকরো টুকরো লেখা থেকে প্রশ্নের object একটা একটা বের করে।
+/// ফরম্যাট: [...] অথবা {"questions":[...]}। object নয় এমন
+/// element skippedCount-এ যায়। ফাইল অসম্পূর্ণ হলে finish()
+/// পরিষ্কার error দেয়।
+class _JsonQuestionScanner {
+  String _pending = '';
+  int _state = 0; // 0 = array খুঁজছি, 1 = array-র ভিতরে, 2 = শেষ
+  int objectCount = 0;
+  int skippedCount = 0;
+  final List<String> _ready = <String>[];
+
+  List<String> takeReady() {
+    if (_ready.isEmpty) return const <String>[];
+    final List<String> out = List<String>.of(_ready);
+    _ready.clear();
+    return out;
+  }
+
+  void feed(String chunk) {
+    if (_state == 2 || chunk.isEmpty) return;
+    _pending += chunk;
+    _scan();
+  }
+
+  void finish() {
+    if (_state == 0) {
+      throw FormatException(tr(
+          'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+          'No JSON array found (is this a questions JSON file?)'));
+    }
+    if (_state == 1) {
+      final String rest = _pending.replaceAll(RegExp(r'[\s,]'), '');
+      if (rest.isNotEmpty) {
+        throw FormatException(tr(
+            'ফাইলটা অসম্পূর্ণ/ভাঙা মনে হচ্ছে (শেষের দিকে কাটা?) — '
+                'আবার download করে চেষ্টা করো',
+            'The file looks incomplete/broken (cut off at the end?) — '
+                'download it again and retry'));
+      }
+      throw FormatException(tr(
+          'ফাইলটা অসম্পূর্ণ (JSON array শেষ হয়নি) — আবার download '
+              'করে চেষ্টা করো',
+          'The file is incomplete (JSON array never ends) — download '
+              'it again and retry'));
+    }
+  }
+
+  void _scan() {
+    if (_state == 0) {
+      String s = _pending;
+      // BOM + শুরুর ফাঁকা জায়গা বাদ।
+      s = s.replaceFirst(RegExp(r'^\uFEFF?\s*'), '');
+      if (s.isEmpty) {
+        _pending = '';
+        return;
+      }
+      if (s.startsWith('[')) {
+        _pending = s.substring(1);
+        _state = 1;
+      } else if (s.startsWith('{')) {
+        final int key = s.indexOf('"questions"');
+        if (key < 0) {
+          if (s.length > 1024 * 1024) {
+            throw FormatException(tr(
+                'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+                'No JSON array found (is this a questions JSON file?)'));
+          }
+          _pending = s; // আরও লেখা আসুক
+          return;
+        }
+        final int bracket = s.indexOf('[', key);
+        if (bracket < 0) {
+          _pending = s;
+          return;
+        }
+        _pending = s.substring(bracket + 1);
+        _state = 1;
+      } else {
+        throw FormatException(tr(
+            'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+            'No JSON array found (is this a questions JSON file?)'));
+      }
+    }
+    if (_state != 1) return;
+    final String s = _pending;
+    int i = 0;
+    while (i < s.length) {
+      final int c = s.codeUnitAt(i);
+      if (c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0x2C) {
+        i++; // ফাঁকা জায়গা / comma
+        continue;
+      }
+      if (c == 0x5D) {
+        // ']' — array শেষ
+        _state = 2;
+        _pending = '';
+        return;
+      }
+      final int end = _elementEnd(s, i);
+      if (end < 0) break; // অসম্পূর্ণ element, আরও লেখা আসুক
+      if (c == 0x7B) {
+        // '{' — প্রশ্নের object
+        objectCount++;
+        _ready.add(s.substring(i, end + 1));
+      } else {
+        skippedCount++;
+      }
+      i = end + 1;
+    }
+    _pending = i >= s.length ? '' : s.substring(i);
+  }
+
+  /// s[start] থেকে শুরু element-এর শেষ index; অসম্পূর্ণ হলে -1।
+  int _elementEnd(String s, int start) {
+    int depth = 0;
+    bool inString = false;
+    bool escape = false;
+    for (int i = start; i < s.length; i++) {
+      final int c = s.codeUnitAt(i);
+      if (inString) {
+        if (escape) {
+          escape = false;
+        } else if (c == 0x5C) {
+          escape = true;
+        } else if (c == 0x22) {
+          inString = false;
+        }
+        continue;
+      }
+      if (c == 0x22) {
+        inString = true;
+      } else if (c == 0x7B || c == 0x5B) {
+        depth++;
+      } else if (c == 0x7D || c == 0x5D) {
+        if (depth == 0) return i - 1; // array-র ']' এর আগে শেষ
+        depth--;
+        if (depth == 0) return i;
+      } else if (c == 0x2C && depth == 0) {
+        return i - 1;
+      }
+    }
+    return -1;
   }
 }
 

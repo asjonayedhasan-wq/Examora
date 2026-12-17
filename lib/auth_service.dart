@@ -746,80 +746,112 @@ class AuthController extends ChangeNotifier {
     await syncQuestions();
   }
 
+  /// একটা chunk upsert: ৩বার retry; তবু ব্যর্থ হলে অর্ধেক অর্ধেক
+  /// ভেঙে চেষ্টা — একটা খারাপ row থাকলে শুধু সেটাই বাদ যাবে,
+  /// বাকি সব উঠবে। ফেরত: (উঠেছে, বাদ যাওয়া প্রশ্ন, শেষ error)।
+  Future<(int, List<Question>, Object?)> _upsertPart(
+    List<Question> part, {
+    void Function(int uploadedInPart)? onUploaded,
+  }) async {
+    Object? err;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        await _db
+            .from('questions')
+            .upsert(part.map((Question q) => questionToRow(q)).toList());
+        onUploaded?.call(part.length);
+        return (part.length, const <Question>[], null);
+      } catch (e) {
+        err = e;
+        // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
+        final String low = e.toString().toLowerCase();
+        if (low.contains('42501') ||
+            low.contains('row-level security') ||
+            low.contains('pgrst204') ||
+            low.contains('42703')) {
+          break;
+        }
+        if (attempt < 2) {
+          await Future<void>.delayed(
+              Duration(milliseconds: 800 * (attempt + 1)));
+        }
+      }
+    }
+    if (part.length == 1) {
+      return (0, part, err);
+    }
+    final int mid = part.length ~/ 2;
+    final (int upA, List<Question> failA, Object? errA) =
+        await _upsertPart(part.sublist(0, mid), onUploaded: onUploaded);
+    final (int upB, List<Question> failB, Object? errB) =
+        await _upsertPart(part.sublist(mid), onUploaded: onUploaded);
+    return (upA + upB, <Question>[...failA, ...failB], errB ?? errA ?? err);
+  }
+
+  /// বড় ফাইলের stream import-এর এক batch (সাধারণত ২০০ প্রশ্ন)।
+  /// পুরো ফাইল memory-তে না রেখে batch ধরে ধরে ওঠে, তাই কয়েক
+  /// দশ MB / কয়েক দশ হাজার প্রশ্নেও app আটকায় না। একই id আবার
+  /// এলে upsert-এ বদলে যায়, তাই মাঝপথে থামলে একই ফাইল আবার
+  /// দিলেই বাকিটা উঠে যাবে (resume), duplicate হবে না।
+  /// ফেরত: (উঠেছে, বাদ যাওয়া প্রশ্ন, শেষ error)।
+  Future<(int, List<Question>, Object?)> authorBulkImportBatch(
+    List<Question> questions, {
+    void Function(int uploadedInBatch)? onProgress,
+  }) async {
+    // একই batch-এ একই id দুইবার থাকলে Postgres upsert পুরো batch
+    // ফেলে দেয় ("cannot affect row a second time") — আগে dedupe
+    // (শেষেরটা থাকে)।
+    final Map<String, Question> byId = <String, Question>{};
+    for (final Question q in questions) {
+      byId[remapQuestionId(q.id)] = q;
+    }
+    final List<Question> unique = byId.values.toList();
+    int uploaded = 0;
+    final List<Question> failed = <Question>[];
+    Object? lastError;
+    const int chunk = 100;
+    for (int start = 0; start < unique.length; start += chunk) {
+      final int end =
+          start + chunk > unique.length ? unique.length : start + chunk;
+      final (int up, List<Question> fail, Object? err) = await _upsertPart(
+        unique.sublist(start, end),
+        onUploaded: (int n) {
+          uploaded += n;
+          onProgress?.call(uploaded);
+        },
+      );
+      failed.addAll(fail);
+      if (err != null) lastError = err;
+    }
+    return (uploaded, failed, lastError);
+  }
+
   /// onProgress(হয়েছে, মোট) — প্রতি chunk সফলভাবে উঠলেই ডাকে,
   /// তাই UI-তে দেখানো percent আসল (uploaded/total), বানানো নয়।
   Future<int> authorBulkImport(
     List<Question> questions, {
     void Function(int done, int total)? onProgress,
   }) async {
-    // একই ফাইলে একই id দুইবার থাকলে Postgres upsert পুরো batch
-    // ফেলে দেয় ("cannot affect row a second time") — আগে dedupe
-    // (শেষেরটা থাকে), তাই re-upload-ও নিরাপদ।
     final Map<String, Question> byId = <String, Question>{};
     for (final Question q in questions) {
       byId[remapQuestionId(q.id)] = q;
     }
     final List<Question> unique = byId.values.toList();
-    // ছোট chunk (50) + প্রতি chunk-এ ৩বার retry; তবু ব্যর্থ হলে
-    // chunk ভেঙে অর্ধেক অর্ধেক করে চেষ্টা — একটা খারাপ row থাকলে
-    // শুধু সেটাই বাদ যাবে, বাকি সব উঠবে। শেষে বাদ যাওয়া id ও
-    // আসল কারণসহ report, generic error নয়।
-    final List<String> failedIds = <String>[];
-    Object? lastError;
-    int done = 0;
-
-    Future<void> upsertChunk(List<Question> part) async {
-      Object? err;
-      for (int attempt = 0; attempt < 3; attempt++) {
-        try {
-          await _db
-              .from('questions')
-              .upsert(part.map((Question q) => questionToRow(q)).toList());
-          done += part.length;
-          onProgress?.call(done, unique.length);
-          return;
-        } catch (e) {
-          err = e;
-          // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
-          final String low = e.toString().toLowerCase();
-          if (low.contains('42501') ||
-              low.contains('row-level security') ||
-              low.contains('pgrst204') ||
-              low.contains('42703')) {
-            break;
-          }
-          if (attempt < 2) {
-            await Future<void>.delayed(
-                Duration(milliseconds: 600 * (attempt + 1)));
-          }
-        }
-      }
-      lastError = err;
-      if (part.length == 1) {
-        failedIds.add(part.first.id);
-        return;
-      }
-      final int mid = part.length ~/ 2;
-      await upsertChunk(part.sublist(0, mid));
-      await upsertChunk(part.sublist(mid));
-    }
-
-    const int chunk = 50;
     onProgress?.call(0, unique.length);
-    for (int start = 0; start < unique.length; start += chunk) {
-      final int end =
-          start + chunk > unique.length ? unique.length : start + chunk;
-      await upsertChunk(unique.sublist(start, end));
-    }
-    if (failedIds.isNotEmpty) {
+    final (int uploaded, List<Question> failed, Object? lastError) =
+        await authorBulkImportBatch(
+      unique,
+      onProgress: (int done) => onProgress?.call(done, unique.length),
+    );
+    if (failed.isNotEmpty) {
       final bool en = Store.instance.language == 'en';
-      final String ids = failedIds.take(10).join(', ');
+      final String ids = failed.take(10).map((Question q) => q.id).join(', ');
       throw StateError(en
-          ? '$done/${unique.length} uploaded; ${failedIds.length} failed '
-              '($ids${failedIds.length > 10 ? '…' : ''}). '
+          ? '$uploaded/${unique.length} uploaded; ${failed.length} failed '
+              '($ids${failed.length > 10 ? '…' : ''}). '
               'Reason: ${importErrorDetail(lastError ?? '')}'
-          : '$done/${unique.length}টি উঠেছে; ${failedIds.length}টি ওঠেনি '
-              '($ids${failedIds.length > 10 ? '…' : ''})। '
+          : '$uploaded/${unique.length}টি উঠেছে; ${failed.length}টি ওঠেনি '
+              '($ids${failed.length > 10 ? '…' : ''})। '
               'কারণ: ${importErrorDetail(lastError ?? '')}');
     }
     // Upload হয়ে গেলে sync ব্যর্থ হলেও import ব্যর্থ নয়।
