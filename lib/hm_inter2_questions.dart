@@ -4554,7 +4554,7 @@ const List<_Q> _questions = <_Q>[
 
 List<Question> builtInHmInter2Questions() {
   final List<Question> result = <Question>[];
-  for (final int classNo in <int>[11, 12]) {
+  for (final int classNo in <int>[11]) { // HSC — একবারই
     for (int i = 0; i < _questions.length; i++) {
       final _Q b = _questions[i];
       result.add(Question(

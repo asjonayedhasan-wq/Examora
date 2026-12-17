@@ -109,7 +109,7 @@ IconData divisionIcon(String division) {
   return Icons.auto_stories;
 }
 
-/// ক্লাস বেছে নেওয়া + (৯-১২ হলে) বিভাগ বেছে নেওয়া।
+/// ক্লাস বেছে নেওয়া + (SSC/HSC হলে) বিভাগ বেছে নেওয়া।
 class ClassPicker extends StatefulWidget {
   const ClassPicker({super.key, required this.onContinue, this.buttonText});
   final void Function(int classNo, String division) onContinue;
@@ -135,7 +135,7 @@ class _ClassPickerState extends State<ClassPicker> {
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: 10,
+              itemCount: classOptions.length,
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: MediaQuery.of(context).size.width >= 900
                     ? 6
@@ -147,7 +147,7 @@ class _ClassPickerState extends State<ClassPicker> {
                 childAspectRatio: 1.35,
               ),
               itemBuilder: (BuildContext context, int i) {
-                final int c = i + 3; // ক্লাস ৩ থেকে শুরু
+                final int c = classOptions[i]; // ৩-৮, SSC, HSC
                 final bool on = _classNo == c;
                 return InkWell(
                   borderRadius: BorderRadius.circular(14),
@@ -165,7 +165,7 @@ class _ClassPickerState extends State<ClassPicker> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: <Widget>[
                         Text(
-                          bnNum(c),
+                          classShortName(c),
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w800,
@@ -501,11 +501,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
           Wrap(
             spacing: 6,
             runSpacing: 6,
-            children: List<Widget>.generate(
-              10,
-              (int i) =>
-                  chip(bnNum(i + 3), _classNo == i + 3, () => _setClass(i + 3)),
-            ),
+            children: classOptions
+                .map((int c) =>
+                    chip(classShortName(c), _classNo == c, () => _setClass(c)))
+                .toList(),
           ),
           if (_classNo > 8) ...<Widget>[
             const SectionTitle('বিভাগ'),
@@ -1342,13 +1341,12 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             isExpanded: true,
             key: ValueKey<int>(_classNo),
             initialValue: _classNo,
-            items: List<DropdownMenuItem<int>>.generate(
-              10,
-              (int i) => DropdownMenuItem<int>(
-                value: i + 3,
-                child: Text(className(i + 3)),
-              ),
-            ),
+            items: classOptions
+                .map((int c) => DropdownMenuItem<int>(
+                      value: c,
+                      child: Text(className(c)),
+                    ))
+                .toList(),
             onChanged: (int? v) {
               if (v == null) return;
               setState(() {
@@ -2403,7 +2401,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     'institution': 'প্রতিষ্ঠানের নাম',
     'exam': 'মডেল টেস্ট',
     'subject': 'বিষয়: গণিত',
-    'classLine': 'শ্রেণি: নবম-দশম',
+    'classLine': 'শ্রেণি: SSC',
     'time': 'সময়: ৩ ঘণ্টা',
     'marks': 'পূর্ণমান: ১০০',
     'date': 'তারিখ: ',
@@ -3007,7 +3005,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
     'institution': 'প্রতিষ্ঠানের নাম',
     'exam': 'মডেল টেস্ট',
     'subject': 'বিষয়: গণিত',
-    'classLine': 'শ্রেণি: নবম-দশম',
+    'classLine': 'শ্রেণি: SSC',
     'time': 'সময়: ৩ ঘণ্টা',
     'marks': 'পূর্ণমান: ১০০',
     'date': 'তারিখ: ',
@@ -3254,8 +3252,8 @@ class _SearchScreenState extends State<SearchScreen> {
                         children: <Widget>[
                           chip('সব ক্লাস', _classNo == null,
                               () => _classNo = null),
-                          for (int c = 3; c <= 12; c++)
-                            chip(bnNum(c), _classNo == c, () {
+                          for (final int c in classOptions)
+                            chip(classShortName(c), _classNo == c, () {
                               _classNo = c;
                               _subject = '';
                             }),
@@ -3492,9 +3490,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 spacing: 6,
                 runSpacing: 6,
                 children: <Widget>[
-                  for (int c = 3; c <= 12; c++)
+                  for (final int c in classOptions)
                     ChoiceChip(
-                      label: Text(bnNum(c)),
+                      label: Text(classShortName(c)),
                       selected: _classNo == c,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
@@ -3732,9 +3730,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                 spacing: 6,
                 runSpacing: 6,
                 children: <Widget>[
-                  for (int c = 3; c <= 12; c++)
+                  for (final int c in classOptions)
                     ChoiceChip(
-                      label: Text(bnNum(c)),
+                      label: Text(classShortName(c)),
                       selected: _classNo == c,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(

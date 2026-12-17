@@ -20,6 +20,66 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   Map<String, int>? _counts;
   String? _error;
 
+  /// বইয়ের built-in প্রশ্ন (একবারই বানানো হয়)।
+  late final List<Question> _builtIns = allBuiltInQuestions();
+  bool _migrating = false;
+  int _migrateDone = 0;
+  String? _migrateMsg;
+
+  Future<void> _migrateBuiltIns() async {
+    final int total = _builtIns.length;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('সব বইয়ের প্রশ্ন database-এ তোলো'),
+        content: Text(
+          'অ্যাপের ভিতরের বইয়ের মোট $totalটি প্রশ্ন Supabase database-এ '
+          'উঠবে। একটু সময় লাগতে পারে, ইন্টারনেট চালু রেখো।\n\n'
+          'আগে তোলা থাকলে আবার চালালেও duplicate হবে না।',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('থাক'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('তোলো'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _migrating = true;
+      _migrateDone = 0;
+      _migrateMsg = null;
+    });
+    try {
+      final int n = await AuthController.instance.authorMigrateBuiltIns(
+        _builtIns,
+        onProgress: (int done, int t) {
+          if (mounted) setState(() => _migrateDone = done);
+        },
+      );
+      final int inDb = await AuthController.instance.authorQuestionCount();
+      if (!mounted) return;
+      setState(() {
+        _migrating = false;
+        _migrateMsg = 'হয়ে গেছে ✓ $nটি প্রশ্ন database-এ উঠেছে। '
+            'যাচাই করে দেখলাম, Supabase-এ এখন মোট $inDbটি প্রশ্ন আছে।';
+      });
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _migrating = false;
+        _migrateMsg = e is StateError ? e.message : friendlyAuthError(e);
+      });
+      _load();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -104,8 +164,60 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
               title: Text(
                   'অ্যাপের ভিতরে এখন ${Store.instance.questions.length}টি প্রশ্ন'),
               subtitle: const Text(
-                  'বইয়ের built-in প্রশ্নসহ। Supabase-এ তোলা বাকি থাকলে '
-                  'bulk import দিয়ে তোলা যাবে।'),
+                  'বইয়ের built-in প্রশ্নসহ। নিচের বাটনে সব একবারে '
+                  'Supabase-এ তোলা যাবে।'),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Icon(Icons.cloud_upload_outlined, color: kPrimary),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'সব বইয়ের প্রশ্ন database-এ তোলো',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'অ্যাপের ভিতরের বইয়ের ${_builtIns.length}টি প্রশ্ন '
+                    'একবারে Supabase-এ উঠবে। আবার চালালেও duplicate হবে না।',
+                    style: TextStyle(color: kMuted, height: 1.4),
+                  ),
+                  if (_migrating) ...<Widget>[
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(
+                      value: _builtIns.isEmpty
+                          ? null
+                          : _migrateDone / _builtIns.length,
+                    ),
+                    const SizedBox(height: 6),
+                    Text('উঠছে… $_migrateDone / ${_builtIns.length}টি প্রশ্ন',
+                        style: TextStyle(color: kMuted)),
+                  ],
+                  if (_migrateMsg != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Text(_migrateMsg!, style: const TextStyle(height: 1.4)),
+                  ],
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    onPressed: _migrating ? null : _migrateBuiltIns,
+                    icon: const Icon(Icons.cloud_upload_outlined),
+                    label: Text(_migrating
+                        ? 'তোলা হচ্ছে…'
+                        : 'সব বইয়ের প্রশ্ন database-এ তোলো'),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 6),
@@ -250,7 +362,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               subtitle: Text(
-                                'ক্লাস ${r['class_no']} • ${r['subject']} • '
+                                '${className((r['class_no'] as num?)?.toInt() ?? 9)} • ${r['subject']} • '
                                 '${r['chapter']}'
                                 '${deleted ? ' • মুছে ফেলা' : published ? ' • Publish' : ' • খসড়া'}',
                               ),
@@ -319,8 +431,7 @@ class AuthorQuestionFormScreen extends StatefulWidget {
 }
 
 class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
-  late final TextEditingController _classNo = TextEditingController(
-      text: '${widget.existing?.classNo ?? 9}');
+  late int _classNo = normalizeClassNo(widget.existing?.classNo ?? 9);
   late final TextEditingController _division =
       TextEditingController(text: widget.existing?.division ?? '');
   late final TextEditingController _subject =
@@ -347,7 +458,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
   @override
   void dispose() {
     for (final TextEditingController c in <TextEditingController>[
-      _classNo, _division, _subject, _chapter, _sourceLabel, _board, _year,
+      _division, _subject, _chapter, _sourceLabel, _board, _year,
       _stem, _options, _answer,
     ]) {
       c.dispose();
@@ -380,8 +491,22 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
         children: <Widget>[
           Row(children: <Widget>[
             Expanded(
-                child: _field(_classNo, 'ক্লাস (৩-১২)',
-                    keyboard: TextInputType.number)),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: DropdownButtonFormField<int>(
+                  initialValue: classOptions.contains(_classNo)
+                      ? _classNo
+                      : 9,
+                  decoration: const InputDecoration(labelText: 'ক্লাস'),
+                  items: classOptions
+                      .map((int c) => DropdownMenuItem<int>(
+                          value: c, child: Text(className(c))))
+                      .toList(),
+                  onChanged: (int? v) =>
+                      setState(() => _classNo = v ?? 9),
+                ),
+              ),
+            ),
             const SizedBox(width: 10),
             Expanded(child: _field(_division, 'বিভাগ (সাধারণ/বিজ্ঞান/…)')),
           ]),
@@ -452,7 +577,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                       final Question q = Question(
                         id: widget.existing?.id ??
                             'author-${DateTime.now().microsecondsSinceEpoch}',
-                        classNo: int.tryParse(_classNo.text.trim()) ?? 9,
+                        classNo: _classNo,
                         division: _division.text.trim(),
                         subject: _subject.text.trim(),
                         chapter: _chapter.text.trim(),

@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'data.dart';
 import 'store.dart';
 
 const String _envSupabaseUrl =
@@ -378,7 +379,8 @@ class AuthController extends ChangeNotifier {
         id: row['id'].toString(),
         name: (row['name'] ?? '').toString(),
         questionIds: ((row['question_ids'] as List<dynamic>?) ?? <dynamic>[])
-            .map((dynamic e) => e.toString())
+            .map((dynamic e) => remapQuestionId(e.toString()))
+            .toSet()
             .toList(),
         createdAt:
             DateTime.tryParse((row['created_at'] ?? '').toString())
@@ -422,8 +424,8 @@ class AuthController extends ChangeNotifier {
 
   Question _questionFromRow(Map<String, dynamic> r) {
     return Question(
-      id: r['id'].toString(),
-      classNo: (r['class_no'] as num?)?.toInt() ?? 1,
+      id: remapQuestionId(r['id'].toString()),
+      classNo: normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1),
       division: (r['division'] ?? '').toString(),
       subject: (r['subject'] ?? '').toString(),
       chapter: (r['chapter'] ?? '').toString(),
@@ -444,8 +446,8 @@ class AuthController extends ChangeNotifier {
   Map<String, dynamic> questionToRow(Question q,
       {bool published = true, bool deleted = false}) {
     return <String, dynamic>{
-      'id': q.id,
-      'class_no': q.classNo,
+      'id': remapQuestionId(q.id),
+      'class_no': normalizeClassNo(q.classNo),
       'division': q.division,
       'subject': q.subject,
       'chapter': q.chapter,
@@ -487,12 +489,19 @@ class AuthController extends ChangeNotifier {
     final List<dynamic> rows =
         await _db.from('question_tombstones').select('id');
     return rows
-        .map((dynamic r) => (r as Map)['id'].toString())
+        .map((dynamic r) => remapQuestionId((r as Map)['id'].toString()))
         .toSet();
   }
 
   /// একটা class+subject pack download করে offline cache-এ রাখে।
   Future<int> downloadPack(int classNo, String subject) async {
+    classNo = normalizeClassNo(classNo);
+    // পুরনো class_no 10/12 row থাকলেও SSC/HSC pack-এ আসবে।
+    final List<int> classNos = classNo == 9
+        ? const <int>[9, 10]
+        : classNo == 11
+            ? const <int>[11, 12]
+            : <int>[classNo];
     final List<Question> pack = <Question>[];
     const int page = 1000;
     for (int from = 0;; from += page) {
@@ -501,7 +510,7 @@ class AuthController extends ChangeNotifier {
           .select()
           .eq('is_published', true)
           .eq('is_deleted', false)
-          .eq('class_no', classNo)
+          .inFilter('class_no', classNos)
           .eq('subject', subject)
           .order('id')
           .range(from, from + page - 1);
@@ -515,35 +524,77 @@ class AuthController extends ChangeNotifier {
 
   // ---------- Author ----------
 
-  Future<Map<String, int>> authorCounts() async {
-    Future<int> count(String table, [void Function(dynamic)? filter]) async {
-      dynamic q = _db.from(table).select('id');
-      if (filter != null) filter(q);
-      final List<dynamic> rows = await q;
-      return rows.length;
-    }
+  /// Exact count (সার্ভার COUNT করে; 1000 row-এর সীমায় আটকায় না)।
+  Future<int> _exactCount(
+    String table, {
+    Map<String, Object> equals = const <String, Object>{},
+  }) async {
+    dynamic q = _db.from(table).select('id');
+    equals.forEach((String col, Object val) {
+      q = q.eq(col, val);
+    });
+    final PostgrestResponse<dynamic> res =
+        await q.limit(1).count(CountOption.exact);
+    return res.count;
+  }
 
-    final List<dynamic> qs = await _db
-        .from('questions')
-        .select('id,is_published,is_deleted');
-    int published = 0, draft = 0, deleted = 0;
-    for (final dynamic r in qs) {
-      final Map m = r as Map;
-      if (m['is_deleted'] == true) {
-        deleted++;
-      } else if (m['is_published'] == true) {
-        published++;
-      } else {
-        draft++;
-      }
-    }
+  /// Supabase-এ এখন মোট কত প্রশ্ন আছে (মুছে ফেলা বাদে)।
+  Future<int> authorQuestionCount() =>
+      _exactCount('questions', equals: <String, Object>{'is_deleted': false});
+
+  Future<Map<String, int>> authorCounts() async {
+    final int published = await _exactCount('questions',
+        equals: <String, Object>{
+          'is_published': true,
+          'is_deleted': false,
+        });
+    final int draft = await _exactCount('questions',
+        equals: <String, Object>{
+          'is_published': false,
+          'is_deleted': false,
+        });
+    final int deleted = await _exactCount('questions',
+        equals: <String, Object>{'is_deleted': true});
     return <String, int>{
-      'questions': qs.length,
+      'questions': published + draft + deleted,
       'published': published,
       'draft': draft,
       'deleted': deleted,
-      'users': await count('profiles'),
+      'users': await _exactCount('profiles'),
     };
+  }
+
+  /// বইয়ের built-in প্রশ্নগুলো batch আকারে Supabase-এ তোলে (upsert,
+  /// একই id আবার চালালে duplicate হয় না)। প্রতি batch শেষে
+  /// onProgress(হয়েছে, মোট) ডাকে। মাঝপথে error হলে কোন batch-এ
+  /// থামল সেটাসহ throw করে; আবার চালালেই বাকিটা উঠবে।
+  Future<int> authorMigrateBuiltIns(
+    List<Question> questions, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    const int chunk = 500;
+    final int batches = (questions.length + chunk - 1) ~/ chunk;
+    int done = 0;
+    for (int b = 0; b < batches; b++) {
+      final int start = b * chunk;
+      final int end =
+          start + chunk > questions.length ? questions.length : start + chunk;
+      try {
+        await _db.from('questions').upsert(questions
+            .sublist(start, end)
+            .map((Question q) => questionToRow(q))
+            .toList());
+      } catch (e) {
+        throw StateError(
+            '${b + 1} নম্বর batch-এ (মোট $batches batch) থেমেছে — '
+            '$doneটি প্রশ্ন উঠেছে। আবার চালালে বাকিটা উঠবে, '
+            'duplicate হবে না। (${friendlyAuthError(e)})');
+      }
+      done = end;
+      onProgress?.call(done, questions.length);
+    }
+    await syncQuestions();
+    return done;
   }
 
   Future<List<Map<String, dynamic>>> authorQuestions(String search) async {

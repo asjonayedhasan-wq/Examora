@@ -2720,7 +2720,7 @@ const List<_BookQ> _bookQuestions = <_BookQ>[
 /// গণিত সবার জন্য সাধারণ বিষয়, তাই অন্য বিভাগে আলাদা কপি নেই।
 List<Question> builtInBookQuestions() {
   final List<Question> result = <Question>[];
-  for (final int classNo in <int>[9, 10]) {
+  for (final int classNo in <int>[9]) { // SSC — একবারই
     for (int i = 0; i < _bookQuestions.length; i++) {
       final _BookQ b = _bookQuestions[i];
       result.add(

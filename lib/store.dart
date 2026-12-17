@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bangla_questions.dart';
+import 'data.dart';
 import 'bangla_sahitya_questions.dart';
 import 'book_questions.dart';
 import 'higher_math_questions.dart';
@@ -71,8 +72,8 @@ class Question {
     final List<dynamic> rawOptions =
         (j['options'] as List<dynamic>?) ?? <dynamic>[];
     return Question(
-      id: (j['id'] ?? '').toString(),
-      classNo: (j['classNo'] as num?)?.toInt() ?? 1,
+      id: remapQuestionId((j['id'] ?? '').toString()),
+      classNo: normalizeClassNo((j['classNo'] as num?)?.toInt() ?? 1),
       division: (j['division'] ?? '').toString(),
       subject: (j['subject'] ?? '').toString(),
       chapter: (j['chapter'] ?? '').toString(),
@@ -117,10 +118,49 @@ class QuestionSet {
     return QuestionSet(
       id: (j['id'] ?? '').toString(),
       name: (j['name'] ?? '').toString(),
-      questionIds: rawIds.map((dynamic e) => e.toString()).toList(),
+      // পুরনো c10/c12 id SSC/HSC মূল id-তে, duplicate বাদ।
+      questionIds: rawIds
+          .map((dynamic e) => remapQuestionId(e.toString()))
+          .toSet()
+          .toList(),
       createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
     );
   }
+}
+
+/// বইয়ের সব built-in প্রশ্ন একসাথে (id অনুযায়ী duplicate বাদ,
+/// পরের ফাইলেরটা জেতে — _rebuildQuestions-এর মতোই)।
+/// Database migration-এ এই তালিকাটাই Supabase-এ ওঠে।
+List<Question> allBuiltInQuestions() {
+  final Map<String, Question> byId = <String, Question>{};
+  final List<String> order = <String>[];
+  void put(Question q) {
+    if (!byId.containsKey(q.id)) order.add(q.id);
+    byId[q.id] = q;
+  }
+
+  for (final Question q in builtInBookQuestions()) {
+    put(q);
+  }
+  for (final Question q in builtInHigherMathQuestions()) {
+    put(q);
+  }
+  for (final Question q in builtInBanglaQuestions()) {
+    put(q);
+  }
+  for (final Question q in builtInBanglaSahityaQuestions()) {
+    put(q);
+  }
+  for (final Question q in builtInHmInter1Questions()) {
+    put(q);
+  }
+  for (final Question q in builtInHmInter2Questions()) {
+    put(q);
+  }
+  for (final Question q in builtInIctQuestions()) {
+    put(q);
+  }
+  return order.map((String id) => byId[id]!).toList();
 }
 
 class Store extends ChangeNotifier {
@@ -161,25 +201,7 @@ class Store extends ChangeNotifier {
       byId[q.id] = q;
     }
 
-    for (final Question q in builtInBookQuestions()) {
-      put(q);
-    }
-    for (final Question q in builtInHigherMathQuestions()) {
-      put(q);
-    }
-    for (final Question q in builtInBanglaQuestions()) {
-      put(q);
-    }
-    for (final Question q in builtInBanglaSahityaQuestions()) {
-      put(q);
-    }
-    for (final Question q in builtInHmInter1Questions()) {
-      put(q);
-    }
-    for (final Question q in builtInHmInter2Questions()) {
-      put(q);
-    }
-    for (final Question q in builtInIctQuestions()) {
+    for (final Question q in allBuiltInQuestions()) {
       put(q);
     }
     for (final Question q in _localQuestions) {
@@ -200,7 +222,7 @@ class Store extends ChangeNotifier {
     Set<String> tombstones,
   ) async {
     _remoteQuestions = remote;
-    _tombstoneIds = tombstones;
+    _tombstoneIds = tombstones.map(remapQuestionId).toSet();
     _rebuildQuestions();
     notifyListeners();
     final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -236,9 +258,18 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> applySyncedMarks(Map<String, String> r, Map<String, String> pr, Map<String, int> ra) async {
-    reactions..clear()..addAll(r);
-    priorities..clear()..addAll(pr);
-    ratings..clear()..addAll(ra);
+    reactions
+      ..clear()
+      ..addAll(r.map((String k, String v) =>
+          MapEntry<String, String>(remapQuestionId(k), v)));
+    priorities
+      ..clear()
+      ..addAll(pr.map((String k, String v) =>
+          MapEntry<String, String>(remapQuestionId(k), v)));
+    ratings
+      ..clear()
+      ..addAll(ra.map((String k, int v) =>
+          MapEntry<String, int>(remapQuestionId(k), v)));
     await _saveMarks();
     notifyListeners();
   }
@@ -266,11 +297,11 @@ class Store extends ChangeNotifier {
         final Map<String, dynamic> j =
             jsonDecode(marksRaw) as Map<String, dynamic>;
         (j['reactions'] as Map<String, dynamic>? ?? <String, dynamic>{})
-            .forEach((String k, dynamic v) => reactions[k] = v.toString());
+            .forEach((String k, dynamic v) => reactions[remapQuestionId(k)] = v.toString());
         (j['priorities'] as Map<String, dynamic>? ?? <String, dynamic>{})
-            .forEach((String k, dynamic v) => priorities[k] = v.toString());
+            .forEach((String k, dynamic v) => priorities[remapQuestionId(k)] = v.toString());
         (j['ratings'] as Map<String, dynamic>? ?? <String, dynamic>{}).forEach(
-            (String k, dynamic v) => ratings[k] = (v as num?)?.toInt() ?? 0);
+            (String k, dynamic v) => ratings[remapQuestionId(k)] = (v as num?)?.toInt() ?? 0);
       } catch (_) {}
     }
     final String? qRaw = prefs.getString(_questionsKey);
@@ -296,7 +327,7 @@ class Store extends ChangeNotifier {
                 .toList();
         _tombstoneIds =
             ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
-                .map((dynamic e) => e.toString())
+                .map((dynamic e) => remapQuestionId(e.toString()))
                 .toSet();
       } catch (_) {}
     }
@@ -365,8 +396,9 @@ class Store extends ChangeNotifier {
   }
 
   Question? questionById(String id) {
+    final String want = remapQuestionId(id);
     for (final Question q in questions) {
-      if (q.id == id) return q;
+      if (q.id == want) return q;
     }
     return null;
   }

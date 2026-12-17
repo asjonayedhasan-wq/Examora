@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
+import 'data.dart';
 import 'screens.dart' show SettingsScreen, exameliaTab;
 import 'store.dart';
 import 'theme.dart';
@@ -824,7 +825,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
             Card(
               child: ListTile(
                 leading: Icon(Icons.menu_book, color: kPrimary),
-                title: Text('ক্লাস $classNo • $subject'),
+                title: Text('${className(classNo)} • $subject'),
                 subtitle: Text('$countটি প্রশ্ন'),
                 trailing: _busyKey == '$classNo|$subject'
                     ? const SizedBox(

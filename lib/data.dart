@@ -2,13 +2,33 @@
 // এই ফাইলে ক্লাস, বিভাগ, বিষয় আর অধ্যায়ের তালিকা আছে।
 // পরে বিষয়/অধ্যায় বদলাতে চাইলে শুধু এই ফাইলটা edit করলেই হবে।
 
-/// ক্লাস ৯-১২ বিভাগ। 'সাধারণ' = সব গ্রুপের সাধারণ বিষয়, বাকিগুলো শুধু ওই গ্রুপের বিষয়।
+/// SSC (ক্লাস ৯-১০) ও HSC (ক্লাস ১১-১২) বিভাগ।
+/// 'সাধারণ' = সব গ্রুপের সাধারণ বিষয়, বাকিগুলো শুধু ওই গ্রুপের বিষয়।
 const List<String> divisions = <String>[
   'সাধারণ',
   'বিজ্ঞান',
   'মানবিক',
   'ব্যবসায় শিক্ষা'
 ];
+
+/// ক্লাসের তালিকা: ক্লাস ৩-৮ আলাদা, তারপর SSC, তারপর HSC।
+/// ভিতরে SSC = 9, HSC = 11 হিসেবে থাকে (database-এর class_no-ও তাই);
+/// পুরনো 10 এলে SSC (9), 12 এলে HSC (11) ধরা হয়।
+const List<int> classOptions = <int>[3, 4, 5, 6, 7, 8, 9, 11];
+
+/// পুরনো ক্লাস ১০ -> SSC (9), ক্লাস ১২ -> HSC (11); বাকি যেমন আছে।
+int normalizeClassNo(int classNo) {
+  if (classNo == 10) return 9;
+  if (classNo == 12) return 11;
+  return classNo;
+}
+
+/// পুরনো duplicate built-in id (…-c10-… / …-c12-…) মূল SSC/HSC id-তে বদলায়,
+/// যাতে পুরনো saved set / marks ভেঙে না যায়।
+String remapQuestionId(String id) {
+  if (!id.startsWith('book-')) return id;
+  return id.replaceFirst('-c10-', '-c9-').replaceFirst('-c12-', '-c11-');
+}
 
 const List<String> boards = <String>[
   'ঢাকা',
@@ -30,7 +50,7 @@ const Map<String, String> questionTypes = <String, String>{
   'short': 'সংক্ষিপ্ত',
 };
 
-// প্রশ্নের উৎস (source) — ক্লাস ৯-১২ এর জন্য
+// প্রশ্নের উৎস (source) — SSC/HSC-এর জন্য
 const Map<String, String> sourceNames = <String, String>{
   'general': 'সাধারণ',
   'textbook': 'টেক্সটবুক প্রশ্ন',
@@ -43,10 +63,11 @@ const Map<String, String> sourceNames = <String, String>{
 
 /// কোন ক্লাসে কোন কোন source থাকবে।
 /// ক্লাস ৩-৮: source আলাদা নেই (general)।
-/// ক্লাস ৯-১০: টেক্সটবুক / বোর্ড / স্কুল।
-/// ক্লাস ১১-১২: টেক্সটবুক / বোর্ড / কলেজ।
-/// বিষয়ভেদে source: উচ্চতর গণিত ১ম ও ২য় পত্রে (১১-১২) বইয়ের প্রশ্ন অক্ষরপত্র নামে।
+/// SSC: টেক্সটবুক / বোর্ড / স্কুল।
+/// HSC: টেক্সটবুক / বোর্ড / কলেজ।
+/// বিষয়ভেদে source: উচ্চতর গণিত ১ম ও ২য় পত্রে (HSC) বইয়ের প্রশ্ন অক্ষরপত্র নামে।
 List<String> sourcesForSubject(int classNo, String subject) {
+  classNo = normalizeClassNo(classNo);
   if (classNo >= 11 &&
       (subject == 'উচ্চতর গণিত ১ম পত্র' ||
           subject == 'উচ্চতর গণিত ২য় পত্র')) {
@@ -59,8 +80,9 @@ List<String> sourcesForSubject(int classNo, String subject) {
 }
 
 List<String> sourcesForClass(int classNo) {
+  classNo = normalizeClassNo(classNo);
   if (classNo <= 8) return const <String>['general'];
-  if (classNo <= 10) return const <String>['textbook', 'board', 'school'];
+  if (classNo == 9) return const <String>['textbook', 'board', 'school'];
   return const <String>['textbook', 'board', 'college'];
 }
 
@@ -224,23 +246,18 @@ const List<String> ictChapters = <String>[
 
 const Map<String, List<String>> subjectChapters = <String, List<String>>{
   'উচ্চতর গণিত ১ম পত্র|11': hmInter1Chapters,
-  'উচ্চতর গণিত ১ম পত্র|12': hmInter1Chapters,
   'উচ্চতর গণিত ২য় পত্র|11': hmInter2Chapters,
-  'উচ্চতর গণিত ২য় পত্র|12': hmInter2Chapters,
   'তথ্য ও যোগাযোগ প্রযুক্তি|11': ictChapters,
-  'তথ্য ও যোগাযোগ প্রযুক্তি|12': ictChapters,
   'গণিত|9': mathChapters910,
-  'গণিত|10': mathChapters910,
   'উচ্চতর গণিত|9': higherMathChapters910,
-  'উচ্চতর গণিত|10': higherMathChapters910,
   'বাংলা ১ম পত্র|9': banglaChapters910,
-  'বাংলা ১ম পত্র|10': banglaChapters910,
 };
 
 /// অধ্যায়ের তালিকা। বইয়ের আসল অধ্যায় থাকলে সেটা,
 /// বাকি সব জায়গায় আপাতত সাধারণ নাম।
 List<String> chaptersFor(String subject, [int classNo = 0]) {
-  final List<String>? known = subjectChapters['$subject|$classNo'];
+  final List<String>? known =
+      subjectChapters['$subject|${normalizeClassNo(classNo)}'];
   if (known != null) return known;
   return List<String>.generate(12, (int i) => 'অধ্যায় ${bnNum(i + 1)}');
 }
@@ -265,10 +282,25 @@ String bnNum(int n) {
   }).join();
 }
 
-String className(int classNo) => 'ক্লাস ${bnNum(classNo)}';
+/// দেখানোর নাম: 9/10 = SSC, 11/12 = HSC, বাকি ক্লাস ৩-৮।
+String className(int classNo) {
+  classNo = normalizeClassNo(classNo);
+  if (classNo == 9) return 'SSC';
+  if (classNo == 11) return 'HSC';
+  return 'ক্লাস ${bnNum(classNo)}';
+}
+
+/// ছোট লেবেল (chip/tile): SSC/HSC, নাহলে বাংলা সংখ্যা।
+String classShortName(int classNo) {
+  classNo = normalizeClassNo(classNo);
+  if (classNo == 9) return 'SSC';
+  if (classNo == 11) return 'HSC';
+  return bnNum(classNo);
+}
 
 /// ক্লাস ও বিভাগ অনুযায়ী বিষয়ের তালিকা।
 List<String> subjectsFor(int classNo, String division) {
+  classNo = normalizeClassNo(classNo);
   if (classNo <= 5) {
     return const <String>[
       'বাংলা',
@@ -293,7 +325,7 @@ List<String> subjectsFor(int classNo, String division) {
       'কৃষি শিক্ষা',
     ];
   }
-  if (classNo <= 10) {
+  if (classNo == 9) { // SSC
     if (division == 'সাধারণ') {
       return const <String>[
         'বাংলা ১ম পত্র',
@@ -334,7 +366,7 @@ List<String> subjectsFor(int classNo, String division) {
       'কৃষি শিক্ষা',
     ];
   }
-  // ক্লাস ১১-১২
+  // HSC
   if (division == 'সাধারণ') {
     return const <String>[
       'বাংলা ১ম পত্র',
