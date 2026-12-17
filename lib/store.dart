@@ -30,6 +30,7 @@ class Question {
     this.year = '',
     this.institution = '',
     this.answer = '',
+    this.sourceLabel = '',
   });
 
   final String id;
@@ -45,6 +46,7 @@ class Question {
   String year;
   String institution; // স্কুল/কলেজের নাম
   String answer; // উত্তর (বইয়ের উত্তরমালা থেকে বা নিজে দেওয়া); না থাকলে ফাঁকা
+  String sourceLabel; // লেখক/প্রকাশনীর নাম (Supabase থেকে এলে); না থাকলে ফাঁকা
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
@@ -61,6 +63,7 @@ class Question {
       'year': year,
       'institution': institution,
       'answer': answer,
+      'sourceLabel': sourceLabel,
     };
   }
 
@@ -81,6 +84,7 @@ class Question {
       year: (j['year'] ?? '').toString(),
       institution: (j['institution'] ?? '').toString(),
       answer: (j['answer'] ?? '').toString(),
+      sourceLabel: (j['sourceLabel'] ?? j['source_label'] ?? '').toString(),
     );
   }
 }
@@ -127,6 +131,7 @@ class Store extends ChangeNotifier {
   static const String _setsKey = 'examelia_sets_v1';
   static const String _settingsKey = 'examelia_settings_v1';
   static const String _marksKey = 'examelia_marks_v1';
+  static const String _remoteCacheKey = 'examelia_remote_cache_v1';
 
   /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়।
   String themeName = 'white';
@@ -139,6 +144,104 @@ class Store extends ChangeNotifier {
 
   List<Question> questions = <Question>[];
   List<QuestionSet> sets = <QuestionSet>[];
+
+  /// নিজের যোগ করা প্রশ্ন (ফোনে সেভ থাকে) আর Supabase থেকে আসা
+  /// প্রকাশিত প্রশ্ন (cache থাকে, offline-এও দেখা যায়)।
+  List<Question> _localQuestions = <Question>[];
+  List<Question> _remoteQuestions = <Question>[];
+  Set<String> _tombstoneIds = <String>{};
+
+  /// built-in + নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
+  /// একই id হলে Supabase-এরটাই জেতে; tombstone থাকলে প্রশ্নটা সরে যায়।
+  void _rebuildQuestions() {
+    final Map<String, Question> byId = <String, Question>{};
+    final List<String> order = <String>[];
+    void put(Question q) {
+      if (!byId.containsKey(q.id)) order.add(q.id);
+      byId[q.id] = q;
+    }
+
+    for (final Question q in builtInBookQuestions()) {
+      put(q);
+    }
+    for (final Question q in builtInHigherMathQuestions()) {
+      put(q);
+    }
+    for (final Question q in builtInBanglaQuestions()) {
+      put(q);
+    }
+    for (final Question q in builtInBanglaSahityaQuestions()) {
+      put(q);
+    }
+    for (final Question q in builtInHmInter1Questions()) {
+      put(q);
+    }
+    for (final Question q in builtInHmInter2Questions()) {
+      put(q);
+    }
+    for (final Question q in builtInIctQuestions()) {
+      put(q);
+    }
+    for (final Question q in _localQuestions) {
+      put(q);
+    }
+    for (final Question q in _remoteQuestions) {
+      put(q);
+    }
+    questions = order
+        .where((String id) => !_tombstoneIds.contains(id))
+        .map((String id) => byId[id]!)
+        .toList();
+  }
+
+  /// Supabase sync-এর পর নতুন তালিকা বসায় আর cache করে রাখে।
+  Future<void> applyRemoteQuestions(
+    List<Question> remote,
+    Set<String> tombstones,
+  ) async {
+    _remoteQuestions = remote;
+    _tombstoneIds = tombstones;
+    _rebuildQuestions();
+    notifyListeners();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _remoteCacheKey,
+      jsonEncode(<String, dynamic>{
+        'questions': remote.map((Question q) => q.toJson()).toList(),
+        'tombstones': tombstones.toList(),
+      }),
+    );
+  }
+
+  List<Question> get remoteQuestions => List<Question>.unmodifiable(_remoteQuestions);
+  Set<String> get tombstoneIds => Set<String>.unmodifiable(_tombstoneIds);
+  int get remoteCount => _remoteQuestions.length;
+
+  /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
+  Future<void> mergeRemotePack(List<Question> pack, Set<String> tombstones) async {
+    final Map<String, Question> byId = <String, Question>{
+      for (final Question q in _remoteQuestions) q.id: q,
+    };
+    for (final Question q in pack) {
+      byId[q.id] = q;
+    }
+    await applyRemoteQuestions(byId.values.toList(), <String>{..._tombstoneIds, ...tombstones});
+  }
+
+  /// Account sync থেকে আসা set/marks বসায় (local-এও সেভ থাকে, offline চলবে)।
+  Future<void> applySyncedSets(List<QuestionSet> synced) async {
+    sets = synced;
+    await _saveSets();
+    notifyListeners();
+  }
+
+  Future<void> applySyncedMarks(Map<String, String> r, Map<String, String> pr, Map<String, int> ra) async {
+    reactions..clear()..addAll(r);
+    priorities..clear()..addAll(pr);
+    ratings..clear()..addAll(ra);
+    await _saveMarks();
+    notifyListeners();
+  }
 
   /// সিলেক্ট করা প্রশ্নের id — filter বদলালেও থেকে যায়,
   /// তাই আলাদা অধ্যায়/source/type মিলিয়ে এক সেট বানানো যায়।
@@ -174,12 +277,28 @@ class Store extends ChangeNotifier {
     if (qRaw != null && qRaw.isNotEmpty) {
       try {
         final List<dynamic> list = jsonDecode(qRaw) as List<dynamic>;
-        questions = list
+        _localQuestions = list
             .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
             .toList();
       } catch (_) {
-        questions = <Question>[];
+        _localQuestions = <Question>[];
       }
+    }
+    final String? remoteRaw = prefs.getString(_remoteCacheKey);
+    if (remoteRaw != null && remoteRaw.isNotEmpty) {
+      try {
+        final Map<String, dynamic> j =
+            jsonDecode(remoteRaw) as Map<String, dynamic>;
+        _remoteQuestions =
+            ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+                .map((dynamic e) =>
+                    Question.fromJson(e as Map<String, dynamic>))
+                .toList();
+        _tombstoneIds =
+            ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+                .map((dynamic e) => e.toString())
+                .toSet();
+      } catch (_) {}
     }
     final String? sRaw = prefs.getString(_setsKey);
     if (sRaw != null && sRaw.isNotEmpty) {
@@ -193,17 +312,8 @@ class Store extends ChangeNotifier {
       }
     }
     // বইয়ের built-in প্রশ্ন প্রতিবার যোগ হয়, সেভ করা হয় না,
-    // তাই ডুপ্লিকেট হয় না। নিজের প্রশ্ন আলাদা করে সেভ থাকে।
-    questions = <Question>[
-      ...builtInBookQuestions(),
-      ...builtInHigherMathQuestions(),
-      ...builtInBanglaQuestions(),
-      ...builtInBanglaSahityaQuestions(),
-      ...builtInHmInter1Questions(),
-      ...builtInHmInter2Questions(),
-      ...builtInIctQuestions(),
-      ...questions,
-    ];
+    // তাই ডুপ্লিকেট হয় না। নিজের প্রশ্ন আর Supabase cache আলাদা থাকে।
+    _rebuildQuestions();
     notifyListeners();
   }
 
@@ -212,10 +322,7 @@ class Store extends ChangeNotifier {
     await prefs.setString(
       _questionsKey,
       jsonEncode(
-        questions
-            .where((Question q) => !q.id.startsWith('book-'))
-            .map((Question q) => q.toJson())
-            .toList(),
+        _localQuestions.map((Question q) => q.toJson()).toList(),
       ),
     );
   }
@@ -231,21 +338,28 @@ class Store extends ChangeNotifier {
   String newId() => DateTime.now().microsecondsSinceEpoch.toString();
 
   Future<void> addQuestion(Question q) async {
-    questions.add(q);
+    _localQuestions.add(q);
+    _rebuildQuestions();
     await _saveQuestions();
     notifyListeners();
   }
 
   Future<void> updateQuestion(Question q) async {
-    final int i = questions.indexWhere((Question e) => e.id == q.id);
-    if (i >= 0) questions[i] = q;
+    final int i = _localQuestions.indexWhere((Question e) => e.id == q.id);
+    if (i >= 0) {
+      _localQuestions[i] = q;
+    } else {
+      _localQuestions.add(q);
+    }
+    _rebuildQuestions();
     await _saveQuestions();
     notifyListeners();
   }
 
   Future<void> deleteQuestion(String id) async {
-    questions.removeWhere((Question e) => e.id == id);
+    _localQuestions.removeWhere((Question e) => e.id == id);
     selectedIds.remove(id);
+    _rebuildQuestions();
     await _saveQuestions();
     notifyListeners();
   }

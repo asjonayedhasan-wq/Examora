@@ -1,8 +1,11 @@
-// Examelia — offline question set maker & practice app.
-// Login/signup নেই, internet লাগবে না। বইয়ের উত্তর যেখানে আছে সেখানে দেখা যায়।
+// Examelia — question set maker & practice app.
+// সবার login লাগে (Supabase); প্রথম login-এর পর cache করা প্রশ্ন offline চলবে।
 
 import 'package:flutter/material.dart';
 
+import 'auth_screens.dart';
+import 'auth_service.dart';
+import 'author_screens.dart';
 import 'screens.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -10,6 +13,7 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Store.instance.load();
+  await AuthController.instance.init();
   runApp(const ExameliaApp());
 }
 
@@ -97,7 +101,23 @@ class ExameliaApp extends StatelessWidget {
               child: child ?? const SizedBox.shrink(),
             );
           },
-          home: const Shell(),
+          home: AnimatedBuilder(
+            animation: AuthController.instance,
+            builder: (BuildContext context, Widget? child) {
+              switch (AuthController.instance.phase) {
+                case AuthPhase.loading:
+                  return const AuthLoadingScreen();
+                case AuthPhase.setupNeeded:
+                  return const SetupNeededScreen();
+                case AuthPhase.signedOut:
+                  return const AuthScreen();
+                case AuthPhase.needsProfileSetup:
+                  return const ProfileSetupScreen();
+                case AuthPhase.signedIn:
+                  return const Shell();
+              }
+            },
+          ),
         );
       },
     );
@@ -145,7 +165,25 @@ class _ShellState extends State<Shell> {
       Icons.folder_special,
     ];
     return Scaffold(
+      drawer: AnimatedBuilder(
+        animation: AuthController.instance,
+        builder: (BuildContext context, Widget? child) => buildAppDrawer(
+          context,
+          () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const AuthorDashboardScreen(),
+            ),
+          ),
+        ),
+      ),
       appBar: AppBar(
+        leading: Builder(
+          builder: (BuildContext context) => IconButton(
+            tooltip: 'মেনু',
+            icon: const Icon(Icons.menu),
+            onPressed: () => Scaffold.of(context).openDrawer(),
+          ),
+        ),
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
