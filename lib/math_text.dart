@@ -32,6 +32,54 @@ class MathText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ``` fence-এর ভেতরের কোড (HTML/SQL/C) monospace বাক্সে, বাকিটা সাধারণ।
+    if (text.contains('```') && maxLines == null) {
+      final List<String> parts = text.split('```');
+      final List<Widget> children = <Widget>[];
+      for (int idx = 0; idx < parts.length; idx++) {
+        String part = parts[idx];
+        if (idx.isOdd) {
+          // প্রথম লাইনে ভাষার নাম (html/sql/...) থাকলে বাদ।
+          final int nl = part.indexOf('\n');
+          if (nl > 0 && !part.substring(0, nl).contains(' ')) {
+            part = part.substring(nl + 1);
+          }
+          final String code = part.trim();
+          if (code.isEmpty) continue;
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          children.add(Container(
+            width: double.infinity,
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SelectableText(
+                code,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: (style?.fontSize ?? 14) - 1,
+                  height: 1.4,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+          ));
+        } else if (part.trim().isNotEmpty) {
+          children.add(MathText(part.trim(),
+              style: style, textAlign: textAlign));
+        }
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      );
+    }
     final base = DefaultTextStyle.of(context).style.merge(style);
     // The maths widgets inside the spans are laid out at a fixed size, so
     // bake the system text scaling into the font size once here and turn

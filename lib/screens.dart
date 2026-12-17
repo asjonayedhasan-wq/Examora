@@ -1093,15 +1093,16 @@ class QuestionCard extends StatelessWidget {
               ),
             ],
             if ((q.source == 'board' && q.board.isNotEmpty) ||
-                q.source == 'akkharpatra') ...<Widget>[
+                q.source == 'akkharpatra' ||
+                q.source == 'mahbub') ...<Widget>[
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerRight,
                 child: Text(
-                  q.source == 'akkharpatra'
+                  q.source == 'akkharpatra' || q.source == 'mahbub'
                       ? (q.institution.isEmpty
-                          ? 'অক্ষরপত্র'
-                          : 'অক্ষরপত্র · ${q.institution}')
+                          ? (sourceNames[q.source] ?? q.source)
+                          : '${sourceNames[q.source] ?? q.source} · ${q.institution}')
                       : (q.year.isEmpty
                           ? '${q.board} বোর্ড'
                           : '${q.board} বোর্ড · ${q.year}'),
@@ -2369,8 +2370,14 @@ class _AnswerToggleState extends State<AnswerToggle> {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: kAmber),
             ),
-            child: MathText('উত্তর: ${widget.answer}',
-                style: TextStyle(color: kInk, height: 1.45)),
+            // পূর্ণ সমাধান লম্বা হতে পারে — বাক্সের ভেতরেই স্ক্রল হবে।
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 340),
+              child: SingleChildScrollView(
+                child: MathText('উত্তর: ${widget.answer}',
+                    style: TextStyle(color: kInk, height: 1.45)),
+              ),
+            ),
           ),
       ],
     );
