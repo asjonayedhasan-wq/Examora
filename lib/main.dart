@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'screens.dart';
 import 'store.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,69 +18,88 @@ class ExameliaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Examelia',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: kBg,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: kIndigo,
-          primary: kIndigo,
-          secondary: kAmber,
-          surface: Colors.white,
-        ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: kIndigo,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          titleTextStyle: TextStyle(
-            color: Colors.white,
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        cardTheme: CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-          margin: const EdgeInsets.only(bottom: 10),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: kBorder),
-          ),
-        ),
-        elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: kIndigo,
-            foregroundColor: Colors.white,
-            minimumSize: const Size.fromHeight(50),
-            textStyle: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
+    return AnimatedBuilder(
+      animation: Store.instance,
+      builder: (BuildContext context, Widget? child) {
+        final AppPalette pal = currentPalette;
+        return MaterialApp(
+          title: 'Examelia',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            brightness: pal.brightness,
+            scaffoldBackgroundColor: pal.bg,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: pal.primary,
+              brightness: pal.brightness,
+              primary: pal.primary,
+              secondary: pal.amber,
+              surface: pal.surface,
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+            appBarTheme: AppBarTheme(
+              backgroundColor: pal.appBar,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              titleTextStyle: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            cardTheme: CardThemeData(
+              color: pal.surface,
+              elevation: 0,
+              margin: const EdgeInsets.only(bottom: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: pal.border),
+              ),
+            ),
+            elevatedButtonTheme: ElevatedButtonThemeData(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: pal.primary,
+                foregroundColor: pal.brightness == Brightness.dark
+                    ? const Color(0xFF06231E)
+                    : Colors.white,
+                minimumSize: const Size.fromHeight(50),
+                textStyle: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            inputDecorationTheme: InputDecorationTheme(
+              filled: true,
+              fillColor: pal.surface,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: pal.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: pal.border),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: pal.amber, width: 2),
+              ),
             ),
           ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kBorder),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kBorder),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kAmber, width: 2),
-          ),
-        ),
-      ),
-      home: const Shell(),
+          builder: (BuildContext context, Widget? child) {
+            final MediaQueryData mq = MediaQuery.of(context);
+            return MediaQuery(
+              data: mq.copyWith(
+                textScaler: TextScaler.linear(Store.instance.fontScale),
+              ),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: const Shell(),
+        );
+      },
     );
   }
 }
@@ -92,7 +112,6 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _tab = 0;
-
 
   @override
   void initState() {
@@ -119,38 +138,81 @@ class _ShellState extends State<Shell> {
       'প্র্যাকটিস',
       'সেভ করা',
     ];
+    const List<IconData> icons = <IconData>[
+      Icons.home,
+      Icons.playlist_add_check,
+      Icons.school,
+      Icons.folder_special,
+    ];
     return Scaffold(
       appBar: AppBar(
-        title: const Text.rich(
-          TextSpan(
-            children: <InlineSpan>[
-              TextSpan(text: 'Exam'),
-              TextSpan(
-                text: 'elia',
-                style: TextStyle(color: kAmber),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: kAmber,
+                borderRadius: BorderRadius.circular(10),
               ),
-            ],
-          ),
+              child:
+                  const Icon(Icons.check, color: Color(0xFF0A5C53), size: 20),
+            ),
+            const SizedBox(width: 10),
+            Text.rich(
+              TextSpan(
+                children: <InlineSpan>[
+                  const TextSpan(text: 'Exam'),
+                  TextSpan(
+                    text: 'elia',
+                    style: TextStyle(color: kAmber),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-        actions: wide
-            ? List<Widget>.generate(
-                labels.length,
-                (int i) => TextButton(
-                  onPressed: () {
-                    exameliaTab.value = i;
-                    setState(() => _tab = i);
-                  },
-                  child: Text(
-                    labels[i],
-                    style: TextStyle(
-                      color: _tab == i ? kAmber : Colors.white,
-                      fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
-                      fontSize: 15,
-                    ),
+        actions: <Widget>[
+          if (wide)
+            ...List<Widget>.generate(
+              labels.length,
+              (int i) => TextButton.icon(
+                onPressed: () {
+                  exameliaTab.value = i;
+                  setState(() => _tab = i);
+                },
+                icon: Icon(icons[i],
+                    size: 18, color: _tab == i ? kAmber : Colors.white),
+                label: Text(
+                  labels[i],
+                  style: TextStyle(
+                    color: _tab == i ? kAmber : Colors.white,
+                    fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
+                    fontSize: 15,
                   ),
                 ),
-              )
-            : null,
+              ),
+            ),
+          IconButton(
+            tooltip: 'প্রশ্ন খুঁজো',
+            icon: const Icon(Icons.search),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+              );
+            },
+          ),
+        ],
       ),
       body: IndexedStack(
         index: _tab,
@@ -165,31 +227,31 @@ class _ShellState extends State<Shell> {
           ? null
           : NavigationBar(
               selectedIndex: _tab,
-              backgroundColor: Colors.white,
-              indicatorColor: const Color(0xFFFFF1D6),
+              backgroundColor: kSurface,
+              indicatorColor: kAmberSoft,
               onDestinationSelected: (int i) {
                 exameliaTab.value = i;
                 setState(() => _tab = i);
               },
-              destinations: const <NavigationDestination>[
+              destinations: <NavigationDestination>[
                 NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home, color: kIndigo),
+                  icon: const Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home, color: kPrimary),
                   label: 'হোম',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.playlist_add_outlined),
-                  selectedIcon: Icon(Icons.playlist_add, color: kIndigo),
+                  icon: const Icon(Icons.playlist_add_outlined),
+                  selectedIcon: Icon(Icons.playlist_add_check, color: kPrimary),
                   label: 'সেট বানাও',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.school_outlined),
-                  selectedIcon: Icon(Icons.school, color: kIndigo),
+                  icon: const Icon(Icons.school_outlined),
+                  selectedIcon: Icon(Icons.school, color: kPrimary),
                   label: 'প্র্যাকটিস',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.folder_outlined),
-                  selectedIcon: Icon(Icons.folder, color: kIndigo),
+                  icon: const Icon(Icons.folder_outlined),
+                  selectedIcon: Icon(Icons.folder_special, color: kPrimary),
                   label: 'সেভ করা',
                 ),
               ],

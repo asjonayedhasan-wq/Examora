@@ -39,7 +39,7 @@ const Map<String, String> sourceNames = <String, String>{
 };
 
 /// কোন ক্লাসে কোন কোন source থাকবে।
-/// ক্লাস ১-৮: source আলাদা নেই (general)।
+/// ক্লাস ৩-৮: source আলাদা নেই (general)।
 /// ক্লাস ৯-১০: টেক্সটবুক / বোর্ড / স্কুল।
 /// ক্লাস ১১-১২: টেক্সটবুক / বোর্ড / কলেজ।
 List<String> sourcesForClass(int classNo) {
@@ -69,12 +69,46 @@ const List<String> mathChapters910 = <String>[
   'অধ্যায় ১৭: পরিসংখ্যান',
 ];
 
-/// অধ্যায়ের তালিকা। গণিত ক্লাস ৯-১০ হলে বইয়ের আসল অধ্যায়,
+/// নতুন বই যোগ হলে এখানে অধ্যায়ের তালিকা বসালেই হবে
+/// (যেমন উচ্চতর গণিত ৯-১০, বাংলা ১ম পত্র) — বাকি সব নিজে নিজে চলবে।
+/// উচ্চতর গণিত নবম ও দশম শ্রেণির বইয়ের আসল অধ্যায় (১৪টি)।
+const List<String> higherMathChapters910 = <String>[
+  'অধ্যায় ১: সেট ও ফাংশন',
+  'অধ্যায় ২: বীজগাণিতিক রাশি',
+  'অধ্যায় ৩: জ্যামিতি',
+  'অধ্যায় ৪: জ্যামিতিক অঙ্কন',
+  'অধ্যায় ৫: সমীকরণ',
+  'অধ্যায় ৬: অসমতা',
+  'অধ্যায় ৭: অসীম ধারা',
+  'অধ্যায় ৮: ত্রিকোণমিতি',
+  'অধ্যায় ৯: সূচকীয় ও লগারিদমীয় ফাংশন',
+  'অধ্যায় ১০: দ্বিপদী বিস্তৃতি',
+  'অধ্যায় ১১: স্থানাঙ্ক জ্যামিতি',
+  'অধ্যায় ১২: সমতলীয় ভেক্টর',
+  'অধ্যায় ১৩: ঘন জ্যামিতি',
+  'অধ্যায় ১৪: সম্ভাবনা',
+];
+
+/// বাংলা ১ম পত্রের সহপাঠ অংশ (সাহিত্য অংশ পরে যোগ হবে)।
+const List<String> banglaSahopathChapters910 = <String>[
+  'সহপাঠ: ১৯৭১ (উপন্যাস)',
+  'সহপাঠ: বহিপীর (নাটক)',
+];
+
+const Map<String, List<String>> subjectChapters = <String, List<String>>{
+  'গণিত|9': mathChapters910,
+  'গণিত|10': mathChapters910,
+  'উচ্চতর গণিত|9': higherMathChapters910,
+  'উচ্চতর গণিত|10': higherMathChapters910,
+  'বাংলা ১ম পত্র|9': banglaSahopathChapters910,
+  'বাংলা ১ম পত্র|10': banglaSahopathChapters910,
+};
+
+/// অধ্যায়ের তালিকা। বইয়ের আসল অধ্যায় থাকলে সেটা,
 /// বাকি সব জায়গায় আপাতত সাধারণ নাম।
 List<String> chaptersFor(String subject, [int classNo = 0]) {
-  if (subject == 'গণিত' && (classNo == 9 || classNo == 10)) {
-    return mathChapters910;
-  }
+  final List<String>? known = subjectChapters['$subject|$classNo'];
+  if (known != null) return known;
   return List<String>.generate(12, (int i) => 'অধ্যায় ${bnNum(i + 1)}');
 }
 
@@ -102,9 +136,6 @@ String className(int classNo) => 'ক্লাস ${bnNum(classNo)}';
 
 /// ক্লাস ও বিভাগ অনুযায়ী বিষয়ের তালিকা।
 List<String> subjectsFor(int classNo, String division) {
-  if (classNo <= 2) {
-    return const <String>['বাংলা', 'English', 'গণিত'];
-  }
   if (classNo <= 5) {
     return const <String>[
       'বাংলা',
@@ -117,8 +148,10 @@ List<String> subjectsFor(int classNo, String division) {
   }
   if (classNo <= 8) {
     return const <String>[
-      'বাংলা',
-      'English',
+      'বাংলা ১ম পত্র',
+      'বাংলা ২য় পত্র',
+      'English 1st Paper',
+      'English 2nd Paper',
       'গণিত',
       'বিজ্ঞান',
       'বাংলাদেশ ও বিশ্বপরিচয়',
@@ -130,8 +163,10 @@ List<String> subjectsFor(int classNo, String division) {
   if (classNo <= 10) {
     if (division == 'সাধারণ') {
       return const <String>[
-        'বাংলা',
-        'English',
+        'বাংলা ১ম পত্র',
+        'বাংলা ২য় পত্র',
+        'English 1st Paper',
+        'English 2nd Paper',
         'গণিত',
         'বাংলাদেশ ও বিশ্বপরিচয়',
         'তথ্য ও যোগাযোগ প্রযুক্তি',

@@ -1,0 +1,1071 @@
+import 'package:flutter/material.dart';
+
+/// Renders plain question text with book / Word-equation style maths.
+///
+/// Bengali (and other non-maths) text passes through unchanged with the
+/// given [style]. Maths fragments written in plain text are typeset:
+///
+/// * `a/b`, `(2x + 1)/(2x − 1)`, `5/√3`, `3 71/90` → stacked fraction
+/// * `√5`, `√(16/9)`, `∛(8/27)` → root sign with an overline (vinculum)
+/// * `2^(n+4)`, `3^m`, `a²` → raised superscript
+/// * `log_x25`, `log_(2√5)400`, `t₁`, `log₃81` → lowered subscript
+///
+/// Anything unparseable falls back to plain text; this widget never throws
+/// on weird input. A `/` only becomes a fraction when both sides look like
+/// maths operands, so Bengali words, dates (`12/05/2026`), acronyms
+/// (`MCQ/CQ`) and units (`km/h`) stay as ordinary text.
+class MathText extends StatelessWidget {
+  const MathText(
+    this.text, {
+    super.key,
+    this.style,
+    this.maxLines,
+    this.overflow,
+    this.textAlign,
+  });
+
+  final String text;
+  final TextStyle? style;
+  final int? maxLines;
+  final TextOverflow? overflow;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style.merge(style);
+    // The maths widgets inside the spans are laid out at a fixed size, so
+    // bake the system text scaling into the font size once here and turn
+    // scaling off for the RichText itself (otherwise it would apply twice).
+    final fontSize =
+        MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14);
+    final effective = base.copyWith(
+      fontSize: fontSize,
+      color: base.color ?? Theme.of(context).colorScheme.onSurface,
+    );
+    return RichText(
+      text: TextSpan(style: effective, children: mathSpans(text, effective)),
+      maxLines: maxLines,
+      overflow: overflow ?? TextOverflow.clip,
+      textAlign: textAlign ?? TextAlign.start,
+      textDirection: Directionality.of(context),
+      textScaler: TextScaler.noScaling,
+    );
+  }
+}
+
+/// Parses [text] into inline spans, typesetting maths fragments as
+/// described on [MathText]. Exposed for reuse (e.g. inside a larger
+/// [TextSpan] tree) and testing.
+///
+/// [style]'s font size is treated as final (already text-scaled): the
+/// fraction/root/script widgets inside the spans are sized from it and do
+/// not apply [MediaQuery] text scaling again.
+List<InlineSpan> mathSpans(String text, TextStyle style) {
+  try {
+    return _Parser(text, style).parse();
+  } catch (_) {
+    // Never throw on weird input — plain text is always acceptable.
+    return [TextSpan(text: text, style: style)];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Parser
+// ---------------------------------------------------------------------------
+
+enum _Kind { text, operand, operator, space }
+
+/// One parsed piece of the input. [raw] is the exact source slice, which
+/// lets a fraction re-parse its numerator/denominator at a smaller size
+/// (and makes nested fractions/roots recurse naturally).
+class _Item {
+  _Item(this.span, this.kind, this.raw, {this.innerRaw});
+
+  final InlineSpan span;
+  final _Kind kind;
+  final String raw;
+
+  /// For bracket groups: the source inside the brackets, so a group used
+  /// as a whole numerator/denominator/radicand can drop its brackets.
+  final String? innerRaw;
+}
+
+class _Parser {
+  _Parser(this.s, TextStyle style)
+      : plainStyle = style.copyWith(fontSize: style.fontSize ?? 14),
+        fontSize = style.fontSize ?? 14 {
+    mathStyle = _mathStyle(plainStyle);
+    mathItalicStyle = mathStyle.copyWith(fontStyle: FontStyle.italic);
+  }
+
+  final String s;
+  final TextStyle plainStyle;
+  final double fontSize;
+  late final TextStyle mathStyle;
+  late final TextStyle mathItalicStyle;
+  int i = 0;
+
+  static TextStyle _mathStyle(TextStyle style) {
+    // Serif feel for maths parts. If the caller chose a font family we keep
+    // it and only add serif to the fallback chain; otherwise default to a
+    // serif face (Noto Serif on Android, generic serif on web) with symbol
+    // fonts behind it for √ π θ ∠ △ ≤ ≥ etc.
+    return style.copyWith(
+      fontFamily: style.fontFamily ?? 'serif',
+      fontFamilyFallback: <String>[
+        'serif',
+        'Noto Serif',
+        'Times New Roman',
+        'Noto Sans Math',
+        'STIX Two Math',
+        'Cambria Math',
+        'DejaVu Sans',
+        ...?style.fontFamilyFallback,
+      ],
+    );
+  }
+
+  Color get _barColor => plainStyle.color ?? Colors.black;
+
+  List<InlineSpan> parse() {
+    final items = <_Item>[];
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '/' || c == '⁄' || c == '∕') {
+        if (!_tryFraction(items)) {
+          items.add(_Item(
+            TextSpan(text: c, style: plainStyle),
+            _Kind.operator,
+            c,
+          ));
+          i++;
+        }
+      } else if (c == '^' || c == '_') {
+        final script = _tryScript(items, superscript: c == '^');
+        if (script != null) {
+          items.add(script);
+        } else {
+          items.add(_Item(
+            TextSpan(text: c, style: plainStyle),
+            _Kind.text,
+            c,
+          ));
+          i++;
+        }
+      } else {
+        items.add(_nextItem(items));
+      }
+    }
+    return [for (final item in items) item.span];
+  }
+
+  // --- single items ---------------------------------------------------------
+
+  /// Parses one item at [i] (not `/`, `^` or `_`, which [parse] handles).
+  _Item _nextItem(List<_Item> previous) {
+    final start = i;
+    final c = s[i];
+
+    if (c == ' ' || c == '\t' || c == '\n') {
+      while (i < s.length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n')) {
+        i++;
+      }
+      final raw = s.substring(start, i);
+      return _Item(TextSpan(text: raw, style: plainStyle), _Kind.space, raw);
+    }
+
+    if (_isDigit(c)) return _numberItem();
+
+    if (_isLatin(c)) return _letterItem();
+
+    if (c == '√' || c == '∛' || c == '∜') {
+      final root = _tryRoot();
+      if (root != null) return root;
+      i++;
+      return _Item(TextSpan(text: c, style: mathStyle), _Kind.operand, c);
+    }
+
+    if (c == '(' || c == '[' || c == '{') {
+      final group = _tryGroup();
+      if (group != null) return group;
+      i++;
+      return _Item(TextSpan(text: c, style: plainStyle), _Kind.text, c);
+    }
+
+    if (c == '|' && (previous.isEmpty || previous.last.kind != _Kind.operand)) {
+      final group = _tryBarGroup();
+      if (group != null) return group;
+    }
+
+    if (_superscripts.containsKey(c) || _subscripts.containsKey(c)) {
+      final superscript = _superscripts.containsKey(c);
+      final map = superscript ? _superscripts : _subscripts;
+      final buffer = StringBuffer();
+      while (i < s.length && map.containsKey(s[i])) {
+        buffer.write(map[s[i]]);
+        i++;
+      }
+      final raw = s.substring(start, i);
+      return _Item(
+        _scriptSpan(buffer.toString(), superscript: superscript),
+        _Kind.operand,
+        raw,
+      );
+    }
+
+    if (_greekAndSymbols.contains(c)) {
+      i++;
+      _absorbCombiningMarks();
+      final raw = s.substring(start, i);
+      return _Item(TextSpan(text: raw, style: mathStyle), _Kind.operand, raw);
+    }
+
+    if (c == '!') {
+      i++;
+      final attached =
+          previous.isNotEmpty && previous.last.kind == _Kind.operand;
+      return _Item(
+        TextSpan(text: c, style: attached ? mathStyle : plainStyle),
+        attached ? _Kind.operand : _Kind.text,
+        c,
+      );
+    }
+
+    if (_operators.contains(c)) {
+      i++;
+      var shown = c;
+      // Book-style minus / multiplication when clearly between operands.
+      final prevOperand =
+          previous.isNotEmpty && previous.last.kind == _Kind.operand;
+      final nextOperand = i < s.length && _isOperandStart(s[i], i);
+      if (c == '-' && prevOperand && nextOperand) shown = '−';
+      if (c == '*' && prevOperand && nextOperand) shown = '×';
+      return _Item(
+        TextSpan(text: shown, style: mathStyle),
+        _Kind.operator,
+        c,
+      );
+    }
+
+    if (_punctuation.contains(c)) {
+      i++;
+      return _Item(
+        TextSpan(text: c, style: plainStyle),
+        _Kind.operator,
+        c,
+      );
+    }
+
+    // Plain run: Bengali and any other ordinary text, unchanged. Stops at
+    // anything maths-significant so the pieces around it can typeset.
+    while (i < s.length && !_isSpecial(s[i])) {
+      i++;
+    }
+    if (i == start) i++; // safety: always advance
+    final raw = s.substring(start, i);
+    return _Item(TextSpan(text: raw, style: plainStyle), _Kind.text, raw);
+  }
+
+  _Item _numberItem() {
+    final start = i;
+    final bengali = _isBengaliDigit(s[i]);
+    while (i < s.length && _isDigit(s[i])) {
+      i++;
+      // Decimal point / thousands comma only when a digit follows.
+      if (i + 1 < s.length &&
+          (s[i] == '.' || s[i] == ',') &&
+          _isDigit(s[i + 1])) {
+        i++;
+      }
+    }
+    _absorbCombiningMarks(); // e.g. recurring decimal 0.3̇ stays intact
+    if (i < s.length && (s[i] == '°' || s[i] == '%')) i++;
+    final raw = s.substring(start, i);
+    return _Item(
+      TextSpan(text: raw, style: bengali ? plainStyle : mathStyle),
+      _Kind.operand,
+      raw,
+    );
+  }
+
+  _Item _letterItem() {
+    final start = i;
+    while (i < s.length && _isLatin(s[i])) {
+      i++;
+    }
+    _absorbCombiningMarks();
+    final raw = s.substring(start, i);
+    final word = raw.toLowerCase();
+    final isFunction = _functions.contains(word);
+    // Long ordinary words (English in a Bengali sentence) are plain text,
+    // not operands — so they never get pulled into a fraction.
+    if (raw.length > 3 && !isFunction) {
+      return _Item(TextSpan(text: raw, style: plainStyle), _Kind.text, raw);
+    }
+    // Variables italic like a textbook; functions, units and acronyms upright.
+    final upright = isFunction ||
+        _units.contains(word) ||
+        (raw.length > 1 && raw == raw.toUpperCase());
+    return _Item(
+      TextSpan(text: raw, style: upright ? mathStyle : mathItalicStyle),
+      _Kind.operand,
+      raw,
+    );
+  }
+
+  void _absorbCombiningMarks() {
+    while (i < s.length) {
+      final unit = s.codeUnitAt(i);
+      if (unit >= 0x0300 && unit <= 0x036F) {
+        i++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  // --- groups ---------------------------------------------------------------
+
+  /// Parses `(...)`, `[...]` or `{...}` at [i]; null if unclosed.
+  _Item? _tryGroup() {
+    final start = i;
+    final open = s[i];
+    final close = open == '(' ? ')' : (open == '[' ? ']' : '}');
+    final end = _matchingClose(start);
+    if (end == null) return null;
+    final innerRaw = s.substring(start + 1, end);
+    i = end + 1;
+    final inner = _Parser(innerRaw, plainStyle).parse();
+    return _Item(
+      TextSpan(
+        style: mathStyle,
+        children: [
+          TextSpan(text: open, style: mathStyle),
+          ...inner,
+          TextSpan(text: close, style: mathStyle),
+        ],
+      ),
+      _Kind.operand,
+      s.substring(start, i),
+      innerRaw: innerRaw,
+    );
+  }
+
+  /// Parses `|...|` (absolute value / determinant) at [i].
+  _Item? _tryBarGroup() {
+    final start = i;
+    final end = s.indexOf('|', start + 1);
+    if (end <= start + 1) return null;
+    final innerRaw = s.substring(start + 1, end);
+    i = end + 1;
+    final inner = _Parser(innerRaw, plainStyle).parse();
+    return _Item(
+      TextSpan(
+        style: mathStyle,
+        children: [
+          TextSpan(text: '|', style: mathStyle),
+          ...inner,
+          TextSpan(text: '|', style: mathStyle),
+        ],
+      ),
+      _Kind.operand,
+      s.substring(start, i),
+      innerRaw: innerRaw,
+    );
+  }
+
+  /// Index of the bracket closing the one at [start], honouring nesting of
+  /// mixed bracket types (`[f(1/x²) + 1]`), or null if there is none.
+  int? _matchingClose(int start) {
+    const pairs = {'(': ')', '[': ']', '{': '}'};
+    final stack = <String>[pairs[s[start]]!];
+    for (var j = start + 1; j < s.length; j++) {
+      final c = s[j];
+      if (pairs.containsKey(c)) {
+        stack.add(pairs[c]!);
+      } else if (c == stack.last) {
+        stack.removeLast();
+        if (stack.isEmpty) return j;
+      }
+    }
+    return null;
+  }
+
+  // --- roots ----------------------------------------------------------------
+
+  /// Parses `√5`, `√(16/9)`, `∛(8/27)` at [i]; null if no radicand follows.
+  _Item? _tryRoot() {
+    final start = i;
+    final rootChar = s[i];
+    var j = i + 1;
+    if (j < s.length && s[j] == ' ') j++; // tolerate "√ 5"
+    if (j >= s.length || !_isOperandStart(s[j], j)) return null;
+    i = j;
+    final radicand = _parsePrimary();
+    if (radicand == null) {
+      i = start;
+      return null;
+    }
+    // A bracketed radicand drops its brackets under the overline:
+    // √(16/9) shows the fraction itself under the vinculum.
+    final radicandRaw = radicand.innerRaw ?? radicand.raw;
+    final radicandStyle = plainStyle.copyWith(height: 1.0);
+    final thickness = (fontSize * 0.045).clamp(1.0, 2.0);
+    final span = WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            rootChar,
+            style: mathStyle.copyWith(
+              fontSize: fontSize * 1.08,
+              height: 1.0,
+            ),
+            textScaler: TextScaler.noScaling,
+          ),
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(width: thickness, color: _barColor),
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(1, 2, 2, 0),
+            child: RichText(
+              text: TextSpan(
+                style: radicandStyle,
+                children: _Parser(radicandRaw, radicandStyle).parse(),
+              ),
+              softWrap: false,
+              textScaler: TextScaler.noScaling,
+            ),
+          ),
+        ],
+      ),
+    );
+    return _Item(span, _Kind.operand, s.substring(start, i));
+  }
+
+  // --- super / subscripts -----------------------------------------------------
+
+  /// Parses `^...` / `_...` at [i] when it follows an operand.
+  _Item? _tryScript(List<_Item> previous, {required bool superscript}) {
+    if (previous.isEmpty || previous.last.kind != _Kind.operand) return null;
+    final start = i;
+    i++; // consume ^ or _
+    final content = _scriptContentRaw();
+    if (content == null) {
+      i = start;
+      return null;
+    }
+    return _Item(
+      _scriptSpan(content, superscript: superscript),
+      _Kind.operand,
+      s.substring(start, i),
+    );
+  }
+
+  /// Source of a script body: `(group)`, `-1`, a digit run, one letter,
+  /// a root, or a Greek letter. Advances [i] past it; null if none.
+  String? _scriptContentRaw() {
+    if (i >= s.length) return null;
+    final c = s[i];
+    if (c == '(' || c == '[' || c == '{') {
+      final end = _matchingClose(i);
+      if (end == null) return null;
+      final inner = s.substring(i + 1, end);
+      i = end + 1;
+      return inner;
+    }
+    final start = i;
+    if (c == '-' || c == '−') i++;
+    if (i >= s.length) {
+      i = start;
+      return null;
+    }
+    final d = s[i];
+    if (_isDigit(d)) {
+      while (i < s.length && _isDigit(s[i])) {
+        i++;
+      }
+    } else if (_isLatin(d) || _greekAndSymbols.contains(d)) {
+      i++; // one letter only: x^ab is x^a then b; log_x25 is log_x then 25
+    } else if (d == '√' || d == '∛' || d == '∜') {
+      final root = _tryRoot();
+      if (root == null) {
+        i = start;
+        return null;
+      }
+    } else {
+      i = start;
+      return null;
+    }
+    var raw = s.substring(start, i);
+    if (raw.startsWith('-')) raw = '−${raw.substring(1)}';
+    return raw;
+  }
+
+  InlineSpan _scriptSpan(String content, {required bool superscript}) {
+    final scriptStyle = plainStyle.copyWith(
+      fontSize: fontSize * 0.72,
+      height: 1.0,
+    );
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.bottom,
+      child: Transform.translate(
+        // Bottom alignment puts the small text's baseline just below the
+        // main baseline; shift up for superscript, slightly down for
+        // subscript. Paint-only shift, so line height is undisturbed.
+        offset: Offset(0, superscript ? -fontSize * 0.44 : fontSize * 0.10),
+        child: RichText(
+          text: TextSpan(
+            style: scriptStyle,
+            children: _Parser(content, scriptStyle).parse(),
+          ),
+          softWrap: false,
+          textScaler: TextScaler.noScaling,
+        ),
+      ),
+    );
+  }
+
+  // --- fractions --------------------------------------------------------------
+
+  /// Tries to turn `previous-items / next-operand` into a stacked fraction.
+  /// On success [items] is updated and [i] moves past the denominator.
+  bool _tryFraction(List<_Item> items) {
+    final slash = i;
+    // Denominator must start (after optional spaces) with a maths operand —
+    // never a Bengali letter, so Bengali words stay plain.
+    var j = slash + 1;
+    while (j < s.length && s[j] == ' ') {
+      j++;
+    }
+    if (j >= s.length || !_isOperandStart(s[j], j)) return false;
+
+    // Numerator: the contiguous operand items immediately before the slash
+    // (skipping spaces). Operators/spaces stop it, so in `x⁴ + 4x²/y²` the
+    // numerator is only `4x²`, and in `sin A = 3/4` only `3`.
+    var end = items.length;
+    while (end > 0 && items[end - 1].kind == _Kind.space) {
+      end--;
+    }
+    var begin = end;
+    while (begin > 0 && items[begin - 1].kind == _Kind.operand) {
+      begin--;
+    }
+    if (begin == end) return false;
+    final numeratorItems = items.sublist(begin, end);
+
+    if (_looksLikePlainText(numeratorItems, _rawStartOf(items, begin), j)) {
+      return false;
+    }
+
+    // Parse the denominator: one primary (group, root, number, letter run)
+    // plus any attached super/subscripts. A leading number may also pull in
+    // one following letter/root (`a/2b`, `a/2√3`), but a following bracket
+    // stays outside: `1/27(6a + b)` has denominator 27 only.
+    final saved = i;
+    i = j;
+    final denominatorItems = <_Item>[];
+    final first = _parsePrimary(allowSign: true);
+    if (first == null) {
+      i = saved;
+      return false;
+    }
+    denominatorItems.add(first);
+    denominatorItems.addAll(_attachedScripts());
+    if (_isPlainNumber(first.raw) &&
+        i < s.length &&
+        (_isLatin(s[i]) ||
+            s[i] == '√' ||
+            s[i] == '∛' ||
+            s[i] == '∜' ||
+            _greekAndSymbols.contains(s[i]))) {
+      final extra = _parsePrimary();
+      if (extra != null) {
+        denominatorItems.add(extra);
+        denominatorItems.addAll(_attachedScripts());
+      }
+    }
+
+    final numeratorRaw = numeratorItems.length == 1
+        ? (numeratorItems.single.innerRaw ?? numeratorItems.single.raw)
+        : numeratorItems.map((e) => e.raw).join();
+    var denominatorRaw = denominatorItems.length == 1
+        ? (denominatorItems.single.innerRaw ?? denominatorItems.single.raw)
+        : denominatorItems.map((e) => e.raw).join();
+    if (denominatorRaw.startsWith('-')) {
+      denominatorRaw = '−${denominatorRaw.substring(1)}';
+    }
+
+    final fraction = _fractionSpan(numeratorRaw, denominatorRaw);
+    final rawStart = _rawStartOf(items, begin);
+    items.removeRange(begin, items.length);
+    items.add(_Item(
+      fraction,
+      _Kind.operand,
+      s.substring(rawStart, i),
+    ));
+    return true;
+  }
+
+  /// Source offset where items[begin] started, reconstructed from raw
+  /// lengths of everything parsed so far (items tile the source exactly,
+  /// except spaces consumed around a slash — close enough for raw reuse,
+  /// since the raw is only re-parsed, and spaces are harmless there).
+  int _rawStartOf(List<_Item> items, int begin) {
+    var length = 0;
+    for (var k = 0; k < begin; k++) {
+      length += items[k].raw.length;
+    }
+    return length;
+  }
+
+  /// Guards against turning dates, acronyms, words and units into fractions.
+  bool _looksLikePlainText(
+    List<_Item> numeratorItems,
+    int numeratorStart,
+    int denominatorStart,
+  ) {
+    final numeratorRaw = numeratorItems.length == 1
+        ? (numeratorItems.single.innerRaw ?? numeratorItems.single.raw)
+        : numeratorItems.map((e) => e.raw).join();
+
+    // Denominator lookahead word / number, without consuming anything.
+    var k = denominatorStart;
+    while (k < s.length && (_isLatin(s[k]) || _isDigit(s[k]))) {
+      k++;
+    }
+    final denominatorWord = s.substring(denominatorStart, k);
+
+    // Date d/m/yyyy (Latin or Bengali digits): another /number follows.
+    final numInt = _intValue(numeratorRaw);
+    final denInt = _intValue(denominatorWord);
+    if (numInt != null && denInt != null) {
+      if (k < s.length && s[k] == '/') {
+        var m = k + 1;
+        while (m < s.length && _isDigit(s[m])) {
+          m++;
+        }
+        if (m > k + 1 && numInt <= 31 && denInt <= 12) return true;
+      }
+      // Session/year like 2026/27.
+      if (numInt >= 1900 && numInt <= 2100 && denominatorWord.length == 2) {
+        return true;
+      }
+      // Second slash of a date: in 12/05/2026 the first slash is already
+      // plain, so 05/2026 must not become a fraction either.
+      if (numeratorStart >= 2 && s[numeratorStart - 1] == '/') {
+        var m = numeratorStart - 2;
+        while (m >= 0 && _isDigit(s[m])) {
+          m--;
+        }
+        final day = _intValue(s.substring(m + 1, numeratorStart - 1));
+        if (day != null && day <= 31 && numInt <= 12) return true;
+      }
+    }
+
+    // Word / acronym pairs: MCQ/CQ, and/or, sin/cos stay plain, while
+    // short variable pairs (ab/cd, xy/zw) still become fractions.
+    if (_isAllLatin(numeratorRaw) && _isAllLatin(denominatorWord)) {
+      final bothAcronyms = numeratorRaw.length >= 2 &&
+          denominatorWord.length >= 2 &&
+          numeratorRaw == numeratorRaw.toUpperCase() &&
+          denominatorWord == denominatorWord.toUpperCase();
+      final wordPair = numeratorRaw.length >= 3 && denominatorWord.length >= 2;
+      if (bothAcronyms || wordPair) return true;
+      // Units: km/h, m/s, kg/m …
+      if (_units.contains(numeratorRaw.toLowerCase()) &&
+          _units.contains(denominatorWord.toLowerCase())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  InlineSpan _fractionSpan(String numeratorRaw, String denominatorRaw) {
+    final fractionStyle = plainStyle.copyWith(
+      fontSize: fontSize * 0.82,
+      height: 1.0,
+    );
+    final thickness = (fontSize * 0.045).clamp(1.0, 2.0);
+    Widget part(String raw) => Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: fontSize * 0.18,
+            vertical: 1,
+          ),
+          child: RichText(
+            text: TextSpan(
+              style: fractionStyle,
+              children: _Parser(raw, fractionStyle).parse(),
+            ),
+            softWrap: false,
+            textScaler: TextScaler.noScaling,
+          ),
+        );
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: IntrinsicWidth(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(child: part(numeratorRaw)),
+            Container(height: thickness, color: _barColor),
+            Center(child: part(denominatorRaw)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // --- primaries --------------------------------------------------------------
+
+  /// Parses one denominator/radicand primary at [i]: bracket group, root,
+  /// number, letter run, Greek/symbol, or `|...|`. Null if none starts here.
+  _Item? _parsePrimary({bool allowSign = false}) {
+    if (i >= s.length) return null;
+    final start = i;
+    if (allowSign && (s[i] == '-' || s[i] == '−')) {
+      i++;
+      if (i >= s.length || !_isOperandStart(s[i], i)) {
+        i = start;
+        return null;
+      }
+      final inner = _parsePrimary();
+      if (inner == null) {
+        i = start;
+        return null;
+      }
+      return _Item(inner.span, _Kind.operand, s.substring(start, i));
+    }
+    final c = s[i];
+    if (c == '(' || c == '[' || c == '{') return _tryGroup();
+    if (c == '|') return _tryBarGroup();
+    if (c == '√' || c == '∛' || c == '∜') return _tryRoot();
+    if (_isDigit(c)) return _numberItem();
+    if (_isLatin(c)) {
+      final item = _letterItem();
+      // A long English word is not a denominator.
+      if (item.kind != _Kind.operand) {
+        i = start;
+        return null;
+      }
+      return item;
+    }
+    if (_greekAndSymbols.contains(c)) {
+      i++;
+      return _Item(
+        TextSpan(text: c, style: mathStyle),
+        _Kind.operand,
+        c,
+      );
+    }
+    if (c == '.' && i + 1 < s.length && _isDigit(s[i + 1])) {
+      // .5 style decimal
+      i++;
+      final rest = _numberItem();
+      return _Item(rest.span, _Kind.operand, s.substring(start, i));
+    }
+    return null;
+  }
+
+  /// Super/subscripts directly attached after a primary (`y²`, `x^2`, `t₁`).
+  List<_Item> _attachedScripts() {
+    final attached = <_Item>[];
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '^' || c == '_') {
+        final start = i;
+        i++;
+        final content = _scriptContentRaw();
+        if (content == null) {
+          i = start;
+          break;
+        }
+        attached.add(_Item(
+          _scriptSpan(content, superscript: c == '^'),
+          _Kind.operand,
+          s.substring(start, i),
+        ));
+      } else if (_superscripts.containsKey(c) || _subscripts.containsKey(c)) {
+        attached.add(_nextItem(const []));
+      } else {
+        break;
+      }
+    }
+    return attached;
+  }
+
+  // --- character classes ------------------------------------------------------
+
+  bool _isOperandStart(String c, int index) =>
+      _isDigit(c) ||
+      _isLatin(c) ||
+      c == '(' ||
+      c == '[' ||
+      c == '{' ||
+      c == '|' ||
+      c == '√' ||
+      c == '∛' ||
+      c == '∜' ||
+      c == '-' ||
+      c == '−' ||
+      _greekAndSymbols.contains(c) ||
+      (c == '.' && index + 1 < s.length && _isDigit(s[index + 1]));
+
+  bool _isSpecial(String c) =>
+      _isDigit(c) ||
+      _isLatin(c) ||
+      c == ' ' ||
+      c == '\t' ||
+      c == '\n' ||
+      c == '/' ||
+      c == '⁄' ||
+      c == '∕' ||
+      c == '^' ||
+      c == '_' ||
+      c == '(' ||
+      c == ')' ||
+      c == '[' ||
+      c == ']' ||
+      c == '{' ||
+      c == '}' ||
+      c == '|' ||
+      c == '√' ||
+      c == '∛' ||
+      c == '∜' ||
+      c == '!' ||
+      _operators.contains(c) ||
+      _punctuation.contains(c) ||
+      _greekAndSymbols.contains(c) ||
+      _superscripts.containsKey(c) ||
+      _subscripts.containsKey(c);
+
+  static bool _isLatin(String c) {
+    final u = c.codeUnitAt(0);
+    return (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A);
+  }
+
+  static bool _isDigit(String c) {
+    final u = c.codeUnitAt(0);
+    return (u >= 0x30 && u <= 0x39) || _isBengaliDigit(c);
+  }
+
+  static bool _isBengaliDigit(String c) {
+    final u = c.codeUnitAt(0);
+    return u >= 0x09E6 && u <= 0x09EF; // ০-৯
+  }
+
+  static bool _isAllLatin(String text) =>
+      text.isNotEmpty && text.split('').every(_isLatin);
+
+  static bool _isPlainNumber(String raw) =>
+      raw.isNotEmpty &&
+      raw.split('').every((c) => _isDigit(c) || c == '.' || c == ',');
+
+  /// Integer value of a Latin/Bengali digit run, or null if not pure digits.
+  static int? _intValue(String raw) {
+    if (raw.isEmpty) return null;
+    var value = 0;
+    for (final c in raw.split('')) {
+      final u = c.codeUnitAt(0);
+      final int digit;
+      if (u >= 0x30 && u <= 0x39) {
+        digit = u - 0x30;
+      } else if (u >= 0x09E6 && u <= 0x09EF) {
+        digit = u - 0x09E6;
+      } else {
+        return null;
+      }
+      value = value * 10 + digit;
+    }
+    return value;
+  }
+
+  static const _operators = {
+    '+',
+    '-',
+    '−',
+    '=',
+    '<',
+    '>',
+    '≤',
+    '≥',
+    '≠',
+    '≈',
+    '≡',
+    '±',
+    '∓',
+    '×',
+    '÷',
+    '·',
+    '⋅',
+    '*',
+    '–',
+  };
+
+  static const _punctuation = {'.', ',', ':', ';', '?', '°', '%'};
+
+  static const _greekAndSymbols = {
+    'π',
+    'θ',
+    'α',
+    'β',
+    'γ',
+    'δ',
+    'ε',
+    'ζ',
+    'η',
+    'λ',
+    'μ',
+    'ν',
+    'ξ',
+    'ρ',
+    'σ',
+    'τ',
+    'φ',
+    'χ',
+    'ψ',
+    'ω',
+    'Γ',
+    'Δ',
+    'Θ',
+    'Λ',
+    'Π',
+    'Σ',
+    'Φ',
+    'Ω',
+    '∞',
+    '∠',
+    '△',
+    '▲',
+    '⊥',
+    '∥',
+    '∡',
+    '∴',
+    '∵',
+    '∈',
+    '∉',
+    '⊂',
+    '⊆',
+    '∪',
+    '∩',
+    '∅',
+    '∀',
+    '∃',
+    '→',
+    '←',
+    '↔',
+    '⇒',
+    '⇔',
+    '′',
+    '″',
+  };
+
+  static const _functions = {
+    'sin',
+    'cos',
+    'tan',
+    'cot',
+    'sec',
+    'csc',
+    'cosec',
+    'log',
+    'ln',
+    'lim',
+    'exp',
+    'max',
+    'min',
+    'gcd',
+    'lcm',
+    'det',
+    'arg',
+    'deg',
+  };
+
+  static const _units = {
+    'km',
+    'm',
+    'cm',
+    'mm',
+    'kg',
+    'g',
+    'mg',
+    's',
+    'sec',
+    'min',
+    'h',
+    'hr',
+    'l',
+    'ml',
+    'tk',
+  };
+
+  static const _superscripts = {
+    '⁰': '0',
+    '¹': '1',
+    '²': '2',
+    '³': '3',
+    '⁴': '4',
+    '⁵': '5',
+    '⁶': '6',
+    '⁷': '7',
+    '⁸': '8',
+    '⁹': '9',
+    '⁺': '+',
+    '⁻': '−',
+    '⁼': '=',
+    '⁽': '(',
+    '⁾': ')',
+    'ⁿ': 'n',
+    'ⁱ': 'i',
+    'ˣ': 'x',
+    'ᵃ': 'a',
+    'ᵇ': 'b',
+    'ᶜ': 'c',
+    'ᵈ': 'd',
+    'ᵉ': 'e',
+    'ᵏ': 'k',
+    'ᵐ': 'm',
+    'ᵖ': 'p',
+    'ᵗ': 't',
+  };
+
+  static const _subscripts = {
+    '₀': '0',
+    '₁': '1',
+    '₂': '2',
+    '₃': '3',
+    '₄': '4',
+    '₅': '5',
+    '₆': '6',
+    '₇': '7',
+    '₈': '8',
+    '₉': '9',
+    '₊': '+',
+    '₋': '−',
+    '₌': '=',
+    '₍': '(',
+    '₎': ')',
+    'ₐ': 'a',
+    'ₑ': 'e',
+    'ₕ': 'h',
+    'ᵢ': 'i',
+    'ⱼ': 'j',
+    'ₖ': 'k',
+    'ₗ': 'l',
+    'ₘ': 'm',
+    'ₙ': 'n',
+    'ₒ': 'o',
+    'ₚ': 'p',
+    'ᵣ': 'r',
+    'ₛ': 's',
+    'ₜ': 't',
+    'ᵤ': 'u',
+    'ᵥ': 'v',
+    'ₓ': 'x',
+  };
+}

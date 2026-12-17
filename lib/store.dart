@@ -6,7 +6,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'bangla_questions.dart';
 import 'book_questions.dart';
+import 'higher_math_questions.dart';
+import 'theme.dart';
 
 class Question {
   Question({
@@ -118,6 +121,17 @@ class Store extends ChangeNotifier {
 
   static const String _questionsKey = 'examelia_questions_v1';
   static const String _setsKey = 'examelia_sets_v1';
+  static const String _settingsKey = 'examelia_settings_v1';
+  static const String _marksKey = 'examelia_marks_v1';
+
+  /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়।
+  String themeName = 'white';
+  double fontScale = 1.0;
+
+  /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
+  final Map<String, String> reactions = <String, String>{}; // got/wrong/doubt
+  final Map<String, String> priorities = <String, String>{}; // high/medium/low
+  final Map<String, int> ratings = <String, int>{}; // 0-5
 
   List<Question> questions = <Question>[];
   List<QuestionSet> sets = <QuestionSet>[];
@@ -128,6 +142,30 @@ class Store extends ChangeNotifier {
 
   Future<void> load() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? setRaw = prefs.getString(_settingsKey);
+    if (setRaw != null && setRaw.isNotEmpty) {
+      try {
+        final Map<String, dynamic> j =
+            jsonDecode(setRaw) as Map<String, dynamic>;
+        themeName = (j['theme'] ?? 'white').toString();
+        fontScale =
+            ((j['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.35);
+      } catch (_) {}
+    }
+    currentPalette = paletteFor(themeName);
+    final String? marksRaw = prefs.getString(_marksKey);
+    if (marksRaw != null && marksRaw.isNotEmpty) {
+      try {
+        final Map<String, dynamic> j =
+            jsonDecode(marksRaw) as Map<String, dynamic>;
+        (j['reactions'] as Map<String, dynamic>? ?? <String, dynamic>{})
+            .forEach((String k, dynamic v) => reactions[k] = v.toString());
+        (j['priorities'] as Map<String, dynamic>? ?? <String, dynamic>{})
+            .forEach((String k, dynamic v) => priorities[k] = v.toString());
+        (j['ratings'] as Map<String, dynamic>? ?? <String, dynamic>{}).forEach(
+            (String k, dynamic v) => ratings[k] = (v as num?)?.toInt() ?? 0);
+      } catch (_) {}
+    }
     final String? qRaw = prefs.getString(_questionsKey);
     if (qRaw != null && qRaw.isNotEmpty) {
       try {
@@ -152,7 +190,12 @@ class Store extends ChangeNotifier {
     }
     // বইয়ের built-in প্রশ্ন প্রতিবার যোগ হয়, সেভ করা হয় না,
     // তাই ডুপ্লিকেট হয় না। নিজের প্রশ্ন আলাদা করে সেভ থাকে।
-    questions = <Question>[...builtInBookQuestions(), ...questions];
+    questions = <Question>[
+      ...builtInBookQuestions(),
+      ...builtInHigherMathQuestions(),
+      ...builtInBanglaQuestions(),
+      ...questions,
+    ];
     notifyListeners();
   }
 
@@ -240,4 +283,112 @@ class Store extends ChangeNotifier {
     selectedIds.clear();
     notifyListeners();
   }
+
+  void selectAll(Iterable<String> ids) {
+    selectedIds.addAll(ids);
+    notifyListeners();
+  }
+
+  void deselectAll(Iterable<String> ids) {
+    selectedIds.removeAll(ids);
+    notifyListeners();
+  }
+
+  Future<void> _saveSettings() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _settingsKey,
+      jsonEncode(<String, dynamic>{
+        'theme': themeName,
+        'fontScale': fontScale,
+      }),
+    );
+  }
+
+  Future<void> setTheme(String name) async {
+    themeName = name;
+    currentPalette = paletteFor(name);
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setFontScale(double scale) async {
+    fontScale = scale.clamp(0.85, 1.35);
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> _saveMarks() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _marksKey,
+      jsonEncode(<String, dynamic>{
+        'reactions': reactions,
+        'priorities': priorities,
+        'ratings': ratings,
+      }),
+    );
+  }
+
+  Future<void> setReaction(String id, String value) async {
+    if (value.isEmpty || reactions[id] == value) {
+      reactions.remove(id);
+    } else {
+      reactions[id] = value;
+    }
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  Future<void> setPriority(String id, String value) async {
+    if (value.isEmpty) {
+      priorities.remove(id);
+    } else {
+      priorities[id] = value;
+    }
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  Future<void> setRating(String id, int value) async {
+    if (value <= 0) {
+      ratings.remove(id);
+    } else {
+      ratings[id] = value.clamp(1, 5);
+    }
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  Future<QuestionSet> duplicateSet(QuestionSet set) async {
+    final QuestionSet copy = QuestionSet(
+      id: newId(),
+      name: '${set.name} (কপি)',
+      questionIds: List<String>.of(set.questionIds),
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await addSet(copy);
+    return copy;
+  }
+}
+
+/// MCQ-এর সঠিক অপশনের index, উত্তর জানা থাকলে। না জানলে null।
+/// বইয়ের উত্তর অপশনের লেখার সঙ্গে মিললে বা ক/খ/গ/ঘ দিয়ে শুরু হলে ধরা হয়।
+int? correctOptionIndex(Question q) {
+  if (q.options.isEmpty || q.answer.trim().isEmpty) return null;
+  final String ans = q.answer.trim();
+  const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ'];
+  for (int i = 0; i < letters.length && i < q.options.length; i++) {
+    if (ans.startsWith('${letters[i]})') || ans.startsWith('${letters[i]}.')) {
+      // একাধিক অংশের উত্তর (ক) ... খ) ...) হলে MCQ-এর উত্তর নয়।
+      if (ans.contains('খ)') || ans.contains('গ)')) return null;
+      return i;
+    }
+  }
+  String norm(String s) => s.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+  final String na = norm(ans);
+  for (int i = 0; i < q.options.length; i++) {
+    if (norm(q.options[i]) == na) return i;
+  }
+  return null;
 }
