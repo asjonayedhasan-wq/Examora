@@ -49,6 +49,270 @@ Future<Map<String, String>> _loadHeader() async {
   return header;
 }
 
+/// প্রশ্নপত্রের ফরম্যাট (Word-এর মতো): ফন্ট সাইজ, লাইন স্পেসিং, কলাম,
+/// অপশন সাজানো, মার্জিন, পৃষ্ঠা নম্বর, ওয়াটারমার্ক ইত্যাদি।
+/// A4 preview আর PDF — দুই জায়গাতেই একই ফরম্যাট খাটে; ফোনে সেভ থাকে।
+class PaperFormat {
+  PaperFormat({
+    this.fontLevel = 1,
+    this.lineLevel = 1,
+    this.marginLevel = 1,
+    this.columns = 1,
+    this.optionsPerRow = 2,
+    this.pageNumber = true,
+    this.boldStem = false,
+    this.boardTag = true,
+    this.watermark = '',
+  });
+
+  int fontLevel; // 0 ছোট, 1 মাঝারি, 2 বড়
+  int lineLevel; // 0 ঘন, 1 স্বাভাবিক, 2 ফাঁকা
+  int marginLevel; // 0 কম, 1 স্বাভাবিক, 2 বেশি
+  int columns; // 1 বা 2
+  int optionsPerRow; // 4, 2 বা 1
+  bool pageNumber;
+  bool boldStem;
+  bool boardTag;
+  String watermark;
+
+  static const List<double> _fonts = <double>[12.5, 14.5, 16.5];
+  static const List<double> _lines = <double>[1.3, 1.5, 1.8];
+  static const List<double> _pdfMargins = <double>[34, 56, 84];
+  static const List<double> _previewMargins = <double>[24, 40, 60];
+
+  double get fontSize => _fonts[fontLevel.clamp(0, 2)];
+  double get optionFontSize => fontSize - 1;
+  double get lineHeight => _lines[lineLevel.clamp(0, 2)];
+  double get pdfMargin => _pdfMargins[marginLevel.clamp(0, 2)];
+  double get previewMargin => _previewMargins[marginLevel.clamp(0, 2)];
+
+  /// ২ কলামে ৪টা অপশন এক সারিতে ঠিকমতো আঁটে না — তাই ২টা ধরা হয়।
+  int get effectiveOptionsPerRow =>
+      (columns == 2 && optionsPerRow == 4) ? 2 : optionsPerRow;
+
+  /// এক পৃষ্ঠায় কত লেখা আঁটবে তার আনুমানিক গুণক (১.০ = আগের মতো)।
+  double get capacityFactor {
+    const List<double> fontF = <double>[1.18, 1.0, 0.86];
+    const List<double> lineF = <double>[1.15, 1.0, 0.85];
+    const List<double> marginF = <double>[1.08, 1.0, 0.9];
+    final int per = effectiveOptionsPerRow;
+    final double optF = per == 4 ? 1.1 : (per == 1 ? 0.88 : 1.0);
+    final double colF = columns == 2 ? 1.6 : 1.0;
+    return fontF[fontLevel.clamp(0, 2)] *
+        lineF[lineLevel.clamp(0, 2)] *
+        marginF[marginLevel.clamp(0, 2)] *
+        optF *
+        colF;
+  }
+
+  static Future<PaperFormat> load() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    return PaperFormat(
+      fontLevel: prefs.getInt('examelia_fmt_font') ?? 1,
+      lineLevel: prefs.getInt('examelia_fmt_line') ?? 1,
+      marginLevel: prefs.getInt('examelia_fmt_margin') ?? 1,
+      columns: prefs.getInt('examelia_fmt_columns') ?? 1,
+      optionsPerRow: prefs.getInt('examelia_fmt_opts') ?? 2,
+      pageNumber: prefs.getBool('examelia_fmt_pageno') ?? true,
+      boldStem: prefs.getBool('examelia_fmt_bold') ?? false,
+      boardTag: prefs.getBool('examelia_fmt_boardtag') ?? true,
+      watermark: prefs.getString('examelia_fmt_watermark') ?? '',
+    );
+  }
+
+  Future<void> save() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('examelia_fmt_font', fontLevel);
+    await prefs.setInt('examelia_fmt_line', lineLevel);
+    await prefs.setInt('examelia_fmt_margin', marginLevel);
+    await prefs.setInt('examelia_fmt_columns', columns);
+    await prefs.setInt('examelia_fmt_opts', optionsPerRow);
+    await prefs.setBool('examelia_fmt_pageno', pageNumber);
+    await prefs.setBool('examelia_fmt_bold', boldStem);
+    await prefs.setBool('examelia_fmt_boardtag', boardTag);
+    await prefs.setString('examelia_fmt_watermark', watermark);
+  }
+}
+
+/// একটা প্রশ্নের আনুমানিক "ওজন" — পৃষ্ঠা ও কলাম ভাগ করার জন্য।
+int paperQuestionCost(Question q, {bool withAnswer = false}) {
+  int cost = q.stem.length + 60;
+  for (final String o in q.options) {
+    cost += o.length + 12;
+  }
+  if (withAnswer && q.answer.isNotEmpty) cost += q.answer.length + 20;
+  return cost;
+}
+
+/// ওয়াটারমার্ক (হালকা কোনাকুনি লেখা)।
+Widget paperWatermark(String text) {
+  return IgnorePointer(
+    child: Center(
+      child: Transform.rotate(
+        angle: -0.6,
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 64,
+            fontWeight: FontWeight.w800,
+            color: Colors.black.withValues(alpha: 0.07),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// ফরম্যাট অনুযায়ী একটা প্রশ্ন (preview আর PDF দুটোই এটা ব্যবহার করে)।
+Widget paperQuestionWidget({
+  required int number,
+  required Question q,
+  required PaperFormat f,
+  required double width,
+  bool showOptions = true,
+  bool showAnswer = false,
+}) {
+  final List<String> letters = optionLetters();
+  final int per = f.effectiveOptionsPerRow;
+  const double gap = 14;
+  final double optWidth = ((width - gap * (per - 1)) / per) - 0.5;
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: MathText(
+                '${numStr(number)}. ${q.stem}',
+                style: TextStyle(
+                  fontSize: f.fontSize,
+                  color: Colors.black,
+                  height: f.lineHeight,
+                  fontWeight: f.boldStem ? FontWeight.w700 : FontWeight.normal,
+                ),
+              ),
+            ),
+            if (f.boardTag && q.source == 'board' && q.board.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(
+                  q.year.isEmpty
+                      ? boardTitle(q.board)
+                      : '${boardTitle(q.board)} · ${q.year}',
+                  style: const TextStyle(fontSize: 11, color: Colors.black54),
+                ),
+              ),
+          ],
+        ),
+        if (showOptions && q.options.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: gap,
+            runSpacing: 4,
+            children: List<Widget>.generate(
+              q.options.length,
+              (int j) => SizedBox(
+                width: optWidth,
+                child: MathText(
+                  '${j < letters.length ? letters[j] : numStr(j + 1)}. ${q.options[j]}',
+                  style: TextStyle(
+                      fontSize: f.optionFontSize,
+                      color: Colors.black,
+                      height: f.lineHeight - 0.1),
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (showAnswer && q.answer.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: MathText('${tr('উত্তর', 'Answer')}: ${q.answer}',
+                style: TextStyle(
+                    fontSize: f.optionFontSize,
+                    color: Colors.black,
+                    fontWeight: FontWeight.w600)),
+          ),
+      ],
+    ),
+  );
+}
+
+/// এক পৃষ্ঠার প্রশ্নগুলো ১ বা ২ কলামে সাজায়।
+/// [numbers] — page-এর প্রতিটা প্রশ্নের ক্রমিক নম্বর।
+Widget paperPageBody({
+  required List<Question> page,
+  required List<int> numbers,
+  required PaperFormat f,
+  bool showOptions = true,
+  bool showAnswer = false,
+}) {
+  return LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints c) {
+      final double w = c.maxWidth;
+      if (f.columns != 2 || page.length < 2) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: List<Widget>.generate(
+            page.length,
+            (int i) => paperQuestionWidget(
+              number: numbers[i],
+              q: page[i],
+              f: f,
+              width: w,
+              showOptions: showOptions,
+              showAnswer: showAnswer,
+            ),
+          ),
+        );
+      }
+      // দুই কলাম: ওজন ধরে প্রায় সমান ভাগে ভাগ।
+      final List<int> costs = page
+          .map((Question q) => paperQuestionCost(q, withAnswer: showAnswer))
+          .toList();
+      final int total = costs.fold(0, (int a, int b) => a + b);
+      int running = 0;
+      int split = 1;
+      for (int i = 0; i < costs.length - 1; i++) {
+        running += costs[i];
+        split = i + 1;
+        if (running >= total / 2) break;
+      }
+      const double colGap = 26;
+      final double colW = (w - colGap) / 2;
+      Widget col(int from, int to) => SizedBox(
+            width: colW,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: List<Widget>.generate(
+                to - from,
+                (int k) => paperQuestionWidget(
+                  number: numbers[from + k],
+                  q: page[from + k],
+                  f: f,
+                  width: colW,
+                  showOptions: showOptions,
+                  showAnswer: showAnswer,
+                ),
+              ),
+            ),
+          );
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          col(0, split),
+          const SizedBox(width: colGap),
+          col(split, page.length),
+        ],
+      );
+    },
+  );
+}
+
 String _fileName(String title, bool answerKeyOnly) {
   String base = title.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
   if (base.isEmpty) base = 'Examelia';
@@ -65,6 +329,7 @@ Future<void> downloadPaperPdf(
   bool answerKeyOnly = false,
 }) async {
   final Map<String, String> header = await _loadHeader();
+  final PaperFormat format = await PaperFormat.load();
   if (!context.mounted) return;
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -72,6 +337,7 @@ Future<void> downloadPaperPdf(
         title: title,
         questions: questions,
         header: header,
+        format: format,
         includeAnswers: includeAnswers,
         answerKeyOnly: answerKeyOnly,
       ),
@@ -84,12 +350,14 @@ class _PaperPdfScreen extends StatefulWidget {
     required this.title,
     required this.questions,
     required this.header,
+    required this.format,
     required this.includeAnswers,
     required this.answerKeyOnly,
   });
   final String title;
   final List<Question> questions;
   final Map<String, String> header;
+  final PaperFormat format;
   final bool includeAnswers;
   final bool answerKeyOnly;
 
@@ -112,16 +380,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     final List<List<Question>> pages = <List<Question>>[];
     List<Question> cur = <Question>[];
     int used = 0;
-    const int capacity = 2050;
+    final int capacity = (2050 * widget.format.capacityFactor).round();
     for (final Question q in _list) {
-      int cost = q.stem.length + 60;
-      for (final String o in q.options) {
-        cost += o.length + 12;
-      }
-      if ((widget.includeAnswers || widget.answerKeyOnly) &&
-          q.answer.isNotEmpty) {
-        cost += q.answer.length + 20;
-      }
+      final int cost = paperQuestionCost(q,
+          withAnswer: widget.includeAnswers || widget.answerKeyOnly);
       if (cur.isNotEmpty && used + cost > capacity) {
         pages.add(cur);
         cur = <Question>[];
@@ -281,69 +543,6 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     );
   }
 
-  Widget _questionWidget(int serial, Question q) {
-    final List<String> letters = optionLetters();
-    final int n =
-        widget.answerKeyOnly ? widget.questions.indexOf(q) + 1 : serial;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: MathText(
-                  '${numStr(n)}. ${q.stem}',
-                  style: const TextStyle(
-                      fontSize: 14.5, color: Colors.black, height: 1.5),
-                ),
-              ),
-              if (q.source == 'board' && q.board.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Text(
-                    q.year.isEmpty
-                        ? boardTitle(q.board)
-                        : '${boardTitle(q.board)} · ${q.year}',
-                    style: const TextStyle(fontSize: 11, color: Colors.black54),
-                  ),
-                ),
-            ],
-          ),
-          if (!widget.answerKeyOnly && q.options.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 18,
-              runSpacing: 4,
-              children: List<Widget>.generate(
-                q.options.length,
-                (int j) => SizedBox(
-                  width: 300,
-                  child: MathText(
-                    '${j < letters.length ? letters[j] : numStr(j + 1)}. ${q.options[j]}',
-                    style: const TextStyle(fontSize: 13.5, color: Colors.black),
-                  ),
-                ),
-              ),
-            ),
-          ],
-          if ((widget.includeAnswers || widget.answerKeyOnly) &&
-              q.answer.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: MathText('${tr('উত্তর', 'Answer')}: ${q.answer}',
-                  style: const TextStyle(
-                      fontSize: 13.5,
-                      color: Colors.black,
-                      fontWeight: FontWeight.w600)),
-            ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final List<List<Question>> pages = _pages;
@@ -372,29 +571,48 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                       width: 794,
                       height: 1123,
                       color: Colors.white,
-                      padding: const EdgeInsets.fromLTRB(56, 48, 56, 40),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                      padding: EdgeInsets.fromLTRB(
+                          widget.format.pdfMargin, 48, widget.format.pdfMargin, 40),
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: <Widget>[
-                          if (pi == 0) _headerWidget(),
-                          if (page.isEmpty)
-                            Text(
-                              tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
-                                  'No answers are given in the book for this set’s questions.'),
-                              style: const TextStyle(color: Colors.black),
-                            ),
-                          ...List<Widget>.generate(
-                            page.length,
-                            (int i) =>
-                                _questionWidget(startSerial + i + 1, page[i]),
-                          ),
-                          const Spacer(),
-                          Text(
-                            tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',
-                                'Page ${numStr(pi + 1)} / ${numStr(pages.length)}'),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                                fontSize: 11, color: Colors.black54),
+                          if (widget.format.watermark.trim().isNotEmpty)
+                            Positioned.fill(
+                                child: paperWatermark(
+                                    widget.format.watermark.trim())),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              if (pi == 0) _headerWidget(),
+                              if (page.isEmpty)
+                                Text(
+                                  tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
+                                      'No answers are given in the book for this set’s questions.'),
+                                  style: const TextStyle(color: Colors.black),
+                                ),
+                              paperPageBody(
+                                page: page,
+                                numbers: List<int>.generate(
+                                  page.length,
+                                  (int i) => widget.answerKeyOnly
+                                      ? widget.questions.indexOf(page[i]) + 1
+                                      : startSerial + i + 1,
+                                ),
+                                f: widget.format,
+                                showOptions: !widget.answerKeyOnly,
+                                showAnswer: widget.includeAnswers ||
+                                    widget.answerKeyOnly,
+                              ),
+                              const Spacer(),
+                              if (widget.format.pageNumber)
+                                Text(
+                                  tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',
+                                      'Page ${numStr(pi + 1)} / ${numStr(pages.length)}'),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                      fontSize: 11, color: Colors.black54),
+                                ),
+                            ],
                           ),
                         ],
                       ),

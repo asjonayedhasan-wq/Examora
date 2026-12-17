@@ -155,7 +155,7 @@ class _ShellState extends State<Shell> {
     final bool wide = MediaQuery.of(context).size.width >= 900;
     final List<String> labels = <String>[
       tr('হোম', 'Home'),
-      tr('সেট বানাও', 'Make set'),
+      tr('প্রশ্ন বানাও', 'Make questions'),
       tr('প্র্যাকটিস', 'Practice'),
       tr('সেভ করা', 'Saved'),
     ];
@@ -281,7 +281,7 @@ class _ShellState extends State<Shell> {
                 NavigationDestination(
                   icon: const Icon(Icons.playlist_add_outlined),
                   selectedIcon: Icon(Icons.playlist_add_check, color: kPrimary),
-                  label: tr('সেট বানাও', 'Make set'),
+                  label: tr('প্রশ্ন বানাও', 'Make questions'),
                 ),
                 NavigationDestination(
                   icon: const Icon(Icons.school_outlined),
