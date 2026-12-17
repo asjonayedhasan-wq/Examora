@@ -312,6 +312,83 @@ jobs:
       - name: Flutter pub get
         run: flutter pub get
 
+      # NDK আগেভাগে বসানো: Gradle নিজে download করতে গিয়ে মাঝে
+      # মাঝে অর্ধেক/corrupt zip পেয়ে build ভাঙে ("Error reading
+      # Zip content from a SeekableByteChannel") — এটা runner-এর
+      # download সমস্যা, app-এর code-এর নয়। তাই cache + sdkmanager
+      # দিয়ে ৩বার পর্যন্ত retry করে আগে বসিয়ে নিই, version pin
+      # করে দিই যাতে Gradle অন্য version চেয়ে আবার download না করে।
+      - name: Android NDK cache (28.2.13676358)
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: examelia-ndk-28.2.13676358-v1
+
+      - name: Android NDK বসাও (retry সহ)
+        run: |
+          NDK_VERSION="28.2.13676358"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="$SDK_ROOT/ndk/$NDK_VERSION"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          echo "SDK_ROOT=$SDK_ROOT"
+          echo "NDK_DIR=$NDK_DIR"
+          ndk_ok() {
+            [ -f "$NDK_DIR/source.properties" ] && \
+            grep -q "$NDK_VERSION" "$NDK_DIR/source.properties" && \
+            [ -d "$NDK_DIR/toolchains" ]
+          }
+          if ndk_ok; then
+            echo "NDK $NDK_VERSION আগেই বসানো আছে (cache/runner), download লাগবে না।"
+          else
+            if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+              echo "::error::sdkmanager পাওয়া যায়নি ($SDK_ROOT-এ)। Workflow আবার চালাও (Re-run jobs)।"
+              exit 1
+            fi
+            ok=0
+            for attempt in 1 2 3; do
+              echo "NDK download চেষ্টা $attempt/3 ..."
+              # অর্ধেক/corrupt download থাকলে পুরো মুছে ফেলি।
+              rm -rf "$NDK_DIR" "$SDK_ROOT/.temp" "$SDK_ROOT/ndk/.temp" 2>/dev/null || true
+              yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+              if "$SDKMANAGER" "ndk;$NDK_VERSION" && ndk_ok; then
+                ok=1
+                echo "NDK $NDK_VERSION বসেছে (চেষ্টা $attempt)।"
+                break
+              fi
+              echo "চেষ্টা $attempt ব্যর্থ (সম্ভবত অর্ধেক download), আবার চেষ্টা হবে।"
+              sleep 15
+            done
+            if [ "$ok" != "1" ]; then
+              echo "::error::NDK $NDK_VERSION ৩বার চেষ্টাতেও download হয়নি — এটা GitHub runner-এর network সমস্যা, app-এর code ঠিক আছে। কিছুক্ষণ পরে workflow আবার চালাও (Re-run jobs)।"
+              exit 1
+            fi
+          fi
+          # build.gradle.kts-এ NDK version pin: Gradle যেন ঠিক এই
+          # বসানো version-টাই ব্যবহার করে, নতুন করে download না চায়।
+          python3 - <<'PYEOF'
+          import pathlib, re
+          f = pathlib.Path("android/app/build.gradle.kts")
+          if f.exists():
+              text = f.read_text(encoding="utf-8")
+              if "28.2.13676358" not in text:
+                  if "ndkVersion" in text:
+                      text = re.sub(r'ndkVersion\s*=.*',
+                                    'ndkVersion = "28.2.13676358"',
+                                    text, count=1)
+                  else:
+                      text = text.replace(
+                          "android {",
+                          'android {\n    ndkVersion = "28.2.13676358"',
+                          1)
+                  f.write_text(text, encoding="utf-8")
+                  print("ndkVersion pinned to 28.2.13676358")
+              else:
+                  print("ndkVersion already pinned")
+          PYEOF
+
       - name: Build release APKs (split per ABI)
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
