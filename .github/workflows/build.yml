@@ -61,6 +61,16 @@ jobs:
               break
           PY
 
+      - name: Copy Examelia icon into android
+        run: |
+          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            dir="android/app/src/main/res/mipmap-${d%%:*}"
+            mkdir -p "$dir"
+            cp "assets/icon/ic_launcher_${d##*:}.png" "$dir/ic_launcher.png"
+          done
+          # adaptive icon thakle purono Flutter logo jeno na ashe
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
       - name: Flutter pub get
         run: flutter pub get
 

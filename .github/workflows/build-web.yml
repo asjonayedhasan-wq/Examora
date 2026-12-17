@@ -6,6 +6,8 @@ on:
 jobs:
   build-web:
     runs-on: ubuntu-latest
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,6 +26,13 @@ jobs:
             rm -rf tmp_app
           fi
           sed -i 's|<title>[^<]*</title>|<title>Examelia</title>|' web/index.html
+          mkdir -p web/icons
+          cp assets/icon/favicon.png web/favicon.png
+          cp assets/icon/Icon-192.png web/icons/Icon-192.png
+          cp assets/icon/Icon-512.png web/icons/Icon-512.png
+          cp assets/icon/Icon-maskable-192.png web/icons/Icon-maskable-192.png
+          cp assets/icon/Icon-maskable-512.png web/icons/Icon-maskable-512.png
+          sed -i 's/"name": "[^"]*"/"name": "Examelia"/; s/"short_name": "[^"]*"/"short_name": "Examelia"/' web/manifest.json
 
       - name: Flutter pub get
         run: flutter pub get
@@ -40,8 +49,6 @@ jobs:
 
       - name: Deploy to Firebase Hosting (secret thakle)
         if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
