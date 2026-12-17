@@ -62,18 +62,47 @@ class Question {
   }
 
   factory Question.fromJson(Map<String, dynamic> j) {
-    final List<dynamic> rawOptions =
-        (j['options'] as List<dynamic>?) ?? <dynamic>[];
+    // Import JSON-এ classNo সংখ্যা বা লেখা ("9"/"৯") দুইভাবেই আসতে পারে,
+    // options-ও list বা লেখা হতে পারে — কোনোটাতেই crash নয়।
+    final dynamic rawOptions = j['options'];
+    final List<dynamic> optionList = rawOptions is List
+        ? rawOptions
+        : (rawOptions == null || rawOptions.toString().trim().isEmpty)
+            ? <dynamic>[]
+            : rawOptions
+                .toString()
+                .split(RegExp(r'\n|\|'))
+                .where((String e) => e.trim().isNotEmpty)
+                .toList();
+    int parseClass(dynamic v) {
+      if (v is num) return v.toInt();
+      const Map<String, String> bn = <String, String>{
+        '০': '0',
+        '১': '1',
+        '২': '2',
+        '৩': '3',
+        '৪': '4',
+        '৫': '5',
+        '৬': '6',
+        '৭': '7',
+        '৮': '8',
+        '৯': '9',
+      };
+      String t = (v ?? '').toString();
+      bn.forEach((String k, String val) => t = t.replaceAll(k, val));
+      return int.tryParse(t.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1;
+    }
+
     return Question(
-      id: remapQuestionId((j['id'] ?? '').toString()),
-      classNo: normalizeClassNo((j['classNo'] as num?)?.toInt() ?? 1),
+      id: remapQuestionId((j['id'] ?? '').toString().trim()),
+      classNo: normalizeClassNo(parseClass(j['classNo'] ?? j['class_no'])),
       division: (j['division'] ?? '').toString(),
       subject: (j['subject'] ?? '').toString(),
       chapter: (j['chapter'] ?? '').toString(),
       source: (j['source'] ?? 'general').toString(),
       type: (j['type'] ?? 'mcq').toString(),
       stem: (j['stem'] ?? '').toString(),
-      options: rawOptions.map((dynamic e) => e.toString()).toList(),
+      options: optionList.map((dynamic e) => e.toString()).toList(),
       board: (j['board'] ?? '').toString(),
       year: (j['year'] ?? '').toString(),
       institution: (j['institution'] ?? '').toString(),

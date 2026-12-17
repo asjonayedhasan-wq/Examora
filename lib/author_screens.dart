@@ -851,6 +851,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   final TextEditingController _json = TextEditingController();
   bool _busy = false;
 
+  /// আসল upload progress: কতটি প্রশ্ন উঠেছে / মোট কতটি।
+  int _progressDone = 0;
+  int _progressTotal = 0;
+  String _progressLabel = '';
+
   /// প্রতি ফাইল/paste-এর ফলাফল (কতটি উঠল বা error)।
   final List<String> _results = <String>[];
 
@@ -861,31 +866,79 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   }
 
   List<Question> _parse(String text) {
-    final dynamic decoded = jsonDecode(text);
-    if (decoded is! List) {
-      throw const FormatException('array');
+    // BOM/আশপাশের ফাঁকা জায়গা বাদ; array অথবা {"questions":[...]} দুটোই চলবে।
+    final String clean = text.replaceFirst('\uFEFF', '').trim();
+    final dynamic decoded = jsonDecode(clean);
+    final dynamic list = decoded is List
+        ? decoded
+        : (decoded is Map ? decoded['questions'] : null);
+    if (list is! List) {
+      throw FormatException(tr(
+          'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+          'No JSON array found (is this a questions JSON file?)'));
     }
-    final List<Question> questions = decoded
-        .map((dynamic e) =>
-            Question.fromJson(Map<String, dynamic>.from(e as Map)))
-        .where((Question q) => q.id.isNotEmpty && q.stem.isNotEmpty)
-        .toList();
+    final List<Question> questions = <Question>[];
+    int skipped = 0;
+    for (final dynamic e in list) {
+      if (e is! Map) {
+        skipped++;
+        continue;
+      }
+      final Question q = Question.fromJson(Map<String, dynamic>.from(e));
+      if (q.id.isEmpty || q.stem.isEmpty) {
+        skipped++;
+      } else {
+        questions.add(q);
+      }
+    }
     if (questions.isEmpty) {
-      throw const FormatException('empty');
+      throw FormatException(tr(
+          'কোনো প্রশ্ন পাওয়া যায়নি ($skippedটি বাদ গেছে — id/stem নেই)',
+          'No questions found ($skipped skipped — missing id/stem)'));
     }
     return questions;
   }
 
-  String _errorText(Object e) => e is FormatException
-      ? tr('JSON ঠিকমতো লেখা হয়নি — আবার দেখো',
-          'The JSON is not written correctly — check again')
-      : friendlyAuthError(e);
+  String _errorText(Object e) {
+    if (e is FormatException) {
+      return e.message.isEmpty
+          ? tr('JSON ঠিকমতো লেখা হয়নি — আবার দেখো',
+              'The JSON is not written correctly — check again')
+          : e.message;
+    }
+    if (e is StateError) return e.message;
+    return importErrorDetail(e);
+  }
 
   /// একটা JSON লেখা import করে ফলাফলের লাইন ফেরত দেয়।
-  Future<String> _importText(String label, String text) async {
+  /// [offset]/[grandTotal] দিলে একাধিক ফাইলের মোট percent দেখায়।
+  Future<String> _importText(
+    String label,
+    String text, {
+    int offset = 0,
+    int grandTotal = 0,
+  }) async {
     try {
       final List<Question> questions = _parse(text);
-      final int n = await AuthController.instance.authorBulkImport(questions);
+      final int total = grandTotal > 0 ? grandTotal : questions.length;
+      if (mounted) {
+        setState(() {
+          _progressLabel = label;
+          _progressDone = offset;
+          _progressTotal = total;
+        });
+      }
+      final int n = await AuthController.instance.authorBulkImport(
+        questions,
+        onProgress: (int done, int _) {
+          if (mounted) {
+            setState(() {
+              _progressDone = offset + done;
+              _progressTotal = total;
+            });
+          }
+        },
+      );
       return tr('$label: ${numStr(n)}টি প্রশ্ন Supabase-এ উঠেছে ✓',
           '$label: ${numStr(n)} questions uploaded to Supabase ✓');
     } catch (e) {
@@ -902,9 +955,31 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         allowedExtensions: <String>['json'],
       );
       if (files.isEmpty) return; // বাতিল করেছে
+      // আগে সব ফাইল পড়ে মোট প্রশ্ন গুনে নিই, যাতে percent-টা
+      // সব ফাইল মিলিয়ে আসল মোটের ওপর হয়।
+      final List<(String, String, int)> parsed = <(String, String, int)>[];
+      int grandTotal = 0;
       for (final PlatformFile file in files) {
         final List<int> bytes = await file.readAsBytes();
-        final String line = await _importText(file.name, utf8.decode(bytes));
+        final String text = utf8.decode(bytes, allowMalformed: true);
+        int count = 0;
+        try {
+          count = _parse(text).length;
+        } catch (_) {
+          count = 0; // error-টা _importText-ই দেখাবে
+        }
+        grandTotal += count;
+        parsed.add((file.name, text, count));
+      }
+      int offset = 0;
+      for (final (String name, String text, int count) in parsed) {
+        final String line = await _importText(
+          name,
+          text,
+          offset: offset,
+          grandTotal: grandTotal,
+        );
+        offset += count;
         if (mounted) setState(() => _results.insert(0, line));
       }
     } catch (e) {
@@ -958,6 +1033,64 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
                 ? tr('আপলোড হচ্ছে…', 'Uploading…')
                 : tr('ফাইল বেছে আপলোড', 'Pick file(s) to upload')),
           ),
+          if (_busy && _progressTotal > 0) ...<Widget>[
+            const SizedBox(height: 16),
+            Builder(builder: (BuildContext context) {
+              final double frac =
+                  (_progressDone / _progressTotal).clamp(0.0, 1.0);
+              final int percent = (frac * 100).round();
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: kSoft,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: kBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            _progressLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, color: kInk),
+                          ),
+                        ),
+                        Text(
+                          '${numStr(percent)}%',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            color: kPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: frac,
+                        minHeight: 12,
+                        backgroundColor: kBorder,
+                        valueColor: AlwaysStoppedAnimation<Color>(kPrimary),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      tr('${numStr(_progressDone)} / ${numStr(_progressTotal)}টি প্রশ্ন উঠেছে',
+                          '${numStr(_progressDone)} / ${numStr(_progressTotal)} questions uploaded'),
+                      style: TextStyle(color: kMuted, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
           const SizedBox(height: 18),
           TextField(
             controller: _json,

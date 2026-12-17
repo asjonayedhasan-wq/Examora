@@ -8,11 +8,12 @@
 // গণিতের stacked ভগ্নাংশও app-এর মতোই দেখাবে।
 // Web-এ ফাইল download হয়, mobile-এ share/save sheet আসে।
 
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -165,9 +166,58 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         );
       }
       final Uint8List bytes = await doc.save();
-      await Printing.sharePdf(
-        bytes: bytes,
-        filename: _fileName(widget.title, widget.answerKeyOnly),
+      final String filename = _fileName(widget.title, widget.answerKeyOnly);
+      if (kIsWeb) {
+        // Web-এ সরাসরি download হয়।
+        await Printing.sharePdf(bytes: bytes, filename: filename);
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
+      // Mobile: share sheet নয় — সরাসরি Downloads/Examelia
+      // folder-এ save (folder অ্যাপ নিজেই বানায়, Android 10+
+      // MediaStore দিয়ে; পুরনো ফোনে app-এর Examelia folder-এ)।
+      String? savedPath;
+      try {
+        savedPath = await const MethodChannel('examelia/downloads')
+            .invokeMethod<String>('savePdf', <String, dynamic>{
+          'bytes': bytes,
+          'filename': filename,
+        });
+      } catch (_) {
+        savedPath = null;
+      }
+      if (!mounted) return;
+      if (savedPath == null || savedPath.isEmpty) {
+        // কোনো কারণে save না হলে আগের share sheet-ই fallback।
+        await Printing.sharePdf(bytes: bytes, filename: filename);
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
+      final String path = savedPath;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          icon: const Icon(Icons.download_done, size: 36),
+          title: Text(tr('Download হয়ে গেছে ✓', 'Downloaded ✓')),
+          content: Text(
+            tr('সেভ হয়েছে:\n$path', 'Saved to:\n$path'),
+            style: const TextStyle(height: 1.45),
+          ),
+          actions: <Widget>[
+            TextButton.icon(
+              onPressed: () async {
+                Navigator.of(dialogContext).pop();
+                await Printing.sharePdf(bytes: bytes, filename: filename);
+              },
+              icon: const Icon(Icons.share_outlined),
+              label: Text(tr('Share করো', 'Share')),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(tr('ঠিক আছে', 'OK')),
+            ),
+          ],
+        ),
       );
       if (mounted) Navigator.of(context).pop();
     } catch (e) {

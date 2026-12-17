@@ -746,17 +746,87 @@ class AuthController extends ChangeNotifier {
     await syncQuestions();
   }
 
-  Future<int> authorBulkImport(List<Question> questions) async {
-    const int chunk = 200;
-    for (int i = 0; i < questions.length; i += chunk) {
-      final List<Question> part = questions.sublist(
-          i, i + chunk > questions.length ? questions.length : i + chunk);
-      await _db
-          .from('questions')
-          .upsert(part.map((Question q) => questionToRow(q)).toList());
+  /// onProgress(হয়েছে, মোট) — প্রতি chunk সফলভাবে উঠলেই ডাকে,
+  /// তাই UI-তে দেখানো percent আসল (uploaded/total), বানানো নয়।
+  Future<int> authorBulkImport(
+    List<Question> questions, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    // একই ফাইলে একই id দুইবার থাকলে Postgres upsert পুরো batch
+    // ফেলে দেয় ("cannot affect row a second time") — আগে dedupe
+    // (শেষেরটা থাকে), তাই re-upload-ও নিরাপদ।
+    final Map<String, Question> byId = <String, Question>{};
+    for (final Question q in questions) {
+      byId[remapQuestionId(q.id)] = q;
     }
-    await syncQuestions();
-    return questions.length;
+    final List<Question> unique = byId.values.toList();
+    // ছোট chunk (50) + প্রতি chunk-এ ৩বার retry; তবু ব্যর্থ হলে
+    // chunk ভেঙে অর্ধেক অর্ধেক করে চেষ্টা — একটা খারাপ row থাকলে
+    // শুধু সেটাই বাদ যাবে, বাকি সব উঠবে। শেষে বাদ যাওয়া id ও
+    // আসল কারণসহ report, generic error নয়।
+    final List<String> failedIds = <String>[];
+    Object? lastError;
+    int done = 0;
+
+    Future<void> upsertChunk(List<Question> part) async {
+      Object? err;
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          await _db
+              .from('questions')
+              .upsert(part.map((Question q) => questionToRow(q)).toList());
+          done += part.length;
+          onProgress?.call(done, unique.length);
+          return;
+        } catch (e) {
+          err = e;
+          // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
+          final String low = e.toString().toLowerCase();
+          if (low.contains('42501') ||
+              low.contains('row-level security') ||
+              low.contains('pgrst204') ||
+              low.contains('42703')) {
+            break;
+          }
+          if (attempt < 2) {
+            await Future<void>.delayed(
+                Duration(milliseconds: 600 * (attempt + 1)));
+          }
+        }
+      }
+      lastError = err;
+      if (part.length == 1) {
+        failedIds.add(part.first.id);
+        return;
+      }
+      final int mid = part.length ~/ 2;
+      await upsertChunk(part.sublist(0, mid));
+      await upsertChunk(part.sublist(mid));
+    }
+
+    const int chunk = 50;
+    onProgress?.call(0, unique.length);
+    for (int start = 0; start < unique.length; start += chunk) {
+      final int end =
+          start + chunk > unique.length ? unique.length : start + chunk;
+      await upsertChunk(unique.sublist(start, end));
+    }
+    if (failedIds.isNotEmpty) {
+      final bool en = Store.instance.language == 'en';
+      final String ids = failedIds.take(10).join(', ');
+      throw StateError(en
+          ? '$done/${unique.length} uploaded; ${failedIds.length} failed '
+              '($ids${failedIds.length > 10 ? '…' : ''}). '
+              'Reason: ${importErrorDetail(lastError ?? '')}'
+          : '$done/${unique.length}টি উঠেছে; ${failedIds.length}টি ওঠেনি '
+              '($ids${failedIds.length > 10 ? '…' : ''})। '
+              'কারণ: ${importErrorDetail(lastError ?? '')}');
+    }
+    // Upload হয়ে গেলে sync ব্যর্থ হলেও import ব্যর্থ নয়।
+    try {
+      await syncQuestions();
+    } catch (_) {}
+    return unique.length;
   }
 
   Future<List<Map<String, dynamic>>> authorUsers() async {
@@ -805,6 +875,33 @@ class DashboardRow {
   int get total => mcq + cq + short + other;
 }
 
+/// Import-এর আসল error কারণ (code/message সহ), generic লেখা নয়।
+String importErrorDetail(Object e) {
+  final String raw = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  final String low = raw.toLowerCase();
+  final bool en = Store.instance.language == 'en';
+  String hint = '';
+  if (low.contains('42501') || low.contains('row-level security')) {
+    hint = en
+        ? 'Permission denied (RLS) — this account is not an author in Supabase. '
+        : 'অনুমতি নেই (RLS) — এই account Supabase-এ author নয়। ';
+  } else if (low.contains('21000') || low.contains('second time')) {
+    hint = en ? 'Duplicate id in one batch. ' : 'এক batch-এ একই id দুইবার। ';
+  } else if (low.contains('pgrst204') ||
+      low.contains('42703') ||
+      low.contains('column')) {
+    hint = en
+        ? 'A database column is missing — setup SQL may not have run. '
+        : 'Database-এ column নেই — setup SQL চালানো হয়নি হয়তো। ';
+  } else if (low.contains('socket') ||
+      low.contains('network') ||
+      low.contains('clientexception')) {
+    hint = en ? 'No internet connection. ' : 'ইন্টারনেট সংযোগ নেই। ';
+  }
+  final String short = raw.length > 220 ? '${raw.substring(0, 220)}…' : raw;
+  return '$hint[$short]';
+}
+
 String friendlyAuthError(Object e) {
   final bool en = Store.instance.language == 'en';
   String t(String bn, String english) => en ? english : bn;
@@ -848,6 +945,8 @@ String friendlyAuthError(Object e) {
     return t('Code ভুল বা মেয়াদ শেষ — নতুন code নাও',
         'Wrong or expired code — get a new one');
   }
-  return t('কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করো',
-      'Something went wrong — please try again');
+  final String raw = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  final String short = raw.length > 160 ? '${raw.substring(0, 160)}…' : raw;
+  return t('কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করো [$short]',
+      'Something went wrong — please try again [$short]');
 }

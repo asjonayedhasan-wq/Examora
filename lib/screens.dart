@@ -263,19 +263,361 @@ void openSubjects(BuildContext context, int classNo, String division) {
   );
 }
 
+/// Home — ভরা ডিজাইন: স্বাগতম, হিসাব, বড় বাটন, আজকের practice,
+/// ক্লাস, সাম্প্রতিক সেট, জনপ্রিয় বিষয়। ফাঁকা জায়গা নেই।
 class HomeTab extends StatelessWidget {
   const HomeTab({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: <Widget>[
-        const QuickActions(),
-        Expanded(
-          child: ClassPicker(
-            onContinue: (int c, String d) => openSubjects(context, c, d),
+
+  void _openClass(BuildContext context, int c) {
+    if (c <= 8) {
+      openSubjects(context, c, '');
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (BuildContext sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '${classLabel(c)} · ${tr('বিভাগ বেছে নাও', 'Choose a division')}',
+                style: TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.w800, color: kPrimary),
+              ),
+              const SizedBox(height: 12),
+              ...divisions.map(
+                (String d) => Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: kSoft,
+                      child: Icon(divisionIcon(d), color: kPrimary),
+                    ),
+                    title: Text(divisionLabel(d),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, color: kInk)),
+                    trailing: Icon(Icons.chevron_right, color: kMuted),
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      openSubjects(context, c, d);
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Store.instance,
+      builder: (BuildContext context, Widget? child) {
+        final Store store = Store.instance;
+        final List<Question> qs = store.questions;
+        final Set<String> subjects = qs
+            .map((Question q) => q.subject)
+            .where((String s) => s.isNotEmpty)
+            .toSet();
+        final Set<String> chapters =
+            qs.map((Question q) => '${q.subject}|${q.chapter}').toSet();
+        final String name = AuthController.instance.profile?.name ?? '';
+        final bool wide = MediaQuery.of(context).size.width >= 900;
+
+        // আজকের practice: তারিখ অনুযায়ী নির্দিষ্ট ১০টা প্রশ্ন,
+        // প্রতিদিন বদলায়, একই দিনে একই থাকে।
+        final DateTime now = DateTime.now();
+        final int seed = now.year * 10000 + now.month * 100 + now.day;
+        final List<Question> pool = List<Question>.of(qs)
+          ..shuffle(Random(seed));
+        final List<Question> today = pool.take(10).toList();
+
+        final List<QuestionSet> recent = List<QuestionSet>.of(store.sets)
+          ..sort((QuestionSet a, QuestionSet b) =>
+              b.createdAt.compareTo(a.createdAt));
+
+        final Map<String, int> subjectCounts = <String, int>{};
+        for (final Question q in qs) {
+          if (q.subject.isEmpty) continue;
+          subjectCounts[q.subject] = (subjectCounts[q.subject] ?? 0) + 1;
+        }
+        final List<MapEntry<String, int>> topSubjects = subjectCounts.entries
+            .toList()
+          ..sort((MapEntry<String, int> a, MapEntry<String, int> b) =>
+              b.value.compareTo(a.value));
+
+        Widget stat(IconData icon, int n, String label, Color color) {
+          return Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+              decoration: BoxDecoration(
+                color: kSurface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: kBorder),
+              ),
+              child: Column(
+                children: <Widget>[
+                  Icon(icon, color: color, size: 22),
+                  const SizedBox(height: 4),
+                  Text(numStr(n),
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                          color: kInk)),
+                  Text(label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11, color: kMuted)),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+              children: <Widget>[
+                // স্বাগতম কার্ড
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: <Color>[kPrimary, kPrimary2],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              name.isEmpty
+                                  ? tr('স্বাগতম! 📚', 'Welcome! 📚')
+                                  : tr('স্বাগতম, $name! 📚',
+                                      'Welcome, $name! 📚'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              tr('প্রশ্ন বেছে সেট বানাও, practice করো, পরীক্ষার জন্য তৈরি হও।',
+                                  'Pick questions, make sets, practice, get exam-ready.'),
+                              style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                  fontSize: 13,
+                                  height: 1.4),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Text('🎓', style: TextStyle(fontSize: 44)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // হিসাব
+                Row(
+                  children: <Widget>[
+                    stat(Icons.quiz_outlined, qs.length,
+                        tr('মোট প্রশ্ন', 'Questions'), const Color(0xFF0E7569)),
+                    const SizedBox(width: 8),
+                    stat(Icons.menu_book_outlined, subjects.length,
+                        tr('বিষয়', 'Subjects'), const Color(0xFFB45309)),
+                    const SizedBox(width: 8),
+                    stat(Icons.folder_special_outlined, store.sets.length,
+                        tr('আমার সেট', 'My sets'), const Color(0xFFDB2777)),
+                    const SizedBox(width: 8),
+                    stat(Icons.bookmark_outline, chapters.length,
+                        tr('অধ্যায়', 'Chapters'), const Color(0xFF2563EB)),
+                  ],
+                ),
+                // বড় বাটন: Search / Auto / Self Test
+                const QuickActions(),
+                // আজকের practice
+                if (today.isNotEmpty) ...<Widget>[
+                  SectionTitle(tr('আজকের practice 🌟', "Today's practice 🌟")),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: kAmberSoft,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: kAmber),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                tr('আজকের ${numStr(today.length)}টা প্রশ্ন',
+                                    "Today's ${numStr(today.length)} questions"),
+                                style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: kInk),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                tr('প্রতিদিন নতুন প্রশ্ন — ৫ মিনিটেই শেষ!',
+                                    'New questions every day — done in 5 minutes!'),
+                                style: TextStyle(color: kMuted, fontSize: 12.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        ElevatedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PracticeScreen(
+                                title: tr('আজকের practice', "Today's practice"),
+                                questions: today,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.play_arrow),
+                          label: Text(tr('শুরু করো', 'Start')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                // ক্লাস
+                SectionTitle(tr('ক্লাস বেছে নাও', 'Choose a class')),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: classOptions.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: wide ? 8 : 4,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 1.15,
+                  ),
+                  itemBuilder: (BuildContext context, int i) {
+                    final int c = classOptions[i];
+                    final int count =
+                        qs.where((Question q) => q.classNo == c).length;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _openClass(context, c),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: kSurface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: kBorder),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            Text(classShortLabel(c),
+                                style: TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w900,
+                                    color: kPrimary)),
+                            if (count > 0)
+                              Text(
+                                tr('${numStr(count)} প্রশ্ন',
+                                    '${numStr(count)} Qs'),
+                                style: TextStyle(fontSize: 10.5, color: kMuted),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                // সাম্প্রতিক সেট
+                if (recent.isNotEmpty) ...<Widget>[
+                  SectionTitle(tr('সাম্প্রতিক সেট', 'Recent sets')),
+                  ...recent.take(3).map(
+                        (QuestionSet set) => Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: kAmberSoft,
+                              child: Icon(Icons.folder_open, color: kPrimary),
+                            ),
+                            title: Text(set.name,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700, color: kInk)),
+                            subtitle: Text(tr(
+                                '${numStr(store.questionsOfSet(set).length)}টি প্রশ্ন',
+                                '${numStr(store.questionsOfSet(set).length)} questions')),
+                            trailing: Icon(Icons.chevron_right, color: kMuted),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => SetViewScreen(set: set),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                ],
+                // জনপ্রিয় বিষয়
+                if (topSubjects.isNotEmpty) ...<Widget>[
+                  SectionTitle(tr('জনপ্রিয় বিষয়', 'Popular subjects')),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: topSubjects.take(12).map(
+                      (MapEntry<String, int> e) {
+                        final Question first =
+                            qs.firstWhere((Question q) => q.subject == e.key);
+                        return ActionChip(
+                          avatar: subjectTile(e.key, size: 22),
+                          label: Text('${e.key} · ${numStr(e.value)}'),
+                          backgroundColor: kSurface,
+                          side: BorderSide(color: kBorder),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => QuestionScreen(
+                                classNo: first.classNo,
+                                division: first.classNo > 8
+                                    ? (first.division.isEmpty
+                                        ? 'সাধারণ'
+                                        : first.division)
+                                    : '',
+                                subject: e.key,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ).toList(),
+                  ),
+                ],
+                if (qs.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 18),
+                    child: Text(
+                      tr('প্রশ্ন আসছে… ইন্টারনেট চালু থাকলে একটু পরেই সব প্রশ্ন দেখা যাবে।',
+                          'Questions are loading… with internet on, they will appear shortly.'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kMuted, height: 1.5),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
