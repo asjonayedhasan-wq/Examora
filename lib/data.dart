@@ -20,6 +20,7 @@ const List<String> boards = <String>[
   'সিলেট',
   'দিনাজপুর',
   'ময়মনসিংহ',
+  'আলিম',
 ];
 
 // প্রশ্নের ধরন (type)
@@ -36,12 +37,21 @@ const Map<String, String> sourceNames = <String, String>{
   'board': 'বোর্ড প্রশ্ন',
   'school': 'স্কুল প্রশ্ন',
   'college': 'কলেজ প্রশ্ন',
+  'akkharpatra': 'অক্ষরপত্র',
 };
 
 /// কোন ক্লাসে কোন কোন source থাকবে।
 /// ক্লাস ৩-৮: source আলাদা নেই (general)।
 /// ক্লাস ৯-১০: টেক্সটবুক / বোর্ড / স্কুল।
 /// ক্লাস ১১-১২: টেক্সটবুক / বোর্ড / কলেজ।
+/// বিষয়ভেদে source: উচ্চতর গণিত ১ম পত্রে (১১-১২) বইয়ের প্রশ্ন অক্ষরপত্র নামে।
+List<String> sourcesForSubject(int classNo, String subject) {
+  if (classNo >= 11 && subject == 'উচ্চতর গণিত ১ম পত্র') {
+    return const <String>['akkharpatra', 'board', 'textbook', 'college'];
+  }
+  return sourcesForClass(classNo);
+}
+
 List<String> sourcesForClass(int classNo) {
   if (classNo <= 8) return const <String>['general'];
   if (classNo <= 10) return const <String>['textbook', 'board', 'school'];
@@ -158,7 +168,28 @@ const List<String> banglaChapters910 = <String>[
   ...banglaSahopathChapters910,
 ];
 
+/// উচ্চতর গণিত ১ম পত্র (একাদশ-দ্বাদশ, অক্ষরপত্র) অধ্যায় + পরিশিষ্ট।
+const List<String> hmInter1Chapters = <String>[
+  'অধ্যায় ১: ম্যাট্রিক্স ও নির্ণায়ক',
+  'অধ্যায় ২: ভেক্টর',
+  'অধ্যায় ৩: সরলরেখা',
+  'অধ্যায় ৪: বৃত্ত',
+  'অধ্যায় ৫: বিন্যাস ও সমাবেশ',
+  'অধ্যায় ৬: ত্রিকোণমিতিক অনুপাত',
+  'অধ্যায় ৭: সংযুক্ত কোণের ত্রিকোণমিতিক অনুপাত',
+  'অধ্যায় ৮: ফাংশন ও ফাংশনের লেখচিত্র',
+  'অধ্যায় ৯: অন্তরীকরণ',
+  'অধ্যায় ১০: যোগজীকরণ',
+  'পরিশিষ্ট: সমন্বিত অধ্যায়ের প্রশ্ন',
+  'পরিশিষ্ট: মজার অঙ্ক',
+  'পরিশিষ্ট: ভর্তি পরীক্ষার প্রশ্নপত্র',
+  'পরিশিষ্ট: আলিম পরীক্ষার প্রশ্নপত্র',
+  'পরিশিষ্ট: এইচএসসি পরীক্ষার প্রশ্নপত্র',
+];
+
 const Map<String, List<String>> subjectChapters = <String, List<String>>{
+  'উচ্চতর গণিত ১ম পত্র|11': hmInter1Chapters,
+  'উচ্চতর গণিত ১ম পত্র|12': hmInter1Chapters,
   'গণিত|9': mathChapters910,
   'গণিত|10': mathChapters910,
   'উচ্চতর গণিত|9': higherMathChapters910,

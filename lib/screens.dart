@@ -403,7 +403,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _division = widget.division;
     _subject = widget.subject;
     _chapter = widget.chapter;
-    _sources.addAll(sourcesForClass(_classNo));
+    _sources.addAll(sourcesForSubject(_classNo, _subject));
   }
 
   List<Question> get _filtered {
@@ -439,7 +439,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
   List<String> get _years {
     final Set<String> ys = <String>{};
     for (final Question e in Store.instance.questions) {
-      if (e.year.isNotEmpty) ys.add(e.year);
+      if (e.classNo == _classNo &&
+          e.subject == _subject &&
+          e.source == 'board' &&
+          e.year.isNotEmpty) {
+        ys.add(e.year);
+      }
     }
     return ys.toList()..sort();
   }
@@ -453,7 +458,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (!subs.contains(_subject)) _subject = subs.first;
       _sources
         ..clear()
-        ..addAll(sourcesForClass(_classNo));
+        ..addAll(sourcesForSubject(_classNo, _subject));
       _chapter = '';
       _boardsSel.clear();
       _year = '';
@@ -466,6 +471,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
       final List<String> subs = subjectsFor(_classNo, _division);
       if (!subs.contains(_subject)) _subject = subs.first;
       _chapter = '';
+      _sources
+        ..clear()
+        ..addAll(sourcesForSubject(_classNo, _subject));
     });
   }
 
@@ -524,6 +532,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
               refresh(() => setState(() {
                     _subject = v;
                     _chapter = '';
+                    _sources
+                      ..clear()
+                      ..addAll(sourcesForSubject(_classNo, _subject));
                   }));
             },
           ),
@@ -540,7 +551,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           ),
           if (_classNo > 8) ...<Widget>[
             const SectionTitle('প্রশ্নের উৎস'),
-            ...sourcesForClass(_classNo).map(
+            ...sourcesForSubject(_classNo, _subject).map(
               (String s) => CheckboxListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -965,7 +976,7 @@ class QuestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final Question q = question;
     final bool selected = Store.instance.selectedIds.contains(q.id);
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ'];
+    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(13),
@@ -1081,14 +1092,20 @@ class QuestionCard extends StatelessWidget {
                 }),
               ),
             ],
-            if (q.source == 'board' && q.board.isNotEmpty) ...<Widget>[
+            if ((q.source == 'board' && q.board.isNotEmpty) ||
+                q.source == 'akkharpatra') ...<Widget>[
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerRight,
                 child: Text(
-                  q.year.isEmpty
-                      ? '${q.board} বোর্ড'
-                      : '${q.board} বোর্ড · ${q.year}',
+                  q.source == 'akkharpatra'
+                      ? (q.institution.isEmpty
+                          ? 'অক্ষরপত্র'
+                          : 'অক্ষরপত্র · ${q.institution}')
+                      : (q.year.isEmpty
+                          ? '${q.board} বোর্ড'
+                          : '${q.board} বোর্ড · ${q.year}'),
+                  textAlign: TextAlign.right,
                   style: TextStyle(fontSize: 12, color: kMuted),
                 ),
               ),
@@ -2111,7 +2128,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ'];
+    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Column(
@@ -2524,7 +2541,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   @override
   Widget build(BuildContext context) {
     final List<List<Question>> pages = _pages;
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ'];
+    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
     int serial = 0;
     return Scaffold(
       appBar: AppBar(
@@ -3885,7 +3902,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ'];
+    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
     final (int right, int wrong, int known) = _score;
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),

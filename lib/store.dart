@@ -10,6 +10,7 @@ import 'bangla_questions.dart';
 import 'bangla_sahitya_questions.dart';
 import 'book_questions.dart';
 import 'higher_math_questions.dart';
+import 'hm_inter1_questions.dart';
 import 'theme.dart';
 
 class Question {
@@ -196,6 +197,7 @@ class Store extends ChangeNotifier {
       ...builtInHigherMathQuestions(),
       ...builtInBanglaQuestions(),
       ...builtInBanglaSahityaQuestions(),
+      ...builtInHmInter1Questions(),
       ...questions,
     ];
     notifyListeners();
@@ -379,7 +381,7 @@ class Store extends ChangeNotifier {
 int? correctOptionIndex(Question q) {
   if (q.options.isEmpty || q.answer.trim().isEmpty) return null;
   final String ans = q.answer.trim();
-  const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ'];
+  const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
   for (int i = 0; i < letters.length && i < q.options.length; i++) {
     if (ans.startsWith('${letters[i]})') || ans.startsWith('${letters[i]}.')) {
       // একাধিক অংশের উত্তর (ক) ... খ) ...) হলে MCQ-এর উত্তর নয়।
