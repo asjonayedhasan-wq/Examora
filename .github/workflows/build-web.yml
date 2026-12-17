@@ -1,0 +1,50 @@
+name: Build Examelia Web
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate web folder if missing
+        run: |
+          if [ ! -d web ]; then
+            flutter create --project-name examelia --org com.examelia --platforms=web tmp_app
+            cp -r tmp_app/web web
+            rm -rf tmp_app
+          fi
+          sed -i 's|<title>[^<]*</title>|<title>Examelia</title>|' web/index.html
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Build web release
+        run: flutter build web --release
+
+      - name: Upload web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: examelia-web
+          path: build/web
+          if-no-files-found: error
+
+      - name: Deploy to Firebase Hosting (secret thakle)
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ secrets.FIREBASE_PROJECT_ID }}
+          channelId: live
