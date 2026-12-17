@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import 'auth_screens.dart';
+import 'i18n.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
 import 'screens.dart';
@@ -152,11 +153,11 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final bool wide = MediaQuery.of(context).size.width >= 900;
-    const List<String> labels = <String>[
-      'হোম',
-      'সেট বানাও',
-      'প্র্যাকটিস',
-      'সেভ করা',
+    final List<String> labels = <String>[
+      tr('হোম', 'Home'),
+      tr('সেট বানাও', 'Make set'),
+      tr('প্র্যাকটিস', 'Practice'),
+      tr('সেভ করা', 'Saved'),
     ];
     const List<IconData> icons = <IconData>[
       Icons.home,
@@ -179,7 +180,7 @@ class _ShellState extends State<Shell> {
       appBar: AppBar(
         leading: Builder(
           builder: (BuildContext context) => IconButton(
-            tooltip: 'মেনু',
+            tooltip: tr('মেনু', 'Menu'),
             icon: const Icon(Icons.menu),
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
@@ -233,7 +234,7 @@ class _ShellState extends State<Shell> {
               ),
             ),
           IconButton(
-            tooltip: 'প্রশ্ন খুঁজো',
+            tooltip: tr('প্রশ্ন খুঁজো', 'Search questions'),
             icon: const Icon(Icons.search),
             onPressed: () {
               Navigator.of(context).push(
@@ -275,22 +276,22 @@ class _ShellState extends State<Shell> {
                 NavigationDestination(
                   icon: const Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home, color: kPrimary),
-                  label: 'হোম',
+                  label: tr('হোম', 'Home'),
                 ),
                 NavigationDestination(
                   icon: const Icon(Icons.playlist_add_outlined),
                   selectedIcon: Icon(Icons.playlist_add_check, color: kPrimary),
-                  label: 'সেট বানাও',
+                  label: tr('সেট বানাও', 'Make set'),
                 ),
                 NavigationDestination(
                   icon: const Icon(Icons.school_outlined),
                   selectedIcon: Icon(Icons.school, color: kPrimary),
-                  label: 'প্র্যাকটিস',
+                  label: tr('প্র্যাকটিস', 'Practice'),
                 ),
                 NavigationDestination(
                   icon: const Icon(Icons.folder_outlined),
                   selectedIcon: Icon(Icons.folder_special, color: kPrimary),
-                  label: 'সেভ করা',
+                  label: tr('সেভ করা', 'Saved'),
                 ),
               ],
             ),

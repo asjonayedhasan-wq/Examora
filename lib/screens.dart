@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'auth_service.dart';
 import 'data.dart';
+import 'i18n.dart';
 import 'math_text.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -131,7 +133,7 @@ class _ClassPickerState extends State<ClassPicker> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
-            const SectionTitle('ক্লাস বেছে নাও'),
+            SectionTitle(tr('ক্লাস বেছে নাও', 'Choose a class')),
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -165,7 +167,7 @@ class _ClassPickerState extends State<ClassPicker> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: <Widget>[
                         Text(
-                          classShortName(c),
+                          classShortLabel(c),
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w800,
@@ -173,7 +175,9 @@ class _ClassPickerState extends State<ClassPicker> {
                           ),
                         ),
                         Text(
-                          c > 8 ? 'বিভাগ আছে' : 'সাধারণ',
+                          c > 8
+                              ? tr('বিভাগ আছে', 'Has divisions')
+                              : tr('সাধারণ', 'General'),
                           style: TextStyle(fontSize: 10, color: kMuted),
                         ),
                       ],
@@ -183,7 +187,7 @@ class _ClassPickerState extends State<ClassPicker> {
               },
             ),
             if ((_classNo ?? 0) > 8) ...<Widget>[
-              const SectionTitle('বিভাগ বেছে নাও'),
+              SectionTitle(tr('বিভাগ বেছে নাও', 'Choose a division')),
               Wrap(
                 spacing: 8,
                 children: divisions.map((String d) {
@@ -191,7 +195,7 @@ class _ClassPickerState extends State<ClassPicker> {
                   return ChoiceChip(
                     avatar: Icon(divisionIcon(d),
                         size: 17, color: on ? Colors.white : kPrimary),
-                    label: Text(d),
+                    label: Text(divisionLabel(d)),
                     selected: on,
                     selectedColor: kPrimary,
                     labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
@@ -211,13 +215,14 @@ class _ClassPickerState extends State<ClassPicker> {
                             _classNo!,
                             _classNo! > 8 ? _division! : '',
                           ),
-              child: Text(widget.buttonText ?? 'বিষয় দেখো →'),
+              child: Text(
+                  widget.buttonText ?? tr('বিষয় দেখো →', 'See subjects →')),
             ),
             if (_classNo == null)
               Padding(
                 padding: EdgeInsets.only(top: 8),
                 child: Text(
-                  'আগে ক্লাস বেছে নাও',
+                  tr('আগে ক্লাস বেছে নাও', 'Choose a class first'),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: kMuted, fontSize: 12),
                 ),
@@ -270,16 +275,19 @@ class SetTab extends StatelessWidget {
             border: Border.all(color: kAmber),
           ),
           child: Text(
-            'ক্লাস ও বিষয় বেছে নাও। তারপর এক স্ক্রিনেই অধ্যায়, '
-            'টেক্সটবুক/বোর্ড/স্কুল/কলেজ আর প্রশ্নের ধরন filter করে '
-            'প্রশ্ন সিলেক্ট করে সেট বানাও।',
+            tr('ক্লাস ও বিষয় বেছে নাও। তারপর এক স্ক্রিনেই অধ্যায়, ', 'Choose class and subject. Then on one screen, filter by chapter, ') +
+                tr('টেক্সটবুক/বোর্ড/স্কুল/কলেজ আর প্রশ্নের ধরন filter করে ',
+                    'textbook/board/school/college and question type, ') +
+                tr('প্রশ্ন সিলেক্ট করে সেট বানাও।',
+                    'select questions and make a set.'),
             style: TextStyle(fontSize: 13, color: kPrimary),
           ),
         ),
         const QuickActions(),
         Expanded(
           child: ClassPicker(
-            buttonText: 'বিষয় বেছে প্রশ্ন সিলেক্ট করো →',
+            buttonText: tr('বিষয় বেছে প্রশ্ন সিলেক্ট করো →',
+                'Choose a subject and select questions →'),
             onContinue: (int c, String d) => openSubjects(context, c, d),
           ),
         ),
@@ -299,10 +307,11 @@ class SubjectScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subjects = subjectsFor(classNo, division);
+    final List<String> subjects =
+        Store.instance.subjectsWithRemote(classNo, division);
     final String title = division.isEmpty
-        ? className(classNo)
-        : '${className(classNo)} · $division';
+        ? classLabel(classNo)
+        : '${classLabel(classNo)} · ${divisionLabel(division)}';
     void open(String subject, [String chapter = '']) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -326,7 +335,8 @@ class SubjectScreen extends StatelessWidget {
             itemCount: subjects.length,
             itemBuilder: (BuildContext context, int i) {
               final String s = subjects[i];
-              final List<String> chapters = chaptersFor(s, classNo);
+              final List<String> chapters =
+                  Store.instance.chaptersWithRemote(s, classNo);
               return Card(
                 child: ExpansionTile(
                   leading: subjectTile(s),
@@ -334,11 +344,14 @@ class SubjectScreen extends StatelessWidget {
                     s,
                     style: TextStyle(fontWeight: FontWeight.w700, color: kInk),
                   ),
-                  subtitle: Text('${bnNum(chapters.length)}টি অধ্যায়'),
+                  subtitle: Text(tr('${numStr(chapters.length)}টি অধ্যায়',
+                      '${numStr(chapters.length)} chapters')),
                   children: <Widget>[
                     ListTile(
                       dense: true,
-                      title: const Text('সব অধ্যায়ের প্রশ্ন',
+                      title: Text(
+                          tr('সব অধ্যায়ের প্রশ্ন',
+                              'Questions from all chapters'),
                           style: TextStyle(fontWeight: FontWeight.w700)),
                       trailing: Icon(Icons.chevron_right, color: kMuted),
                       onTap: () => open(s),
@@ -403,14 +416,35 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _division = widget.division;
     _subject = widget.subject;
     _chapter = widget.chapter;
-    _sources.addAll(sourcesForSubject(_classNo, _subject));
+    _sources.addAll(_sourceOptions());
+  }
+
+  /// উৎসের তালিকা: data.dart-এর উৎস + এই বিষয়ের প্রশ্নে থাকা
+  /// নতুন উৎস (database-এ নতুন বই উঠলে build ছাড়াই দেখা যাবে)।
+  List<String> _sourceOptions() {
+    final List<String> result =
+        List<String>.of(sourcesForSubject(_classNo, _subject));
+    for (final Question e in Store.instance.questions) {
+      if (e.classNo != _classNo || e.subject != _subject) continue;
+      if (_classNo > 8 &&
+          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+        continue;
+      }
+      if (e.source.isNotEmpty && !result.contains(e.source)) {
+        result.add(e.source);
+      }
+    }
+    return result;
   }
 
   List<Question> get _filtered {
     final String q = _search.trim().toLowerCase();
     return Store.instance.questions.where((Question e) {
       if (e.classNo != _classNo) return false;
-      if (_classNo > 8 && e.division != _division) return false;
+      if (_classNo > 8 &&
+          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+        return false;
+      }
       if (e.subject != _subject) return false;
       if (_chapter.isNotEmpty && e.chapter != _chapter) return false;
       if (_classNo > 8 && !_sources.contains(e.source)) return false;
@@ -454,11 +488,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
       _classNo = c;
       if (c <= 8) _division = '';
       if (c > 8 && _division.isEmpty) _division = divisions.first;
-      final List<String> subs = subjectsFor(_classNo, _division);
+      final List<String> subs =
+          Store.instance.subjectsWithRemote(_classNo, _division);
       if (!subs.contains(_subject)) _subject = subs.first;
       _sources
         ..clear()
-        ..addAll(sourcesForSubject(_classNo, _subject));
+        ..addAll(_sourceOptions());
       _chapter = '';
       _boardsSel.clear();
       _year = '';
@@ -468,18 +503,21 @@ class _QuestionScreenState extends State<QuestionScreen> {
   void _setDivision(String d) {
     setState(() {
       _division = d;
-      final List<String> subs = subjectsFor(_classNo, _division);
+      final List<String> subs =
+          Store.instance.subjectsWithRemote(_classNo, _division);
       if (!subs.contains(_subject)) _subject = subs.first;
       _chapter = '';
       _sources
         ..clear()
-        ..addAll(sourcesForSubject(_classNo, _subject));
+        ..addAll(_sourceOptions());
     });
   }
 
   Widget _filterPanel(StateSetter refresh) {
-    final List<String> subs = subjectsFor(_classNo, _division);
-    final List<String> chapters = chaptersFor(_subject, _classNo);
+    final List<String> subs =
+        Store.instance.subjectsWithRemote(_classNo, _division);
+    final List<String> chapters =
+        Store.instance.chaptersWithRemote(_subject, _classNo);
     Widget chip(String label, bool on, VoidCallback tap) {
       return ChoiceChip(
         label: Text(label),
@@ -497,27 +535,27 @@ class _QuestionScreenState extends State<QuestionScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const SectionTitle('ক্লাস'),
+          SectionTitle(tr('ক্লাস', 'Class')),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: classOptions
                 .map((int c) =>
-                    chip(classShortName(c), _classNo == c, () => _setClass(c)))
+                    chip(classShortLabel(c), _classNo == c, () => _setClass(c)))
                 .toList(),
           ),
           if (_classNo > 8) ...<Widget>[
-            const SectionTitle('বিভাগ'),
+            SectionTitle(tr('বিভাগ', 'Division')),
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: divisions
-                  .map((String d) =>
-                      chip(d, _division == d, () => _setDivision(d)))
+                  .map((String d) => chip(
+                      divisionLabel(d), _division == d, () => _setDivision(d)))
                   .toList(),
             ),
           ],
-          const SectionTitle('বিষয়'),
+          SectionTitle(tr('বিষয়', 'Subject')),
           DropdownButtonFormField<String>(
             isExpanded: true,
             key: ValueKey<String>('subject-$_subject'),
@@ -533,30 +571,30 @@ class _QuestionScreenState extends State<QuestionScreen> {
                     _chapter = '';
                     _sources
                       ..clear()
-                      ..addAll(sourcesForSubject(_classNo, _subject));
+                      ..addAll(_sourceOptions());
                   }));
             },
           ),
-          const SectionTitle('অধ্যায়'),
+          SectionTitle(tr('অধ্যায়', 'Chapter')),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: <Widget>[
-              chip('সব অধ্যায়', _chapter.isEmpty,
+              chip(tr('সব অধ্যায়', 'All chapters'), _chapter.isEmpty,
                   () => setState(() => _chapter = '')),
               ...chapters.map((String ch) => chip(
                   ch, _chapter == ch, () => setState(() => _chapter = ch))),
             ],
           ),
           if (_classNo > 8) ...<Widget>[
-            const SectionTitle('প্রশ্নের উৎস'),
-            ...sourcesForSubject(_classNo, _subject).map(
+            SectionTitle(tr('প্রশ্নের উৎস', 'Question source')),
+            ..._sourceOptions().map(
               (String s) => CheckboxListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 activeColor: kPrimary,
-                title: Text(sourceNames[s] ?? s),
+                title: Text(sourceLabelOf(s)),
                 value: _sources.contains(s),
                 onChanged: (bool? v) => refresh(() => setState(() {
                       if (v == true) {
@@ -569,13 +607,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
             ),
           ],
           if (_sources.contains('board')) ...<Widget>[
-            const SectionTitle('বোর্ড'),
+            SectionTitle(tr('বোর্ড', 'Board')),
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: boards
                   .map((String b) => chip(
-                      '$b বোর্ড',
+                      boardTitle(b),
                       _boardsSel.contains(b),
                       () => setState(() {
                             if (_boardsSel.contains(b)) {
@@ -587,12 +625,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
                   .toList(),
             ),
             if (_years.isNotEmpty) ...<Widget>[
-              SectionTitle('সাল'),
+              SectionTitle(tr('সাল', 'Year')),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: <Widget>[
-                  chip('সব সাল', _year.isEmpty,
+                  chip(tr('সব সাল', 'All years'), _year.isEmpty,
                       () => setState(() => _year = '')),
                   ..._years.map((String y) =>
                       chip(y, _year == y, () => setState(() => _year = y))),
@@ -600,33 +638,33 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ),
             ],
           ],
-          SectionTitle('আমার চিহ্ন'),
+          SectionTitle(tr('আমার চিহ্ন', 'My marks')),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: <Widget>[
-              chip('সব', _reaction.isEmpty,
+              chip(tr('সব', 'All'), _reaction.isEmpty,
                   () => setState(() => _reaction = '')),
-              chip('✓ পেরেছি', _reaction == 'got',
+              chip(tr('✓ পেরেছি', '✓ Got it'), _reaction == 'got',
                   () => setState(() => _reaction = 'got')),
-              chip('✗ ভুল', _reaction == 'wrong',
+              chip(tr('✗ ভুল', '✗ Wrong'), _reaction == 'wrong',
                   () => setState(() => _reaction = 'wrong')),
-              chip('? সন্দেহ', _reaction == 'doubt',
+              chip(tr('? সন্দেহ', '? Doubt'), _reaction == 'doubt',
                   () => setState(() => _reaction = 'doubt')),
             ],
           ),
-          SectionTitle('গুরুত্ব (priority)'),
+          SectionTitle(tr('গুরুত্ব (priority)', 'Priority')),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: <Widget>[
-              chip('সব', _priority.isEmpty,
+              chip(tr('সব', 'All'), _priority.isEmpty,
                   () => setState(() => _priority = '')),
-              chip('বেশি', _priority == 'high',
+              chip(tr('বেশি', 'High'), _priority == 'high',
                   () => setState(() => _priority = 'high')),
-              chip('মাঝারি', _priority == 'medium',
+              chip(tr('মাঝারি', 'Medium'), _priority == 'medium',
                   () => setState(() => _priority = 'medium')),
-              chip('কম', _priority == 'low',
+              chip(tr('কম', 'Low'), _priority == 'low',
                   () => setState(() => _priority = 'low')),
             ],
           ),
@@ -635,7 +673,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
             spacing: 6,
             runSpacing: 6,
             children: <Widget>[
-              chip('সব', _minRating == 0, () => setState(() => _minRating = 0)),
+              chip(tr('সব', 'All'), _minRating == 0,
+                  () => setState(() => _minRating = 0)),
               for (int s = 1; s <= 5; s++)
                 chip('$s★+', _minRating == s,
                     () => setState(() => _minRating = s)),
@@ -683,7 +722,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       padding: const EdgeInsets.all(16),
                       child: ElevatedButton(
                         onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('প্রশ্ন দেখো'),
+                        child: Text(tr('প্রশ্ন দেখো', 'See questions')),
                       ),
                     ),
                   ],
@@ -705,7 +744,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           division: _division,
           subject: _subject,
           chapter: _chapter.isEmpty
-              ? chaptersFor(_subject, _classNo).first
+              ? Store.instance.chaptersWithRemote(_subject, _classNo).first
               : _chapter,
           source: _sources.isEmpty
               ? sourcesForClass(_classNo).first
@@ -726,8 +765,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
         final int selectedCount = Store.instance.selectedIds.length;
         final bool wide = MediaQuery.of(context).size.width >= 900;
         final String subtitle = _classNo > 8
-            ? '${className(_classNo)} · $_division'
-            : className(_classNo);
+            ? '${classLabel(_classNo)} · ${divisionLabel(_division)}'
+            : classLabel(_classNo);
         final Widget mainColumn = Column(
           children: <Widget>[
             Padding(
@@ -739,7 +778,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       Expanded(
                         child: TextField(
                           decoration: InputDecoration(
-                            hintText: 'প্রশ্ন খুঁজো…',
+                            hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
                             prefixIcon: Icon(Icons.search, color: kMuted),
                             suffixIcon: wide
                                 ? null
@@ -762,7 +801,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                         ),
                         onPressed: _addQuestion,
                         icon: Icon(Icons.add),
-                        label: const Text('প্রশ্ন যোগ করো'),
+                        label: Text(tr('প্রশ্ন যোগ করো', 'Add question')),
                       ),
                     ],
                   ),
@@ -774,7 +813,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       runSpacing: 6,
                       children: <Widget>[
                         ChoiceChip(
-                          label: const Text('সব ধরন'),
+                          label: Text(tr('সব ধরন', 'All types')),
                           selected: _type.isEmpty,
                           selectedColor: kPrimary,
                           labelStyle: TextStyle(
@@ -785,7 +824,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                         ),
                         ...questionTypes.entries.map(
                           (MapEntry<String, String> e) => ChoiceChip(
-                            label: Text(e.value),
+                            label: Text(typeLabel(e.key)),
                             selected: _type == e.key,
                             selectedColor: kPrimary,
                             labelStyle: TextStyle(
@@ -798,7 +837,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
                         ),
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: Text('মোট ${bnNum(list.length)}টি প্রশ্ন',
+                          child: Text(
+                              tr('মোট ${numStr(list.length)}টি প্রশ্ন',
+                                  'Total ${numStr(list.length)} questions'),
                               style: TextStyle(color: kMuted)),
                         ),
                       ],
@@ -826,7 +867,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
                         }
                       },
                     ),
-                    const Expanded(child: Text('সব সিলেক্ট করো (এই তালিকার)')),
+                    Expanded(
+                        child: Text(tr('সব সিলেক্ট করো (এই তালিকার)',
+                            'Select all (in this list)'))),
                     Icon(Icons.checklist, color: kMuted, size: 19),
                   ],
                 ),
@@ -837,8 +880,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       child: Padding(
                         padding: EdgeInsets.all(24),
                         child: Text(
-                          'এই filter-এ কোনো প্রশ্ন নেই।\n'
-                          'Filter বদলে দেখো, অথবা “প্রশ্ন যোগ করো” দিয়ে নিজের প্রশ্ন যোগ করো।',
+                          tr('এই filter-এ কোনো প্রশ্ন নেই।\n',
+                                  'No questions match this filter.\n') +
+                              tr('Filter বদলে দেখো, অথবা “প্রশ্ন যোগ করো” দিয়ে নিজের প্রশ্ন যোগ করো।',
+                                  'Change the filter, or add your own question with “Add question”.'),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: kMuted, height: 1.5),
                         ),
@@ -868,14 +913,15 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      '${bnNum(selectedCount)}টি সিলেক্ট করা',
+                      tr('${numStr(selectedCount)}টি সিলেক্ট করা',
+                          '${numStr(selectedCount)} selected'),
                       style: TextStyle(
                           color: Colors.white, fontWeight: FontWeight.w700),
                     ),
                   ),
                   if (selectedCount > 0)
                     IconButton(
-                      tooltip: 'সিলেকশন মুছো',
+                      tooltip: tr('সিলেকশন মুছো', 'Clear selection'),
                       icon: Icon(Icons.delete_outline, color: Colors.white),
                       onPressed: () => Store.instance.clearSelected(),
                     ),
@@ -894,7 +940,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                               ),
                             );
                           },
-                    child: const Text('সেট তৈরি করুন →'),
+                    child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
                   ),
                 ],
               ),
@@ -919,7 +965,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                   onPressed: _openFilter,
                 ),
               IconButton(
-                tooltip: 'প্র্যাকটিস',
+                tooltip: tr('প্র্যাকটিস', 'Practice'),
                 icon: Icon(Icons.play_circle_outline),
                 onPressed: list.isEmpty
                     ? null
@@ -927,7 +973,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => PracticeScreen(
-                              title: '$_subject · প্র্যাকটিস',
+                              title: tr('$_subject · প্র্যাকটিস',
+                                  '$_subject · Practice'),
                               questions: list,
                             ),
                           ),
@@ -975,7 +1022,7 @@ class QuestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final Question q = question;
     final bool selected = Store.instance.selectedIds.contains(q.id);
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+    final List<String> letters = optionLetters();
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(13),
@@ -1007,7 +1054,7 @@ class QuestionCard extends StatelessWidget {
                   ),
                 Expanded(
                   child: MathText(
-                    '${bnNum(number)}. ${q.stem}',
+                    '${numStr(number)}. ${q.stem}',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
@@ -1030,18 +1077,20 @@ class QuestionCard extends StatelessWidget {
                         final bool? ok = await showDialog<bool>(
                           context: context,
                           builder: (BuildContext c) => AlertDialog(
-                            title: const Text('প্রশ্ন মুছবে?'),
-                            content: const Text(
-                              'এই প্রশ্নটা মুছে যাবে। সেভ করা সেট থেকেও বাদ যাবে।',
+                            title: Text(
+                                tr('প্রশ্ন মুছবে?', 'Delete this question?')),
+                            content: Text(
+                              tr('এই প্রশ্নটা মুছে যাবে। সেভ করা সেট থেকেও বাদ যাবে।',
+                                  'This question will be deleted and removed from saved sets.'),
                             ),
                             actions: <Widget>[
                               TextButton(
                                 onPressed: () => Navigator.of(c).pop(false),
-                                child: const Text('না'),
+                                child: Text(tr('না', 'No')),
                               ),
                               TextButton(
                                 onPressed: () => Navigator.of(c).pop(true),
-                                child: const Text('হ্যাঁ, মুছো'),
+                                child: Text(tr('হ্যাঁ, মুছো', 'Yes, delete')),
                               ),
                             ],
                           ),
@@ -1052,14 +1101,14 @@ class QuestionCard extends StatelessWidget {
                       }
                     },
                     itemBuilder: (BuildContext context) =>
-                        const <PopupMenuEntry<String>>[
+                        <PopupMenuEntry<String>>[
                       PopupMenuItem<String>(
                         value: 'edit',
-                        child: Text('Edit করো'),
+                        child: Text(tr('Edit করো', 'Edit')),
                       ),
                       PopupMenuItem<String>(
                         value: 'delete',
-                        child: Text('মুছে ফেলো'),
+                        child: Text(tr('মুছে ফেলো', 'Delete')),
                       ),
                     ],
                   ),
@@ -1072,7 +1121,7 @@ class QuestionCard extends StatelessWidget {
                 runSpacing: 8,
                 children: List<Widget>.generate(q.options.length, (int i) {
                   final String letter =
-                      i < letters.length ? letters[i] : bnNum(i + 1);
+                      i < letters.length ? letters[i] : numStr(i + 1);
                   return Container(
                     width: (MediaQuery.of(context).size.width - 110) / 2,
                     padding: const EdgeInsets.symmetric(
@@ -1100,11 +1149,11 @@ class QuestionCard extends StatelessWidget {
                 child: Text(
                   q.source == 'akkharpatra' || q.source == 'mahbub'
                       ? (q.institution.isEmpty
-                          ? (sourceNames[q.source] ?? q.source)
-                          : '${sourceNames[q.source] ?? q.source} · ${q.institution}')
+                          ? sourceLabelOf(q.source)
+                          : '${sourceLabelOf(q.source)} · ${q.institution}')
                       : (q.year.isEmpty
-                          ? '${q.board} বোর্ড'
-                          : '${q.board} বোর্ড · ${q.year}'),
+                          ? boardTitle(q.board)
+                          : '${boardTitle(q.board)} · ${q.year}'),
                   textAlign: TextAlign.right,
                   style: TextStyle(fontSize: 12, color: kMuted),
                 ),
@@ -1145,11 +1194,14 @@ class QuestionMarks extends StatelessWidget {
 
         return Row(
           children: <Widget>[
-            react('got', Icons.check_circle, 'পেরেছি', const Color(0xFF16A34A)),
-            react('wrong', Icons.cancel, 'ভুল হয়েছে', const Color(0xFFDC2626)),
-            react('doubt', Icons.help, 'সন্দেহ আছে', const Color(0xFFDB2777)),
+            react('got', Icons.check_circle, tr('পেরেছি', 'Got it'),
+                const Color(0xFF16A34A)),
+            react('wrong', Icons.cancel, tr('ভুল হয়েছে', 'Wrong'),
+                const Color(0xFFDC2626)),
+            react('doubt', Icons.help, tr('সন্দেহ আছে', 'Doubt'),
+                const Color(0xFFDB2777)),
             PopupMenuButton<String>(
-              tooltip: 'গুরুত্ব (priority)',
+              tooltip: tr('গুরুত্ব (priority)', 'Priority'),
               icon: Icon(Icons.flag,
                   size: 20,
                   color: priority == 'high'
@@ -1160,15 +1212,18 @@ class QuestionMarks extends StatelessWidget {
                               ? const Color(0xFF2563EB)
                               : kMuted),
               onSelected: (String v) => store.setPriority(question.id, v),
-              itemBuilder: (BuildContext context) =>
-                  const <PopupMenuEntry<String>>[
+              itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
                 PopupMenuItem<String>(
-                    value: 'high', child: Text('🔴 বেশি গুরুত্ব')),
+                    value: 'high',
+                    child: Text(tr('🔴 বেশি গুরুত্ব', '🔴 High priority'))),
                 PopupMenuItem<String>(
-                    value: 'medium', child: Text('🟡 মাঝারি গুরুত্ব')),
+                    value: 'medium',
+                    child: Text(tr('🟡 মাঝারি গুরুত্ব', '🟡 Medium priority'))),
                 PopupMenuItem<String>(
-                    value: 'low', child: Text('🔵 কম গুরুত্ব')),
-                PopupMenuItem<String>(value: '', child: Text('গুরুত্ব নেই')),
+                    value: 'low',
+                    child: Text(tr('🔵 কম গুরুত্ব', '🔵 Low priority'))),
+                PopupMenuItem<String>(
+                    value: '', child: Text(tr('গুরুত্ব নেই', 'No priority'))),
               ],
             ),
             PopupMenuButton<int>(
@@ -1190,7 +1245,8 @@ class QuestionMarks extends StatelessWidget {
               itemBuilder: (BuildContext context) => <PopupMenuEntry<int>>[
                 for (int s = 5; s >= 1; s--)
                   PopupMenuItem<int>(value: s, child: Text('${'★' * s} $s')),
-                const PopupMenuItem<int>(value: 0, child: Text('Rating নেই')),
+                PopupMenuItem<int>(
+                    value: 0, child: Text(tr('Rating নেই', 'No rating'))),
               ],
             ),
           ],
@@ -1247,10 +1303,12 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
     _classNo = e?.classNo ?? widget.classNo;
     _division = e?.division ?? widget.division;
     if (_classNo > 8 && _division.isEmpty) _division = divisions.first;
-    final List<String> subs = subjectsFor(_classNo, _division);
+    final List<String> subs =
+        Store.instance.subjectsWithRemote(_classNo, _division);
     _subject = e?.subject ?? widget.subject;
     if (!subs.contains(_subject)) _subject = subs.first;
-    final List<String> chapters = chaptersFor(_subject, _classNo);
+    final List<String> chapters =
+        Store.instance.chaptersWithRemote(_subject, _classNo);
     _chapter = e?.chapter ?? widget.chapter;
     if (!chapters.contains(_chapter)) _chapter = chapters.first;
     _source = e?.source ?? widget.source;
@@ -1284,8 +1342,8 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
   Future<void> _save() async {
     final String stem = _stem.text.trim();
     if (stem.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('প্রশ্নটা লেখো')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('প্রশ্নটা লেখো', 'Write the question'))));
       return;
     }
     List<String> options = <String>[];
@@ -1295,7 +1353,9 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
       if (options.any((String o) => o.isEmpty)) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('MCQ-এর ৪টি অপশনই লেখো')));
+        ).showSnackBar(SnackBar(
+            content:
+                Text(tr('MCQ-এর ৪টি অপশনই লেখো', 'Write all 4 MCQ options'))));
         return;
       }
     }
@@ -1325,18 +1385,22 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subs = subjectsFor(_classNo, _division);
-    final List<String> chapters = chaptersFor(_subject, _classNo);
+    final List<String> subs =
+        Store.instance.subjectsWithRemote(_classNo, _division);
+    final List<String> chapters =
+        Store.instance.chaptersWithRemote(_subject, _classNo);
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.existing == null ? 'নতুন প্রশ্ন যোগ করো' : 'প্রশ্ন edit করো',
+          widget.existing == null
+              ? tr('নতুন প্রশ্ন যোগ করো', 'Add a new question')
+              : tr('প্রশ্ন edit করো', 'Edit question'),
         ),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          const SectionTitle('ক্লাস'),
+          SectionTitle(tr('ক্লাস', 'Class')),
           DropdownButtonFormField<int>(
             isExpanded: true,
             key: ValueKey<int>(_classNo),
@@ -1344,7 +1408,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             items: classOptions
                 .map((int c) => DropdownMenuItem<int>(
                       value: c,
-                      child: Text(className(c)),
+                      child: Text(classLabel(c)),
                     ))
                 .toList(),
             onChanged: (int? v) {
@@ -1355,7 +1419,8 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                 if (_classNo > 8 && _division.isEmpty) {
                   _division = divisions.first;
                 }
-                final List<String> s = subjectsFor(_classNo, _division);
+                final List<String> s =
+                    Store.instance.subjectsWithRemote(_classNo, _division);
                 if (!s.contains(_subject)) _subject = s.first;
                 if (!sourcesForClass(_classNo).contains(_source)) {
                   _source = sourcesForClass(_classNo).first;
@@ -1364,13 +1429,13 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             },
           ),
           if (_classNo > 8) ...<Widget>[
-            const SectionTitle('বিভাগ'),
+            SectionTitle(tr('বিভাগ', 'Division')),
             Wrap(
               spacing: 6,
               children: divisions.map((String d) {
                 final bool on = _division == d;
                 return ChoiceChip(
-                  label: Text(d),
+                  label: Text(divisionLabel(d)),
                   selected: on,
                   selectedColor: kPrimary,
                   labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
@@ -1378,14 +1443,15 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                   side: BorderSide(color: kBorder),
                   onSelected: (_) => setState(() {
                     _division = d;
-                    final List<String> s = subjectsFor(_classNo, _division);
+                    final List<String> s =
+                        Store.instance.subjectsWithRemote(_classNo, _division);
                     if (!s.contains(_subject)) _subject = s.first;
                   }),
                 );
               }).toList(),
             ),
           ],
-          const SectionTitle('বিষয়'),
+          SectionTitle(tr('বিষয়', 'Subject')),
           DropdownButtonFormField<String>(
             isExpanded: true,
             key: ValueKey<String>('subject-$_subject'),
@@ -1401,7 +1467,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
               setState(() => _subject = v);
             },
           ),
-          const SectionTitle('অধ্যায়'),
+          SectionTitle(tr('অধ্যায়', 'Chapter')),
           DropdownButtonFormField<String>(
             isExpanded: true,
             key: ValueKey<String>('chapter-$_chapter'),
@@ -1419,13 +1485,13 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             },
           ),
           if (_classNo > 8) ...<Widget>[
-            const SectionTitle('প্রশ্নের উৎস'),
+            SectionTitle(tr('প্রশ্নের উৎস', 'Question source')),
             Wrap(
               spacing: 6,
               children: sourcesForClass(_classNo).map((String s) {
                 final bool on = _source == s;
                 return ChoiceChip(
-                  label: Text(sourceNames[s] ?? s),
+                  label: Text(sourceLabelOf(s)),
                   selected: on,
                   selectedColor: kPrimary,
                   labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
@@ -1437,7 +1503,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             ),
           ],
           if (_source == 'board') ...<Widget>[
-            const SectionTitle('বোর্ডের নাম'),
+            SectionTitle(tr('বোর্ডের নাম', 'Board name')),
             DropdownButtonFormField<String>(
               isExpanded: true,
               key: ValueKey<String>('board-$_board'),
@@ -1446,7 +1512,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                   .map(
                     (String b) => DropdownMenuItem<String>(
                       value: b,
-                      child: Text('$b বোর্ড'),
+                      child: Text(boardTitle(b)),
                     ),
                   )
                   .toList(),
@@ -1459,9 +1525,9 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             TextField(
               controller: _year,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'সাল (চাইলে)',
-                hintText: 'যেমন: ২০২৪',
+              decoration: InputDecoration(
+                labelText: tr('সাল (চাইলে)', 'Year (optional)'),
+                hintText: tr('যেমন: ২০২৪', 'e.g. 2024'),
               ),
             ),
           ],
@@ -1471,18 +1537,18 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
               controller: _institution,
               decoration: InputDecoration(
                 labelText: _source == 'school'
-                    ? 'স্কুলের নাম (চাইলে)'
-                    : 'কলেজের নাম (চাইলে)',
+                    ? tr('স্কুলের নাম (চাইলে)', 'School name (optional)')
+                    : tr('কলেজের নাম (চাইলে)', 'College name (optional)'),
               ),
             ),
           ],
-          const SectionTitle('প্রশ্নের ধরন'),
+          SectionTitle(tr('প্রশ্নের ধরন', 'Question type')),
           Wrap(
             spacing: 6,
             children: questionTypes.entries.map((MapEntry<String, String> e) {
               final bool on = _type == e.key;
               return ChoiceChip(
-                label: Text(e.value),
+                label: Text(typeLabel(e.key)),
                 selected: on,
                 selectedColor: kPrimary,
                 labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
@@ -1492,27 +1558,31 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
               );
             }).toList(),
           ),
-          const SectionTitle('প্রশ্ন'),
+          SectionTitle(tr('প্রশ্ন', 'Question')),
           TextField(
             controller: _stem,
             minLines: 2,
             maxLines: 6,
-            decoration: const InputDecoration(hintText: 'প্রশ্নটা এখানে লেখো'),
+            decoration: InputDecoration(
+                hintText: tr('প্রশ্নটা এখানে লেখো', 'Write the question here')),
           ),
           if (_type == 'mcq') ...<Widget>[
-            const SectionTitle('অপশন (উত্তর দিতে হবে না)'),
+            SectionTitle(tr('অপশন (উত্তর দিতে হবে না)',
+                'Options (no need to give the answer)')),
             for (int i = 0; i < 4; i++) ...<Widget>[
               TextField(
                 controller: _options[i],
                 decoration: InputDecoration(
-                  labelText: 'অপশন ${<String>['ক', 'খ', 'গ', 'ঘ'][i]}',
+                  labelText: '${tr('অপশন', 'Option')} ${optionLetters()[i]}',
                 ),
               ),
               const SizedBox(height: 10),
             ],
           ],
           const SizedBox(height: 8),
-          ElevatedButton(onPressed: _save, child: const Text('প্রশ্ন সেভ করো')),
+          ElevatedButton(
+              onPressed: _save,
+              child: Text(tr('প্রশ্ন সেভ করো', 'Save question'))),
         ],
       ),
     );
@@ -1558,13 +1628,15 @@ class _SortScreenState extends State<SortScreen> {
   Future<void> _save() async {
     final String name = _name.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('আগে সেটের নাম লেখো')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('আগে সেটের নাম লেখো', 'Write a set name first'))));
       return;
     }
     if (_list.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('কোনো প্রশ্ন সিলেক্ট করা হয়নি')),
+        SnackBar(
+            content: Text(
+                tr('কোনো প্রশ্ন সিলেক্ট করা হয়নি', 'No questions selected'))),
       );
       return;
     }
@@ -1581,7 +1653,8 @@ class _SortScreenState extends State<SortScreen> {
     if (mounted) {
       final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
-      messenger.showSnackBar(SnackBar(content: Text('“$name” সেট সেভ হয়েছে')));
+      messenger.showSnackBar(SnackBar(
+          content: Text(tr('“$name” সেট সেভ হয়েছে', '“$name” set saved'))));
     }
   }
 
@@ -1589,10 +1662,10 @@ class _SortScreenState extends State<SortScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('সেট সাজাও'),
+        title: Text(tr('সেট সাজাও', 'Arrange set')),
         actions: <Widget>[
           IconButton(
-            tooltip: 'Shuffle (এলোমেলো সাজাও)',
+            tooltip: tr('Shuffle (এলোমেলো সাজাও)', 'Shuffle'),
             icon: Icon(Icons.shuffle),
             onPressed: _list.length < 2
                 ? null
@@ -1606,9 +1679,10 @@ class _SortScreenState extends State<SortScreen> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
             child: TextField(
               controller: _name,
-              decoration: const InputDecoration(
-                labelText: 'সেটের নাম *',
-                hintText: 'যেমন: বাংলা মডেল টেস্ট ১',
+              decoration: InputDecoration(
+                labelText: tr('সেটের নাম *', 'Set name *'),
+                hintText:
+                    tr('যেমন: বাংলা মডেল টেস্ট ১', 'e.g. Bangla Model Test 1'),
               ),
             ),
           ),
@@ -1617,7 +1691,8 @@ class _SortScreenState extends State<SortScreen> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                'মোট ${bnNum(_list.length)}টি প্রশ্ন · টেনে বা ↑ ↓ দিয়ে সাজাও',
+                tr('মোট ${numStr(_list.length)}টি প্রশ্ন · টেনে বা ↑ ↓ দিয়ে সাজাও',
+                    'Total ${numStr(_list.length)} questions · drag or use ↑ ↓ to arrange'),
                 style: TextStyle(color: kMuted, fontSize: 12),
               ),
             ),
@@ -1626,7 +1701,8 @@ class _SortScreenState extends State<SortScreen> {
             child: _list.isEmpty
                 ? Center(
                     child: Text(
-                      'কোনো প্রশ্ন সিলেক্ট করা হয়নি',
+                      tr('কোনো প্রশ্ন সিলেক্ট করা হয়নি',
+                          'No questions selected'),
                       style: TextStyle(color: kMuted),
                     ),
                   )
@@ -1647,7 +1723,7 @@ class _SortScreenState extends State<SortScreen> {
                           leading: CircleAvatar(
                             backgroundColor: kBg,
                             child: Text(
-                              bnNum(i + 1),
+                              numStr(i + 1),
                               style: TextStyle(
                                 color: kPrimary,
                                 fontWeight: FontWeight.w800,
@@ -1662,18 +1738,18 @@ class _SortScreenState extends State<SortScreen> {
                           ),
                           subtitle: q.source == 'board' && q.board.isNotEmpty
                               ? Text(
-                                  '${q.board} বোর্ড${q.year.isEmpty ? '' : ' · ${q.year}'}')
+                                  '${boardTitle(q.board)}${q.year.isEmpty ? '' : ' · ${q.year}'}')
                               : null,
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
                               IconButton(
-                                tooltip: 'উপরে',
+                                tooltip: tr('উপরে', 'Move up'),
                                 icon: Icon(Icons.arrow_upward, size: 18),
                                 onPressed: () => _move(i, -1),
                               ),
                               IconButton(
-                                tooltip: 'নিচে',
+                                tooltip: tr('নিচে', 'Move down'),
                                 icon: Icon(
                                   Icons.arrow_downward,
                                   size: 18,
@@ -1681,7 +1757,7 @@ class _SortScreenState extends State<SortScreen> {
                                 onPressed: () => _move(i, 1),
                               ),
                               IconButton(
-                                tooltip: 'বাদ দাও',
+                                tooltip: tr('বাদ দাও', 'Remove'),
                                 icon: Icon(Icons.close, size: 18),
                                 onPressed: () {
                                   setState(() => _list.removeAt(i));
@@ -1705,7 +1781,7 @@ class _SortScreenState extends State<SortScreen> {
                         MaterialPageRoute<void>(
                           builder: (_) => PaperPreviewScreen(
                             title: _name.text.trim().isEmpty
-                                ? 'প্রশ্নপত্র'
+                                ? tr('প্রশ্নপত্র', 'Question paper')
                                 : _name.text.trim(),
                             questions: List<Question>.of(_list),
                           ),
@@ -1713,14 +1789,14 @@ class _SortScreenState extends State<SortScreen> {
                       );
                     },
               icon: Icon(Icons.description_outlined),
-              label: const Text('A4 প্রশ্নপত্র দেখুন'),
+              label: Text(tr('A4 প্রশ্নপত্র দেখুন', 'View A4 question paper')),
             ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: ElevatedButton(
               onPressed: _save,
-              child: const Text('সেট সেভ করো'),
+              child: Text(tr('সেট সেভ করো', 'Save set')),
             ),
           ),
         ],
@@ -1756,8 +1832,9 @@ class _SavedTabState extends State<SavedTab> {
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'এখনো কোনো সেট সেভ করা হয়নি।\n'
-                '“সেট বানাও” ট্যাব থেকে প্রশ্ন সিলেক্ট করে প্রথম সেটটা বানাও।',
+                tr('এখনো কোনো সেট সেভ করা হয়নি।\n', 'No sets saved yet.\n') +
+                    tr('“সেট বানাও” ট্যাব থেকে প্রশ্ন সিলেক্ট করে প্রথম সেটটা বানাও।',
+                        'Select questions from the “Make set” tab to create your first set.'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: kMuted, height: 1.5),
               ),
@@ -1773,22 +1850,26 @@ class _SavedTabState extends State<SavedTab> {
                   Icon(Icons.folder_special, color: kPrimary),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text('সেভ করা সেট (${bnNum(sets.length)}টি)',
+                    child: Text(
+                        tr('সেভ করা সেট (${numStr(sets.length)}টি)',
+                            'Saved sets (${numStr(sets.length)})'),
                         style: TextStyle(
                             fontWeight: FontWeight.w800, color: kPrimary)),
                   ),
                   DropdownButton<String>(
                     value: _sort,
                     underline: const SizedBox.shrink(),
-                    items: const <DropdownMenuItem<String>>[
+                    items: <DropdownMenuItem<String>>[
                       DropdownMenuItem<String>(
-                          value: 'newest', child: Text('নতুন আগে')),
+                          value: 'newest',
+                          child: Text(tr('নতুন আগে', 'Newest first'))),
                       DropdownMenuItem<String>(
-                          value: 'oldest', child: Text('পুরনো আগে')),
+                          value: 'oldest',
+                          child: Text(tr('পুরনো আগে', 'Oldest first'))),
                       DropdownMenuItem<String>(
-                          value: 'az', child: Text('নাম A–Z')),
+                          value: 'az', child: Text(tr('নাম A–Z', 'Name A–Z'))),
                       DropdownMenuItem<String>(
-                          value: 'za', child: Text('নাম Z–A')),
+                          value: 'za', child: Text(tr('নাম Z–A', 'Name Z–A'))),
                     ],
                     onChanged: (String? v) =>
                         setState(() => _sort = v ?? 'newest'),
@@ -1816,27 +1897,29 @@ class _SavedTabState extends State<SavedTab> {
                           color: kPrimary,
                         ),
                       ),
-                      subtitle:
-                          Text('${bnNum(count)}টি প্রশ্ন · ফোনেই সেভ আছে'),
+                      subtitle: Text(tr(
+                          '${numStr(count)}টি প্রশ্ন · ফোনেই সেভ আছে',
+                          '${numStr(count)} questions · saved in your account')),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           IconButton(
-                            tooltip: 'Duplicate (কপি বানাও)',
+                            tooltip: tr('Duplicate (কপি বানাও)', 'Duplicate'),
                             icon: Icon(Icons.copy, color: kMuted, size: 20),
                             onPressed: () async {
                               await Store.instance.duplicateSet(set);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text(
-                                          '“${set.name}” এর কপি সেভ হয়েছে')),
+                                      content: Text(tr(
+                                          '“${set.name}” এর কপি সেভ হয়েছে',
+                                          'Copy of “${set.name}” saved'))),
                                 );
                               }
                             },
                           ),
                           IconButton(
-                            tooltip: 'প্র্যাকটিস',
+                            tooltip: tr('প্র্যাকটিস', 'Practice'),
                             icon: Icon(Icons.play_circle_outline,
                                 color: kPrimary),
                             onPressed: count == 0
@@ -1889,22 +1972,23 @@ class SetViewScreen extends StatelessWidget {
             title: Text(set.name),
             actions: <Widget>[
               IconButton(
-                tooltip: 'সেট মুছো',
+                tooltip: tr('সেট মুছো', 'Delete set'),
                 icon: Icon(Icons.delete_outline),
                 onPressed: () async {
                   final bool? ok = await showDialog<bool>(
                     context: context,
                     builder: (BuildContext c) => AlertDialog(
-                      title: const Text('সেট মুছবে?'),
-                      content: Text('“${set.name}” সেটটা মুছে যাবে।'),
+                      title: Text(tr('সেট মুছবে?', 'Delete this set?')),
+                      content: Text(tr('“${set.name}” সেটটা মুছে যাবে।',
+                          'The “${set.name}” set will be deleted.')),
                       actions: <Widget>[
                         TextButton(
                           onPressed: () => Navigator.of(c).pop(false),
-                          child: const Text('না'),
+                          child: Text(tr('না', 'No')),
                         ),
                         TextButton(
                           onPressed: () => Navigator.of(c).pop(true),
-                          child: const Text('হ্যাঁ, মুছো'),
+                          child: Text(tr('হ্যাঁ, মুছো', 'Yes, delete')),
                         ),
                       ],
                     ),
@@ -1923,7 +2007,8 @@ class SetViewScreen extends StatelessWidget {
                 child: list.isEmpty
                     ? Center(
                         child: Text(
-                          'এই সেটে এখন কোনো প্রশ্ন নেই',
+                          tr('এই সেটে এখন কোনো প্রশ্ন নেই',
+                              'This set has no questions now'),
                           style: TextStyle(color: kMuted),
                         ),
                       )
@@ -1954,7 +2039,7 @@ class SetViewScreen extends StatelessWidget {
                                 );
                               },
                         icon: Icon(Icons.description_outlined),
-                        label: const Text('A4 প্রশ্নপত্র'),
+                        label: Text(tr('A4 প্রশ্নপত্র', 'A4 question paper')),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -1973,7 +2058,7 @@ class SetViewScreen extends StatelessWidget {
                                 );
                               },
                         icon: Icon(Icons.fact_check_outlined),
-                        label: const Text('উত্তরমালা'),
+                        label: Text(tr('উত্তরমালা', 'Answer key')),
                       ),
                     ),
                   ],
@@ -1994,7 +2079,7 @@ class SetViewScreen extends StatelessWidget {
                             ),
                           );
                         },
-                  child: const Text('এই সেট প্র্যাকটিস করো'),
+                  child: Text(tr('এই সেট প্র্যাকটিস করো', 'Practice this set')),
                 ),
               ),
             ],
@@ -2016,7 +2101,7 @@ class PracticeTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
-            const SectionTitle('অধ্যায় থেকে প্র্যাকটিস'),
+            SectionTitle(tr('অধ্যায় থেকে প্র্যাকটিস', 'Practice by chapter')),
             Card(
               child: ListTile(
                 leading: CircleAvatar(
@@ -2024,23 +2109,26 @@ class PracticeTab extends StatelessWidget {
                   child: Icon(Icons.menu_book, color: kPrimary),
                 ),
                 title: Text(
-                  'ক্লাস ও বিষয় বেছে প্র্যাকটিস',
+                  tr('ক্লাস ও বিষয় বেছে প্র্যাকটিস',
+                      'Practice by class and subject'),
                   style:
                       TextStyle(fontWeight: FontWeight.w700, color: kPrimary),
                 ),
-                subtitle: const Text(
-                  'filter করে প্রশ্নের তালিকা থেকে প্র্যাকটিস শুরু করো',
+                subtitle: Text(
+                  tr('filter করে প্রশ্নের তালিকা থেকে প্র্যাকটিস শুরু করো',
+                      'Filter the question list and start practising'),
                 ),
                 trailing: Icon(Icons.chevron_right, color: kMuted),
                 onTap: () => exameliaTab.value = 0,
               ),
             ),
-            const SectionTitle('সেভ করা সেট থেকে প্র্যাকটিস'),
+            SectionTitle(
+                tr('সেভ করা সেট থেকে প্র্যাকটিস', 'Practice from saved sets')),
             if (sets.isEmpty)
               Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  'এখনো কোনো সেট সেভ করা হয়নি।',
+                  tr('এখনো কোনো সেট সেভ করা হয়নি।', 'No sets saved yet.'),
                   style: TextStyle(color: kMuted),
                 ),
               ),
@@ -2059,7 +2147,8 @@ class PracticeTab extends StatelessWidget {
                       color: kPrimary,
                     ),
                   ),
-                  subtitle: Text('${bnNum(count)}টি প্রশ্ন'),
+                  subtitle: Text(tr('${numStr(count)}টি প্রশ্ন',
+                      '${numStr(count)} questions')),
                   onTap: count == 0
                       ? null
                       : () {
@@ -2114,7 +2203,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
       }
     }
     if (right + wrong == 0) return '';
-    return 'সঠিক ${bnNum(right)} · ভুল ${bnNum(wrong)}';
+    return tr('সঠিক ${numStr(right)} · ভুল ${numStr(wrong)}',
+        'Correct ${numStr(right)} · Wrong ${numStr(wrong)}');
   }
 
   int get _answeredCount {
@@ -2127,7 +2217,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+    final List<String> letters = optionLetters();
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Column(
@@ -2143,9 +2233,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    'উত্তর দিয়েছ ${bnNum(_answeredCount)} / '
-                    '${bnNum(widget.questions.length)}টি'
-                    '${_feedbackSummary.isEmpty ? '' : ' · $_feedbackSummary'}',
+                    tr(
+                            'উত্তর দিয়েছ ${numStr(_answeredCount)} / '
+                                '${numStr(widget.questions.length)}টি',
+                            'Answered ${numStr(_answeredCount)} / '
+                                '${numStr(widget.questions.length)}') +
+                        '${_feedbackSummary.isEmpty ? '' : ' · $_feedbackSummary'}',
                     style: TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w700,
@@ -2158,7 +2251,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                     _done.clear();
                   }),
                   child: Text(
-                    'আবার শুরু',
+                    tr('আবার শুরু', 'Restart'),
                     style: TextStyle(color: kAmber),
                   ),
                 ),
@@ -2169,7 +2262,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
             child: widget.questions.isEmpty
                 ? Center(
                     child: Text(
-                      'প্র্যাকটিস করার মতো প্রশ্ন নেই',
+                      tr('প্র্যাকটিস করার মতো প্রশ্ন নেই',
+                          'No questions to practice'),
                       style: TextStyle(color: kMuted),
                     ),
                   )
@@ -2185,7 +2279,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               MathText(
-                                '${bnNum(i + 1)}. ${q.stem}',
+                                '${numStr(i + 1)}. ${q.stem}',
                                 style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w600,
@@ -2212,7 +2306,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                           on && correct != null && correct != j;
                                       final String letter = j < letters.length
                                           ? letters[j]
-                                          : bnNum(j + 1);
+                                          : numStr(j + 1);
                                       return InkWell(
                                         borderRadius: BorderRadius.circular(10),
                                         onTap: () =>
@@ -2298,7 +2392,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                     ),
                                     Expanded(
                                       child: Text(
-                                        'খাতায় লিখে প্র্যাকটিস শেষ',
+                                        tr('খাতায় লিখে প্র্যাকটিস শেষ',
+                                            'Written in notebook, practice done'),
                                         style: TextStyle(color: kPrimary),
                                       ),
                                     ),
@@ -2311,8 +2406,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                   padding: const EdgeInsets.only(top: 8),
                                   child: Text(
                                     _answers[q.id] == correctOptionIndex(q)
-                                        ? '✓ সঠিক উত্তর!'
-                                        : '✗ ভুল হয়েছে, সঠিকটা সবুজে দেখানো হয়েছে।',
+                                        ? tr('✓ সঠিক উত্তর!',
+                                            '✓ Correct answer!')
+                                        : tr(
+                                            '✗ ভুল হয়েছে, সঠিকটা সবুজে দেখানো হয়েছে।',
+                                            '✗ Wrong — the correct one is shown in green.'),
                                     style: TextStyle(
                                       fontWeight: FontWeight.w700,
                                       color: _answers[q.id] ==
@@ -2356,7 +2454,10 @@ class _AnswerToggleState extends State<AnswerToggle> {
           onPressed: () => setState(() => _show = !_show),
           icon: Icon(_show ? Icons.visibility_off : Icons.visibility,
               size: 17, color: kPrimary),
-          label: Text(_show ? 'উত্তর লুকান' : 'উত্তর দেখুন',
+          label: Text(
+              _show
+                  ? tr('উত্তর লুকান', 'Hide answer')
+                  : tr('উত্তর দেখুন', 'Show answer'),
               style: TextStyle(color: kPrimary, fontWeight: FontWeight.w700)),
         ),
         if (_show)
@@ -2372,7 +2473,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 340),
               child: SingleChildScrollView(
-                child: MathText('উত্তর: ${widget.answer}',
+                child: MathText('${tr('উত্তর', 'Answer')}: ${widget.answer}',
                     style: TextStyle(color: kInk, height: 1.45)),
               ),
             ),
@@ -2398,14 +2499,15 @@ class PaperPreviewScreen extends StatefulWidget {
 class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   // Header-এর default লেখা — user edit করলে সেভ হয়ে থাকে।
   final Map<String, String> _header = <String, String>{
-    'institution': 'প্রতিষ্ঠানের নাম',
-    'exam': 'মডেল টেস্ট',
-    'subject': 'বিষয়: গণিত',
-    'classLine': 'শ্রেণি: SSC',
-    'time': 'সময়: ৩ ঘণ্টা',
-    'marks': 'পূর্ণমান: ১০০',
-    'date': 'তারিখ: ',
-    'instructions': 'নির্দেশনা: সব প্রশ্নের উত্তর দাও।',
+    'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
+    'exam': tr('মডেল টেস্ট', 'Model Test'),
+    'subject': tr('বিষয়: গণিত', 'Subject: Math'),
+    'classLine': tr('শ্রেণি: SSC', 'Class: SSC'),
+    'time': tr('সময়: ৩ ঘণ্টা', 'Time: 3 hours'),
+    'marks': tr('পূর্ণমান: ১০০', 'Full marks: 100'),
+    'date': tr('তারিখ: ', 'Date: '),
+    'instructions': tr('নির্দেশনা: সব প্রশ্নের উত্তর দাও।',
+        'Instructions: Answer all questions.'),
   };
   final Map<String, bool> _showLine = <String, bool>{
     'institution': true,
@@ -2447,21 +2549,21 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     final Map<String, TextEditingController> ctrls = _header.map(
         (String k, String v) => MapEntry<String, TextEditingController>(
             k, TextEditingController(text: v)));
-    const Map<String, String> labels = <String, String>{
-      'institution': 'প্রতিষ্ঠানের নাম',
-      'exam': 'পরীক্ষার নাম',
-      'subject': 'বিষয়',
-      'classLine': 'শ্রেণি',
-      'time': 'সময়',
-      'marks': 'পূর্ণমান',
-      'date': 'তারিখ',
-      'instructions': 'নির্দেশনা',
+    final Map<String, String> labels = <String, String>{
+      'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
+      'exam': tr('পরীক্ষার নাম', 'Exam name'),
+      'subject': tr('বিষয়', 'Subject'),
+      'classLine': tr('শ্রেণি', 'Class'),
+      'time': tr('সময়', 'Time'),
+      'marks': tr('পূর্ণমান', 'Full marks'),
+      'date': tr('তারিখ', 'Date'),
+      'instructions': tr('নির্দেশনা', 'Instructions'),
     };
     final Map<String, bool> showDraft = Map<String, bool>.of(_showLine);
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext c) => AlertDialog(
-        title: const Text('প্রশ্নপত্রের header'),
+        title: Text(tr('প্রশ্নপত্রের header', 'Question paper header')),
         content: StatefulBuilder(
           builder: (BuildContext context, StateSetter setDlg) {
             return SingleChildScrollView(
@@ -2497,10 +2599,10 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
         actions: <Widget>[
           TextButton(
               onPressed: () => Navigator.of(c).pop(false),
-              child: const Text('বাতিল')),
+              child: Text(tr('বাতিল', 'Cancel'))),
           TextButton(
               onPressed: () => Navigator.of(c).pop(true),
-              child: const Text('সেভ করো')),
+              child: Text(tr('সেভ করো', 'Save'))),
         ],
       ),
     );
@@ -2546,7 +2648,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   @override
   Widget build(BuildContext context) {
     final List<List<Question>> pages = _pages;
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+    final List<String> letters = optionLetters();
     int serial = 0;
     return Scaffold(
       appBar: AppBar(
@@ -2558,7 +2660,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
             onPressed: _editHeader,
           ),
           IconButton(
-            tooltip: _showAnswers ? 'উত্তর লুকান' : 'উত্তর দেখুন',
+            tooltip: _showAnswers
+                ? tr('উত্তর লুকান', 'Hide answer')
+                : tr('উত্তর দেখুন', 'Show answer'),
             icon: Icon(_showAnswers ? Icons.visibility_off : Icons.visibility),
             onPressed: () => setState(() => _showAnswers = !_showAnswers),
           ),
@@ -2656,7 +2760,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                             children: <Widget>[
                               Expanded(
                                 child: MathText(
-                                  '${bnNum(startSerial + i + 1)}. ${q.stem}',
+                                  '${numStr(startSerial + i + 1)}. ${q.stem}',
                                   style: TextStyle(
                                       fontSize: 14.5,
                                       color: Colors.black,
@@ -2668,8 +2772,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                   padding: const EdgeInsets.only(left: 8),
                                   child: Text(
                                     q.year.isEmpty
-                                        ? '${q.board} বোর্ড'
-                                        : '${q.board} বোর্ড · ${q.year}',
+                                        ? boardTitle(q.board)
+                                        : '${boardTitle(q.board)} · ${q.year}',
                                     style:
                                         TextStyle(fontSize: 11, color: kMuted),
                                   ),
@@ -2686,7 +2790,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                 (int j) => SizedBox(
                                   width: 300,
                                   child: MathText(
-                                    '${j < letters.length ? letters[j] : bnNum(j + 1)}. ${q.options[j]}',
+                                    '${j < letters.length ? letters[j] : numStr(j + 1)}. ${q.options[j]}',
                                     style: TextStyle(
                                         fontSize: 13.5, color: Colors.black),
                                   ),
@@ -2697,7 +2801,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                           if (_showAnswers && q.answer.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.only(top: 6),
-                              child: MathText('উত্তর: ${q.answer}',
+                              child: MathText(
+                                  '${tr('উত্তর', 'Answer')}: ${q.answer}',
                                   style: TextStyle(
                                       fontSize: 13.5,
                                       color: Colors.black,
@@ -2708,7 +2813,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                     );
                   }),
                   const SizedBox(height: 10),
-                  Text('পৃষ্ঠা ${bnNum(pi + 1)} / ${bnNum(pages.length)}',
+                  Text(
+                      tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',
+                          'Page ${numStr(pi + 1)} / ${numStr(pages.length)}'),
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 11, color: kMuted)),
                 ],
@@ -2736,13 +2843,15 @@ class AnswerKeyScreen extends StatelessWidget {
     final List<Question> withAnswers =
         questions.where((Question q) => q.answer.isNotEmpty).toList();
     return Scaffold(
-      appBar: AppBar(title: Text('$title · উত্তরমালা')),
+      appBar:
+          AppBar(title: Text(tr('$title · উত্তরমালা', '$title · Answer key'))),
       body: withAnswers.isEmpty
           ? Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  'এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
+                  tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
+                      'No answers are given in the book for this set’s questions.'),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: kMuted, height: 1.5),
                 ),
@@ -2760,10 +2869,10 @@ class AnswerKeyScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        MathText('${bnNum(n)}. ${q.stem}',
+                        MathText('${numStr(n)}. ${q.stem}',
                             style: TextStyle(color: kInk, height: 1.45)),
                         const SizedBox(height: 6),
-                        MathText('উত্তর: ${q.answer}',
+                        MathText('${tr('উত্তর', 'Answer')}: ${q.answer}',
                             style: TextStyle(
                                 color: kInk,
                                 fontWeight: FontWeight.w700,
@@ -2831,11 +2940,11 @@ class QuickActions extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 2),
       child: Row(
         children: <Widget>[
-          item(Icons.search, 'প্রশ্ন খুঁজো', const Color(0xFF2563EB),
-              const SearchScreen()),
+          item(Icons.search, tr('প্রশ্ন খুঁজো', 'Search questions'),
+              const Color(0xFF2563EB), const SearchScreen()),
           const SizedBox(width: 8),
-          item(Icons.auto_awesome, 'Auto প্রশ্ন', const Color(0xFFDB2777),
-              const AutoQuestionScreen()),
+          item(Icons.auto_awesome, tr('Auto প্রশ্ন', 'Auto questions'),
+              const Color(0xFFDB2777), const AutoQuestionScreen()),
           const SizedBox(width: 8),
           item(Icons.timer, 'Self Test', const Color(0xFFEA580C),
               const SelfTestSetupScreen()),
@@ -2877,6 +2986,25 @@ class SettingsScreen extends StatelessWidget {
           );
         }
 
+        Widget languageTile(String value, String title, String sub) {
+          final bool on = store.language == value;
+          return Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: on ? kAmberSoft : kSoft,
+                child: Icon(Icons.language, color: on ? kAmber : kPrimary),
+              ),
+              title: Text(title,
+                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              subtitle: Text(sub),
+              trailing: on
+                  ? Icon(Icons.check_circle, color: kPrimary)
+                  : Icon(Icons.circle_outlined, color: kMuted),
+              onTap: () => store.setLanguage(value),
+            ),
+          );
+        }
+
         return Scaffold(
           appBar: AppBar(title: const Text('Settings')),
           body: Center(
@@ -2885,17 +3013,31 @@ class SettingsScreen extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: <Widget>[
-                  SectionTitle('Theme (রঙের mode)'),
+                  SectionTitle(tr('ভাষা', 'Language')),
+                  languageTile('bn', 'বাংলা',
+                      tr('অ্যাপের লেখা বাংলায়', 'App text in Bengali')),
+                  languageTile('en', 'English',
+                      tr('অ্যাপের লেখা English-এ', 'App text in English')),
+                  SectionTitle(tr('Theme (রঙের mode)', 'Theme')),
                   themeTile(
                       'white',
                       'White mode',
-                      'নরম cream পটভূমি, দিনের বেলা পড়ার জন্য',
+                      tr('নরম cream পটভূমি, দিনের বেলা পড়ার জন্য',
+                          'Soft cream background, for daytime reading'),
                       Icons.light_mode),
-                  themeTile('dark', 'Dark mode', 'গাঢ় সবুজ-কালো, চোখে আরাম',
+                  themeTile(
+                      'dark',
+                      'Dark mode',
+                      tr('গাঢ় সবুজ-কালো, চোখে আরাম',
+                          'Deep green-black, easy on the eyes'),
                       Icons.dark_mode),
-                  themeTile('amoled', 'AMOLED mode',
-                      'একদম কালো, ব্যাটারি সাশ্রয়ী', Icons.brightness_1),
-                  SectionTitle('ফন্টের আকার'),
+                  themeTile(
+                      'amoled',
+                      'AMOLED mode',
+                      tr('একদম কালো, ব্যাটারি সাশ্রয়ী',
+                          'Pure black, saves battery'),
+                      Icons.brightness_1),
+                  SectionTitle(tr('ফন্টের আকার', 'Font size')),
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
@@ -2904,7 +3046,8 @@ class SettingsScreen extends StatelessWidget {
                           Row(
                             children: <Widget>[
                               IconButton(
-                                tooltip: 'ফন্ট ছোট করো',
+                                tooltip:
+                                    tr('ফন্ট ছোট করো', 'Decrease font size'),
                                 icon: const Icon(Icons.text_decrease),
                                 onPressed: () =>
                                     store.setFontScale(store.fontScale - 0.05),
@@ -2922,7 +3065,8 @@ class SettingsScreen extends StatelessWidget {
                                 ),
                               ),
                               IconButton(
-                                tooltip: 'ফন্ট বড় করো',
+                                tooltip:
+                                    tr('ফন্ট বড় করো', 'Increase font size'),
                                 icon: const Icon(Icons.text_increase),
                                 onPressed: () =>
                                     store.setFontScale(store.fontScale + 0.05),
@@ -2931,26 +3075,28 @@ class SettingsScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 6),
                           MathText(
-                            'নমুনা: x² + 1/x² = 7 হলে, x³ + 1/x³ এর মান কত? '
-                            '√(16/9) আর 5/√3',
+                            tr('নমুনা: x² + 1/x² = 7 হলে, x³ + 1/x³ এর মান কত? ',
+                                    'Sample: if x² + 1/x² = 7, what is x³ + 1/x³? ') +
+                                tr('√(16/9) আর 5/√3', '√(16/9) and 5/√3'),
                             style: TextStyle(fontSize: 15, color: kInk),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  SectionTitle('প্রশ্নপত্র'),
+                  SectionTitle(tr('প্রশ্নপত্র', 'Question paper')),
                   Card(
                     child: ListTile(
                       leading: CircleAvatar(
                         backgroundColor: kSoft,
                         child: Icon(Icons.edit_note, color: kPrimary),
                       ),
-                      title: Text('Header edit করো',
+                      title: Text(tr('Header edit করো', 'Edit header'),
                           style: TextStyle(
                               fontWeight: FontWeight.w700, color: kInk)),
-                      subtitle: const Text(
-                          'প্রতিষ্ঠান, পরীক্ষা, বিষয়, সময়, পূর্ণমান, তারিখ, নির্দেশনা — কোন লাইন দেখাবে বেছে নাও'),
+                      subtitle: Text(tr(
+                          'প্রতিষ্ঠান, পরীক্ষা, বিষয়, সময়, পূর্ণমান, তারিখ, নির্দেশনা — কোন লাইন দেখাবে বেছে নাও',
+                          'Institution, exam, subject, time, full marks, date, instructions — choose which lines to show')),
                       trailing: Icon(Icons.chevron_right, color: kMuted),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -2958,7 +3104,27 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  SectionTitle('Examelia সম্পর্কে'),
+                  SectionTitle('Privacy'),
+                  Card(
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: kSoft,
+                        child: Icon(Icons.lock_outline, color: kPrimary),
+                      ),
+                      title: Text(tr('Password বদলাও', 'Change password'),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, color: kInk)),
+                      subtitle: Text(tr(
+                          'বর্তমান password দিয়ে নতুন password set করো',
+                          'Set a new password using your current password')),
+                      trailing: Icon(Icons.chevron_right, color: kMuted),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                            builder: (_) => const PrivacyScreen()),
+                      ),
+                    ),
+                  ),
+                  SectionTitle(tr('Examelia সম্পর্কে', 'About Examelia')),
                   Card(
                     child: ListTile(
                       leading: CircleAvatar(
@@ -2968,9 +3134,11 @@ class SettingsScreen extends StatelessWidget {
                       title: Text('Examelia',
                           style: TextStyle(
                               fontWeight: FontWeight.w700, color: kInk)),
-                      subtitle: const Text(
-                          'Offline প্রশ্ন সেট বানানো ও প্র্যাকটিস অ্যাপ। '
-                          'Login লাগে না, সব তথ্য এই ফোনেই থাকে।'),
+                      subtitle: Text(tr(
+                              'Offline প্রশ্ন সেট বানানো ও প্র্যাকটিস অ্যাপ। ',
+                              'Offline question set maker and practice app. ') +
+                          tr('Login লাগে না, সব তথ্য এই ফোনেই থাকে।',
+                              'Your sets and progress stay saved in your account.')),
                     ),
                   ),
                 ],
@@ -2983,6 +3151,109 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
+/// Privacy — বর্তমান password যাচাই করে password বদলানো।
+class PrivacyScreen extends StatefulWidget {
+  const PrivacyScreen({super.key});
+  @override
+  State<PrivacyScreen> createState() => _PrivacyScreenState();
+}
+
+class _PrivacyScreenState extends State<PrivacyScreen> {
+  final TextEditingController _current = TextEditingController();
+  final TextEditingController _newPassword = TextEditingController();
+  final TextEditingController _confirm = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _current.dispose();
+    _newPassword.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  void _msg(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _save() async {
+    if (_current.text.isEmpty) {
+      _msg(tr('বর্তমান password দাও', 'Enter your current password'));
+      return;
+    }
+    if (_newPassword.text.length < 6) {
+      _msg(tr('নতুন password কমপক্ষে ৬ অক্ষরের দাও',
+          'New password must be at least 6 characters'));
+      return;
+    }
+    if (_newPassword.text != _confirm.text) {
+      _msg(tr('দুটো নতুন password এক হয়নি — আবার লেখো',
+          'The two new passwords do not match — try again'));
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await AuthController.instance.changePassword(
+        currentPassword: _current.text,
+        newPassword: _newPassword.text,
+      );
+      if (!mounted) return;
+      _msg(tr('Password বদলে গেছে ✓', 'Password changed ✓'));
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) _msg(friendlyAuthError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _field(TextEditingController c, String label) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: c,
+        obscureText: true,
+        decoration: InputDecoration(
+          labelText: label,
+          prefixIcon: const Icon(Icons.lock_outline),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Privacy')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: <Widget>[
+              SectionTitle(tr('Password বদলাও', 'Change password')),
+              _field(_current, tr('বর্তমান Password', 'Current password')),
+              _field(_newPassword, tr('নতুন Password', 'New password')),
+              _field(
+                  _confirm, tr('আবার নতুন Password', 'Confirm new password')),
+              const SizedBox(height: 4),
+              ElevatedButton(
+                onPressed: _busy ? null : _save,
+                child: _busy
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : Text(tr('Password বদলে ফেলো', 'Change password')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Header editor — লাইন toggle + live preview।
 class HeaderEditorScreen extends StatefulWidget {
   const HeaderEditorScreen({super.key});
@@ -2991,26 +3262,27 @@ class HeaderEditorScreen extends StatefulWidget {
 }
 
 class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
-  static const Map<String, String> _labels = <String, String>{
-    'institution': 'প্রতিষ্ঠানের নাম',
-    'exam': 'পরীক্ষার নাম',
-    'subject': 'বিষয়',
-    'classLine': 'শ্রেণি',
-    'time': 'সময়',
-    'marks': 'পূর্ণমান',
-    'date': 'তারিখ',
-    'instructions': 'নির্দেশনা',
-  };
-  static const Map<String, String> _defaults = <String, String>{
-    'institution': 'প্রতিষ্ঠানের নাম',
-    'exam': 'মডেল টেস্ট',
-    'subject': 'বিষয়: গণিত',
-    'classLine': 'শ্রেণি: SSC',
-    'time': 'সময়: ৩ ঘণ্টা',
-    'marks': 'পূর্ণমান: ১০০',
-    'date': 'তারিখ: ',
-    'instructions': 'নির্দেশনা: সব প্রশ্নের উত্তর দাও।',
-  };
+  static Map<String, String> get _labels => <String, String>{
+        'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
+        'exam': tr('পরীক্ষার নাম', 'Exam name'),
+        'subject': tr('বিষয়', 'Subject'),
+        'classLine': tr('শ্রেণি', 'Class'),
+        'time': tr('সময়', 'Time'),
+        'marks': tr('পূর্ণমান', 'Full marks'),
+        'date': tr('তারিখ', 'Date'),
+        'instructions': tr('নির্দেশনা', 'Instructions'),
+      };
+  static Map<String, String> get _defaults => <String, String>{
+        'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
+        'exam': tr('মডেল টেস্ট', 'Model Test'),
+        'subject': tr('বিষয়: গণিত', 'Subject: Math'),
+        'classLine': tr('শ্রেণি: SSC', 'Class: SSC'),
+        'time': tr('সময়: ৩ ঘণ্টা', 'Time: 3 hours'),
+        'marks': tr('পূর্ণমান: ১০০', 'Full marks: 100'),
+        'date': tr('তারিখ: ', 'Date: '),
+        'instructions': tr('নির্দেশনা: সব প্রশ্নের উত্তর দাও।',
+            'Instructions: Answer all questions.'),
+      };
   final Map<String, TextEditingController> _ctrls =
       <String, TextEditingController>{};
   final Map<String, bool> _show = <String, bool>{
@@ -3051,8 +3323,8 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
       await prefs.setBool('examelia_header_show_$k', _show[k]!);
     }
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Header সেভ হয়েছে')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('Header সেভ হয়েছে', 'Header saved'))));
     }
   }
 
@@ -3131,7 +3403,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
                   ],
                 ),
               ),
-              SectionTitle('লাইনগুলো'),
+              SectionTitle(tr('লাইনগুলো', 'Lines')),
               ..._labels.entries.map(
                 (MapEntry<String, String> e) => Padding(
                   padding: const EdgeInsets.only(bottom: 10),
@@ -3157,7 +3429,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
               ElevatedButton.icon(
                 onPressed: _save,
                 icon: const Icon(Icons.save),
-                label: const Text('Header সেভ করো'),
+                label: Text(tr('Header সেভ করো', 'Save header')),
               ),
             ],
           ),
@@ -3225,7 +3497,7 @@ class _SearchScreenState extends State<SearchScreen> {
         }
 
         return Scaffold(
-          appBar: AppBar(title: const Text('প্রশ্ন খুঁজো')),
+          appBar: AppBar(title: Text(tr('প্রশ্ন খুঁজো', 'Search questions'))),
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
@@ -3236,7 +3508,8 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: TextField(
                       autofocus: true,
                       decoration: InputDecoration(
-                        hintText: 'প্রশ্নের লেখা দিয়ে খুঁজো…',
+                        hintText: tr('প্রশ্নের লেখা দিয়ে খুঁজো…',
+                            'Search by question text…'),
                         prefixIcon: Icon(Icons.search, color: kMuted),
                       ),
                       onChanged: (String v) => setState(() => _query = v),
@@ -3250,10 +3523,10 @@ class _SearchScreenState extends State<SearchScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          chip('সব ক্লাস', _classNo == null,
+                          chip(tr('সব ক্লাস', 'All classes'), _classNo == null,
                               () => _classNo = null),
                           for (final int c in classOptions)
-                            chip(classShortName(c), _classNo == c, () {
+                            chip(classShortLabel(c), _classNo == c, () {
                               _classNo = c;
                               _subject = '';
                             }),
@@ -3269,14 +3542,17 @@ class _SearchScreenState extends State<SearchScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          chip('সব বিভাগ', _division.isEmpty,
-                              () => _division = ''),
-                          ...divisions.map((String d) =>
-                              chip(d, _division == d, () => _division = d)),
-                          chip('সব ধরন', _type.isEmpty, () => _type = ''),
+                          chip(tr('সব বিভাগ', 'All divisions'),
+                              _division.isEmpty, () => _division = ''),
+                          ...divisions.map((String d) => chip(divisionLabel(d),
+                              _division == d, () => _division = d)),
+                          chip(tr('সব ধরন', 'All types'), _type.isEmpty,
+                              () => _type = ''),
                           ...questionTypes.entries.map(
-                              (MapEntry<String, String> e) => chip(e.value,
-                                  _type == e.key, () => _type = e.key)),
+                              (MapEntry<String, String> e) => chip(
+                                  typeLabel(e.key),
+                                  _type == e.key,
+                                  () => _type = e.key)),
                         ],
                       ),
                     ),
@@ -3287,10 +3563,12 @@ class _SearchScreenState extends State<SearchScreen> {
                       isExpanded: true,
                       key: ValueKey<String>('search-subject-$_subject'),
                       initialValue: _subject,
-                      decoration: const InputDecoration(labelText: 'বিষয়'),
+                      decoration:
+                          InputDecoration(labelText: tr('বিষয়', 'Subject')),
                       items: <DropdownMenuItem<String>>[
-                        const DropdownMenuItem<String>(
-                            value: '', child: Text('সব বিষয়')),
+                        DropdownMenuItem<String>(
+                            value: '',
+                            child: Text(tr('সব বিষয়', 'All subjects'))),
                         ..._subjectOptions.map((String s) =>
                             DropdownMenuItem<String>(value: s, child: Text(s))),
                       ],
@@ -3303,14 +3581,17 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                          'মোট ${bnNum(list.length)}টি প্রশ্ন পাওয়া গেছে',
+                          tr('মোট ${numStr(list.length)}টি প্রশ্ন পাওয়া গেছে',
+                              'Found ${numStr(list.length)} questions in total'),
                           style: TextStyle(color: kMuted)),
                     ),
                   ),
                   Expanded(
                     child: list.isEmpty
                         ? Center(
-                            child: Text('কোনো প্রশ্ন পাওয়া যায়নি',
+                            child: Text(
+                                tr('কোনো প্রশ্ন পাওয়া যায়নি',
+                                    'No questions found'),
                                 style: TextStyle(color: kMuted)))
                         : ListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -3335,7 +3616,8 @@ class _SearchScreenState extends State<SearchScreen> {
                         children: <Widget>[
                           Expanded(
                             child: Text(
-                              '${bnNum(selectedCount)}টি সিলেক্ট করা',
+                              tr('${numStr(selectedCount)}টি সিলেক্ট করা',
+                                  '${numStr(selectedCount)} selected'),
                               style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w700),
@@ -3353,7 +3635,7 @@ class _SearchScreenState extends State<SearchScreen> {
                                     builder: (_) => const SortScreen()),
                               );
                             },
-                            child: const Text('সেট তৈরি করুন →'),
+                            child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
                           ),
                         ],
                       ),
@@ -3391,7 +3673,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   List<Question> get _pool {
     return Store.instance.questions.where((Question e) {
       if (e.classNo != _classNo) return false;
-      if (_classNo > 8 && e.division != _division) return false;
+      if (_classNo > 8 &&
+          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+        return false;
+      }
       if (e.subject != _subject) return false;
       if (_chapter.isNotEmpty && e.chapter != _chapter) return false;
       return true;
@@ -3409,16 +3694,17 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     }
     setState(() => _generated = out);
     if (out.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
+              'No questions in this class/subject yet'))));
     }
   }
 
   Future<void> _saveSet() async {
     final String name = _name.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('আগে সেটের নাম লেখো')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('আগে সেটের নাম লেখো', 'Write a set name first'))));
       return;
     }
     await Store.instance.addSet(QuestionSet(
@@ -3430,8 +3716,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     exameliaTab.value = 3;
     if (mounted) {
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('“$name” সেট সেভ হয়েছে')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('“$name” সেট সেভ হয়েছে', '“$name” set saved'))));
     }
   }
 
@@ -3443,9 +3729,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subs = subjectsFor(_classNo, _division);
+    final List<String> subs =
+        Store.instance.subjectsWithRemote(_classNo, _division);
     if (!subs.contains(_subject)) _subject = subs.first;
-    final List<String> chapters = chaptersFor(_subject, _classNo);
+    final List<String> chapters =
+        Store.instance.chaptersWithRemote(_subject, _classNo);
     Widget stepper(String type, String label, IconData icon) {
       return Card(
         child: ListTile(
@@ -3462,7 +3750,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                   _counts[type] = max(0, (_counts[type] ?? 0) - 1);
                 }),
               ),
-              Text(bnNum(_counts[type] ?? 0),
+              Text(numStr(_counts[type] ?? 0),
                   style: const TextStyle(
                       fontSize: 16, fontWeight: FontWeight.w800)),
               IconButton(
@@ -3478,21 +3766,22 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Auto প্রশ্ন বানাও')),
+      appBar:
+          AppBar(title: Text(tr('Auto প্রশ্ন বানাও', 'Make auto questions'))),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: <Widget>[
-              SectionTitle('ক্লাস ও বিভাগ'),
+              SectionTitle(tr('ক্লাস ও বিভাগ', 'Class and division')),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: <Widget>[
                   for (final int c in classOptions)
                     ChoiceChip(
-                      label: Text(classShortName(c)),
+                      label: Text(classShortLabel(c)),
                       selected: _classNo == c,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
@@ -3517,7 +3806,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                     return ChoiceChip(
                       avatar: Icon(divisionIcon(d),
                           size: 17, color: on ? Colors.white : kPrimary),
-                      label: Text(d),
+                      label: Text(divisionLabel(d)),
                       selected: on,
                       selectedColor: kPrimary,
                       labelStyle:
@@ -3533,12 +3822,12 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                   }).toList(),
                 ),
               ],
-              SectionTitle('বিষয় ও অধ্যায়'),
+              SectionTitle(tr('বিষয় ও অধ্যায়', 'Subject and chapter')),
               DropdownButtonFormField<String>(
                 isExpanded: true,
                 key: ValueKey<String>('auto-subject-$_subject'),
                 initialValue: _subject,
-                decoration: const InputDecoration(labelText: 'বিষয়'),
+                decoration: InputDecoration(labelText: tr('বিষয়', 'Subject')),
                 items: subs
                     .map((String s) =>
                         DropdownMenuItem<String>(value: s, child: Text(s)))
@@ -3554,27 +3843,31 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 isExpanded: true,
                 key: ValueKey<String>('auto-chapter-$_chapter'),
                 initialValue: _chapter,
-                decoration: const InputDecoration(labelText: 'অধ্যায়'),
+                decoration:
+                    InputDecoration(labelText: tr('অধ্যায়', 'Chapter')),
                 items: <DropdownMenuItem<String>>[
-                  const DropdownMenuItem<String>(
-                      value: '', child: Text('সব অধ্যায়')),
+                  DropdownMenuItem<String>(
+                      value: '', child: Text(tr('সব অধ্যায়', 'All chapters'))),
                   ...chapters.map((String ch) =>
                       DropdownMenuItem<String>(value: ch, child: Text(ch))),
                 ],
                 onChanged: (String? v) => setState(() => _chapter = v ?? ''),
               ),
-              SectionTitle('কোন ধরনের কয়টা প্রশ্ন'),
+              SectionTitle(
+                  tr('কোন ধরনের কয়টা প্রশ্ন', 'How many of each type')),
               stepper('mcq', 'MCQ', Icons.checklist),
-              stepper('cq', 'সৃজনশীল', Icons.edit_note),
-              stepper('short', 'সংক্ষিপ্ত', Icons.short_text),
+              stepper('cq', tr('সৃজনশীল', 'Creative (CQ)'), Icons.edit_note),
+              stepper('short', tr('সংক্ষিপ্ত', 'Short'), Icons.short_text),
               const SizedBox(height: 10),
               ElevatedButton.icon(
                 onPressed: _generate,
                 icon: const Icon(Icons.auto_awesome),
-                label: const Text('প্রশ্ন বানাও'),
+                label: Text(tr('প্রশ্ন বানাও', 'Make questions')),
               ),
               if (_generated.isNotEmpty) ...<Widget>[
-                SectionTitle('বানানো প্রশ্ন (${bnNum(_generated.length)}টি)'),
+                SectionTitle(tr(
+                    'বানানো প্রশ্ন (${numStr(_generated.length)}টি)',
+                    'Generated questions (${numStr(_generated.length)})')),
                 ...List<Widget>.generate(
                   _generated.length,
                   (int i) =>
@@ -3582,9 +3875,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 ),
                 TextField(
                   controller: _name,
-                  decoration: const InputDecoration(
-                    labelText: 'সেটের নাম *',
-                    hintText: 'যেমন: Auto মডেল টেস্ট ১',
+                  decoration: InputDecoration(
+                    labelText: tr('সেটের নাম *', 'Set name *'),
+                    hintText:
+                        tr('যেমন: Auto মডেল টেস্ট ১', 'e.g. Auto Model Test 1'),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -3597,7 +3891,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                             MaterialPageRoute<void>(
                               builder: (_) => PaperPreviewScreen(
                                 title: _name.text.trim().isEmpty
-                                    ? 'প্রশ্নপত্র'
+                                    ? tr('প্রশ্নপত্র', 'Question paper')
                                     : _name.text.trim(),
                                 questions: List<Question>.of(_generated),
                               ),
@@ -3605,7 +3899,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                           );
                         },
                         icon: const Icon(Icons.description_outlined),
-                        label: const Text('A4 প্রশ্নপত্র'),
+                        label: Text(tr('A4 প্রশ্নপত্র', 'A4 question paper')),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -3615,14 +3909,14 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => PracticeScreen(
-                                title: 'Auto প্র্যাকটিস',
+                                title: tr('Auto প্র্যাকটিস', 'Auto practice'),
                                 questions: List<Question>.of(_generated),
                               ),
                             ),
                           );
                         },
                         icon: const Icon(Icons.play_arrow),
-                        label: const Text('প্র্যাকটিস'),
+                        label: Text(tr('প্র্যাকটিস', 'Practice')),
                       ),
                     ),
                   ],
@@ -3631,7 +3925,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 ElevatedButton.icon(
                   onPressed: _saveSet,
                   icon: const Icon(Icons.save),
-                  label: const Text('সেট সেভ করো'),
+                  label: Text(tr('সেট সেভ করো', 'Save set')),
                 ),
               ],
             ],
@@ -3660,7 +3954,10 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   List<Question> get _pool {
     return Store.instance.questions.where((Question e) {
       if (e.classNo != _classNo) return false;
-      if (_classNo > 8 && e.division != _division) return false;
+      if (_classNo > 8 &&
+          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+        return false;
+      }
       if (e.subject != _subject) return false;
       if (_type.isNotEmpty && e.type != _type) return false;
       return true;
@@ -3670,8 +3967,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   void _start() {
     final List<Question> pool = _pool..shuffle(Random());
     if (pool.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
+              'No questions in this class/subject yet'))));
       return;
     }
     Navigator.of(context).push(
@@ -3687,7 +3985,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subs = subjectsFor(_classNo, _division);
+    final List<String> subs =
+        Store.instance.subjectsWithRemote(_classNo, _division);
     if (!subs.contains(_subject)) _subject = subs.first;
     Widget stepper(String label, IconData icon, int value, String unit,
         void Function(int) set) {
@@ -3704,7 +4003,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                 icon: const Icon(Icons.remove_circle_outline),
                 onPressed: () => setState(() => set(value - 1)),
               ),
-              Text('${bnNum(value)} $unit',
+              Text('${numStr(value)} $unit',
                   style: const TextStyle(
                       fontSize: 15, fontWeight: FontWeight.w800)),
               IconButton(
@@ -3725,14 +4024,14 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: <Widget>[
-              SectionTitle('ক্লাস ও বিভাগ'),
+              SectionTitle(tr('ক্লাস ও বিভাগ', 'Class and division')),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: <Widget>[
                   for (final int c in classOptions)
                     ChoiceChip(
-                      label: Text(classShortName(c)),
+                      label: Text(classShortLabel(c)),
                       selected: _classNo == c,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
@@ -3753,7 +4052,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                     return ChoiceChip(
                       avatar: Icon(divisionIcon(d),
                           size: 17, color: on ? Colors.white : kPrimary),
-                      label: Text(d),
+                      label: Text(divisionLabel(d)),
                       selected: on,
                       selectedColor: kPrimary,
                       labelStyle:
@@ -3765,12 +4064,12 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                   }).toList(),
                 ),
               ],
-              SectionTitle('বিষয় ও ধরন'),
+              SectionTitle(tr('বিষয় ও ধরন', 'Subject and type')),
               DropdownButtonFormField<String>(
                 isExpanded: true,
                 key: ValueKey<String>('self-subject-$_subject'),
                 initialValue: _subject,
-                decoration: const InputDecoration(labelText: 'বিষয়'),
+                decoration: InputDecoration(labelText: tr('বিষয়', 'Subject')),
                 items: subs
                     .map((String s) =>
                         DropdownMenuItem<String>(value: s, child: Text(s)))
@@ -3784,7 +4083,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                 runSpacing: 6,
                 children: <Widget>[
                   ChoiceChip(
-                    label: const Text('সব ধরন'),
+                    label: Text(tr('সব ধরন', 'All types')),
                     selected: _type.isEmpty,
                     selectedColor: kPrimary,
                     labelStyle: TextStyle(
@@ -3795,7 +4094,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                   ),
                   ...questionTypes.entries.map(
                     (MapEntry<String, String> e) => ChoiceChip(
-                      label: Text(e.value),
+                      label: Text(typeLabel(e.key)),
                       selected: _type == e.key,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
@@ -3807,20 +4106,30 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                   ),
                 ],
               ),
-              SectionTitle('পরীক্ষার সেটিং'),
-              stepper('প্রশ্নের সংখ্যা', Icons.quiz, _count, 'টি',
+              SectionTitle(tr('পরীক্ষার সেটিং', 'Exam settings')),
+              stepper(
+                  tr('প্রশ্নের সংখ্যা', 'Number of questions'),
+                  Icons.quiz,
+                  _count,
+                  tr('টি', 'questions'),
                   (int v) => _count = v.clamp(1, 100)),
-              stepper('সময়', Icons.timer, _minutes, 'মিনিট',
+              stepper(
+                  tr('সময়', 'Time'),
+                  Icons.timer,
+                  _minutes,
+                  tr('মিনিট', 'minutes'),
                   (int v) => _minutes = v.clamp(1, 300)),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text('এই বিষয়ে মোট ${bnNum(_pool.length)}টি প্রশ্ন আছে',
+                child: Text(
+                    tr('এই বিষয়ে মোট ${numStr(_pool.length)}টি প্রশ্ন আছে',
+                        'This subject has ${numStr(_pool.length)} questions in total'),
                     style: TextStyle(color: kMuted)),
               ),
               ElevatedButton.icon(
                 onPressed: _start,
                 icon: const Icon(Icons.play_arrow),
-                label: const Text('পরীক্ষা শুরু করো'),
+                label: Text(tr('পরীক্ষা শুরু করো', 'Start exam')),
               ),
             ],
           ),
@@ -3902,12 +4211,14 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
   String get _clock {
     final int m = max(0, _secondsLeft) ~/ 60;
     final int s = max(0, _secondsLeft) % 60;
-    return '${bnNum(m)}:${s.toString().padLeft(2, '0')}';
+    return isEn
+        ? '$m:${s.toString().padLeft(2, '0')}'
+        : '${numStr(m)}:${bnNum(s).padLeft(2, '০')}';
   }
 
   @override
   Widget build(BuildContext context) {
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+    final List<String> letters = optionLetters();
     final (int right, int wrong, int known) = _score;
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -3936,11 +4247,18 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                     Expanded(
                       child: Text(
                         _submitted
-                            ? 'উত্তর দিয়েছ ${bnNum(_answered)} / '
-                                '${bnNum(widget.questions.length)}টি'
-                                '${known > 0 ? ' · সঠিক ${bnNum(right)} · ভুল ${bnNum(wrong)} · score ${bnNum(right)}/${bnNum(known)}' : ''}'
-                            : 'বাকি সময় $_clock · উত্তর দিয়েছ '
-                                '${bnNum(_answered)} / ${bnNum(widget.questions.length)}টি',
+                            ? tr(
+                                'উত্তর দিয়েছ ${numStr(_answered)} / '
+                                    '${numStr(widget.questions.length)}টি'
+                                    '${known > 0 ? ' · সঠিক ${numStr(right)} · ভুল ${numStr(wrong)} · score ${numStr(right)}/${numStr(known)}' : ''}',
+                                'Answered ${numStr(_answered)} / '
+                                    '${numStr(widget.questions.length)}'
+                                    '${known > 0 ? ' · Correct ${numStr(right)} · Wrong ${numStr(wrong)} · score ${numStr(right)}/${numStr(known)}' : ''}')
+                            : tr(
+                                'বাকি সময় $_clock · উত্তর দিয়েছ '
+                                    '${numStr(_answered)} / ${numStr(widget.questions.length)}টি',
+                                'Time left $_clock · Answered '
+                                    '${numStr(_answered)} / ${numStr(widget.questions.length)}'),
                         style: const TextStyle(
                             color: Colors.white, fontWeight: FontWeight.w700),
                       ),
@@ -3972,7 +4290,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             MathText(
-                              '${bnNum(i + 1)}. ${q.stem}',
+                              '${numStr(i + 1)}. ${q.stem}',
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
@@ -4026,7 +4344,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                         children: <Widget>[
                                           Expanded(
                                             child: MathText(
-                                              '${j < letters.length ? letters[j] : bnNum(j + 1)}. ${q.options[j]}',
+                                              '${j < letters.length ? letters[j] : numStr(j + 1)}. ${q.options[j]}',
                                               style: TextStyle(
                                                   fontSize: 13.5, color: kInk),
                                             ),
@@ -4063,15 +4381,17 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                             });
                                           },
                                   ),
-                                  const Expanded(
-                                      child: Text('খাতায় লিখে শেষ')),
+                                  Expanded(
+                                      child: Text(tr('খাতায় লিখে শেষ',
+                                          'Written in notebook, done'))),
                                 ],
                               ),
                             ],
                             if (_submitted && q.answer.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(top: 6),
-                                child: MathText('উত্তর: ${q.answer}',
+                                child: MathText(
+                                    '${tr('উত্তর', 'Answer')}: ${q.answer}',
                                     style: TextStyle(
                                         color: kInk,
                                         fontWeight: FontWeight.w700,
@@ -4090,7 +4410,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                   child: ElevatedButton.icon(
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.check),
-                    label: const Text('শেষ, ফিরে যাও'),
+                    label: Text(tr('শেষ, ফিরে যাও', 'Done, go back')),
                   ),
                 ),
             ],

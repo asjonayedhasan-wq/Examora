@@ -14,15 +14,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'data.dart';
 import 'store.dart';
 
-const String _envSupabaseUrl =
-    String.fromEnvironment('EXAMELIA_SUPABASE_URL');
+const String _envSupabaseUrl = String.fromEnvironment('EXAMELIA_SUPABASE_URL');
 const String _envSupabaseAnonKey =
     String.fromEnvironment('EXAMELIA_SUPABASE_ANON_KEY');
 
 // GitHub secret না থাকলে workflow খালি dart-define পাঠায়, তখন এই
 // প্রকাশ্য default মানগুলো ব্যবহার হবে।
-const String _defaultSupabaseUrl =
-    'https://dahivqabuhqnbxzjxzmp.supabase.co';
+const String _defaultSupabaseUrl = 'https://dahivqabuhqnbxzjxzmp.supabase.co';
 const String _defaultSupabasePublishableKey =
     'sb_publishable_SMV_49C0pLQzrtgy_mjObw_rbotuyxm';
 
@@ -256,9 +254,44 @@ class AuthController extends ChangeNotifier {
     await _onSession(_db.auth.currentSession);
   }
 
-  Future<void> updateProfile(String name, String username) async {
+  /// বর্তমান password ঠিক কিনা যাচাই (email+password দিয়ে আবার
+  /// sign in করে)। Google দিয়ে ঢোকা account-এও password set করা
+  /// থাকলে এটা চলবে।
+  Future<bool> verifyCurrentPassword(String password) async {
+    final String email = user?.email ?? '';
+    if (email.isEmpty || password.isEmpty) return false;
+    try {
+      await _db.auth.signInWithPassword(email: email, password: password);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Privacy: বর্তমান password যাচাই করে নতুন password set করে।
+  /// বর্তমানটা ভুল হলে StateError('wrong-current-password') throw করে।
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (!await verifyCurrentPassword(currentPassword)) {
+      throw StateError('wrong-current-password');
+    }
+    await _db.auth.updateUser(UserAttributes(password: newPassword));
+  }
+
+  /// Profile update। Username বদলালে বর্তমান password লাগবেই —
+  /// ভুল/না দিলে StateError('wrong-current-password')।
+  /// শুধু নাম বদলালে password লাগে না।
+  Future<void> updateProfile(String name, String username,
+      {String currentPassword = ''}) async {
     final User? u = user;
     if (u == null) return;
+    final String newUsername = username.trim();
+    if (newUsername != (profile?.username ?? '') &&
+        !await verifyCurrentPassword(currentPassword)) {
+      throw StateError('wrong-current-password');
+    }
     await _db.from('profiles').upsert(<String, dynamic>{
       'id': u.id,
       'email': u.email ?? '',
@@ -325,10 +358,10 @@ class AuthController extends ChangeNotifier {
                         'user_id': u.id,
                         'name': e.name,
                         'question_ids': e.questionIds,
-                        'created_at': DateTime.fromMillisecondsSinceEpoch(
-                                e.createdAt)
-                            .toUtc()
-                            .toIso8601String(),
+                        'created_at':
+                            DateTime.fromMillisecondsSinceEpoch(e.createdAt)
+                                .toUtc()
+                                .toIso8601String(),
                       })
                   .toList(),
             );
@@ -352,9 +385,12 @@ class AuthController extends ChangeNotifier {
     try {
       await _syncSetsAndMarks();
       await syncQuestions();
-      lastSyncMessage = 'Sync হয়ে গেছে ✓';
+      lastSyncMessage =
+          Store.instance.language == 'en' ? 'Synced ✓' : 'Sync হয়ে গেছে ✓';
     } catch (_) {
-      lastSyncMessage = 'ইন্টারনেট নেই — cache করা প্রশ্ন দিয়েই চলছে';
+      lastSyncMessage = Store.instance.language == 'en'
+          ? 'No internet — using cached questions'
+          : 'ইন্টারনেট নেই — cache করা প্রশ্ন দিয়েই চলছে';
     }
     syncing = false;
     notifyListeners();
@@ -382,15 +418,14 @@ class AuthController extends ChangeNotifier {
             .map((dynamic e) => remapQuestionId(e.toString()))
             .toSet()
             .toList(),
-        createdAt:
-            DateTime.tryParse((row['created_at'] ?? '').toString())
-                    ?.millisecondsSinceEpoch ??
-                0,
+        createdAt: DateTime.tryParse((row['created_at'] ?? '').toString())
+                ?.millisecondsSinceEpoch ??
+            0,
       );
     }
     final List<QuestionSet> all = merged.values.toList()
-      ..sort((QuestionSet a, QuestionSet b) =>
-          b.createdAt.compareTo(a.createdAt));
+      ..sort(
+          (QuestionSet a, QuestionSet b) => b.createdAt.compareTo(a.createdAt));
     await s.applySyncedSets(all);
 
     final Map<String, dynamic>? marks = await _db
@@ -543,16 +578,15 @@ class AuthController extends ChangeNotifier {
       _exactCount('questions', equals: <String, Object>{'is_deleted': false});
 
   Future<Map<String, int>> authorCounts() async {
-    final int published = await _exactCount('questions',
-        equals: <String, Object>{
-          'is_published': true,
-          'is_deleted': false,
-        });
-    final int draft = await _exactCount('questions',
-        equals: <String, Object>{
-          'is_published': false,
-          'is_deleted': false,
-        });
+    final int published =
+        await _exactCount('questions', equals: <String, Object>{
+      'is_published': true,
+      'is_deleted': false,
+    });
+    final int draft = await _exactCount('questions', equals: <String, Object>{
+      'is_published': false,
+      'is_deleted': false,
+    });
     final int deleted = await _exactCount('questions',
         equals: <String, Object>{'is_deleted': true});
     return <String, int>{
@@ -585,10 +619,13 @@ class AuthController extends ChangeNotifier {
             .map((Question q) => questionToRow(q))
             .toList());
       } catch (e) {
-        throw StateError(
-            '${b + 1} নম্বর batch-এ (মোট $batches batch) থেমেছে — '
-            '$doneটি প্রশ্ন উঠেছে। আবার চালালে বাকিটা উঠবে, '
-            'duplicate হবে না। (${friendlyAuthError(e)})');
+        throw StateError(Store.instance.language == 'en'
+            ? 'Stopped at batch ${b + 1} of $batches — '
+                '$done questions uploaded. Run again to finish the rest; '
+                'no duplicates. (${friendlyAuthError(e)})'
+            : '${b + 1} নম্বর batch-এ (মোট $batches batch) থেমেছে — '
+                '$doneটি প্রশ্ন উঠেছে। আবার চালালে বাকিটা উঠবে, '
+                'duplicate হবে না। (${friendlyAuthError(e)})');
       }
       done = end;
       onProgress?.call(done, questions.length);
@@ -597,9 +634,79 @@ class AuthController extends ChangeNotifier {
     return done;
   }
 
+  /// ড্যাশবোর্ডের সংখ্যা: questions table থেকে শুধু দরকারি কলাম
+  /// (class_no, division, subject, source, type, is_published) page
+  /// করে এনে client-এ group করা হয়। প্রতি সারিতে আলাদা count query
+  /// করলে শত শত query লাগত; এভাবে ১৫ হাজার+ প্রশ্নেও প্রতি ১০০০
+  /// row-তে একটা করে হালকা request (কয়েকটা একসাথে parallel)।
+  /// মুছে ফেলা (is_deleted) বাদ; published সংখ্যাই মূল, লুকানো আলাদা।
+  Future<List<DashboardRow>> authorDashboardRows() async {
+    const int page = 1000;
+    final int total = await _exactCount('questions',
+        equals: <String, Object>{'is_deleted': false});
+    final int pages = (total + page - 1) ~/ page;
+    final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
+    void absorb(List<dynamic> rows) {
+      for (final dynamic r in rows) {
+        final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
+        final int classNo =
+            normalizeClassNo((row['class_no'] as num?)?.toInt() ?? 0);
+        String division = (row['division'] ?? '').toString().trim();
+        if (classNo <= 8) {
+          division = '';
+        } else if (division.isEmpty) {
+          division = 'সাধারণ';
+        }
+        final String subject = (row['subject'] ?? '').toString();
+        final String source = (row['source'] ?? 'general').toString();
+        final String key = '$classNo|$division|$subject|$source';
+        final DashboardRow d = byKey.putIfAbsent(
+          key,
+          () => DashboardRow(
+            classNo: classNo,
+            division: division,
+            subject: subject,
+            source: source,
+          ),
+        );
+        if (row['is_published'] != true) {
+          d.hidden++;
+          continue;
+        }
+        switch ((row['type'] ?? '').toString()) {
+          case 'mcq':
+            d.mcq++;
+          case 'cq':
+            d.cq++;
+          case 'short':
+            d.short++;
+          default:
+            d.other++;
+        }
+      }
+    }
+
+    // একসাথে ৬টা page করে parallel — সার্ভারে চাপও কম, দ্রুতও হয়।
+    for (int start = 0; start < pages; start += 6) {
+      final List<Future<List<dynamic>>> jobs = <Future<List<dynamic>>>[
+        for (int p = start; p < start + 6 && p < pages; p++)
+          _db
+              .from('questions')
+              .select('class_no,division,subject,source,type,is_published')
+              .eq('is_deleted', false)
+              .order('id')
+              .range(p * page, p * page + page - 1),
+      ];
+      for (final List<dynamic> rows in await Future.wait(jobs)) {
+        absorb(rows);
+      }
+    }
+    return byKey.values.toList();
+  }
+
   Future<List<Map<String, dynamic>>> authorQuestions(String search) async {
-    dynamic q = _db.from('questions').select().order('updated_at',
-        ascending: false);
+    dynamic q =
+        _db.from('questions').select().order('updated_at', ascending: false);
     if (search.trim().isNotEmpty) {
       q = _db
           .from('questions')
@@ -613,8 +720,7 @@ class AuthController extends ChangeNotifier {
         .toList();
   }
 
-  Question questionFromRowPublic(Map<String, dynamic> r) =>
-      _questionFromRow(r);
+  Question questionFromRowPublic(Map<String, dynamic> r) => _questionFromRow(r);
 
   Future<void> authorUpsertQuestion(Question q, bool published) async {
     await _db.from('questions').upsert(
@@ -661,9 +767,8 @@ class AuthController extends ChangeNotifier {
         .limit(500);
     final List<dynamic> authorRows =
         await _db.from('authors').select('user_id');
-    final Set<String> authorIds = authorRows
-        .map((dynamic r) => (r as Map)['user_id'].toString())
-        .toSet();
+    final Set<String> authorIds =
+        authorRows.map((dynamic r) => (r as Map)['user_id'].toString()).toSet();
     return rows.map((dynamic r) {
       final Map<String, dynamic> m = Map<String, dynamic>.from(r as Map);
       m['is_author'] = authorIds.contains(m['id'].toString());
@@ -679,31 +784,70 @@ class AuthController extends ChangeNotifier {
   }
 }
 
+/// পরিচালনা ড্যাশবোর্ডের এক সারি: class + বিভাগ + বিষয় + উৎস অনুযায়ী
+/// ধরনভিত্তিক সংখ্যা (published)। লুকানো (খসড়া) আলাদা গোনা হয়।
+class DashboardRow {
+  DashboardRow({
+    required this.classNo,
+    required this.division,
+    required this.subject,
+    required this.source,
+  });
+  final int classNo;
+  final String division;
+  final String subject;
+  final String source;
+  int mcq = 0;
+  int cq = 0;
+  int short = 0;
+  int other = 0;
+  int hidden = 0;
+  int get total => mcq + cq + short + other;
+}
+
 String friendlyAuthError(Object e) {
+  final bool en = Store.instance.language == 'en';
+  String t(String bn, String english) => en ? english : bn;
   final String msg = e.toString().toLowerCase();
+  if (msg.contains('wrong-current-password')) {
+    return t('বর্তমান password ভুল হয়েছে — আবার লেখো',
+        'Current password is wrong — try again');
+  }
+  if (msg.contains('duplicate') ||
+      msg.contains('unique') ||
+      msg.contains('23505')) {
+    return t('এই username আগেই অন্য কেউ নিয়েছে — অন্য username দাও',
+        'This username is already taken — choose another');
+  }
   if (msg.contains('invalid login credentials')) {
-    return 'Email বা password ভুল হয়েছে';
+    return t('Email বা password ভুল হয়েছে', 'Wrong email or password');
   }
   if (msg.contains('email not confirmed')) {
-    return 'Email verification বাকি আছে — code দিয়ে নিশ্চিত করো';
+    return t('Email verification বাকি আছে — code দিয়ে নিশ্চিত করো',
+        'Email verification pending — confirm with the code');
   }
   if (msg.contains('already registered') || msg.contains('already exists')) {
-    return 'এই email দিয়ে আগেই অ্যাকাউন্ট আছে — Login করো';
+    return t('এই email দিয়ে আগেই অ্যাকাউন্ট আছে — Login করো',
+        'An account with this email already exists — log in');
   }
   if (msg.contains('rate limit') || msg.contains('too many')) {
-    return 'অনেকবার চেষ্টা হয়েছে — একটু পরে আবার চেষ্টা করো';
+    return t('অনেকবার চেষ্টা হয়েছে — একটু পরে আবার চেষ্টা করো',
+        'Too many attempts — try again in a bit');
   }
   if (msg.contains('password') && msg.contains('least')) {
-    return 'Password আরেকটু বড় দাও (কমপক্ষে ৬ অক্ষর)';
+    return t('Password আরেকটু বড় দাও (কমপক্ষে ৬ অক্ষর)',
+        'Use a longer password (at least 6 characters)');
   }
   if (msg.contains('socket') ||
       msg.contains('network') ||
       msg.contains('failed host') ||
       msg.contains('clientexception')) {
-    return 'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না';
+    return t('ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না', 'No internet connection');
   }
   if (msg.contains('token') || msg.contains('otp') || msg.contains('expired')) {
-    return 'Code ভুল বা মেয়াদ শেষ — নতুন code নাও';
+    return t('Code ভুল বা মেয়াদ শেষ — নতুন code নাও',
+        'Wrong or expired code — get a new one');
   }
-  return 'কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করো';
+  return t('কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করো',
+      'Something went wrong — please try again');
 }

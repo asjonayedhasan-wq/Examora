@@ -14,6 +14,9 @@ import 'higher_math_questions.dart';
 import 'hm_inter1_questions.dart';
 import 'hm_inter2_questions.dart';
 import 'ict_questions.dart';
+import 'bangla_byakoron_questions.dart';
+import 'physics_questions.dart';
+import 'chemistry_questions.dart';
 import 'theme.dart';
 
 class Question {
@@ -160,6 +163,15 @@ List<Question> allBuiltInQuestions() {
   for (final Question q in builtInIctQuestions()) {
     put(q);
   }
+  for (final Question q in builtInBanglaByakoronQuestions()) {
+    put(q);
+  }
+  for (final Question q in builtInPhysicsQuestions()) {
+    put(q);
+  }
+  for (final Question q in builtInChemistryQuestions()) {
+    put(q);
+  }
   return order.map((String id) => byId[id]!).toList();
 }
 
@@ -173,9 +185,11 @@ class Store extends ChangeNotifier {
   static const String _marksKey = 'examelia_marks_v1';
   static const String _remoteCacheKey = 'examelia_remote_cache_v1';
 
-  /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়।
+  /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়,
+  /// ভাষা 'bn' (বাংলা) / 'en' (English)।
   String themeName = 'white';
   double fontScale = 1.0;
+  String language = 'bn';
 
   /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
   final Map<String, String> reactions = <String, String>{}; // got/wrong/doubt
@@ -235,19 +249,22 @@ class Store extends ChangeNotifier {
     );
   }
 
-  List<Question> get remoteQuestions => List<Question>.unmodifiable(_remoteQuestions);
+  List<Question> get remoteQuestions =>
+      List<Question>.unmodifiable(_remoteQuestions);
   Set<String> get tombstoneIds => Set<String>.unmodifiable(_tombstoneIds);
   int get remoteCount => _remoteQuestions.length;
 
   /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
-  Future<void> mergeRemotePack(List<Question> pack, Set<String> tombstones) async {
+  Future<void> mergeRemotePack(
+      List<Question> pack, Set<String> tombstones) async {
     final Map<String, Question> byId = <String, Question>{
       for (final Question q in _remoteQuestions) q.id: q,
     };
     for (final Question q in pack) {
       byId[q.id] = q;
     }
-    await applyRemoteQuestions(byId.values.toList(), <String>{..._tombstoneIds, ...tombstones});
+    await applyRemoteQuestions(
+        byId.values.toList(), <String>{..._tombstoneIds, ...tombstones});
   }
 
   /// Account sync থেকে আসা set/marks বসায় (local-এও সেভ থাকে, offline চলবে)।
@@ -257,7 +274,8 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> applySyncedMarks(Map<String, String> r, Map<String, String> pr, Map<String, int> ra) async {
+  Future<void> applySyncedMarks(Map<String, String> r, Map<String, String> pr,
+      Map<String, int> ra) async {
     reactions
       ..clear()
       ..addAll(r.map((String k, String v) =>
@@ -268,8 +286,8 @@ class Store extends ChangeNotifier {
           MapEntry<String, String>(remapQuestionId(k), v)));
     ratings
       ..clear()
-      ..addAll(ra.map((String k, int v) =>
-          MapEntry<String, int>(remapQuestionId(k), v)));
+      ..addAll(ra.map(
+          (String k, int v) => MapEntry<String, int>(remapQuestionId(k), v)));
     await _saveMarks();
     notifyListeners();
   }
@@ -288,6 +306,7 @@ class Store extends ChangeNotifier {
         themeName = (j['theme'] ?? 'white').toString();
         fontScale =
             ((j['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.35);
+        language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
       } catch (_) {}
     }
     currentPalette = paletteFor(themeName);
@@ -297,11 +316,14 @@ class Store extends ChangeNotifier {
         final Map<String, dynamic> j =
             jsonDecode(marksRaw) as Map<String, dynamic>;
         (j['reactions'] as Map<String, dynamic>? ?? <String, dynamic>{})
-            .forEach((String k, dynamic v) => reactions[remapQuestionId(k)] = v.toString());
+            .forEach((String k, dynamic v) =>
+                reactions[remapQuestionId(k)] = v.toString());
         (j['priorities'] as Map<String, dynamic>? ?? <String, dynamic>{})
-            .forEach((String k, dynamic v) => priorities[remapQuestionId(k)] = v.toString());
+            .forEach((String k, dynamic v) =>
+                priorities[remapQuestionId(k)] = v.toString());
         (j['ratings'] as Map<String, dynamic>? ?? <String, dynamic>{}).forEach(
-            (String k, dynamic v) => ratings[remapQuestionId(k)] = (v as num?)?.toInt() ?? 0);
+            (String k, dynamic v) =>
+                ratings[remapQuestionId(k)] = (v as num?)?.toInt() ?? 0);
       } catch (_) {}
     }
     final String? qRaw = prefs.getString(_questionsKey);
@@ -320,15 +342,12 @@ class Store extends ChangeNotifier {
       try {
         final Map<String, dynamic> j =
             jsonDecode(remoteRaw) as Map<String, dynamic>;
-        _remoteQuestions =
-            ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
-                .map((dynamic e) =>
-                    Question.fromJson(e as Map<String, dynamic>))
-                .toList();
-        _tombstoneIds =
-            ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
-                .map((dynamic e) => remapQuestionId(e.toString()))
-                .toSet();
+        _remoteQuestions = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+            .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
+            .toList();
+        _tombstoneIds = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+            .map((dynamic e) => remapQuestionId(e.toString()))
+            .toSet();
       } catch (_) {}
     }
     final String? sRaw = prefs.getString(_setsKey);
@@ -455,6 +474,7 @@ class Store extends ChangeNotifier {
       jsonEncode(<String, dynamic>{
         'theme': themeName,
         'fontScale': fontScale,
+        'language': language,
       }),
     );
   }
@@ -462,6 +482,12 @@ class Store extends ChangeNotifier {
   Future<void> setTheme(String name) async {
     themeName = name;
     currentPalette = paletteFor(name);
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setLanguage(String lang) async {
+    language = lang == 'en' ? 'en' : 'bn';
     notifyListeners();
     await _saveSettings();
   }
@@ -514,10 +540,54 @@ class Store extends ChangeNotifier {
     await _saveMarks();
   }
 
+  /// বিষয়ের তালিকা: data.dart-এর তালিকা + প্রশ্ন থেকে পাওয়া নতুন বিষয়।
+  /// Database-এ নতুন বই/বিষয় উঠলে build ছাড়াই এখানে দেখা যাবে।
+  /// SSC/HSC-তে বিভাগ মিলতে হবে; বিভাগ ফাঁকা থাকা প্রশ্নের বিষয়
+  /// 'সাধারণ' বিভাগে দেখায় (যাতে হারিয়ে না যায়)।
+  List<String> subjectsWithRemote(int classNo, String division) {
+    classNo = normalizeClassNo(classNo);
+    final List<String> result = List<String>.of(subjectsFor(classNo, division));
+    for (final Question q in questions) {
+      if (normalizeClassNo(q.classNo) != classNo) continue;
+      if (classNo > 8) {
+        final String d = q.division.isEmpty ? 'সাধারণ' : q.division;
+        if (d != division) continue;
+      }
+      if (q.subject.isNotEmpty && !result.contains(q.subject)) {
+        result.add(q.subject);
+      }
+    }
+    return result;
+  }
+
+  /// অধ্যায়ের তালিকা: বইয়ের জানা অধ্যায় + প্রশ্ন থেকে পাওয়া নতুন অধ্যায়।
+  /// জানা তালিকা না থাকলে প্রশ্নের অধ্যায়গুলোই দেখায় (সাধারণ
+  /// 'অধ্যায় ১-১২' নাম দিয়ে ভরে না); প্রশ্নও না থাকলে সাধারণ নাম।
+  List<String> chaptersWithRemote(String subject, int classNo) {
+    classNo = normalizeClassNo(classNo);
+    final List<String> fromQuestions = <String>[];
+    for (final Question q in questions) {
+      if (normalizeClassNo(q.classNo) != classNo) continue;
+      if (q.subject != subject) continue;
+      if (q.chapter.isNotEmpty && !fromQuestions.contains(q.chapter)) {
+        fromQuestions.add(q.chapter);
+      }
+    }
+    final List<String>? known = subjectChapters['$subject|$classNo'];
+    if (known != null) {
+      return <String>[
+        ...known,
+        ...fromQuestions.where((String c) => !known.contains(c)),
+      ];
+    }
+    if (fromQuestions.isNotEmpty) return fromQuestions;
+    return chaptersFor(subject, classNo);
+  }
+
   Future<QuestionSet> duplicateSet(QuestionSet set) async {
     final QuestionSet copy = QuestionSet(
       id: newId(),
-      name: '${set.name} (কপি)',
+      name: language == 'en' ? '${set.name} (copy)' : '${set.name} (কপি)',
       questionIds: List<String>.of(set.questionIds),
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
