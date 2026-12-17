@@ -11,6 +11,30 @@ const List<String> divisions = <String>[
   'ব্যবসায় শিক্ষা'
 ];
 
+/// যেসব বিষয় একাধিক বিভাগে পড়ানো হয় কিন্তু প্রশ্ন database-এ
+/// একবারই (এক বিভাগের নামে) তোলা থাকে। key: 'classNo|subject',
+/// value: যেসব বিভাগে বিষয়টা দেখাবে। যেমন SSC বিজ্ঞান মানবিক
+/// নামে তোলা থাকলেও ব্যবসায় শিক্ষাতেও দেখাবে; কৃষি শিক্ষা
+/// বিজ্ঞান/মানবিক/ব্যবসায় তিন বিভাগেই দেখাবে।
+const Map<String, List<String>> sharedSubjectDivisions = <String, List<String>>{
+  '9|বিজ্ঞান': <String>['মানবিক', 'ব্যবসায় শিক্ষা'],
+  '9|কৃষি শিক্ষা': <String>['বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
+};
+
+/// [subject]-এর প্রশ্ন (database-এ [storedDivision] নামে তোলা)
+/// [wantDivision] বিভাগে দেখাবে কিনা। সাধারণ বিষয়ে বিভাগ
+/// হুবহু মিলতে হবে; shared বিষয়ে দুটোই তালিকার ভিতরে থাকলেই হবে।
+bool subjectVisibleInDivision(
+    int classNo, String subject, String storedDivision, String wantDivision) {
+  final String stored = storedDivision.isEmpty ? 'সাধারণ' : storedDivision;
+  if (stored == wantDivision) return true;
+  final List<String>? shared =
+      sharedSubjectDivisions['${normalizeClassNo(classNo)}|$subject'];
+  return shared != null &&
+      shared.contains(stored) &&
+      shared.contains(wantDivision);
+}
+
 /// ক্লাসের তালিকা: ক্লাস ৩-৮ আলাদা, তারপর SSC, তারপর HSC।
 /// ভিতরে SSC = 9, HSC = 11 হিসেবে থাকে (database-এর class_no-ও তাই);
 /// পুরনো 10 এলে SSC (9), 12 এলে HSC (11) ধরা হয়।
@@ -69,8 +93,7 @@ const Map<String, String> sourceNames = <String, String>{
 List<String> sourcesForSubject(int classNo, String subject) {
   classNo = normalizeClassNo(classNo);
   if (classNo >= 11 &&
-      (subject == 'উচ্চতর গণিত ১ম পত্র' ||
-          subject == 'উচ্চতর গণিত ২য় পত্র')) {
+      (subject == 'উচ্চতর গণিত ১ম পত্র' || subject == 'উচ্চতর গণিত ২য় পত্র')) {
     return const <String>['akkharpatra', 'board', 'textbook', 'college'];
   }
   if (classNo >= 11 && subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
@@ -244,7 +267,6 @@ const List<String> ictChapters = <String>[
   'পরিশিষ্ট: বোর্ড প্রশ্ন ২০২৫ ও মডেল প্রশ্ন ২০২৬',
 ];
 
-
 /// বাংলা ভাষার ব্যাকরণ ও নির্মিতি (নবম-দশম) ৪৯ পরিচ্ছেদ।
 const List<String> banglaByakoronChapters910 = <String>[
   'পরিচ্ছেদ ১: ভাষা ও বাংলা ভাষা',
@@ -415,7 +437,8 @@ List<String> subjectsFor(int classNo, String division) {
       'কৃষি শিক্ষা',
     ];
   }
-  if (classNo == 9) { // SSC
+  if (classNo == 9) {
+    // SSC
     if (division == 'সাধারণ') {
       return const <String>[
         'বাংলা ১ম পত্র',

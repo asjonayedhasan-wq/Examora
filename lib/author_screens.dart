@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
@@ -25,73 +26,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   List<DashboardRow>? _dash;
   bool _dashLoading = false;
   String? _dashError;
-
-  /// বইয়ের built-in প্রশ্ন (একবারই বানানো হয়)।
-  late final List<Question> _builtIns = allBuiltInQuestions();
-  bool _migrating = false;
-  int _migrateDone = 0;
-  String? _migrateMsg;
-
-  Future<void> _migrateBuiltIns() async {
-    final int total = _builtIns.length;
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(tr('সব বইয়ের প্রশ্ন database-এ তোলো',
-            'Upload all book questions to the database')),
-        content: Text(tr(
-          'অ্যাপের ভিতরের বইয়ের মোট ${numStr(total)}টি প্রশ্ন Supabase database-এ '
-              'উঠবে। একটু সময় লাগতে পারে, ইন্টারনেট চালু রেখো।\n\n'
-              'আগে তোলা থাকলে আবার চালালেও duplicate হবে না।',
-          'All ${numStr(total)} built-in book questions will be uploaded '
-              'to the Supabase database. It may take a while; keep the '
-              'internet on.\n\nRunning it again will not create duplicates.',
-        )),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(tr('থাক', 'Cancel')),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(tr('তোলো', 'Upload')),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    setState(() {
-      _migrating = true;
-      _migrateDone = 0;
-      _migrateMsg = null;
-    });
-    try {
-      final int n = await AuthController.instance.authorMigrateBuiltIns(
-        _builtIns,
-        onProgress: (int done, int t) {
-          if (mounted) setState(() => _migrateDone = done);
-        },
-      );
-      final int inDb = await AuthController.instance.authorQuestionCount();
-      if (!mounted) return;
-      setState(() {
-        _migrating = false;
-        _migrateMsg = tr(
-            'হয়ে গেছে ✓ ${numStr(n)}টি প্রশ্ন database-এ উঠেছে। '
-                'যাচাই করে দেখলাম, Supabase-এ এখন মোট ${numStr(inDb)}টি প্রশ্ন আছে।',
-            'Done ✓ ${numStr(n)} questions uploaded to the database. '
-                'Verified: Supabase now has ${numStr(inDb)} questions in total.');
-      });
-      _load();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _migrating = false;
-        _migrateMsg = e is StateError ? e.message : friendlyAuthError(e);
-      });
-      _load();
-    }
-  }
 
   @override
   void initState() {
@@ -213,7 +147,18 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     DashboardRow rowFor(String division, String subject, String source) {
       final String key = '$classNo|$division|$subject|$source';
       used.add(key);
-      return byKey[key] ??
+      DashboardRow? row = byKey[key];
+      // Shared বিষয় (যেমন SSC বিজ্ঞান): প্রশ্ন এক বিভাগের নামে
+      // তোলা থাকলেও অন্য বিভাগের সারিতেও একই সংখ্যা সবুজ দেখাবে।
+      // মোট হিসাবে database-এর সারি একবারই গোনা হয় (নিচের total)।
+      final List<String>? shared = sharedSubjectDivisions['$classNo|$subject'];
+      if (shared != null) {
+        for (final String d in shared) {
+          used.add('$classNo|$d|$subject|$source');
+          row ??= byKey['$classNo|$d|$subject|$source'];
+        }
+      }
+      return row ??
           DashboardRow(
             classNo: classNo,
             division: division,
@@ -477,78 +422,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           ),
           const SizedBox(height: 8),
           _dashboardCard(),
-          const SizedBox(height: 6),
-          Card(
-            child: ListTile(
-              leading: Icon(Icons.library_books, color: kPrimary),
-              title: Text(tr(
-                  'অ্যাপের ভিতরে এখন ${numStr(Store.instance.questions.length)}টি প্রশ্ন',
-                  'The app currently has ${numStr(Store.instance.questions.length)} questions')),
-              subtitle: Text(tr(
-                      'বইয়ের built-in প্রশ্নসহ। নিচের বাটনে সব একবারে ',
-                      'Including built-in book questions. Use the button below to upload all ') +
-                  tr('Supabase-এ তোলা যাবে।', 'to Supabase at once.')),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Icon(Icons.cloud_upload_outlined, color: kPrimary),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          tr('সব বইয়ের প্রশ্ন database-এ তোলো',
-                              'Upload all book questions to the database'),
-                          style: TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    tr(
-                        'অ্যাপের ভিতরের বইয়ের ${numStr(_builtIns.length)}টি প্রশ্ন '
-                            'একবারে Supabase-এ উঠবে। আবার চালালেও duplicate হবে না।',
-                        'All ${numStr(_builtIns.length)} built-in book questions will be '
-                            'uploaded to Supabase at once. Running again will not create duplicates.'),
-                    style: TextStyle(color: kMuted, height: 1.4),
-                  ),
-                  if (_migrating) ...<Widget>[
-                    const SizedBox(height: 12),
-                    LinearProgressIndicator(
-                      value: _builtIns.isEmpty
-                          ? null
-                          : _migrateDone / _builtIns.length,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                        tr('উঠছে… ${numStr(_migrateDone)} / ${numStr(_builtIns.length)}টি প্রশ্ন',
-                            'Uploading… ${numStr(_migrateDone)} / ${numStr(_builtIns.length)} questions'),
-                        style: TextStyle(color: kMuted)),
-                  ],
-                  if (_migrateMsg != null) ...<Widget>[
-                    const SizedBox(height: 10),
-                    Text(_migrateMsg!, style: const TextStyle(height: 1.4)),
-                  ],
-                  const SizedBox(height: 12),
-                  ElevatedButton.icon(
-                    onPressed: _migrating ? null : _migrateBuiltIns,
-                    icon: const Icon(Icons.cloud_upload_outlined),
-                    label: Text(_migrating
-                        ? tr('তোলা হচ্ছে…', 'Uploading…')
-                        : tr('সব বইয়ের প্রশ্ন database-এ তোলো',
-                            'Upload all book questions to the database')),
-                  ),
-                ],
-              ),
-            ),
-          ),
           const SizedBox(height: 6),
           Card(
             child: Column(
@@ -978,10 +851,81 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   final TextEditingController _json = TextEditingController();
   bool _busy = false;
 
+  /// প্রতি ফাইল/paste-এর ফলাফল (কতটি উঠল বা error)।
+  final List<String> _results = <String>[];
+
   @override
   void dispose() {
     _json.dispose();
     super.dispose();
+  }
+
+  List<Question> _parse(String text) {
+    final dynamic decoded = jsonDecode(text);
+    if (decoded is! List) {
+      throw const FormatException('array');
+    }
+    final List<Question> questions = decoded
+        .map((dynamic e) =>
+            Question.fromJson(Map<String, dynamic>.from(e as Map)))
+        .where((Question q) => q.id.isNotEmpty && q.stem.isNotEmpty)
+        .toList();
+    if (questions.isEmpty) {
+      throw const FormatException('empty');
+    }
+    return questions;
+  }
+
+  String _errorText(Object e) => e is FormatException
+      ? tr('JSON ঠিকমতো লেখা হয়নি — আবার দেখো',
+          'The JSON is not written correctly — check again')
+      : friendlyAuthError(e);
+
+  /// একটা JSON লেখা import করে ফলাফলের লাইন ফেরত দেয়।
+  Future<String> _importText(String label, String text) async {
+    try {
+      final List<Question> questions = _parse(text);
+      final int n = await AuthController.instance.authorBulkImport(questions);
+      return tr('$label: ${numStr(n)}টি প্রশ্ন Supabase-এ উঠেছে ✓',
+          '$label: ${numStr(n)} questions uploaded to Supabase ✓');
+    } catch (e) {
+      return '$label: ✗ ${_errorText(e)}';
+    }
+  }
+
+  /// সরাসরি .json ফাইল বেছে আপলোড (একসাথে কয়েকটা ফাইলও হয়)।
+  Future<void> _pickFiles() async {
+    setState(() => _busy = true);
+    try {
+      final List<PlatformFile> files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: <String>['json'],
+      );
+      if (files.isEmpty) return; // বাতিল করেছে
+      for (final PlatformFile file in files) {
+        final List<int> bytes = await file.readAsBytes();
+        final String line = await _importText(file.name, utf8.decode(bytes));
+        if (mounted) setState(() => _results.insert(0, line));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _results.insert(0, '✗ ${_errorText(e)}'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importPaste() async {
+    setState(() => _busy = true);
+    final String line =
+        await _importText(tr('Paste করা JSON', 'Pasted JSON'), _json.text);
+    if (mounted) {
+      setState(() {
+        _results.insert(0, line);
+        _busy = false;
+      });
+    }
   }
 
   @override
@@ -993,69 +937,52 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         children: <Widget>[
           Text(
             tr(
-                'প্রশ্নের JSON array paste করো। প্রতিটা প্রশ্নে থাকবে: '
-                    'id, classNo, division, subject, chapter, source, type, stem, '
-                    'options, board, year, answer, sourceLabel। '
-                    'একই id থাকলে আগেরটা বদলে যাবে, duplicate হবে না।',
-                'Paste a JSON array of questions. Each question needs: '
-                    'id, classNo, division, subject, chapter, source, type, stem, '
-                    'options, board, year, answer, sourceLabel. '
+                'সরাসরি .json ফাইল বেছে আপলোড করো (একসাথে কয়েকটা ফাইলও '
+                    'বাছা যাবে), অথবা নিচে JSON array paste করো। প্রতিটা '
+                    'প্রশ্নে থাকবে: id, classNo, division, subject, chapter, '
+                    'source, type, stem, options, board, year, answer, '
+                    'sourceLabel। একই id থাকলে আগেরটা বদলে যাবে, '
+                    'duplicate হবে না।',
+                'Pick .json file(s) to upload directly (several at once '
+                    'is fine), or paste a JSON array below. Each question '
+                    'needs: id, classNo, division, subject, chapter, source, '
+                    'type, stem, options, board, year, answer, sourceLabel. '
                     'Same id replaces the old one; no duplicates.'),
             style: TextStyle(color: kMuted, height: 1.45),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: _busy ? null : _pickFiles,
+            icon: const Icon(Icons.upload_file_outlined),
+            label: Text(_busy
+                ? tr('আপলোড হচ্ছে…', 'Uploading…')
+                : tr('ফাইল বেছে আপলোড', 'Pick file(s) to upload')),
+          ),
+          const SizedBox(height: 18),
           TextField(
             controller: _json,
-            maxLines: 12,
+            maxLines: 10,
             decoration: const InputDecoration(
               hintText: '[{"id":"...","classNo":9,"subject":"গণিত",…}]',
             ),
           ),
           const SizedBox(height: 14),
-          ElevatedButton(
-            onPressed: _busy
-                ? null
-                : () async {
-                    setState(() => _busy = true);
-                    try {
-                      final dynamic decoded = jsonDecode(_json.text);
-                      if (decoded is! List) {
-                        throw FormatException(
-                            tr('array লাগবে', 'array required'));
-                      }
-                      final List<Question> questions = decoded
-                          .map((dynamic e) => Question.fromJson(
-                              Map<String, dynamic>.from(e as Map)))
-                          .where((Question q) =>
-                              q.id.isNotEmpty && q.stem.isNotEmpty)
-                          .toList();
-                      if (questions.isEmpty) {
-                        throw FormatException(
-                            tr('প্রশ্ন পাওয়া যায়নি', 'No questions found'));
-                      }
-                      final int n = await AuthController.instance
-                          .authorBulkImport(questions);
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: Text(tr(
-                                '${numStr(n)}টি প্রশ্ন Supabase-এ উঠেছে ✓',
-                                '${numStr(n)} questions uploaded to Supabase ✓'))));
-                        Navigator.of(context).pop();
-                      }
-                    } catch (e) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: Text(e is FormatException
-                                ? tr('JSON ঠিকমতো লেখা হয়নি — আবার দেখো',
-                                    'The JSON is not written correctly — check again')
-                                : friendlyAuthError(e))));
-                      }
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-            child: Text(tr('Import করো', 'Import')),
+          OutlinedButton(
+            onPressed: _busy ? null : _importPaste,
+            child: Text(tr('Paste করা JSON Import করো', 'Import pasted JSON')),
           ),
+          if (_results.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 18),
+            Text(tr('ফলাফল', 'Result'),
+                style: TextStyle(fontWeight: FontWeight.w800, color: kPrimary)),
+            const SizedBox(height: 6),
+            ..._results.map(
+              (String r) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(r, style: const TextStyle(height: 1.4)),
+              ),
+            ),
+          ],
         ],
       ),
     );

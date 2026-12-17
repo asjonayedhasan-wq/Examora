@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
 import 'i18n.dart';
-import 'screens.dart' show SettingsScreen, exameliaTab;
+import 'screens.dart' show exameliaTab;
 import 'store.dart';
 import 'theme.dart';
 
@@ -1026,11 +1026,6 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
                 openAuthor();
               },
             ),
-          ListTile(
-            leading: const Icon(Icons.settings_outlined),
-            title: const Text('Settings'),
-            onTap: () => go(const SettingsScreen()),
-          ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.sync),

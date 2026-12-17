@@ -11,11 +11,38 @@ import 'auth_service.dart';
 import 'data.dart';
 import 'i18n.dart';
 import 'math_text.dart';
+import 'paper_pdf.dart';
 import 'store.dart';
 import 'theme.dart';
 
 /// নিচের ট্যাব বদলানোর জন্য (সেট সেভ হলে সেভ করা ট্যাবে যাওয়া)।
 final ValueNotifier<int> exameliaTab = ValueNotifier<int>(0);
+
+/// প্রশ্নপত্র PDF download (web-এ download, mobile-এ share/save)।
+Future<void> downloadPaper(
+  BuildContext context, {
+  required String title,
+  required List<Question> questions,
+  bool includeAnswers = false,
+  bool answerKeyOnly = false,
+}) async {
+  try {
+    await downloadPaperPdf(
+      context,
+      title: title,
+      questions: questions,
+      includeAnswers: includeAnswers,
+      answerKeyOnly: answerKeyOnly,
+    );
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'PDF বানানো যায়নি — ইন্টারনেট চালু করে আবার চেষ্টা করো',
+              'Could not make the PDF — turn on the internet and try again'))));
+    }
+  }
+}
 
 Widget tagChip(String text, {bool amber = false}) {
   return Container(
@@ -173,12 +200,6 @@ class _ClassPickerState extends State<ClassPicker> {
                             fontWeight: FontWeight.w800,
                             color: kPrimary,
                           ),
-                        ),
-                        Text(
-                          c > 8
-                              ? tr('বিভাগ আছে', 'Has divisions')
-                              : tr('সাধারণ', 'General'),
-                          style: TextStyle(fontSize: 10, color: kMuted),
                         ),
                       ],
                     ),
@@ -427,7 +448,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
     for (final Question e in Store.instance.questions) {
       if (e.classNo != _classNo || e.subject != _subject) continue;
       if (_classNo > 8 &&
-          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+          !subjectVisibleInDivision(
+              _classNo, e.subject, e.division, _division)) {
         continue;
       }
       if (e.source.isNotEmpty && !result.contains(e.source)) {
@@ -442,7 +464,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
     return Store.instance.questions.where((Question e) {
       if (e.classNo != _classNo) return false;
       if (_classNo > 8 &&
-          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+          !subjectVisibleInDivision(
+              _classNo, e.subject, e.division, _division)) {
         return false;
       }
       if (e.subject != _subject) return false;
@@ -1773,23 +1796,46 @@ class _SortScreenState extends State<SortScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: OutlinedButton.icon(
-              onPressed: _list.isEmpty
-                  ? null
-                  : () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => PaperPreviewScreen(
-                            title: _name.text.trim().isEmpty
-                                ? tr('প্রশ্নপত্র', 'Question paper')
-                                : _name.text.trim(),
-                            questions: List<Question>.of(_list),
-                          ),
-                        ),
-                      );
-                    },
-              icon: Icon(Icons.description_outlined),
-              label: Text(tr('A4 প্রশ্নপত্র দেখুন', 'View A4 question paper')),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _list.isEmpty
+                        ? null
+                        : () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => PaperPreviewScreen(
+                                  title: _name.text.trim().isEmpty
+                                      ? tr('প্রশ্নপত্র', 'Question paper')
+                                      : _name.text.trim(),
+                                  questions: List<Question>.of(_list),
+                                ),
+                              ),
+                            );
+                          },
+                    icon: Icon(Icons.description_outlined),
+                    label: Text(
+                        tr('A4 প্রশ্নপত্র দেখুন', 'View A4 question paper')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _list.isEmpty
+                        ? null
+                        : () => downloadPaper(
+                              context,
+                              title: _name.text.trim().isEmpty
+                                  ? tr('প্রশ্নপত্র', 'Question paper')
+                                  : _name.text.trim(),
+                              questions: List<Question>.of(_list),
+                            ),
+                    icon: Icon(Icons.download_outlined),
+                    label: Text(tr('PDF Download', 'Download PDF')),
+                  ),
+                ),
+              ],
             ),
           ),
           Padding(
@@ -1971,6 +2017,14 @@ class SetViewScreen extends StatelessWidget {
           appBar: AppBar(
             title: Text(set.name),
             actions: <Widget>[
+              IconButton(
+                tooltip: tr('PDF Download', 'Download PDF'),
+                icon: Icon(Icons.download_outlined),
+                onPressed: list.isEmpty
+                    ? null
+                    : () => downloadPaper(context,
+                        title: set.name, questions: list),
+              ),
               IconButton(
                 tooltip: tr('সেট মুছো', 'Delete set'),
                 icon: Icon(Icons.delete_outline),
@@ -2666,7 +2720,56 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
             icon: Icon(_showAnswers ? Icons.visibility_off : Icons.visibility),
             onPressed: () => setState(() => _showAnswers = !_showAnswers),
           ),
+          IconButton(
+            tooltip: tr('PDF Download', 'Download PDF'),
+            icon: Icon(Icons.download_outlined),
+            onPressed: widget.questions.isEmpty
+                ? null
+                : () => downloadPaper(
+                      context,
+                      title: widget.title,
+                      questions: widget.questions,
+                      includeAnswers: _showAnswers,
+                    ),
+          ),
         ],
+      ),
+      bottomNavigationBar: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: widget.questions.isEmpty
+                    ? null
+                    : () => downloadPaper(
+                          context,
+                          title: widget.title,
+                          questions: widget.questions,
+                          includeAnswers: _showAnswers,
+                        ),
+                icon: Icon(Icons.download_outlined),
+                label: Text(tr(
+                    'প্রশ্নপত্র PDF Download', 'Download question paper PDF')),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: widget.questions.isEmpty
+                    ? null
+                    : () => downloadPaper(
+                          context,
+                          title: widget.title,
+                          questions: widget.questions,
+                          answerKeyOnly: true,
+                        ),
+                icon: Icon(Icons.fact_check_outlined),
+                label: Text(tr('উত্তরমালা PDF', 'Answer key PDF')),
+              ),
+            ),
+          ],
+        ),
       ),
       body: ListView.builder(
         padding: const EdgeInsets.all(16),
@@ -2843,8 +2946,19 @@ class AnswerKeyScreen extends StatelessWidget {
     final List<Question> withAnswers =
         questions.where((Question q) => q.answer.isNotEmpty).toList();
     return Scaffold(
-      appBar:
-          AppBar(title: Text(tr('$title · উত্তরমালা', '$title · Answer key'))),
+      appBar: AppBar(
+        title: Text(tr('$title · উত্তরমালা', '$title · Answer key')),
+        actions: <Widget>[
+          IconButton(
+            tooltip: tr('উত্তরমালা PDF Download', 'Download answer key PDF'),
+            icon: Icon(Icons.download_outlined),
+            onPressed: withAnswers.isEmpty
+                ? null
+                : () => downloadPaper(context,
+                    title: title, questions: questions, answerKeyOnly: true),
+          ),
+        ],
+      ),
       body: withAnswers.isEmpty
           ? Center(
               child: Padding(
@@ -2948,8 +3062,6 @@ class QuickActions extends StatelessWidget {
           const SizedBox(width: 8),
           item(Icons.timer, 'Self Test', const Color(0xFFEA580C),
               const SelfTestSetupScreen()),
-          const SizedBox(width: 8),
-          item(Icons.settings, 'Settings', kPrimary, const SettingsScreen()),
         ],
       ),
     );
@@ -3457,7 +3569,11 @@ class _SearchScreenState extends State<SearchScreen> {
     final String q = _query.trim().toLowerCase();
     return Store.instance.questions.where((Question e) {
       if (_classNo != null && e.classNo != _classNo) return false;
-      if (_division.isNotEmpty && e.division != _division) return false;
+      if (_division.isNotEmpty &&
+          !subjectVisibleInDivision(
+              e.classNo, e.subject, e.division, _division)) {
+        return false;
+      }
       if (_subject.isNotEmpty && e.subject != _subject) return false;
       if (_type.isNotEmpty && e.type != _type) return false;
       if (q.isNotEmpty &&
@@ -3674,7 +3790,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     return Store.instance.questions.where((Question e) {
       if (e.classNo != _classNo) return false;
       if (_classNo > 8 &&
-          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+          !subjectVisibleInDivision(
+              _classNo, e.subject, e.division, _division)) {
         return false;
       }
       if (e.subject != _subject) return false;
@@ -3955,7 +4072,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     return Store.instance.questions.where((Question e) {
       if (e.classNo != _classNo) return false;
       if (_classNo > 8 &&
-          (e.division.isEmpty ? 'সাধারণ' : e.division) != _division) {
+          !subjectVisibleInDivision(
+              _classNo, e.subject, e.division, _division)) {
         return false;
       }
       if (e.subject != _subject) return false;

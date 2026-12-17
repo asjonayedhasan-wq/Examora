@@ -6,17 +6,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'bangla_questions.dart';
 import 'data.dart';
-import 'bangla_sahitya_questions.dart';
-import 'book_questions.dart';
-import 'higher_math_questions.dart';
-import 'hm_inter1_questions.dart';
-import 'hm_inter2_questions.dart';
-import 'ict_questions.dart';
-import 'bangla_byakoron_questions.dart';
-import 'physics_questions.dart';
-import 'chemistry_questions.dart';
 import 'theme.dart';
 
 class Question {
@@ -131,49 +121,10 @@ class QuestionSet {
   }
 }
 
-/// বইয়ের সব built-in প্রশ্ন একসাথে (id অনুযায়ী duplicate বাদ,
-/// পরের ফাইলেরটা জেতে — _rebuildQuestions-এর মতোই)।
-/// Database migration-এ এই তালিকাটাই Supabase-এ ওঠে।
-List<Question> allBuiltInQuestions() {
-  final Map<String, Question> byId = <String, Question>{};
-  final List<String> order = <String>[];
-  void put(Question q) {
-    if (!byId.containsKey(q.id)) order.add(q.id);
-    byId[q.id] = q;
-  }
-
-  for (final Question q in builtInBookQuestions()) {
-    put(q);
-  }
-  for (final Question q in builtInHigherMathQuestions()) {
-    put(q);
-  }
-  for (final Question q in builtInBanglaQuestions()) {
-    put(q);
-  }
-  for (final Question q in builtInBanglaSahityaQuestions()) {
-    put(q);
-  }
-  for (final Question q in builtInHmInter1Questions()) {
-    put(q);
-  }
-  for (final Question q in builtInHmInter2Questions()) {
-    put(q);
-  }
-  for (final Question q in builtInIctQuestions()) {
-    put(q);
-  }
-  for (final Question q in builtInBanglaByakoronQuestions()) {
-    put(q);
-  }
-  for (final Question q in builtInPhysicsQuestions()) {
-    put(q);
-  }
-  for (final Question q in builtInChemistryQuestions()) {
-    put(q);
-  }
-  return order.map((String id) => byId[id]!).toList();
-}
+/// আগে বইয়ের প্রশ্ন app-এর ভিতরে built-in ছিল; migration-এর পর
+/// সব প্রশ্ন Supabase database-এ, app হালকা। পুরনো code যাতে না
+/// ভাঙে সেজন্য ফাঁকা তালিকা ফেরত দেয়।
+List<Question> allBuiltInQuestions() => const <Question>[];
 
 class Store extends ChangeNotifier {
   Store._();
@@ -205,7 +156,7 @@ class Store extends ChangeNotifier {
   List<Question> _remoteQuestions = <Question>[];
   Set<String> _tombstoneIds = <String>{};
 
-  /// built-in + নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
+  /// নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
   /// একই id হলে Supabase-এরটাই জেতে; tombstone থাকলে প্রশ্নটা সরে যায়।
   void _rebuildQuestions() {
     final Map<String, Question> byId = <String, Question>{};
@@ -215,9 +166,6 @@ class Store extends ChangeNotifier {
       byId[q.id] = q;
     }
 
-    for (final Question q in allBuiltInQuestions()) {
-      put(q);
-    }
     for (final Question q in _localQuestions) {
       put(q);
     }
@@ -361,8 +309,8 @@ class Store extends ChangeNotifier {
         sets = <QuestionSet>[];
       }
     }
-    // বইয়ের built-in প্রশ্ন প্রতিবার যোগ হয়, সেভ করা হয় না,
-    // তাই ডুপ্লিকেট হয় না। নিজের প্রশ্ন আর Supabase cache আলাদা থাকে।
+    // প্রশ্ন আসে Supabase cache আর নিজের যোগ করা প্রশ্ন থেকে;
+    // built-in প্রশ্ন আর app-এর ভিতরে নেই (database-এ আছে)।
     _rebuildQuestions();
     notifyListeners();
   }
@@ -549,9 +497,9 @@ class Store extends ChangeNotifier {
     final List<String> result = List<String>.of(subjectsFor(classNo, division));
     for (final Question q in questions) {
       if (normalizeClassNo(q.classNo) != classNo) continue;
-      if (classNo > 8) {
-        final String d = q.division.isEmpty ? 'সাধারণ' : q.division;
-        if (d != division) continue;
+      if (classNo > 8 &&
+          !subjectVisibleInDivision(classNo, q.subject, q.division, division)) {
+        continue;
       }
       if (q.subject.isNotEmpty && !result.contains(q.subject)) {
         result.add(q.subject);
