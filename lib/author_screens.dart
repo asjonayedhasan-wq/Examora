@@ -76,7 +76,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _dashError = friendlyAuthError(e));
+      if (mounted) setState(() => _dashError = e.toString());
     } finally {
       _dashLoading = false;
       if (mounted) setState(() {});
@@ -127,12 +127,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         fontWeight: FontWeight.w700,
                         color: kInk)),
                 Text(
-                  r.classNo <= 8
-                      ? (notes.isEmpty
-                          ? sourceLabelOf(r.source)
-                          : notes.join(' · '))
-                      : '${sourceLabelOf(r.source)}'
-                          '${notes.isEmpty ? '' : ' · ${notes.join(' · ')}'}',
+                  '${sourceLabelOf(r.source)}'
+                  '${notes.isEmpty ? '' : ' · ${notes.join(' · ')}'}',
                   style: TextStyle(
                     fontSize: 11,
                     color: uploaded ? kMuted : const Color(0xFFB45309),
@@ -322,6 +318,11 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
               const SizedBox(height: 10),
               Text(_dashError!,
                   style: const TextStyle(color: Color(0xFFDC2626))),
+              TextButton.icon(
+                onPressed: _dashLoading ? null : _loadDashboard,
+                icon: const Icon(Icons.refresh),
+                label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+              ),
             ],
             if (_dash == null && _dashLoading) ...<Widget>[
               const SizedBox(height: 12),

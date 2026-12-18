@@ -169,7 +169,7 @@ class Store extends ChangeNotifier {
   /// ভাষা 'bn' (বাংলা) / 'en' (English)।
   String themeName = 'white';
   double fontScale = 1.0;
-  String language = 'bn';
+  String language = 'bn'; // নতুন user/first open: বাংলা default
 
   /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
   final Map<String, String> reactions = <String, String>{}; // got/wrong/doubt

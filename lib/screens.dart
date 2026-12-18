@@ -1,8 +1,10 @@
 // Examelia screens (Bengali UI, warm teal + amber, offline).
 
 import 'dart:async';
+import 'dart:js_interop';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -578,6 +580,7 @@ class _HomeTabState extends State<HomeTab> {
                         : tr('সর্বশেষ প্রশ্ন দেখতে refresh করো',
                             'Refresh for latest questions'),
                     style: TextStyle(fontSize: 12, color: kMuted))),
+                  const _WebUpdateButton(),
                   IconButton(
                     icon: AuthController.instance.syncing
                         ? const SizedBox(width: 20, height: 20,
@@ -593,7 +596,7 @@ class _HomeTabState extends State<HomeTab> {
                     // মোট প্রশ্ন → সব প্রশ্নে খোঁজা
                     stat(
                         Icons.quiz_outlined,
-                        qs.length,
+                        AuthController.instance.serverQuestionCount ?? qs.length,
                         tr('মোট প্রশ্ন', 'Questions'),
                         const Color(0xFF0E7569),
                         () => Navigator.of(context).push(
@@ -5181,6 +5184,82 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+// ---- Web নতুন version Update বাটন (service worker) ----
+@JS('navigator.serviceWorker')
+external _SWContainer? get _swContainer;
+extension type _SWContainer(JSObject _) implements JSObject {
+  external JSPromise<_SWRegistration?> get ready;
+}
+extension type _SWRegistration(JSObject _) implements JSObject {
+  external _SWWorker? get installing;
+  external _SWWorker? get waiting;
+  external void addEventListener(String type, JSFunction cb);
+  external JSPromise<JSAny?> update();
+}
+extension type _SWWorker(JSObject _) implements JSObject {
+  external String get state;
+  external void addEventListener(String type, JSFunction cb);
+}
+@JS('window.location.reload')
+external void _reloadPage();
+
+class _WebUpdateButton extends StatefulWidget {
+  const _WebUpdateButton();
+  @override
+  State<_WebUpdateButton> createState() => _WebUpdateButtonState();
+}
+
+class _WebUpdateButtonState extends State<_WebUpdateButton> {
+  bool _show = false;
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb) return;
+    try {
+      _swContainer?.ready.toDart.then((_SWRegistration? reg) {
+        if (reg == null) return;
+        if (reg.waiting != null && mounted) setState(() => _show = true);
+        reg.addEventListener(
+            'updatefound',
+            (() {
+              final _SWWorker? w = reg.installing;
+              w?.addEventListener(
+                  'statechange',
+                  (() {
+                    if (w.state == 'installed' && mounted) {
+                      setState(() => _show = true);
+                    }
+                  }).toJS);
+            }).toJS);
+        reg.update();
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_show) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: const Color(0xFF16A34A),
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 34),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          visualDensity: VisualDensity.compact,
+        ),
+        onPressed: _reloadPage,
+        icon: const Icon(Icons.system_update_alt, size: 16),
+        label: const Text('Update',
+            style: TextStyle(
+                color: Color(0xFFFFF59D), fontWeight: FontWeight.w900)),
       ),
     );
   }

@@ -62,6 +62,7 @@ class AuthController extends ChangeNotifier {
   String? lastSyncMessage;
   String? lastSyncError;
   DateTime? lastQuestionSyncAt;
+  int? serverQuestionCount;
   bool _refreshingQuestions = false;
   StreamSubscription<AuthState>? _sub;
   Timer? _pushTimer;
@@ -496,9 +497,11 @@ class AuthController extends ChangeNotifier {
       return true;
     } catch (e) {
       lastSyncError = e.toString();
-      lastSyncMessage = Store.instance.language == 'en'
-          ? 'Could not load questions — check internet, tap refresh'
-          : 'প্রশ্ন আসেনি — ইন্টারনেট দেখে refresh চাপো';
+      final String detail = e.toString();
+      lastSyncMessage = (Store.instance.language == 'en'
+              ? 'Could not load questions. Tap refresh. Error: '
+              : 'প্রশ্ন আসেনি। Refresh চাপো। Error: ') +
+          (detail.length > 140 ? detail.substring(0, 140) : detail);
       return false;
     } finally {
       _refreshingQuestions = false;
@@ -611,24 +614,61 @@ class AuthController extends ChangeNotifier {
     };
   }
 
-  /// প্রকাশিত সব প্রশ্ন + মুছে ফেলা built-in-এর tombstone টেনে cache করে।
+  /// প্রকাশিত সব প্রশ্ন টানে: প্রতি page retry+timeout, মাঝপথে fail হলে
+  /// যা এসেছে তা পুরনো cache-এর সঙ্গে merge হয় (সব বাতিল নয়)।
   Future<void> syncQuestions() async {
+    // Home count আগে exact-count দিয়ে (হালকা query, management-এর মতোই)।
+    try {
+      serverQuestionCount = await _exactCount('questions',
+          equals: const <String, Object>{
+            'is_published': true,
+            'is_deleted': false,
+          });
+      notifyListeners();
+    } catch (_) {}
     final List<Question> remote = <Question>[];
     const int page = 1000;
-    for (int from = 0;; from += page) {
-      final List<dynamic> rows = await _db
-          .from('questions')
-          .select()
-          .eq('is_published', true)
-          .eq('is_deleted', false)
-          .order('id')
-          .range(from, from + page - 1);
-      remote.addAll(rows.map((dynamic r) =>
-          _questionFromRow(Map<String, dynamic>.from(r as Map))));
-      if (rows.length < page) break;
+    try {
+      for (int from = 0;; from += page) {
+        List<dynamic>? rows;
+        Object? lastErr;
+        for (int attempt = 0; attempt < 3 && rows == null; attempt++) {
+          try {
+            rows = await _db
+                .from('questions')
+                .select(
+                    'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer')
+                .eq('is_published', true)
+                .eq('is_deleted', false)
+                .order('id')
+                .range(from, from + page - 1)
+                .timeout(const Duration(seconds: 40));
+          } catch (e) {
+            lastErr = e;
+            await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+          }
+        }
+        if (rows == null) throw lastErr ?? Exception('sync failed');
+        remote.addAll(rows.map((dynamic r) =>
+            _questionFromRow(Map<String, dynamic>.from(r as Map))));
+        if (rows.length < page) break;
+      }
+    } catch (e) {
+      if (remote.isNotEmpty) {
+        await Store.instance
+            .mergeRemotePack(remote, await _tombstonesSafe());
+      }
+      rethrow;
     }
-    final Set<String> tombstones = await fetchTombstones();
-    await Store.instance.applyRemoteQuestions(remote, tombstones);
+    await Store.instance.applyRemoteQuestions(remote, await _tombstonesSafe());
+  }
+
+  Future<Set<String>> _tombstonesSafe() async {
+    try {
+      return await fetchTombstones();
+    } catch (_) {
+      return Store.instance.tombstoneIds;
+    }
   }
 
   Future<Set<String>> fetchTombstones() async {
@@ -797,16 +837,28 @@ class AuthController extends ChangeNotifier {
       }
     }
 
-    // একসাথে ৬টা page করে parallel — সার্ভারে চাপও কম, দ্রুতও হয়।
-    for (int start = 0; start < pages; start += 6) {
-      final List<Future<List<dynamic>>> jobs = <Future<List<dynamic>>>[
-        for (int p = start; p < start + 6 && p < pages; p++)
-          _db
+    Future<List<dynamic>> fetchPage(int p) async {
+      Object? lastErr;
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await _db
               .from('questions')
               .select('class_no,division,subject,source,type,is_published')
               .eq('is_deleted', false)
               .order('id')
-              .range(p * page, p * page + page - 1),
+              .range(p * page, p * page + page - 1)
+              .timeout(const Duration(seconds: 30));
+        } catch (e) {
+          lastErr = e;
+          await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+        }
+      }
+      throw lastErr ?? Exception('dashboard page failed');
+    }
+
+    for (int start = 0; start < pages; start += 6) {
+      final List<Future<List<dynamic>>> jobs = <Future<List<dynamic>>>[
+        for (int p = start; p < start + 6 && p < pages; p++) fetchPage(p),
       ];
       for (final List<dynamic> rows in await Future.wait(jobs)) {
         absorb(rows);
