@@ -216,14 +216,17 @@ class Store extends ChangeNotifier {
     _tombstoneIds = tombstones.map(remapQuestionId).toSet();
     _rebuildQuestions();
     notifyListeners();
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _remoteCacheKey,
-      jsonEncode(<String, dynamic>{
+    // Cache ব্যর্থ হলেও (web localStorage quota) প্রশ্ন মেমরিতে থাকবে।
+    try {
+      final String encoded = jsonEncode(<String, dynamic>{
         'questions': remote.map((Question q) => q.toJson()).toList(),
         'tombstones': tombstones.toList(),
-      }),
-    );
+      });
+      if (!kIsWeb || encoded.length < 3500000) {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_remoteCacheKey, encoded);
+      }
+    } catch (_) {}
   }
 
   List<Question> get remoteQuestions =>

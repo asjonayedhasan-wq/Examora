@@ -60,6 +60,9 @@ class AuthController extends ChangeNotifier {
   bool isAuthor = false;
   bool syncing = false;
   String? lastSyncMessage;
+  String? lastSyncError;
+  DateTime? lastQuestionSyncAt;
+  bool _refreshingQuestions = false;
   StreamSubscription<AuthState>? _sub;
   Timer? _pushTimer;
   String _lastPushedHash = '';
@@ -457,21 +460,51 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> syncAll() async {
-    if (syncing || user == null) return;
+    if (user == null) return;
+    // প্রশ্ন আগে ও আলাদাভাবে: sets/marks fail হলেও প্রশ্ন আসবে
+    // (আগে একটা fail হলে প্রশ্ন sync-ই চলত না — web-এ zero, মোবাইলে পুরনো cache)।
+    await refreshQuestions();
+    if (syncing) return;
     syncing = true;
     notifyListeners();
     try {
       await _syncSetsAndMarks();
-      await syncQuestions();
-      lastSyncMessage =
-          Store.instance.language == 'en' ? 'Synced ✓' : 'Sync হয়ে গেছে ✓';
-    } catch (_) {
-      lastSyncMessage = Store.instance.language == 'en'
-          ? 'No internet — using cached questions'
-          : 'ইন্টারনেট নেই — cache করা প্রশ্ন দিয়েই চলছে';
-    }
+    } catch (_) {}
     syncing = false;
     notifyListeners();
+  }
+
+  /// Home refresh / app start / import-এর পর: Supabase থেকে প্রশ্ন আবার টানে।
+  /// Fail হলে lastSyncError-এ কারণ থাকে (Home-এ দেখায়), cache অক্ষত থাকে।
+  Future<bool> refreshQuestions({bool force = false}) async {
+    if (user == null || _refreshingQuestions) return false;
+    if (!force &&
+        lastQuestionSyncAt != null &&
+        DateTime.now().difference(lastQuestionSyncAt!) <
+            const Duration(minutes: 2)) {
+      return true;
+    }
+    _refreshingQuestions = true;
+    syncing = true;
+    notifyListeners();
+    try {
+      await syncQuestions();
+      lastQuestionSyncAt = DateTime.now();
+      lastSyncError = null;
+      lastSyncMessage =
+          Store.instance.language == 'en' ? 'Synced \u2713' : 'Sync হয়ে গেছে \u2713';
+      return true;
+    } catch (e) {
+      lastSyncError = e.toString();
+      lastSyncMessage = Store.instance.language == 'en'
+          ? 'Could not load questions — check internet, tap refresh'
+          : 'প্রশ্ন আসেনি — ইন্টারনেট দেখে refresh চাপো';
+      return false;
+    } finally {
+      _refreshingQuestions = false;
+      syncing = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _syncSetsAndMarks() async {

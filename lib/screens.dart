@@ -366,8 +366,33 @@ void openSubjects(BuildContext context, int classNo, String division,
 
 /// Home — ভরা ডিজাইন: স্বাগতম, হিসাব, বড় বাটন,
 /// ক্লাস, সাম্প্রতিক সেট। ফাঁকা জায়গা নেই।
-class HomeTab extends StatelessWidget {
+class HomeTab extends StatefulWidget {
   const HomeTab({super.key});
+  @override
+  State<HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<HomeTab> {
+  @override
+  void initState() {
+    super.initState();
+    // Home খুললেই (2 মিনিটের বেশি পুরনো হলে) নতুন প্রশ্ন টেনে আনে।
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AuthController.instance.refreshQuestions();
+    });
+  }
+
+  Future<void> _refresh() async {
+    final bool ok =
+        await AuthController.instance.refreshQuestions(force: true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? tr('নতুন প্রশ্ন update হয়ে গেছে ✓', 'Questions updated ✓')
+          : tr('প্রশ্ন আসেনি — ইন্টারনেট দেখে আবার refresh করো',
+              'Could not load — check internet and refresh again')),
+    ));
+  }
 
   void _openClass(BuildContext context, int c) {
     if (c <= 8) {
@@ -420,7 +445,7 @@ class HomeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Store.instance,
+      animation: Listenable.merge(<Listenable>[Store.instance, AuthController.instance]),
       builder: (BuildContext context, Widget? child) {
         final Store store = Store.instance;
         final List<Question> qs = store.questions;
@@ -472,7 +497,10 @@ class HomeTab extends StatelessWidget {
         return Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 980),
-            child: ListView(
+            child: RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
               children: <Widget>[
                 // স্বাগতম কার্ড
@@ -520,6 +548,45 @@ class HomeTab extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
+                if (AuthController.instance.lastSyncError != null)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF3E0),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFFB74D)),
+                    ),
+                    child: Row(children: <Widget>[
+                      const Icon(Icons.cloud_off, color: Color(0xFFE65100)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(
+                        tr('নতুন প্রশ্ন আসেনি (ইন্টারনেট/server সমস্যা)। নিচে টেনে বা refresh বাটনে চাপ দাও।',
+                            'New questions did not load. Pull down or tap refresh.'),
+                        style: const TextStyle(fontSize: 13))),
+                      IconButton(
+                        icon: const Icon(Icons.refresh),
+                        tooltip: tr('Refresh', 'Refresh'),
+                        onPressed: _refresh,
+                      ),
+                    ]),
+                  ),
+                Row(children: <Widget>[
+                  Expanded(child: Text(
+                    AuthController.instance.syncing
+                        ? tr('নতুন প্রশ্ন আসছে…', 'Loading new questions…')
+                        : tr('সর্বশেষ প্রশ্ন দেখতে refresh করো',
+                            'Refresh for latest questions'),
+                    style: TextStyle(fontSize: 12, color: kMuted))),
+                  IconButton(
+                    icon: AuthController.instance.syncing
+                        ? const SizedBox(width: 20, height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.refresh),
+                    tooltip: tr('Refresh', 'Refresh'),
+                    onPressed: AuthController.instance.syncing ? null : _refresh,
+                  ),
+                ]),
                 // হিসাব
                 Row(
                   children: <Widget>[
@@ -607,6 +674,7 @@ class HomeTab extends StatelessWidget {
                     ),
                   ),
               ],
+              ),
             ),
           ),
         );
@@ -1383,7 +1451,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 }
 
-class QuestionCard extends StatelessWidget {
+class QuestionCard extends StatefulWidget {
   const QuestionCard({
     super.key,
     required this.question,
@@ -1393,10 +1461,17 @@ class QuestionCard extends StatelessWidget {
   final Question question;
   final int number;
   final bool selectable;
+  @override
+  State<QuestionCard> createState() => _QuestionCardState();
+}
 
+class _QuestionCardState extends State<QuestionCard> {
+  int? _picked;
   @override
   Widget build(BuildContext context) {
-    final Question q = question;
+    final Question q = widget.question;
+    final bool selectable = widget.selectable;
+    final int number = widget.number;
     final bool selected = Store.instance.selectedIds.contains(q.id);
     final List<String> letters = optionLetters();
     return Card(
@@ -1498,19 +1573,66 @@ class QuestionCard extends StatelessWidget {
                 children: List<Widget>.generate(q.options.length, (int i) {
                   final String letter =
                       i < letters.length ? letters[i] : numStr(i + 1);
-                  return Container(
-                    width: (MediaQuery.of(context).size.width - 110) / 2,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: kSoft,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: MathText(
-                      '$letter. ${q.options[i]}',
-                      style: TextStyle(fontSize: 13, color: kInk),
+                  final int? correct = correctOptionIndex(q);
+                  final bool answered = _picked != null;
+                  final bool isCorrectOpt = answered && correct == i;
+                  final bool isWrongPick =
+                      _picked == i && correct != null && correct != i;
+                  final bool pickedUnknown =
+                      _picked == i && correct == null;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: selectable
+                        ? null
+                        : () => setState(() => _picked = i),
+                    child: Container(
+                      width: (MediaQuery.of(context).size.width - 110) / 2,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isCorrectOpt
+                            ? const Color(0xFFDCFCE7)
+                            : isWrongPick
+                                ? const Color(0xFFFEE2E2)
+                                : pickedUnknown
+                                    ? kAmberSoft
+                                    : kSoft,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: isCorrectOpt
+                              ? const Color(0xFF16A34A)
+                              : isWrongPick
+                                  ? const Color(0xFFDC2626)
+                                  : pickedUnknown
+                                      ? kAmber
+                                      : kBorder,
+                          width: isCorrectOpt || isWrongPick || pickedUnknown
+                              ? 2
+                              : 1,
+                        ),
+                      ),
+                      child: Row(children: <Widget>[
+                        Expanded(
+                          child: MathText(
+                            '$letter. ${q.options[i]}',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: kInk,
+                              fontWeight: _picked == i
+                                  ? FontWeight.w800
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                        if (isCorrectOpt)
+                          const Icon(Icons.check_circle,
+                              size: 18, color: Color(0xFF16A34A)),
+                        if (isWrongPick)
+                          const Icon(Icons.cancel,
+                              size: 18, color: Color(0xFFDC2626)),
+                      ]),
                     ),
                   );
                 }),
@@ -1532,6 +1654,28 @@ class QuestionCard extends StatelessWidget {
                           : '${boardTitle(q.board)} · ${q.year}'),
                   textAlign: TextAlign.right,
                   style: TextStyle(fontSize: 12, color: kMuted),
+                ),
+              ),
+            ],
+            if (!selectable && _picked != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                correctOptionIndex(q) == null
+                    ? tr('এই প্রশ্নের উত্তর জানা নেই — তোমার বাছাইটা রাখা হলো।',
+                        'Answer not known for this question — your pick is kept.')
+                    : _picked == correctOptionIndex(q)
+                        ? tr('✓ সঠিক উত্তর! উত্তর: ', '✓ Correct! Answer: ') +
+                            q.options[correctOptionIndex(q)!]
+                        : tr('✗ ভুল হয়েছে। সঠিক উত্তর: ',
+                                '✗ Wrong. Correct answer: ') +
+                            q.options[correctOptionIndex(q)!],
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: correctOptionIndex(q) == null
+                      ? kMuted
+                      : _picked == correctOptionIndex(q)
+                          ? const Color(0xFF16A34A)
+                          : const Color(0xFFDC2626),
                 ),
               ),
             ],
