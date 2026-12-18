@@ -91,8 +91,20 @@ class MathText extends StatelessWidget {
     // scaling off for the RichText itself (otherwise it would apply twice).
     final fontSize =
         MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14);
+    // প্রশ্নপত্রের মতো সুন্দর বাংলা: Hind Siliguri (SIL OFL 1.1,
+    // assets/fonts/OFL.txt), স্বাভাবিক ওজন — stem/option/answer
+    // bold দেখাবে না, line height একটু বেশি যাতে পড়তে আরাম হয়।
+    final FontWeight w = base.fontWeight ?? FontWeight.normal;
     final effective = base.copyWith(
       fontSize: fontSize,
+      fontFamily: 'HindSiliguri',
+      fontFamilyFallback: const <String>[
+        'Noto Serif Bengali',
+        'Noto Sans Bengali',
+        'serif',
+      ],
+      fontWeight: w.value > FontWeight.w500.value ? FontWeight.w500 : w,
+      height: base.height ?? 1.55,
       color: base.color ?? Theme.of(context).colorScheme.onSurface,
     );
     return RichText(

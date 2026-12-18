@@ -14,6 +14,18 @@ import 'i18n.dart';
 import 'store.dart';
 import 'theme.dart';
 
+/// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
+/// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
+/// মোবাইলে প্রস্থ এর চেয়ে কম, তাই কোনো বদল হয় না।
+Widget _managementColumn(Widget child) {
+  return Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 760),
+      child: child,
+    ),
+  );
+}
+
 class AuthorDashboardScreen extends StatefulWidget {
   const AuthorDashboardScreen({super.key});
   @override
@@ -401,7 +413,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
         ],
       ),
-      body: ListView(
+      body: _managementColumn(ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
           if (_error != null)
@@ -491,7 +503,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -538,7 +550,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     return Scaffold(
       appBar:
           AppBar(title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions'))),
-      body: Column(
+      body: _managementColumn(Column(
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.all(14),
@@ -638,7 +650,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                       ),
           ),
         ],
-      ),
+      )),
     );
   }
 }

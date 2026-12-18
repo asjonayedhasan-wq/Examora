@@ -365,7 +365,7 @@ void openSubjects(BuildContext context, int classNo, String division,
 }
 
 /// Home — ভরা ডিজাইন: স্বাগতম, হিসাব, বড় বাটন,
-/// ক্লাস, সাম্প্রতিক সেট, জনপ্রিয় বিষয়। ফাঁকা জায়গা নেই।
+/// ক্লাস, সাম্প্রতিক সেট। ফাঁকা জায়গা নেই।
 class HomeTab extends StatelessWidget {
   const HomeTab({super.key});
 
@@ -434,16 +434,6 @@ class HomeTab extends StatelessWidget {
         final List<QuestionSet> recent = List<QuestionSet>.of(store.sets)
           ..sort((QuestionSet a, QuestionSet b) =>
               b.createdAt.compareTo(a.createdAt));
-
-        final Map<String, int> subjectCounts = <String, int>{};
-        for (final Question q in qs) {
-          if (q.subject.isEmpty) continue;
-          subjectCounts[q.subject] = (subjectCounts[q.subject] ?? 0) + 1;
-        }
-        final List<MapEntry<String, int>> topSubjects = subjectCounts.entries
-            .toList()
-          ..sort((MapEntry<String, int> a, MapEntry<String, int> b) =>
-              b.value.compareTo(a.value));
 
         // চারটা হিসাব-কার্ডই এখন ট্যাপ করা যায়।
         Widget stat(IconData icon, int n, String label, Color color,
@@ -605,39 +595,6 @@ class HomeTab extends StatelessWidget {
                           ),
                         ),
                       ),
-                ],
-                // জনপ্রিয় বিষয়
-                if (topSubjects.isNotEmpty) ...<Widget>[
-                  SectionTitle(tr('জনপ্রিয় বিষয়', 'Popular subjects')),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: topSubjects.take(12).map(
-                      (MapEntry<String, int> e) {
-                        final Question first =
-                            qs.firstWhere((Question q) => q.subject == e.key);
-                        return ActionChip(
-                          avatar: subjectTile(e.key, size: 22),
-                          label: Text('${e.key} · ${numStr(e.value)}'),
-                          backgroundColor: kSurface,
-                          side: BorderSide(color: kBorder),
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => QuestionScreen(
-                                classNo: first.classNo,
-                                division: first.classNo > 8
-                                    ? (first.division.isEmpty
-                                        ? 'সাধারণ'
-                                        : first.division)
-                                    : '',
-                                subject: e.key,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ).toList(),
-                  ),
                 ],
                 if (qs.isEmpty)
                   Padding(
@@ -2974,6 +2931,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     'instructions': false,
   };
   bool _showAnswers = false;
+  bool _editingHeader = false;
+  final Map<String, TextEditingController> _headerCtrls =
+      <String, TextEditingController>{};
   PaperFormat _fmt = PaperFormat();
 
   @override
@@ -3188,80 +3148,78 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     if (changed && mounted) setState(() {});
   }
 
-  Future<void> _editHeader() async {
-    final Map<String, TextEditingController> ctrls = _header.map(
-        (String k, String v) => MapEntry<String, TextEditingController>(
-            k, TextEditingController(text: v)));
-    final Map<String, String> labels = <String, String>{
-      'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
-      'exam': tr('পরীক্ষার নাম', 'Exam name'),
-      'subject': tr('বিষয়', 'Subject'),
-      'classLine': tr('শ্রেণি', 'Class'),
-      'time': tr('সময়', 'Time'),
-      'marks': tr('পূর্ণমান', 'Full marks'),
-      'date': tr('তারিখ', 'Date'),
-      'instructions': tr('নির্দেশনা', 'Instructions'),
-    };
-    final Map<String, bool> showDraft = Map<String, bool>.of(_showLine);
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext c) => AlertDialog(
-        title: Text(tr('প্রশ্নপত্রের header', 'Question paper header')),
-        content: StatefulBuilder(
-          builder: (BuildContext context, StateSetter setDlg) {
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: labels.entries
-                    .map(
-                      (MapEntry<String, String> e) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: TextField(
-                                controller: ctrls[e.key],
-                                decoration: InputDecoration(labelText: e.value),
-                              ),
-                            ),
-                            Switch(
-                              value: showDraft[e.key] ?? true,
-                              activeThumbColor: kPrimary,
-                              onChanged: (bool v) =>
-                                  setDlg(() => showDraft[e.key] = v),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                    .toList(),
-              ),
-            );
-          },
+  /// Header inline edit: preview-র উপরেই লাইনে click করে লেখা
+  /// বদলানো যায়। Edit বাটন আবার চাপলে (✓) একই prefs key-তে সেভ
+  /// হয়, তাই PDF/download-ও বদলানো লেখাই পায়। চোখের বাটনে
+  /// লাইন দেখানো/লুকানো আগের মতোই থাকে।
+  Future<void> _toggleHeaderEdit() async {
+    if (!_editingHeader) {
+      for (final String k in _header.keys) {
+        _headerCtrls[k]?.dispose();
+        _headerCtrls[k] = TextEditingController(text: _header[k]);
+      }
+      setState(() => _editingHeader = true);
+      return;
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    for (final String k in _header.keys) {
+      _header[k] = _headerCtrls[k]?.text.trim() ?? _header[k]!;
+      await prefs.setString('examelia_header_$k', _header[k]!);
+      await prefs.setBool('examelia_header_show_$k', _showLine[k]!);
+    }
+    if (mounted) {
+      setState(() => _editingHeader = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('Header সেভ হয়েছে', 'Header saved'))));
+    }
+  }
+
+  /// একটা header লাইন: সাধারণ অবস্থায় কাগজের লেখা, edit mode-এ
+  /// একই জায়গায় inline text field + দেখানো/লুকানোর চোখ।
+  Widget _headerLine(String key, TextStyle style,
+      {TextAlign align = TextAlign.start, bool expand = false}) {
+    if (!_editingHeader) {
+      if (!_showLine[key]!) return const SizedBox.shrink();
+      return Text(_header[key]!, textAlign: align, style: style);
+    }
+    final Widget field = TextField(
+      controller: _headerCtrls[key],
+      textAlign: align,
+      style: style.copyWith(
+          color: _showLine[key]! ? Colors.black : Colors.black38),
+      decoration: InputDecoration(
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: kPrimary.withValues(alpha: 0.5)),
         ),
-        actions: <Widget>[
-          TextButton(
-              onPressed: () => Navigator.of(c).pop(false),
-              child: Text(tr('বাতিল', 'Cancel'))),
-          TextButton(
-              onPressed: () => Navigator.of(c).pop(true),
-              child: Text(tr('সেভ করো', 'Save'))),
-        ],
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: BorderSide(color: kPrimary.withValues(alpha: 0.5)),
+        ),
       ),
     );
-    if (ok == true) {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      for (final String k in _header.keys) {
-        _header[k] = ctrls[k]!.text.trim();
-        _showLine[k] = showDraft[k] ?? true;
-        await prefs.setString('examelia_header_$k', _header[k]!);
-        await prefs.setBool('examelia_header_show_$k', _showLine[k]!);
-      }
-      if (mounted) setState(() {});
-    }
-    for (final TextEditingController c in ctrls.values) {
-      c.dispose();
-    }
+    final Widget row = Row(
+      mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+      children: <Widget>[
+        if (expand) Expanded(child: field) else Flexible(child: field),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: _showLine[key]!
+              ? tr('লাইন লুকাও', 'Hide line')
+              : tr('লাইন দেখাও', 'Show line'),
+          icon: Icon(
+              _showLine[key]! ? Icons.visibility : Icons.visibility_off,
+              size: 18,
+              color: kMuted),
+          onPressed: () =>
+              setState(() => _showLine[key] = !_showLine[key]!),
+        ),
+      ],
+    );
+    return expand ? row : Flexible(child: row);
   }
 
   /// A4 পৃষ্ঠায় যতটুকু আটে ততটুকু — লেখার দৈর্ঘ্য ধরে পৃষ্ঠা ভাগ।
@@ -3299,9 +3257,12 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
             onPressed: _editFormat,
           ),
           IconButton(
-            tooltip: 'Header edit',
-            icon: Icon(Icons.edit_note),
-            onPressed: _editHeader,
+            tooltip: _editingHeader
+                ? tr('Header সেভ করো', 'Save header')
+                : tr('Header edit (কাগজের উপরেই)', 'Edit header inline'),
+            icon: Icon(_editingHeader ? Icons.check_circle : Icons.edit_note,
+                color: _editingHeader ? kPrimary : null),
+            onPressed: _toggleHeaderEdit,
           ),
           IconButton(
             tooltip: _showAnswers
@@ -3393,58 +3354,58 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   if (pi == 0) ...<Widget>[
-                    if (_showLine['institution']!)
-                      Text(_header['institution']!,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.black)),
-                    if (_showLine['exam']!) ...<Widget>[
-                      const SizedBox(height: 4),
-                      Text(_header['exam']!,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.black)),
-                    ],
+                    _headerLine(
+                        'institution',
+                        const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black),
+                        align: TextAlign.center,
+                        expand: true),
+                    const SizedBox(height: 4),
+                    _headerLine(
+                        'exam',
+                        const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.black),
+                        align: TextAlign.center,
+                        expand: true),
                     const SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
-                        Text(_showLine['subject']! ? _header['subject']! : '',
-                            style: TextStyle(color: Colors.black)),
-                        Text(
-                            _showLine['classLine']!
-                                ? _header['classLine']!
-                                : '',
-                            style: TextStyle(color: Colors.black)),
+                        _headerLine('subject',
+                            const TextStyle(color: Colors.black)),
+                        const SizedBox(width: 12),
+                        _headerLine('classLine',
+                            const TextStyle(color: Colors.black),
+                            align: TextAlign.end),
                       ],
                     ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
-                        Text(_showLine['time']! ? _header['time']! : '',
-                            style: TextStyle(color: Colors.black)),
-                        Text(_showLine['marks']! ? _header['marks']! : '',
-                            style: TextStyle(color: Colors.black)),
+                        _headerLine(
+                            'time', const TextStyle(color: Colors.black)),
+                        const SizedBox(width: 12),
+                        _headerLine('marks',
+                            const TextStyle(color: Colors.black),
+                            align: TextAlign.end),
                       ],
                     ),
-                    if (_showLine['date']!)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(_header['date']!,
-                            style: TextStyle(color: Colors.black)),
-                      ),
-                    Divider(color: Colors.black, thickness: 1.2),
-                    if (_showLine['instructions']!) ...<Widget>[
-                      Text(_header['instructions']!,
-                          style: TextStyle(
-                              color: Colors.black,
-                              fontStyle: FontStyle.italic)),
-                      const SizedBox(height: 6),
-                    ],
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: _headerLine(
+                          'date', const TextStyle(color: Colors.black)),
+                    ),
+                    const Divider(color: Colors.black, thickness: 1.2),
+                    _headerLine(
+                        'instructions',
+                        const TextStyle(
+                            color: Colors.black,
+                            fontStyle: FontStyle.italic),
+                        expand: true),
                     const SizedBox(height: 8),
                   ],
                   paperPageBody(

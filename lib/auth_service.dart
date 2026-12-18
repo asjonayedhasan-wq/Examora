@@ -290,10 +290,25 @@ class AuthController extends ChangeNotifier {
     return providers is List<dynamic> && providers.contains('google');
   }
 
+  /// অ্যাকাউন্টে Examelia password set আছে কিনা (email identity)।
+  /// Google দিয়ে প্রথমবার এলেও setup-এ username+password set হয়,
+  /// তাই বেশিরভাগ Google অ্যাকাউন্টেও এটা true।
+  bool get hasPasswordIdentity {
+    final User? u = user;
+    if (u == null) return false;
+    final List<UserIdentity> ids = u.identities ?? <UserIdentity>[];
+    if (ids.any((UserIdentity i) => i.provider == 'email')) return true;
+    final dynamic providers = u.appMetadata['providers'];
+    return providers is List<dynamic> && providers.contains('email');
+  }
+
   /// অ্যাকাউন্ট স্থায়ীভাবে মোছা (Play Store-এর নিয়ম অনুযায়ী
   /// অ্যাপের ভিতর থেকেই):
-  /// 1. password দিলে আগে যাচাই (Google অ্যাকাউন্টে password লাগে না,
-  ///    UI-তে confirm dialog থাকে),
+  /// 1. সবার জন্যই Examelia app password যাচাই লাগবে (Google
+  ///    অ্যাকাউন্টেও setup-এ set করা password; Google-এর password
+  ///    নয়)। ভুল password হলে কিছুই মোছে না। যেই অ্যাকাউন্টে
+  ///    সত্যিই কোনো password set নেই, সেখানে DELETE লিখে
+  ///    নিশ্চিত করতে হবে।
   /// 2. RPC delete_my_account_data দিয়ে profiles/user_sets/
   ///    user_marks মোছা (supabase/delete_account.sql),
   /// 3. Edge Function delete-account দিয়ে login (auth) অ্যাকাউন্ট
@@ -302,11 +317,16 @@ class AuthController extends ChangeNotifier {
   /// মুছে গেলেও login থেকে যায়, তখন
   /// StateError('delete-account-incomplete') throw করে যাতে UI
   /// আবার চেষ্টা করতে বলতে পারে (RPC আবার চালালেও সমস্যা নেই)।
-  Future<void> deleteAccount({String password = ''}) async {
+  Future<void> deleteAccount(
+      {String password = '', String deleteConfirm = ''}) async {
     final User? u = user;
     if (u == null) throw StateError('not-signed-in');
-    if (password.isNotEmpty && !await verifyCurrentPassword(password)) {
-      throw StateError('wrong-current-password');
+    if (hasPasswordIdentity) {
+      if (!await verifyCurrentPassword(password)) {
+        throw StateError('wrong-current-password');
+      }
+    } else if (deleteConfirm.trim() != 'DELETE') {
+      throw StateError('delete-confirm-required');
     }
     _pushTimer?.cancel();
     await _db.rpc<dynamic>('delete_my_account_data');

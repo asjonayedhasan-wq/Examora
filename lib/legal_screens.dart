@@ -309,8 +309,9 @@ class TermsScreen extends StatelessWidget {
 }
 
 /// অ্যাকাউন্ট মোছা — Settings → Privacy / Drawer থেকে আসা যায়।
-/// Email+password অ্যাকাউন্টে password যাচাই লাগে; Google দিয়ে
-/// ঢোকা অ্যাকাউন্টে confirm dialog + আবার sign in করার note।
+/// সবার জন্যই Examelia app password লাগবে (Google অ্যাকাউন্টেও
+/// setup-এ set করা password, Google-এর password নয়)। যেই
+/// অ্যাকাউন্টে সত্যিই password set নেই, সেখানে DELETE লিখতে হবে।
 class DeleteAccountScreen extends StatefulWidget {
   const DeleteAccountScreen({super.key});
   @override
@@ -333,10 +334,14 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
 
   Future<void> _confirmAndDelete() async {
     final AuthController auth = AuthController.instance;
-    final bool google = auth.isGoogleUser;
-    if (!google && _password.text.isEmpty) {
-      _msg(tr(
-          'নিশ্চিত করতে তোমার password দাও', 'Enter your password to confirm'));
+    final bool hasPassword = auth.hasPasswordIdentity;
+    if (hasPassword && _password.text.isEmpty) {
+      _msg(tr('নিশ্চিত করতে তোমার Examelia password দাও',
+          'Enter your Examelia password to confirm'));
+      return;
+    }
+    if (!hasPassword && _password.text.trim() != 'DELETE') {
+      _msg(tr('নিশ্চিত করতে DELETE লেখো', 'Type DELETE to confirm'));
       return;
     }
     final bool? yes = await showDialog<bool>(
@@ -345,11 +350,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         title: Text(tr('অ্যাকাউন্ট মুছে ফেলবে?', 'Delete your account?')),
         content: Text(tr(
           'তোমার profile, সেভ করা সব সেট, marks আর login অ্যাকাউন্ট '
-              'স্থায়ীভাবে মুছে যাবে। এটা ফেরত আনা যাবে না।'
-              '${google ? '\n\nতুমি Google দিয়ে sign in করেছ — নিরাপত্তার জন্য প্রয়োজনে আবার sign in করে তারপর মুছতে হতে পারে।' : ''}',
+              'স্থায়ীভাবে মুছে যাবে। এটা ফেরত আনা যাবে না।',
           'Your profile, all saved sets, marks and login account will '
-              'be permanently deleted. This cannot be undone.'
-              '${google ? '\n\nYou signed in with Google — for security you may need to sign in again before deleting.' : ''}',
+              'be permanently deleted. This cannot be undone.',
         )),
         actions: <Widget>[
           TextButton(
@@ -369,7 +372,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     if (yes != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await auth.deleteAccount(password: google ? '' : _password.text);
+      await auth.deleteAccount(
+          password: hasPassword ? _password.text : '',
+          deleteConfirm: hasPassword ? '' : _password.text);
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -403,6 +408,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
               'finish — please try again in a bit, or contact: '
               'YOUR-SUPPORT-EMAIL-HERE',
         ));
+      } else if (e.toString().contains('wrong-current-password')) {
+        _msg(tr('Password ভুল হয়েছে — কিছুই মোছা হয়নি। আবার চেষ্টা করো।',
+            'Wrong password — nothing was deleted. Please try again.'));
       } else {
         _msg(friendlyAuthError(e));
       }
@@ -414,7 +422,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   @override
   Widget build(BuildContext context) {
     final AuthController auth = AuthController.instance;
-    final bool google = auth.isGoogleUser;
+    final bool hasPassword = auth.hasPasswordIdentity;
     return Scaffold(
       appBar: AppBar(title: Text(tr('Delete account', 'Delete account'))),
       body: Center(
@@ -454,31 +462,32 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              if (google)
-                Text(
-                  tr(
-                    'তুমি Google দিয়ে sign in করেছ, তাই password লাগবে '
-                        'না — পরের ধাপে confirm করলেই হবে। নিরাপত্তার '
-                        'জন্য প্রয়োজনে আবার Google দিয়ে sign in করে '
-                        'তারপর মুছতে হতে পারে।',
-                    'You signed in with Google, so no password is needed '
-                        '— just confirm in the next step. For security '
-                        'you may need to sign in with Google again '
-                        'before deleting.',
-                  ),
-                  style: TextStyle(color: kInk, height: 1.45),
-                )
-              else
-                TextField(
-                  controller: _password,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: tr('তোমার Password', 'Your password'),
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    helperText: tr('নিশ্চিত করতে password দাও',
-                        'Enter your password to confirm'),
-                  ),
+              TextField(
+                controller: _password,
+                obscureText: hasPassword,
+                decoration: InputDecoration(
+                  labelText: hasPassword
+                      ? tr('তোমার Examelia Password',
+                          'Your Examelia password')
+                      : tr('নিশ্চিত করতে DELETE লেখো',
+                          'Type DELETE to confirm'),
+                  prefixIcon: const Icon(Icons.lock_outline),
+                  helperText: hasPassword
+                      ? tr(
+                          'Google দিয়ে sign in করলেও Examelia-তে set করা '
+                              'password-টাই দাও (Google-এর password নয়)। '
+                              'ভুল password হলে কিছুই মুছবে না।',
+                          'Even if you signed in with Google, enter the '
+                              'password you set in Examelia (not your '
+                              'Google password). A wrong password '
+                              'deletes nothing.')
+                      : tr(
+                          'এই অ্যাকাউন্টে password set নেই, তাই DELETE '
+                              'লিখে নিশ্চিত করো।',
+                          'This account has no password set, so type '
+                              'DELETE to confirm.'),
                 ),
+              ),
               const SizedBox(height: 20),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
