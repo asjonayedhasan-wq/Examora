@@ -417,22 +417,8 @@ jobs:
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
 
-      # Play Store-এর জন্য AAB (একই permanent signing, একই build number)।
+      # Play Store AAB আপাতত OFF (akter বললে আবার চালু হবে)।
       # APK artifact আগের মতোই থাকে সরাসরি share করার জন্য।
-      - name: Build release AAB (Play Store)
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          EXAMELIA_SUPABASE_URL: ${{ secrets.EXAMELIA_SUPABASE_URL }}
-          EXAMELIA_SUPABASE_ANON_KEY: ${{ secrets.EXAMELIA_SUPABASE_ANON_KEY }}
-        run: flutter build appbundle --release --build-number=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
-
-      - name: Upload AAB
-        uses: actions/upload-artifact@v4
-        with:
-          name: examelia-aab
-          path: build/app/outputs/bundle/release/app-release.aab
-          if-no-files-found: error
 
   build-web:
     runs-on: ubuntu-latest
