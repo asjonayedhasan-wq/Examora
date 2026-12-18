@@ -114,6 +114,16 @@ int paperQuestionCost(Question q, {bool withAnswer = false}) {
   return cost;
 }
 
+/// প্রশ্নপত্রে উত্তর কখনো নয়: stem-এর ভেতরে ঢুকে থাকা
+/// 'উত্তর: ...' অংশ ও OCR-এর � চিহ্ন কাগজে দেখানো হয় না
+/// (উত্তর শুধু আলাদা উত্তরমালায়)।
+String cleanPaperStem(String stem) {
+  String s = stem.replaceAll('�', '');
+  final RegExp ans = RegExp(r'\s*(নমুনা\s*)?উত্তর\s*[:ঃ].*$', dotAll: true);
+  s = s.replaceAll(ans, '');
+  return s.trim();
+}
+
 Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final List<String> letters = optionLetters();
@@ -130,7 +140,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
           children: <Widget>[
             Expanded(
               child: MathText(
-                '${numStr(serial)}. ${q.stem}',
+                '${numStr(serial)}. ${cleanPaperStem(q.stem)}',
                 style: TextStyle(
                   fontSize: f.fontSize,
                   color: Colors.black,
@@ -237,12 +247,13 @@ Future<Map<String, String>> _loadHeader() async {
     'date': tr('তারিখ: ', 'Date: '),
     'instructions': tr('নির্দেশনা: সব প্রশ্নের উত্তর দাও।',
         'Instructions: Answer all questions.'),
+    'footer': '',
   };
   final SharedPreferences prefs = await SharedPreferences.getInstance();
   for (final String k in header.keys.toList()) {
     final String? v = prefs.getString('examelia_header_$k');
     final bool? show = prefs.getBool('examelia_header_show_$k');
-    if (v != null && v.isNotEmpty) header[k] = v;
+    if (v != null && (v.isNotEmpty || k == 'footer')) header[k] = v;
     // A4 preview-তে লুকানো লাইন PDF-এও আসবে না।
     if (show == false) header[k] = '';
     if (show == null && (k == 'date' || k == 'instructions')) {
@@ -635,8 +646,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                   numbers: List<int>.generate(page.length,
                                       (int i) => startSerial + i + 1),
                                   f: widget.format,
-                                  showAnswer: widget.includeAnswers ||
-                                      widget.answerKeyOnly,
+                                  showAnswer: widget.answerKeyOnly,
                                   answerOnly: widget.answerKeyOnly,
                                   answerNumbers: widget.answerKeyOnly
                                       ? page
@@ -646,6 +656,13 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                       : null,
                                 ),
                               const Spacer(),
+                              if (!widget.omr &&
+                                  (widget.header['footer'] ?? '')
+                                      .isNotEmpty)
+                                Text(widget.header['footer']!,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                        fontSize: 12, color: Colors.black)),
                               if (widget.format.pageNumber)
                                 Text(
                                   tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',

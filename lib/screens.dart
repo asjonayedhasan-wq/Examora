@@ -4636,6 +4636,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     'date': tr('তারিখ: ', 'Date: '),
     'instructions': tr('নির্দেশনা: সব প্রশ্নের উত্তর দাও।',
         'Instructions: Answer all questions.'),
+    'footer': '',
   };
   final Map<String, bool> _showLine = <String, bool>{
     'institution': true,
@@ -4646,8 +4647,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     'marks': true,
     'date': false,
     'instructions': false,
+    'footer': true,
   };
-  bool _showAnswers = false;
   bool _editingHeader = false;
   final Map<String, TextEditingController> _headerCtrls =
       <String, TextEditingController>{};
@@ -4851,7 +4852,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     bool changed = false;
     for (final String k in _header.keys.toList()) {
       final String? v = prefs.getString('examelia_header_$k');
-      if (v != null && v.isNotEmpty) {
+      if (v != null && (v.isNotEmpty || k == 'footer')) {
         _header[k] = v;
         changed = true;
       }
@@ -4904,6 +4905,11 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
       style: style.copyWith(
           color: _showLine[key]! ? Colors.black : Colors.black38),
       decoration: InputDecoration(
+        hintText: key == 'footer'
+            ? tr('Footer লেখো (পৃষ্ঠার নিচে)', 'Write footer (page bottom)')
+            : tr('এখানে লেখো', 'Write here'),
+        filled: true,
+        fillColor: const Color(0xFFFFF8E1),
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         border: OutlineInputBorder(
@@ -4931,7 +4937,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
         ),
       ],
     );
-    return expand ? row : Flexible(child: row);
+    return row;
   }
 
   /// A4 পৃষ্ঠায় যতটুকু আটে ততটুকু — লেখার দৈর্ঘ্য ধরে পৃষ্ঠা ভাগ।
@@ -4942,7 +4948,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     // এক A4 পৃষ্ঠার আনুমানিক ধারণক্ষমতা (অক্ষর) — ফরম্যাট অনুযায়ী বদলায়
     final int capacity = (2400 * _fmt.capacityFactor).round();
     for (final Question q in widget.questions) {
-      final int cost = paperQuestionCost(q, withAnswer: _showAnswers);
+      final int cost = paperQuestionCost(q);
       if (cur.isNotEmpty && used + cost > capacity) {
         pages.add(cur);
         cur = <Question>[];
@@ -4977,13 +4983,6 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
             onPressed: _toggleHeaderEdit,
           ),
           IconButton(
-            tooltip: _showAnswers
-                ? tr('উত্তর লুকান', 'Hide answer')
-                : tr('উত্তর দেখুন', 'Show answer'),
-            icon: Icon(_showAnswers ? Icons.visibility_off : Icons.visibility),
-            onPressed: () => setState(() => _showAnswers = !_showAnswers),
-          ),
-          IconButton(
             tooltip: tr('PDF Download', 'Download PDF'),
             icon: Icon(Icons.download_outlined),
             onPressed: widget.questions.isEmpty
@@ -4992,7 +4991,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                       context,
                       title: widget.title,
                       questions: widget.questions,
-                      includeAnswers: _showAnswers,
+                      includeAnswers: false,
                     ),
           ),
         ],
@@ -5011,7 +5010,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                         : () => downloadPaper(context,
                             title: widget.title,
                             questions: widget.questions,
-                            includeAnswers: _showAnswers,
+                            includeAnswers: false,
                             printMode: true),
                     icon: const Icon(Icons.print_outlined),
                     label: Text(tr('Print করো', 'Print')),
@@ -5045,7 +5044,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               context,
                               title: widget.title,
                               questions: widget.questions,
-                              includeAnswers: _showAnswers,
+                              includeAnswers: false,
                             ),
                     icon: Icon(Icons.download_outlined),
                     label: Text(tr('প্রশ্নপত্র PDF Download',
@@ -5103,6 +5102,21 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
+                      if (_editingHeader && pi == 0)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                              color: const Color(0xFFFFF8E1),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: kPrimary)),
+                          child: Text(
+                              tr('✏️ Header/Footer edit চলছে — হলুদ বাক্সগুলোতে লেখো, শেষে উপরের ✓ চাপো। Footer পৃষ্ঠার একদম নিচে।',
+                                  '✏️ Editing header/footer — write in the yellow boxes, tap ✓ above to save. Footer is at the page bottom.'),
+                              style: TextStyle(
+                                  color: kPrimary,
+                                  fontWeight: FontWeight.w700)),
+                        ),
                       if (pi == 0) ...<Widget>[
                         _headerLine(
                             'institution',
@@ -5125,30 +5139,36 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: <Widget>[
-                            _headerLine('subject',
-                                const TextStyle(color: Colors.black)),
+                            Expanded(
+                                child: _headerLine('subject',
+                                    const TextStyle(color: Colors.black),
+                                    expand: true)),
                             const SizedBox(width: 12),
-                            _headerLine('classLine',
-                                const TextStyle(color: Colors.black),
-                                align: TextAlign.end),
+                            Expanded(
+                                child: _headerLine('classLine',
+                                    const TextStyle(color: Colors.black),
+                                    align: TextAlign.end,
+                                    expand: true)),
                           ],
                         ),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: <Widget>[
-                            _headerLine(
-                                'time', const TextStyle(color: Colors.black)),
+                            Expanded(
+                                child: _headerLine('time',
+                                    const TextStyle(color: Colors.black),
+                                    expand: true)),
                             const SizedBox(width: 12),
-                            _headerLine(
-                                'marks', const TextStyle(color: Colors.black),
-                                align: TextAlign.end),
+                            Expanded(
+                                child: _headerLine('marks',
+                                    const TextStyle(color: Colors.black),
+                                    align: TextAlign.end,
+                                    expand: true)),
                           ],
                         ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: _headerLine(
-                              'date', const TextStyle(color: Colors.black)),
-                        ),
+                        _headerLine(
+                            'date', const TextStyle(color: Colors.black),
+                            expand: true),
                         const Divider(color: Colors.black, thickness: 1.2),
                         _headerLine(
                             'instructions',
@@ -5163,9 +5183,22 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                         numbers: List<int>.generate(
                             page.length, (int i) => startSerial + i + 1),
                         f: _fmt,
-                        showAnswer: _showAnswers,
+                        showAnswer: false,
                       ),
                       const SizedBox(height: 10),
+                      if (pi == 0)
+                        _headerLine(
+                            'footer',
+                            const TextStyle(
+                                color: Colors.black, fontSize: 12),
+                            align: TextAlign.center,
+                            expand: true)
+                      else if (_showLine['footer']! &&
+                          _header['footer']!.isNotEmpty)
+                        Text(_header['footer']!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: Colors.black, fontSize: 12)),
                       if (_fmt.pageNumber)
                         Text(
                             tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',
@@ -5653,6 +5686,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
         'marks': tr('পূর্ণমান', 'Full marks'),
         'date': tr('তারিখ', 'Date'),
         'instructions': tr('নির্দেশনা', 'Instructions'),
+        'footer': tr('Footer (পৃষ্ঠার নিচে)', 'Footer (page bottom)'),
       };
   static Map<String, String> get _defaults => <String, String>{
         'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
@@ -5664,6 +5698,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
         'date': tr('তারিখ: ', 'Date: '),
         'instructions': tr('নির্দেশনা: সব প্রশ্নের উত্তর দাও।',
             'Instructions: Answer all questions.'),
+        'footer': '',
       };
   final Map<String, TextEditingController> _ctrls =
       <String, TextEditingController>{};
@@ -5676,6 +5711,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
     'marks': true,
     'date': false,
     'instructions': false,
+    'footer': true,
   };
 
   @override
