@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
 import 'i18n.dart';
+import 'legal_screens.dart';
 import 'screens.dart' show exameliaTab;
 import 'store.dart';
 import 'theme.dart';
@@ -1026,6 +1027,24 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
                 openAuthor();
               },
             ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.privacy_tip_outlined),
+            title: const Text('Privacy Policy'),
+            onTap: () => go(const PrivacyPolicyScreen()),
+          ),
+          ListTile(
+            leading: const Icon(Icons.description_outlined),
+            title: Text(tr('Terms (ব্যবহারের শর্ত)', 'Terms of Use')),
+            onTap: () => go(const TermsScreen()),
+          ),
+          ListTile(
+            leading:
+                Icon(Icons.delete_forever_outlined, color: Colors.red.shade700),
+            title: Text(tr('Delete account', 'Delete account'),
+                style: TextStyle(color: Colors.red.shade700)),
+            onTap: () => go(const DeleteAccountScreen()),
+          ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.sync),

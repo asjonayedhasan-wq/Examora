@@ -280,6 +280,64 @@ class AuthController extends ChangeNotifier {
     await _db.auth.updateUser(UserAttributes(password: newPassword));
   }
 
+  /// Google দিয়ে sign in করা অ্যাকাউন্ট কিনা (identity দেখে)।
+  bool get isGoogleUser {
+    final User? u = user;
+    if (u == null) return false;
+    final List<UserIdentity> ids = u.identities ?? <UserIdentity>[];
+    if (ids.any((UserIdentity i) => i.provider == 'google')) return true;
+    final dynamic providers = u.appMetadata['providers'];
+    return providers is List<dynamic> && providers.contains('google');
+  }
+
+  /// অ্যাকাউন্ট স্থায়ীভাবে মোছা (Play Store-এর নিয়ম অনুযায়ী
+  /// অ্যাপের ভিতর থেকেই):
+  /// 1. password দিলে আগে যাচাই (Google অ্যাকাউন্টে password লাগে না,
+  ///    UI-তে confirm dialog থাকে),
+  /// 2. RPC delete_my_account_data দিয়ে profiles/user_sets/
+  ///    user_marks মোছা (supabase/delete_account.sql),
+  /// 3. Edge Function delete-account দিয়ে login (auth) অ্যাকাউন্ট
+  ///    মোছা — service role key শুধু সার্ভারে থাকে, অ্যাপে নয়।
+  /// RPC ব্যর্থ হলে কিছুই মোছে না। Edge Function ব্যর্থ হলে তথ্য
+  /// মুছে গেলেও login থেকে যায়, তখন
+  /// StateError('delete-account-incomplete') throw করে যাতে UI
+  /// আবার চেষ্টা করতে বলতে পারে (RPC আবার চালালেও সমস্যা নেই)।
+  Future<void> deleteAccount({String password = ''}) async {
+    final User? u = user;
+    if (u == null) throw StateError('not-signed-in');
+    if (password.isNotEmpty && !await verifyCurrentPassword(password)) {
+      throw StateError('wrong-current-password');
+    }
+    _pushTimer?.cancel();
+    await _db.rpc<dynamic>('delete_my_account_data');
+    try {
+      final FunctionResponse res =
+          await _db.functions.invoke('delete-account', method: HttpMethod.post);
+      if (res.status < 200 || res.status >= 300) {
+        throw StateError('delete-account-incomplete');
+      }
+    } on StateError {
+      rethrow;
+    } catch (_) {
+      throw StateError('delete-account-incomplete');
+    }
+    // ফোনে cache থাকা নিজের সেট/marks-ও সরিয়ে দেওয়া হয়
+    // (প্রশ্নের cache থাকে, সেটা ব্যক্তিগত তথ্য নয়)।
+    _lastPushedHash = '';
+    await Store.instance.applySyncedSets(<QuestionSet>[]);
+    await Store.instance.applySyncedMarks(
+        <String, String>{}, <String, String>{}, <String, int>{});
+    try {
+      await _db.auth.signOut();
+    } catch (_) {
+      // সার্ভারে অ্যাকাউন্ট আর নেই, local session সরলেই হলো।
+    }
+    profile = null;
+    isAuthor = false;
+    phase = AuthPhase.signedOut;
+    notifyListeners();
+  }
+
   /// Profile update। Username বদলালে বর্তমান password লাগবেই —
   /// ভুল/না দিলে StateError('wrong-current-password')।
   /// শুধু নাম বদলালে password লাগে না।

@@ -187,6 +187,16 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       final List<DashboardRow> rows = <DashboardRow>[];
       for (final String subject in subjectsFor(classNo, division)) {
         for (final String source in sourcesForSubject(classNo, subject)) {
+          // HSC বাংলা ২য় পত্র ও English 2nd Paper-এ টেক্সটবুক প্রশ্ন
+          // দেওয়া হবে না — খালি "এখনো আপলোড হয়নি" টেক্সটবুক সারি
+          // দেখাবে না। database-এ আসল টেক্সটবুক প্রশ্ন থাকলে নিচের
+          // অতিরিক্ত-সারি loop তা আসল সংখ্যাসহ দেখাবে; কিছুই মুছা হয় না।
+          if (classNo == 11 &&
+              source == 'textbook' &&
+              (subject == 'বাংলা ২য় পত্র' ||
+                  subject == 'English 2nd Paper')) {
+            continue;
+          }
           rows.add(rowFor(division, subject, source));
         }
       }
