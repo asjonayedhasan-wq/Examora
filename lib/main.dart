@@ -32,6 +32,10 @@ class ExameliaApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: ThemeData(
             useMaterial3: true,
+            // English: Times-ধাঁচের Liberation Serif; বাংলা glyph
+            // এতে নেই বলে Hind Siliguri fallback-এ সুন্দর বাংলায় আসে।
+            fontFamily: 'LiberationSerif',
+            fontFamilyFallback: const <String>['HindSiliguri', 'serif'],
             brightness: pal.brightness,
             scaffoldBackgroundColor: pal.bg,
             colorScheme: ColorScheme.fromSeed(
@@ -64,7 +68,7 @@ class ExameliaApp extends StatelessWidget {
               style: ElevatedButton.styleFrom(
                 backgroundColor: pal.primary,
                 foregroundColor: pal.brightness == Brightness.dark
-                    ? const Color(0xFF06231E)
+                    ? const Color(0xFF0B2B33)
                     : Colors.white,
                 minimumSize: const Size.fromHeight(50),
                 textStyle: const TextStyle(
@@ -155,7 +159,7 @@ class _ShellState extends State<Shell> {
     final bool wide = MediaQuery.of(context).size.width >= 900;
     final List<String> labels = <String>[
       tr('হোম', 'Home'),
-      tr('প্রশ্ন বানাও', 'Make questions'),
+      tr('সেট বানাও', 'Make set'),
       tr('প্র্যাকটিস', 'Practice'),
       tr('সেভ করা', 'Saved'),
     ];
@@ -196,7 +200,7 @@ class _ShellState extends State<Shell> {
                 borderRadius: BorderRadius.circular(10),
               ),
               child:
-                  const Icon(Icons.check, color: Color(0xFF0A5C53), size: 20),
+                  const Icon(Icons.check, color: Color(0xFF154E5A), size: 20),
             ),
             const SizedBox(width: 10),
             Text.rich(
@@ -281,7 +285,7 @@ class _ShellState extends State<Shell> {
                 NavigationDestination(
                   icon: const Icon(Icons.playlist_add_outlined),
                   selectedIcon: Icon(Icons.playlist_add_check, color: kPrimary),
-                  label: tr('প্রশ্ন বানাও', 'Make questions'),
+                  label: tr('সেট বানাও', 'Make set'),
                 ),
                 NavigationDestination(
                   icon: const Icon(Icons.school_outlined),

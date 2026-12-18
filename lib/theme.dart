@@ -1,4 +1,5 @@
-// Examelia রঙ — পড়তে ইচ্ছা করে এমন উষ্ণ teal + amber, নরম cream পটভূমি।
+// Examelia রঙ — cool study palette: শান্ত teal-blue ওপরে/নিচে,
+// মাঝখানের filter/পড়ার জায়গা সাদা ও হালকা।
 // White / Dark / AMOLED — তিন mode-এই একই পরিচয়।
 
 import 'package:flutter/material.dart';
@@ -33,40 +34,40 @@ class AppPalette {
 }
 
 const AppPalette kWhitePalette = AppPalette(
-  primary: Color(0xFF0E7569),
-  primary2: Color(0xFF0A5C53),
-  appBar: Color(0xFF0E7569),
-  amber: Color(0xFFF0A51E),
-  bg: Color(0xFFFBF6EA),
+  primary: Color(0xFF1D6F77),
+  primary2: Color(0xFF154E5A),
+  appBar: Color(0xFF1D6F77),
+  amber: Color(0xFF5FA8A0),
+  bg: Color(0xFFF4F8F8),
   surface: Color(0xFFFFFFFF),
-  ink: Color(0xFF141414),
-  muted: Color(0xFF66766E),
-  border: Color(0xFFE3DCC8),
-  soft: Color(0xFFEAF4EF),
-  amberSoft: Color(0xFFFFF3D6),
+  ink: Color(0xFF1B2A33),
+  muted: Color(0xFF5F737E),
+  border: Color(0xFFD7E3E6),
+  soft: Color(0xFFE3EEF0),
+  amberSoft: Color(0xFFE0EFEC),
   brightness: Brightness.light,
 );
 
 const AppPalette kDarkPalette = AppPalette(
-  primary: Color(0xFF35C4A8),
-  primary2: Color(0xFF7ADBC6),
-  appBar: Color(0xFF0C3831),
-  amber: Color(0xFFFFB52E),
-  bg: Color(0xFF13201B),
-  surface: Color(0xFF1D2C26),
-  ink: Color(0xFFF2EFE6),
-  muted: Color(0xFFA8B8AF),
-  border: Color(0xFF31473E),
-  soft: Color(0xFF24382F),
-  amberSoft: Color(0xFF3A2E14),
+  primary: Color(0xFF6FC3BD),
+  primary2: Color(0xFFA8DCD6),
+  appBar: Color(0xFF123A42),
+  amber: Color(0xFF8FC9C2),
+  bg: Color(0xFF101E24),
+  surface: Color(0xFF1A2B33),
+  ink: Color(0xFFEDF4F4),
+  muted: Color(0xFFA7BCC2),
+  border: Color(0xFF2C424B),
+  soft: Color(0xFF22363F),
+  amberSoft: Color(0xFF1E3838),
   brightness: Brightness.dark,
 );
 
 const AppPalette kAmoledPalette = AppPalette(
-  primary: Color(0xFF35C4A8),
-  primary2: Color(0xFF7ADBC6),
+  primary: Color(0xFF6FC3BD),
+  primary2: Color(0xFFA8DCD6),
   appBar: Color(0xFF000000),
-  amber: Color(0xFFFFB52E),
+  amber: Color(0xFF8FC9C2),
   bg: Color(0xFF000000),
   surface: Color(0xFF0B0B0B),
   ink: Color(0xFFFFFFFF),

@@ -172,10 +172,35 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   /// এক ক্লাসের সব সারি: প্রত্যাশিত বিষয়/উৎস (data.dart অনুযায়ী) +
   /// database-এ থাকা অতিরিক্ত বিষয়/উৎস/বিভাগও সারি হয়ে আসে।
   List<Widget> _dashClassChildren(int classNo) {
-    final Map<String, DashboardRow> byKey = <String, DashboardRow>{
-      for (final DashboardRow r in _dash ?? <DashboardRow>[])
-        '${r.classNo}|${r.division}|${r.subject}|${r.source}': r,
-    };
+    // পুরনো সেভ করা dashboard-এ বিভাগ/বানান ভিন্ন থাকলেও
+    // আসল সারির সঙ্গে মিলিয়ে নেওয়া (নাহলে সংখ্যা 'নেই' দেখায়)।
+    final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
+    for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
+      final String div = r.classNo <= 8 ? '' : r.division;
+      final String key =
+          '${r.classNo}|$div|${canonicalSubject(r.subject)}|${r.source}';
+      final DashboardRow? prev = byKey[key];
+      if (prev == null) {
+        byKey[key] = DashboardRow(
+          classNo: r.classNo,
+          division: div,
+          subject: canonicalSubject(r.subject),
+          source: r.source,
+        )
+          ..mcq = r.mcq
+          ..cq = r.cq
+          ..short = r.short
+          ..other = r.other
+          ..hidden = r.hidden
+          ..bookLabel = r.bookLabel;
+      } else {
+        prev.mcq += r.mcq;
+        prev.cq += r.cq;
+        prev.short += r.short;
+        prev.other += r.other;
+        prev.hidden += r.hidden;
+      }
+    }
     final Set<String> used = <String>{};
     DashboardRow rowFor(String division, String subject, String source) {
       // লেখক-বই (অক্ষরপত্র/মাহবুবুর রহমান/book) এই বিষয়ের
@@ -287,6 +312,57 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         ));
       }
       children.addAll(rows.map(_dashRow));
+    }
+
+    // বিষয়ভিত্তিক আসল মোট (সব উৎস মিলিয়ে) সবার ওপরে —
+    // যেমন ক্লাস ১ বাংলা মোট ৩৮ (টেক্সটবুক ০ + এক্সট্রা ৩৮ হলেও
+    // মোটটা স্পষ্ট সবুজে দেখা যাবে, 'নেই' মনে হবে না)।
+    {
+      final Map<String, int> subjectTotals = <String, int>{};
+      for (final DashboardRow r in byKey.values) {
+        if (!classVisibleIn(r.classNo, classNo)) continue;
+        if (r.classNo != classNo && subjectTotals.isNotEmpty) continue;
+        subjectTotals[r.subject] =
+            (subjectTotals[r.subject] ?? 0) + r.total;
+      }
+      final List<String> subs = subjectTotals.keys.toList()..sort();
+      if (subs.isNotEmpty) {
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
+          child: Text(
+            tr('বিষয়ভিত্তিক মোট (সব উৎস মিলিয়ে)',
+                'Subject totals (all sources)'),
+            style: TextStyle(fontWeight: FontWeight.w900, color: kPrimary),
+          ),
+        ));
+        for (final String sub in subs) {
+          final int total = subjectTotals[sub] ?? 0;
+          children.add(Container(
+            decoration: BoxDecoration(
+              color: total > 0
+                  ? Colors.green.withValues(alpha: 0.13)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            margin: const EdgeInsets.only(bottom: 3),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    '$sub · ${tr('মোট', 'Total')}',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: kInk),
+                  ),
+                ),
+                _numCell(total, bold: true),
+              ],
+            ),
+          ));
+        }
+      }
     }
 
     for (final String division in divisionList) {

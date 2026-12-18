@@ -1177,21 +1177,42 @@ class AuthController extends ChangeNotifier {
   static const String _dashCacheKey = 'examelia_dashboard_cache_v1';
 
   Future<List<DashboardRow>> authorDashboardRows() async {
+    List<DashboardRow> rpcRows = <DashboardRow>[];
     try {
       final dynamic res = await _db
           .rpc<dynamic>('examelia_dashboard_counts')
           .timeout(const Duration(seconds: 20));
-      final List<DashboardRow> rows = _dashboardRowsFromRpc(res);
-      if (rows.isNotEmpty) {
-        unawaited(_saveDashboardCache(rows));
-        return rows;
-      }
-      // ফাঁকা মানে RPC নেই/অধিকার নেই — নিচের fallback-এ যাও।
+      rpcRows = _dashboardRowsFromRpc(res);
     } catch (_) {
       // RPC তৈরি হয়নি (PGRST202) বা server ব্যস্ত: fallback।
     }
-    if (Store.instance.remoteCount > 0) {
-      return _dashboardRowsFromCache();
+    // App-এ যে প্রশ্ন দেখা যাচ্ছে, dashboard-এ তার চেয়ে কম
+    // কখনো দেখাবে না: RPC আর cache-এর মধ্যে প্রতি সারিতে
+    // বড় সংখ্যাটাই আসল ধরা হয় (import-এর পর cache আগে
+    // update হলেও 'নেই/আপলোড হয়নি' ভুল দেখাবে না)।
+    final List<DashboardRow> cacheRows =
+        Store.instance.questions.isEmpty
+            ? <DashboardRow>[]
+            : _dashboardRowsFromCache();
+    if (rpcRows.isNotEmpty || cacheRows.isNotEmpty) {
+      final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
+      String keyOf(DashboardRow r) =>
+          '${r.classNo}|${r.division}|${canonicalSubject(r.subject)}|${r.source}';
+      for (final DashboardRow r in rpcRows) {
+        byKey[keyOf(r)] = r;
+      }
+      for (final DashboardRow r in cacheRows) {
+        final DashboardRow? prev = byKey[keyOf(r)];
+        if (prev == null || r.total > prev.total) {
+          if (prev != null && r.hidden < prev.hidden) {
+            r.hidden = prev.hidden;
+          }
+          byKey[keyOf(r)] = r;
+        }
+      }
+      final List<DashboardRow> rows = byKey.values.toList();
+      unawaited(_saveDashboardCache(rows));
+      return rows;
     }
     final List<DashboardRow>? saved = await _loadDashboardCache();
     if (saved != null && saved.isNotEmpty) return saved;
@@ -1231,6 +1252,19 @@ class AuthController extends ChangeNotifier {
     return (source, '');
   }
 
+
+  String _normDivision(int classNo, String division) {
+    final String d = division.trim();
+    if (classNo <= 8) return '';
+    if (d.isEmpty || d.toLowerCase() == 'general') return 'সাধারণ';
+    return d;
+  }
+
+  String _normSource(String source) {
+    final String s = source.trim().toLowerCase();
+    return s.isEmpty ? 'general' : s;
+  }
+
   List<DashboardRow> _dashboardRowsFromRpc(dynamic res) {
     if (res is! List<dynamic>) return <DashboardRow>[];
     final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
@@ -1238,17 +1272,13 @@ class AuthController extends ChangeNotifier {
       final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
       final int classNo =
           normalizeClassNo((row['class_no'] as num?)?.toInt() ?? 0);
-      String division = (row['division'] ?? '').toString().trim();
-      if (classNo <= 8) {
-        division = '';
-      } else if (division.isEmpty) {
-        division = 'সাধারণ';
-      }
+      final String division =
+          _normDivision(classNo, (row['division'] ?? '').toString());
       final String subject =
           canonicalSubject((row['subject'] ?? '').toString());
       final (String source, String bookLabel) = _normalizeDashboardSource(
         subject,
-        (row['source'] ?? 'general').toString(),
+        _normSource((row['source'] ?? 'general').toString()),
         (row['source_label'] ?? '').toString(),
       );
       final String key = '$classNo|$division|$subject|$source';
@@ -1269,7 +1299,7 @@ class AuthController extends ChangeNotifier {
         d.hidden += n;
         continue;
       }
-      switch ((row['type'] ?? '').toString()) {
+      switch ((row['type'] ?? '').toString().trim().toLowerCase()) {
         case 'mcq':
           d.mcq += n;
         case 'cq':
@@ -1286,28 +1316,24 @@ class AuthController extends ChangeNotifier {
   List<DashboardRow> _dashboardRowsFromCache() {
     final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
     for (final Question q in Store.instance.questions) {
-      String division = q.division.trim();
-      if (q.classNo <= 8) {
-        division = '';
-      } else if (division.isEmpty) {
-        division = 'সাধারণ';
-      }
-      final (String source, String bookLabel) =
-          _normalizeDashboardSource(q.subject, q.source, q.sourceLabel);
-      final String key = '${q.classNo}|$division|${q.subject}|$source';
+      final String division = _normDivision(q.classNo, q.division);
+      final String subject = canonicalSubject(q.subject);
+      final (String source, String bookLabel) = _normalizeDashboardSource(
+          subject, _normSource(q.source), q.sourceLabel);
+      final String key = '${q.classNo}|$division|$subject|$source';
       final DashboardRow d = byKey.putIfAbsent(
         key,
         () => DashboardRow(
           classNo: q.classNo,
           division: division,
-          subject: q.subject,
+          subject: subject,
           source: source,
         ),
       );
       if (d.bookLabel.isEmpty && bookLabel.isNotEmpty) {
         d.bookLabel = bookLabel;
       }
-      switch (q.type) {
+      switch (q.type.trim().toLowerCase()) {
         case 'mcq':
           d.mcq++;
         case 'cq':

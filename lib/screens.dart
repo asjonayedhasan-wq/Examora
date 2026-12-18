@@ -330,8 +330,223 @@ Widget classTilesGrid({
   );
 }
 
-/// ক্লাস বেছে নেওয়া + (SSC/HSC হলে) বিভাগ বেছে নেওয়া।
-class ClassPicker extends StatefulWidget {
+/// Filter-first cascade (সব জায়গায় একই): ক্লাস → বিভাগ।
+/// Class box/icon নেই; filter area পুরো সাদা, cool colour শুধু
+/// ওপরের app bar আর নিচের navigation-এ। বাছতে বাছতেই ওই
+/// ক্লাসের প্রশ্ন background-এ লোড হতে থাকে (prefetch)।
+class FilterCascade extends StatefulWidget {
+  const FilterCascade({
+    super.key,
+    required this.onContinue,
+    this.buttonText,
+  });
+  final void Function(int classNo, String division) onContinue;
+  final String? buttonText;
+  @override
+  State<FilterCascade> createState() => _FilterCascadeState();
+}
+
+class _FilterCascadeState extends State<FilterCascade> {
+  int? _classNo;
+  String? _division;
+
+  Widget _field({
+    required String label,
+    required String hint,
+    required IconData icon,
+    required Widget child,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(label,
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w800, color: kInk)),
+        const SizedBox(height: 6),
+        child,
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool needsDivision = (_classNo ?? 0) > 8;
+    final bool ready =
+        _classNo != null && (!needsDivision || _division != null);
+    final bool white = Theme.of(context).brightness == Brightness.light;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        // Filter area সম্পূর্ণ সাদা (dark mode-এ surface)।
+        color: white ? Colors.white : kSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: kBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.filter_alt_outlined, color: kPrimary, size: 24),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  tr('ফিল্টার করে প্রশ্ন বেছে নাও', 'Filter and pick questions'),
+                  style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: kInk),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            tr('একটা একটা করে বাছো — বাছতে বাছতেই শুধু ওই অংশের প্রশ্ন লোড হবে।',
+                'Pick step by step — only that part loads as you choose.'),
+            style: TextStyle(fontSize: 12.5, color: kMuted, height: 1.4),
+          ),
+          const SizedBox(height: 16),
+          _field(
+            label: tr('১ · ক্লাস', '1 · Class'),
+            hint: tr('ক্লাস বেছে নাও', 'Choose a class'),
+            icon: Icons.school_outlined,
+            child: DropdownButtonFormField<int>(
+              initialValue: _classNo,
+              isExpanded: true,
+              decoration: InputDecoration(
+                hintText: tr('ক্লাস বেছে নাও', 'Choose a class'),
+                prefixIcon: const Icon(Icons.school_outlined),
+                filled: true,
+                fillColor: white ? Colors.white : kSurface,
+              ),
+              items: classOptions
+                  .map((int c) => DropdownMenuItem<int>(
+                        value: c,
+                        child: Text(classLabel(c)),
+                      ))
+                  .toList(),
+              onChanged: (int? c) {
+                if (c == null) return;
+                setState(() {
+                  _classNo = c;
+                  _division = null;
+                });
+                if (c <= 8) {
+                  AuthController.instance.prefetchClass(c, '');
+                }
+              },
+            ),
+          ),
+          if (needsDivision) ...<Widget>[
+            const SizedBox(height: 14),
+            _field(
+              label: tr('২ · বিভাগ / গ্রুপ', '2 · Division / Group'),
+              hint: tr('বিভাগ বেছে নাও', 'Choose a division'),
+              icon: Icons.groups_outlined,
+              child: DropdownButtonFormField<String>(
+                initialValue: _division,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  hintText: tr('বিভাগ বেছে নাও', 'Choose a division'),
+                  prefixIcon: const Icon(Icons.groups_outlined),
+                  filled: true,
+                  fillColor: white ? Colors.white : kSurface,
+                ),
+                items: divisions
+                    .map((String d) => DropdownMenuItem<String>(
+                          value: d,
+                          child: Text(divisionLabel(d)),
+                        ))
+                    .toList(),
+                onChanged: (String? d) {
+                  if (d == null) return;
+                  setState(() => _division = d);
+                  AuthController.instance.prefetchClass(_classNo!, d);
+                },
+              ),
+            ),
+          ],
+          const SizedBox(height: 18),
+          ElevatedButton.icon(
+            onPressed: ready
+                ? () => widget.onContinue(
+                      _classNo!,
+                      needsDivision ? _division! : '',
+                    )
+                : null,
+            icon: const Icon(Icons.arrow_forward),
+            label: Text(
+                widget.buttonText ?? tr('বিষয় দেখো', 'See subjects')),
+          ),
+          if (!ready)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                needsDivision
+                    ? tr('এবার বিভাগ বেছে নাও', 'Now choose a division')
+                    : tr('আগে ক্লাস বেছে নাও', 'Choose a class first'),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: kMuted, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Home-এর filter: পড়া / প্র্যাকটিস / প্রশ্ন বানানো বেছে
+/// একই filter cascade দিয়ে এগোনো।
+class HomeFilter extends StatefulWidget {
+  const HomeFilter({super.key});
+  @override
+  State<HomeFilter> createState() => _HomeFilterState();
+}
+
+class _HomeFilterState extends State<HomeFilter> {
+  int _mode = 0; // 0 পড়া, 1 প্র্যাকটিস, 2 প্রশ্ন বানানো
+  @override
+  Widget build(BuildContext context) {
+    final List<String> modes = <String>[
+      tr('পড়া', 'Read'),
+      tr('প্র্যাকটিস', 'Practice'),
+      tr('প্রশ্ন বানানো', 'Make questions'),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const SizedBox(height: 14),
+        SegmentedButton<int>(
+          segments: <ButtonSegment<int>>[
+            for (int i = 0; i < modes.length; i++)
+              ButtonSegment<int>(value: i, label: Text(modes[i])),
+          ],
+          selected: <int>{_mode},
+          onSelectionChanged: (Set<int> s) =>
+              setState(() => _mode = s.first),
+        ),
+        const SizedBox(height: 12),
+        FilterCascade(
+          key: ValueKey<int>(_mode),
+          buttonText: _mode == 2
+              ? tr('বিষয় বেছে প্রশ্ন সিলেক্ট করো', 'Pick a subject and select')
+              : tr('বিষয় দেখো', 'See subjects'),
+          onContinue: (int c, String d) => openSubjects(
+            context,
+            c,
+            d,
+            makeMode: _mode == 2,
+            readMode: _mode == 0,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// ক্লাস বেছে নেওয়া + (SSC/HSC হলে) বিভাগ — filter-first।
+class ClassPicker extends StatelessWidget {
   const ClassPicker({
     super.key,
     required this.onContinue,
@@ -340,17 +555,7 @@ class ClassPicker extends StatefulWidget {
   });
   final void Function(int classNo, String division) onContinue;
   final String? buttonText;
-
-  /// ক্লাস বাছাইয়ের নিচে বাড়তি অংশ (যেমন সেভ করা সেটের তালিকা)।
   final List<Widget> footer;
-
-  @override
-  State<ClassPicker> createState() => _ClassPickerState();
-}
-
-class _ClassPickerState extends State<ClassPicker> {
-  int? _classNo; // ডিফল্ট কোনো ক্লাস সিলেক্ট থাকে না
-  String? _division;
 
   @override
   Widget build(BuildContext context) {
@@ -360,64 +565,8 @@ class _ClassPickerState extends State<ClassPicker> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
-            SectionTitle(tr('ক্লাস বেছে নাও', 'Choose a class')),
-            classTilesGrid(
-              selected: _classNo,
-              onTap: (int c) {
-                setState(() => _classNo = c);
-                // ক্লাসে tap-এর সঙ্গে সঙ্গেই ওই ক্লাসের প্রশ্ন
-                // background-এ লোড শুরু (বিষয়ে 'Coming' নয়)।
-                if (c <= 8) {
-                  AuthController.instance.prefetchClass(c, '');
-                }
-              },
-            ),
-            if ((_classNo ?? 0) > 8) ...<Widget>[
-              SectionTitle(tr('বিভাগ বেছে নাও', 'Choose a division')),
-              Wrap(
-                spacing: 8,
-                children: divisions.map((String d) {
-                  final bool on = _division == d;
-                  return ChoiceChip(
-                    avatar: Icon(divisionIcon(d),
-                        size: 17, color: on ? Colors.white : kPrimary),
-                    label: Text(divisionLabel(d)),
-                    selected: on,
-                    selectedColor: kPrimary,
-                    labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
-                    backgroundColor: kSurface,
-                    side: BorderSide(color: kBorder),
-                    onSelected: (_) {
-                      setState(() => _division = d);
-                      AuthController.instance
-                          .prefetchClass(_classNo!, d);
-                    },
-                  );
-                }).toList(),
-              ),
-            ],
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed:
-                  (_classNo == null || (_classNo! > 8 && _division == null))
-                      ? null
-                      : () => widget.onContinue(
-                            _classNo!,
-                            _classNo! > 8 ? _division! : '',
-                          ),
-              child: Text(
-                  widget.buttonText ?? tr('বিষয় দেখো →', 'See subjects →')),
-            ),
-            if (_classNo == null)
-              Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                  tr('আগে ক্লাস বেছে নাও', 'Choose a class first'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: kMuted, fontSize: 12),
-                ),
-              ),
-            ...widget.footer,
+            FilterCascade(onContinue: onContinue, buttonText: buttonText),
+            ...footer,
           ],
         ),
       ),
@@ -822,18 +971,8 @@ class _HomeTabState extends State<HomeTab> {
                   ),
                   // বড় বাটন: Search / Auto / Self Test
                   const QuickActions(),
-                  const ShelfHome(),
-                  // ক্লাস
-                  SectionTitle(tr('ক্লাস বেছে নাও', 'Choose a class')),
-                  classTilesGrid(
-                    counts: <int, int>{
-                      for (final int c in classOptions)
-                        c: qs
-                            .where((Question q) => classVisibleIn(q.classNo, c))
-                            .length,
-                    },
-                    onTap: (int c) => _openClass(context, c),
-                  ),
+                  // Filter-first: class box/icon নেই, filter দিয়েই শুরু।
+                  const HomeFilter(),
                   // সাম্প্রতিক সেট
                   if (recent.isNotEmpty) ...<Widget>[
                     SectionTitle(tr('সাম্প্রতিক সেট', 'Recent sets')),
@@ -998,7 +1137,6 @@ class SubjectScreen extends StatelessWidget {
     }
 
     Widget tile(String sub) {
-      final (IconData icon, Color color) = subjectIcon(sub);
       final int count = Store.instance.questions
           .where((Question q) =>
               classVisibleIn(q.classNo, classNo) && q.subject == sub)
@@ -1011,46 +1149,32 @@ class SubjectScreen extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.fromLTRB(8, 14, 8, 10),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[color.withValues(alpha: 0.82), color],
-            ),
+            color: Theme.of(context).brightness == Brightness.light
+                ? Colors.white
+                : kSurface,
             borderRadius: BorderRadius.circular(20),
-            boxShadow: const <BoxShadow>[
-              BoxShadow(
-                  color: Color(0x26000000), blurRadius: 8, offset: Offset(0, 4)),
-            ],
+            border: Border.all(color: kBorder),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(icon, color: Colors.white, size: 30),
-              ),
-              const SizedBox(height: 9),
+              const SizedBox(height: 6),
               Expanded(
                 child: Text(sub,
                     textAlign: TextAlign.center,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white,
+                    style: TextStyle(
+                        color: kInk,
                         fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
-                        height: 1.25)),
+                        fontSize: 14.5,
+                        height: 1.3)),
               ),
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.22),
+                  color: kSoft,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
@@ -1060,8 +1184,8 @@ class SubjectScreen extends StatelessWidget {
                         : loading
                             ? tr('লোড হচ্ছে…', 'Loading…')
                             : tr('প্রশ্ন আসছে', 'Coming'),
-                    style: const TextStyle(
-                        color: Colors.white,
+                    style: TextStyle(
+                        color: kPrimary,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700)),
               ),
