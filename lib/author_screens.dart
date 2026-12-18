@@ -15,6 +15,26 @@ import 'i18n.dart';
 import 'store.dart';
 import 'theme.dart';
 
+// HSC (11) ও Admission (13) একই syllabus — দুই জায়গাতেই প্রশ্ন দেখাবে।
+// এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
+// ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
+// ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
+bool classVisibleIn(int storedClassNo, int wantClassNo) {
+  final int stored = normalizeClassNo(storedClassNo);
+  final int want = normalizeClassNo(wantClassNo);
+  if (stored == want) return true;
+  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+}
+
+List<int> visibleClassNos(int wantClassNo) {
+  final int want = normalizeClassNo(wantClassNo);
+  if (want == 9) return const <int>[9, 10];
+  if (want == 11) return const <int>[11, 12, 13];
+  if (want == 13) return const <int>[13, 11, 12];
+  return <int>[want];
+}
+
+
 /// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
 /// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
 /// মোবাইলে প্রস্থ এর চেয়ে কম, তাই কোনো বদল হয় না।

@@ -9,6 +9,33 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'data.dart';
 import 'theme.dart';
 
+// HSC (11) ও Admission (13) একই syllabus — দুই জায়গাতেই প্রশ্ন দেখাবে।
+// এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
+// ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
+// ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
+bool classVisibleIn(int storedClassNo, int wantClassNo) {
+  final int stored = normalizeClassNo(storedClassNo);
+  final int want = normalizeClassNo(wantClassNo);
+  if (stored == want) return true;
+  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+}
+
+List<int> visibleClassNos(int wantClassNo) {
+  final int want = normalizeClassNo(wantClassNo);
+  if (want == 9) return const <int>[9, 10];
+  if (want == 11) return const <int>[11, 12, 13];
+  if (want == 13) return const <int>[13, 11, 12];
+  return <int>[want];
+}
+
+List<String>? knownChapters(String subject, int classNo) {
+  final int c = normalizeClassNo(classNo);
+  return subjectChapters['$subject|$c'] ??
+      (c == 13 ? subjectChapters['$subject|11'] : null) ??
+      (c == 11 ? subjectChapters['$subject|13'] : null);
+}
+
+
 class Question {
   Question({
     required this.id,
@@ -244,8 +271,7 @@ class Store extends ChangeNotifier {
   int get remoteCount => _remoteQuestions.length;
 
   /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
-  Future<void> mergeRemotePack(
-      List<Question> pack, Set<String> tombstones,
+  Future<void> mergeRemotePack(List<Question> pack, Set<String> tombstones,
       {bool persist = true}) async {
     final Map<String, Question> byId = <String, Question>{
       for (final Question q in _remoteQuestions) q.id: q,
@@ -565,7 +591,7 @@ class Store extends ChangeNotifier {
     classNo = normalizeClassNo(classNo);
     final List<String> result = List<String>.of(subjectsFor(classNo, division));
     for (final Question q in questions) {
-      if (normalizeClassNo(q.classNo) != classNo) continue;
+      if (!classVisibleIn(q.classNo, classNo)) continue;
       if (classNo > 8 &&
           !subjectVisibleInDivision(classNo, q.subject, q.division, division)) {
         continue;
@@ -584,13 +610,13 @@ class Store extends ChangeNotifier {
     classNo = normalizeClassNo(classNo);
     final List<String> fromQuestions = <String>[];
     for (final Question q in questions) {
-      if (normalizeClassNo(q.classNo) != classNo) continue;
+      if (!classVisibleIn(q.classNo, classNo)) continue;
       if (q.subject != subject) continue;
       if (q.chapter.isNotEmpty && !fromQuestions.contains(q.chapter)) {
         fromQuestions.add(q.chapter);
       }
     }
-    final List<String>? known = subjectChapters['$subject|$classNo'];
+    final List<String>? known = knownChapters(subject, classNo);
     if (known != null) {
       return <String>[
         ...known,

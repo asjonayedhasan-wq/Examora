@@ -69,6 +69,29 @@ int normalizeClassNo(int classNo) {
   return classNo;
 }
 
+/// HSC (11) ও Admission (13) একই syllabus: প্রশ্ন database-এ একবারই
+/// (11 বা 13, যেকোনো একটায়) তোলা থাকলেও দুই জায়গাতেই দেখাবে
+/// (akter, ২০২৬-১২-১৮)। তাই class মেলানোর সব জায়গায় সরাসরি
+/// `==` না করে এই helper ব্যবহার করতে হবে। বিভাগের নিয়ম আগের
+/// মতোই (subjectVisibleInDivision): বিজ্ঞানের প্রশ্ন বিজ্ঞানেই,
+/// সাধারণের প্রশ্ন সাধারণেই দেখাবে — দুই class-এই।
+bool classVisibleIn(int storedClassNo, int wantClassNo) {
+  final int stored = normalizeClassNo(storedClassNo);
+  final int want = normalizeClassNo(wantClassNo);
+  if (stored == want) return true;
+  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+}
+
+/// [wantClassNo]-তে দেখা যাওয়া সব stored class_no (server query-র জন্য):
+/// SSC-তে পুরনো 10, HSC-তে পুরনো 12 + Admission 13, Admission-এ HSC 11/12।
+List<int> visibleClassNos(int wantClassNo) {
+  final int want = normalizeClassNo(wantClassNo);
+  if (want == 9) return const <int>[9, 10];
+  if (want == 11) return const <int>[11, 12, 13];
+  if (want == 13) return const <int>[13, 11, 12];
+  return <int>[want];
+}
+
 /// পুরনো duplicate built-in id (…-c10-… / …-c12-…) মূল SSC/HSC id-তে বদলায়,
 /// যাতে পুরনো saved set / marks ভেঙে না যায়।
 String remapQuestionId(String id) {
@@ -404,9 +427,16 @@ const Map<String, List<String>> subjectChapters = <String, List<String>>{
 
 /// অধ্যায়ের তালিকা। বইয়ের আসল অধ্যায় থাকলে সেটা,
 /// বাকি সব জায়গায় আপাতত সাধারণ নাম।
+/// জানা অধ্যায়ের তালিকা; HSC-র তালিকা Admission-এও (আর উল্টোটা) মিলবে।
+List<String>? knownChapters(String subject, int classNo) {
+  final int c = normalizeClassNo(classNo);
+  return subjectChapters['$subject|$c'] ??
+      (c == 13 ? subjectChapters['$subject|11'] : null) ??
+      (c == 11 ? subjectChapters['$subject|13'] : null);
+}
+
 List<String> chaptersFor(String subject, [int classNo = 0]) {
-  final List<String>? known =
-      subjectChapters['$subject|${normalizeClassNo(classNo)}'];
+  final List<String>? known = knownChapters(subject, classNo);
   if (known != null) return known;
   return List<String>.generate(12, (int i) => 'অধ্যায় ${bnNum(i + 1)}');
 }
