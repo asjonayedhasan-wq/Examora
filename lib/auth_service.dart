@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'data.dart';
@@ -489,11 +490,16 @@ class AuthController extends ChangeNotifier {
     syncing = true;
     notifyListeners();
     try {
-      await syncQuestions();
+      final bool complete = await syncQuestions();
       lastQuestionSyncAt = DateTime.now();
       lastSyncError = null;
-      lastSyncMessage =
-          Store.instance.language == 'en' ? 'Synced \u2713' : 'Sync হয়ে গেছে \u2713';
+      lastSyncMessage = complete
+          ? (Store.instance.language == 'en'
+              ? 'Synced \u2713'
+              : 'Sync হয়ে গেছে \u2713')
+          : (Store.instance.language == 'en'
+              ? 'Most questions loaded; tap refresh again for the rest.'
+              : 'বেশিরভাগ প্রশ্ন এসেছে; বাকিটার জন্য আবার refresh করো।');
       return true;
     } catch (e) {
       lastSyncError = e.toString();
@@ -614,53 +620,160 @@ class AuthController extends ChangeNotifier {
     };
   }
 
-  /// প্রকাশিত সব প্রশ্ন টানে: প্রতি page retry+timeout, মাঝপথে fail হলে
-  /// যা এসেছে তা পুরনো cache-এর সঙ্গে merge হয় (সব বাতিল নয়)।
-  Future<void> syncQuestions() async {
-    // Home count আগে exact-count দিয়ে (হালকা query, management-এর মতোই)।
-    try {
-      serverQuestionCount = await _exactCount('questions',
-          equals: const <String, Object>{
-            'is_published': true,
-            'is_deleted': false,
-          });
-      notifyListeners();
-    } catch (_) {}
-    final List<Question> remote = <Question>[];
-    const int page = 1000;
-    try {
+  static const String _syncCursorKey = 'examelia_sync_cursor_v1';
+  static const String _qCols =
+      'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,updated_at';
+
+  /// এক page, retry + timeout সহ। শেষ error-টাই throw হয় (আসল কারণ)।
+  Future<List<dynamic>> _fetchPage(Future<List<dynamic>> Function() run) async {
+    Object? lastErr;
+    for (int attempt = 0; attempt < 4; attempt++) {
+      try {
+        return await run().timeout(const Duration(seconds: 60));
+      } catch (e) {
+        lastErr = e;
+        await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+      }
+    }
+    throw lastErr ?? Exception('sync failed');
+  }
+
+  /// প্রশ্ন sync — পুরো ৭৫ হাজার+ প্রতি refresh-এ টানা হয় না:
+  /// ১) আগে হালকা exact-count (Home-এর মোট সংখ্যা সঙ্গে সঙ্গে ঠিক),
+  /// ২) cache থাকলে শুধু নতুন/বদলানো প্রশ্ন (updated_at cursor),
+  /// ৩) cache ফাঁকা হলেই পুরো sync, তাও ৪ page একসাথে (parallel),
+  ///    মাঝপথে কোনো page fail হলে বাকিগুলো আসে, পুরোটা বাতিল নয়।
+  /// ফেরত: true = পুরো complete, false = আংশিক (আবার refresh-এ বাকি)।
+  Future<bool> syncQuestions() async {
+    // ১) Count আগে, retry সহ — এটা fail হলে আসল error দেখাবে।
+    serverQuestionCount =
+        await _exactCountRetry('questions', equals: const <String, Object>{
+      'is_published': true,
+      'is_deleted': false,
+    });
+    notifyListeners();
+
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    String? cursor = prefs.getString(_syncCursorKey);
+    final bool hasCache = Store.instance.remoteCount > 0;
+    if (cursor == null && hasCache) {
+      // পুরনো cache আছে কিন্তু cursor নেই: শেষ ১৪ দিনের নতুন প্রশ্ন
+      // টেনে merge করলেই Home ঠিক হয়ে যাবে, পুরো sync লাগবে না।
+      cursor = DateTime.now()
+          .toUtc()
+          .subtract(const Duration(days: 14))
+          .toIso8601String();
+    }
+
+    if (cursor != null) {
+      // ২) Incremental: শুধু cursor-এর পরের প্রশ্ন।
+      final String since = DateTime.parse(cursor)
+          .subtract(const Duration(days: 2)) // overlap, merge-এ duplicate নয়
+          .toUtc()
+          .toIso8601String();
+      final List<Question> fresh = <Question>[];
+      String maxUpdated = cursor;
+      const int page = 1000;
       for (int from = 0;; from += page) {
-        List<dynamic>? rows;
-        Object? lastErr;
-        for (int attempt = 0; attempt < 3 && rows == null; attempt++) {
-          try {
-            rows = await _db
-                .from('questions')
-                .select(
-                    'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer')
-                .eq('is_published', true)
-                .eq('is_deleted', false)
-                .order('id')
-                .range(from, from + page - 1)
-                .timeout(const Duration(seconds: 40));
-          } catch (e) {
-            lastErr = e;
-            await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
-          }
+        final List<dynamic> rows = await _fetchPage(() => _db
+            .from('questions')
+            .select(_qCols)
+            .eq('is_published', true)
+            .eq('is_deleted', false)
+            .gte('updated_at', since)
+            .order('updated_at')
+            .range(from, from + page - 1));
+        for (final dynamic r in rows) {
+          final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
+          fresh.add(_questionFromRow(row));
+          final String u = (row['updated_at'] ?? '').toString();
+          if (u.compareTo(maxUpdated) > 0) maxUpdated = u;
         }
-        if (rows == null) throw lastErr ?? Exception('sync failed');
-        remote.addAll(rows.map((dynamic r) =>
-            _questionFromRow(Map<String, dynamic>.from(r as Map))));
         if (rows.length < page) break;
       }
-    } catch (e) {
-      if (remote.isNotEmpty) {
-        await Store.instance
-            .mergeRemotePack(remote, await _tombstonesSafe());
+      if (fresh.isNotEmpty) {
+        await Store.instance.mergeRemotePack(fresh, await _tombstonesSafe());
       }
-      rethrow;
+      await prefs.setString(
+          _syncCursorKey, DateTime.now().toUtc().toIso8601String());
+      return true;
     }
-    await Store.instance.applyRemoteQuestions(remote, await _tombstonesSafe());
+
+    // ৩) প্রথমবার (cache ফাঁকা): পুরো sync, ৪ page parallel।
+    final int total = serverQuestionCount ?? 0;
+    const int page = 1000;
+    final int pages = total <= 0 ? 1 : (total + page - 1) ~/ page;
+    int failedPages = 0;
+    int fetched = 0;
+    for (int base = 0; base < pages; base += 4) {
+      final List<Future<List<Question>>> jobs = <Future<List<Question>>>[];
+      for (int k = 0; k < 4 && base + k < pages; k++) {
+        final int from = (base + k) * page;
+        jobs.add(() async {
+          final List<dynamic> rows = await _fetchPage(() => _db
+              .from('questions')
+              .select(_qCols)
+              .eq('is_published', true)
+              .eq('is_deleted', false)
+              .order('id')
+              .range(from, from + page - 1));
+          return rows
+              .map((dynamic r) =>
+                  _questionFromRow(Map<String, dynamic>.from(r as Map)))
+              .toList();
+        }());
+      }
+      final List<List<Question>?> results = await Future.wait(
+        jobs.map((Future<List<Question>> j) async {
+          try {
+            return await j;
+          } catch (_) {
+            return null;
+          }
+        }),
+      );
+      final List<Question> batch = <Question>[];
+      for (final List<Question>? r in results) {
+        if (r == null) {
+          failedPages++;
+        } else {
+          batch.addAll(r);
+        }
+      }
+      fetched += batch.length;
+      if (batch.isNotEmpty) {
+        // প্রতি batch-এই merge: মাঝপথে থামলেও যা এসেছে তা থাকে।
+        await Store.instance.mergeRemotePack(batch, await _tombstonesSafe());
+        notifyListeners();
+      }
+    }
+    if (fetched == 0 && total > 0) {
+      throw Exception(
+          'No questions could be downloaded (network/server). Tap refresh.');
+    }
+    if (failedPages == 0) {
+      await prefs.setString(
+          _syncCursorKey, DateTime.now().toUtc().toIso8601String());
+      return true;
+    }
+    return false; // আংশিক: banner-এ ভুল "internet নেই" নয়, আবার refresh
+  }
+
+  Future<int> _exactCountRetry(
+    String table, {
+    Map<String, Object> equals = const <String, Object>{},
+  }) async {
+    Object? lastErr;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await _exactCount(table, equals: equals)
+            .timeout(const Duration(seconds: 20));
+      } catch (e) {
+        lastErr = e;
+        await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+      }
+    }
+    throw lastErr ?? Exception('count failed');
   }
 
   Future<Set<String>> _tombstonesSafe() async {
@@ -792,6 +905,41 @@ class AuthController extends ChangeNotifier {
   /// row-তে একটা করে হালকা request (কয়েকটা একসাথে parallel)।
   /// মুছে ফেলা (is_deleted) বাদ; published সংখ্যাই মূল, লুকানো আলাদা।
   Future<List<DashboardRow>> authorDashboardRows() async {
+    // Cache-এ প্রশ্ন থাকলে সেখান থেকেই সঙ্গে সঙ্গে হিসাব (৭৫+ page
+    // server থেকে টানতে গিয়ে dashboard অনন্ত ঘুরত)। Cache ফাঁকা
+    // হলেই server থেকে page করে আনা হয়।
+    if (Store.instance.remoteCount > 0) {
+      final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
+      for (final Question q in Store.instance.questions) {
+        String division = q.division.trim();
+        if (q.classNo <= 8) {
+          division = '';
+        } else if (division.isEmpty) {
+          division = 'সাধারণ';
+        }
+        final String key = '${q.classNo}|$division|${q.subject}|${q.source}';
+        final DashboardRow d = byKey.putIfAbsent(
+          key,
+          () => DashboardRow(
+            classNo: q.classNo,
+            division: division,
+            subject: q.subject,
+            source: q.source,
+          ),
+        );
+        switch (q.type) {
+          case 'mcq':
+            d.mcq++;
+          case 'cq':
+            d.cq++;
+          case 'short':
+            d.short++;
+          default:
+            d.other++;
+        }
+      }
+      return byKey.values.toList();
+    }
     const int page = 1000;
     final int total = await _exactCount('questions',
         equals: <String, Object>{'is_deleted': false});
@@ -860,24 +1008,34 @@ class AuthController extends ChangeNotifier {
       final List<Future<List<dynamic>>> jobs = <Future<List<dynamic>>>[
         for (int p = start; p < start + 6 && p < pages; p++) fetchPage(p),
       ];
-      for (final List<dynamic> rows in await Future.wait(jobs)) {
-        absorb(rows);
+      // একটা page fail হলে পুরো dashboard বাতিল নয়।
+      for (final List<dynamic>? rows in await Future.wait(
+        jobs.map((Future<List<dynamic>> j) async {
+          try {
+            return await j;
+          } catch (_) {
+            return null;
+          }
+        }),
+      )) {
+        if (rows != null) absorb(rows);
       }
     }
     return byKey.values.toList();
   }
 
   Future<List<Map<String, dynamic>>> authorQuestions(String search) async {
-    dynamic q =
-        _db.from('questions').select().order('updated_at', ascending: false);
-    if (search.trim().isNotEmpty) {
-      q = _db
-          .from('questions')
-          .select()
-          .ilike('stem', '%${search.trim()}%')
-          .order('updated_at', ascending: false);
-    }
-    final List<dynamic> rows = await q.limit(200);
+    // শুধু দরকারি কলাম + timeout/retry (আগে select() সব কলাম,
+    // timeout ছাড়া — অনন্ত loading হতো)।
+    const String cols =
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    final List<dynamic> rows = await _fetchPage(() {
+      dynamic q = _db.from('questions').select(cols);
+      if (search.trim().isNotEmpty) {
+        q = q.ilike('stem', '%${search.trim()}%');
+      }
+      return q.order('updated_at', ascending: false).limit(100);
+    });
     return rows
         .map((dynamic r) => Map<String, dynamic>.from(r as Map))
         .toList();

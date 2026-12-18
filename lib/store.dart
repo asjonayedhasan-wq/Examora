@@ -164,6 +164,13 @@ class Store extends ChangeNotifier {
   static const String _settingsKey = 'examelia_settings_v1';
   static const String _marksKey = 'examelia_marks_v1';
   static const String _remoteCacheKey = 'examelia_remote_cache_v1';
+  static const String _selfTestKey = 'examelia_selftest_history_v1';
+
+  /// Examelia watermark: default ON, শুধু Settings থেকে বদলানো যায়।
+  bool watermarkEnabled = true;
+
+  /// Self Test ইতিহাস (তারিখ/বিষয়/score/ভুল প্রশ্নের id)।
+  List<Map<String, dynamic>> selfTestHistory = <Map<String, dynamic>>[];
 
   /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়,
   /// ভাষা 'bn' (বাংলা) / 'en' (English)।
@@ -287,6 +294,7 @@ class Store extends ChangeNotifier {
         fontScale =
             ((j['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.35);
         language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
+        watermarkEnabled = j['watermark'] != false;
       } catch (_) {}
     }
     currentPalette = paletteFor(themeName);
@@ -340,6 +348,14 @@ class Store extends ChangeNotifier {
       } catch (_) {
         sets = <QuestionSet>[];
       }
+    }
+    final String? stRaw = prefs.getString(_selfTestKey);
+    if (stRaw != null && stRaw.isNotEmpty) {
+      try {
+        selfTestHistory = (jsonDecode(stRaw) as List<dynamic>)
+            .map((dynamic e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      } catch (_) {}
     }
     // প্রশ্ন আসে Supabase cache আর নিজের যোগ করা প্রশ্ন থেকে;
     // built-in প্রশ্ন আর app-এর ভিতরে নেই (database-এ আছে)।
@@ -455,6 +471,7 @@ class Store extends ChangeNotifier {
         'theme': themeName,
         'fontScale': fontScale,
         'language': language,
+        'watermark': watermarkEnabled,
       }),
     );
   }
@@ -470,6 +487,22 @@ class Store extends ChangeNotifier {
     language = lang == 'en' ? 'en' : 'bn';
     notifyListeners();
     await _saveSettings();
+  }
+
+  Future<void> setWatermark(bool on) async {
+    watermarkEnabled = on;
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> addSelfTestResult(Map<String, dynamic> result) async {
+    selfTestHistory.insert(0, result);
+    if (selfTestHistory.length > 50) {
+      selfTestHistory = selfTestHistory.take(50).toList();
+    }
+    notifyListeners();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_selfTestKey, jsonEncode(selfTestHistory));
   }
 
   Future<void> setFontScale(double scale) async {
