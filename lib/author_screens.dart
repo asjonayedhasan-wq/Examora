@@ -15,7 +15,7 @@ import 'i18n.dart';
 import 'store.dart';
 import 'theme.dart';
 
-// HSC (11) ও Admission (13) একই syllabus — দুই জায়গাতেই প্রশ্ন দেখাবে।
+// Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
 // এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
 // ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
 // ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
@@ -23,17 +23,18 @@ bool classVisibleIn(int storedClassNo, int wantClassNo) {
   final int stored = normalizeClassNo(storedClassNo);
   final int want = normalizeClassNo(wantClassNo);
   if (stored == want) return true;
-  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+  // একমুখী alias: Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে,
+  // কিন্তু HSC প্রশ্ন Admission-এ কখনোই নয়।
+  return stored == 13 && want == 11;
 }
 
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
   if (want == 9) return const <int>[9, 10];
   if (want == 11) return const <int>[11, 12, 13];
-  if (want == 13) return const <int>[13, 11, 12];
+  if (want == 13) return const <int>[13]; // Admission: শুধু Admission
   return <int>[want];
 }
-
 
 /// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
 /// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
@@ -149,6 +150,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         color: kInk)),
                 Text(
                   '${sourceLabelOf(r.source)}'
+                  '${r.bookLabel.isEmpty ? '' : ' · ${r.bookLabel}'}'
                   '${notes.isEmpty ? '' : ' · ${notes.join(' · ')}'}',
                   style: TextStyle(
                     fontSize: 11,
@@ -176,6 +178,65 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     };
     final Set<String> used = <String>{};
     DashboardRow rowFor(String division, String subject, String source) {
+      // লেখক-বই (অক্ষরপত্র/মাহবুবুর রহমান/book) এই বিষয়ের
+      // textbook-ই: textbook সারিতেই ওই সংখ্যা সবুজ দেখাবে,
+      // পাশে আলাদা খালি textbook সারি থাকবে না।
+      if (source == 'textbook' || source == 'general') {
+        final DashboardRow merged = DashboardRow(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          source: source,
+        );
+        const List<String> bookSources = <String>[
+          'textbook',
+          'general',
+          'akkharpatra',
+          'mahbub',
+          'book',
+        ];
+        final List<String> divs = <String>[
+          division,
+          ...?sharedSubjectDivisions['$classNo|$subject'],
+        ];
+        int aliasUsed = -1;
+        for (final int c in visibleClassNos(classNo)) {
+          for (final String d in divs) {
+            for (final String src in bookSources) {
+              if (src == 'general' && source != 'general') continue;
+              if (src == 'textbook' && source != 'textbook') continue;
+              final String k = '$c|$d|$subject|$src';
+              used.add(k);
+              final DashboardRow? r = byKey[k];
+              if (r == null) continue;
+              // Alias class-এর একই সারি দুইবার যোগ নয়: মূল class
+              // আগে, alias শুধু মূলটায় কিছু না থাকলে (নিচে যাচাই)।
+              if (c != classNo && merged.total > 0 && aliasUsed != c) {
+                continue;
+              }
+              if (c != classNo) aliasUsed = c;
+              merged.mcq += r.mcq;
+              merged.cq += r.cq;
+              merged.short += r.short;
+              merged.other += r.other;
+              merged.hidden += r.hidden;
+              if (merged.bookLabel.isEmpty && r.bookLabel.isNotEmpty) {
+                merged.bookLabel = r.bookLabel;
+              }
+            }
+          }
+        }
+        // লেখক-বইয়ের নাম জানা থাকলে textbook সারিতেই দেখাবে।
+        if (merged.bookLabel.isEmpty && merged.total > 0) {
+          if (subject == 'উচ্চতর গণিত ১ম পত্র' ||
+              subject == 'উচ্চতর গণিত ২য় পত্র') {
+            merged.bookLabel = 'অক্ষরপত্র';
+          } else if (subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
+            merged.bookLabel = 'মাহবুবুর রহমান';
+          }
+        }
+        return merged;
+      }
       final String key = '$classNo|$division|$subject|$source';
       used.add(key);
       DashboardRow? row = byKey[key];
@@ -239,6 +300,11 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           if (classNo == 11 &&
               source == 'textbook' &&
               (subject == 'বাংলা ২য় পত্র' || subject == 'English 2nd Paper')) {
+            continue;
+          }
+          // লেখক-বইয়ের আলাদা সারি নয়: সংখ্যা textbook সারিতেই
+          // মিশে গেছে (rowFor), তাই এখানে বাদ।
+          if (source == 'akkharpatra' || source == 'mahbub') {
             continue;
           }
           rows.add(rowFor(division, subject, source));
@@ -374,7 +440,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   childrenPadding: const EdgeInsets.only(bottom: 8),
-                  initiallyExpanded: classNo == 9 || classNo == 11,
+                  initiallyExpanded: false,
                   title: Text(classLabel(classNo),
                       style: const TextStyle(fontWeight: FontWeight.w900)),
                   subtitle: Text(

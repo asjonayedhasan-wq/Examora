@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'data.dart';
 import 'theme.dart';
 
-// HSC (11) ও Admission (13) একই syllabus — দুই জায়গাতেই প্রশ্ন দেখাবে।
+// Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
 // এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
 // ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
 // ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
@@ -17,14 +17,16 @@ bool classVisibleIn(int storedClassNo, int wantClassNo) {
   final int stored = normalizeClassNo(storedClassNo);
   final int want = normalizeClassNo(wantClassNo);
   if (stored == want) return true;
-  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+  // একমুখী alias: Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে,
+  // কিন্তু HSC প্রশ্ন Admission-এ কখনোই নয়।
+  return stored == 13 && want == 11;
 }
 
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
   if (want == 9) return const <int>[9, 10];
   if (want == 11) return const <int>[11, 12, 13];
-  if (want == 13) return const <int>[13, 11, 12];
+  if (want == 13) return const <int>[13]; // Admission: শুধু Admission
   return <int>[want];
 }
 
@@ -34,7 +36,6 @@ List<String>? knownChapters(String subject, int classNo) {
       (c == 13 ? subjectChapters['$subject|11'] : null) ??
       (c == 11 ? subjectChapters['$subject|13'] : null);
 }
-
 
 class Question {
   Question({
@@ -219,6 +220,9 @@ class Store extends ChangeNotifier {
   List<Question> _remoteQuestions = <Question>[];
   Set<String> _tombstoneIds = <String>{};
 
+  /// id দিয়ে সরাসরি খোঁজা (৭৫ হাজার প্রশ্নে linear scan নয়)।
+  Map<String, Question> _byId = <String, Question>{};
+
   /// নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
   /// একই id হলে Supabase-এরটাই জেতে; tombstone থাকলে প্রশ্নটা সরে যায়।
   void _rebuildQuestions() {
@@ -239,6 +243,7 @@ class Store extends ChangeNotifier {
         .where((String id) => !_tombstoneIds.contains(id))
         .map((String id) => byId[id]!)
         .toList();
+    _byId = <String, Question>{for (final Question q in questions) q.id: q};
   }
 
   /// Supabase sync-এর পর নতুন তালিকা বসায় আর cache করে রাখে।
@@ -253,6 +258,10 @@ class Store extends ChangeNotifier {
     notifyListeners();
     // Cache ব্যর্থ হলেও (web localStorage quota) প্রশ্ন মেমরিতে থাকবে।
     if (!persist) return;
+    // Web-এ localStorage ছোট: বড় cache encode করতেই সময়/মেমরি
+    // যেত, সেভও হতো না — ৬ হাজারের বেশি হলে encode-ই করা হয় না
+    // (প্রশ্ন মেমরিতে থাকে, বিষয়-pack আবার টানা যায়)।
+    if (kIsWeb && remote.length > 6000) return;
     try {
       final String encoded = jsonEncode(<String, dynamic>{
         'questions': remote.map((Question q) => q.toJson()).toList(),
@@ -282,6 +291,17 @@ class Store extends ChangeNotifier {
     await applyRemoteQuestions(
         byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
         persist: persist);
+  }
+
+  /// লুকানো/মোছা প্রশ্ন cache থেকে সরায় (পুরো sync ছাড়াই)।
+  Future<void> removeRemoteQuestions(Set<String> ids) async {
+    final Set<String> want = ids.map(remapQuestionId).toSet();
+    _remoteQuestions =
+        _remoteQuestions.where((Question q) => !want.contains(q.id)).toList();
+    _tombstoneIds = <String>{..._tombstoneIds, ...want};
+    _rebuildQuestions();
+    notifyListeners();
+    await applyRemoteQuestions(_remoteQuestions, _tombstoneIds);
   }
 
   /// Account sync থেকে আসা set/marks বসায় (local-এও সেভ থাকে, offline চলবে)।
@@ -440,13 +460,7 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  Question? questionById(String id) {
-    final String want = remapQuestionId(id);
-    for (final Question q in questions) {
-      if (q.id == want) return q;
-    }
-    return null;
-  }
+  Question? questionById(String id) => _byId[remapQuestionId(id)];
 
   List<Question> questionsOfSet(QuestionSet set) {
     final List<Question> result = <Question>[];

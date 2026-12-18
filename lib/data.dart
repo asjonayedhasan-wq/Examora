@@ -69,9 +69,10 @@ int normalizeClassNo(int classNo) {
   return classNo;
 }
 
-/// HSC (11) ও Admission (13) একই syllabus: প্রশ্ন database-এ একবারই
-/// (11 বা 13, যেকোনো একটায়) তোলা থাকলেও দুই জায়গাতেই দেখাবে
-/// (akter, ২০২৬-১২-১৮)। তাই class মেলানোর সব জায়গায় সরাসরি
+/// একমুখী alias (akter, ২০২৬-১২-১৮): Admission (13) প্রশ্ন
+/// HSC (11)-তেও দেখাবে, কিন্তু HSC board/textbook/college প্রশ্ন
+/// Admission-এ কখনোই দেখাবে না — Admission-এ শুধু Admission প্রশ্ন।
+/// তাই class মেলানোর সব জায়গায় সরাসরি
 /// `==` না করে এই helper ব্যবহার করতে হবে। বিভাগের নিয়ম আগের
 /// মতোই (subjectVisibleInDivision): বিজ্ঞানের প্রশ্ন বিজ্ঞানেই,
 /// সাধারণের প্রশ্ন সাধারণেই দেখাবে — দুই class-এই।
@@ -79,16 +80,18 @@ bool classVisibleIn(int storedClassNo, int wantClassNo) {
   final int stored = normalizeClassNo(storedClassNo);
   final int want = normalizeClassNo(wantClassNo);
   if (stored == want) return true;
-  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+  // একমুখী alias: Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে,
+  // কিন্তু HSC প্রশ্ন Admission-এ কখনোই নয়।
+  return stored == 13 && want == 11;
 }
 
 /// [wantClassNo]-তে দেখা যাওয়া সব stored class_no (server query-র জন্য):
-/// SSC-তে পুরনো 10, HSC-তে পুরনো 12 + Admission 13, Admission-এ HSC 11/12।
+/// SSC-তে পুরনো 10, HSC-তে পুরনো 12 + Admission 13, Admission-এ শুধু 13।
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
   if (want == 9) return const <int>[9, 10];
   if (want == 11) return const <int>[11, 12, 13];
-  if (want == 13) return const <int>[13, 11, 12];
+  if (want == 13) return const <int>[13]; // Admission: শুধু Admission
   return <int>[want];
 }
 

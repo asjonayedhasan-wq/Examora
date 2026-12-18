@@ -15,7 +15,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'data.dart';
 import 'store.dart';
 
-// HSC (11) ও Admission (13) একই syllabus — দুই জায়গাতেই প্রশ্ন দেখাবে।
+// Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
 // এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
 // ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
 // ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
@@ -23,17 +23,18 @@ bool classVisibleIn(int storedClassNo, int wantClassNo) {
   final int stored = normalizeClassNo(storedClassNo);
   final int want = normalizeClassNo(wantClassNo);
   if (stored == want) return true;
-  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+  // একমুখী alias: Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে,
+  // কিন্তু HSC প্রশ্ন Admission-এ কখনোই নয়।
+  return stored == 13 && want == 11;
 }
 
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
   if (want == 9) return const <int>[9, 10];
   if (want == 11) return const <int>[11, 12, 13];
-  if (want == 13) return const <int>[13, 11, 12];
+  if (want == 13) return const <int>[13]; // Admission: শুধু Admission
   return <int>[want];
 }
-
 
 const String _envSupabaseUrl = String.fromEnvironment('EXAMELIA_SUPABASE_URL');
 const String _envSupabaseAnonKey =
@@ -84,6 +85,8 @@ class AuthController extends ChangeNotifier {
   String? lastSyncError;
   DateTime? lastQuestionSyncAt;
   int? serverQuestionCount;
+  int? serverSubjectCount;
+  int? serverChapterCount;
   bool _refreshingQuestions = false;
   StreamSubscription<AuthState>? _sub;
   Timer? _pushTimer;
@@ -522,12 +525,29 @@ class AuthController extends ChangeNotifier {
               : 'বেশিরভাগ প্রশ্ন এসেছে; বাকিটার জন্য আবার refresh করো।');
       return true;
     } catch (e) {
+      // Cache-এ প্রশ্ন থাকলে timeout-এর ভুল error banner দেখানো হয় না:
+      // পুরনো প্রশ্ন দিয়েই অ্যাপ চলবে, পরের refresh-এ আবার চেষ্টা হবে।
+      if (Store.instance.remoteCount > 0) {
+        lastSyncError = null;
+        lastSyncMessage = Store.instance.language == 'en'
+            ? 'Showing saved questions; new ones will load on next refresh.'
+            : 'সেভ করা প্রশ্ন দেখাচ্ছে; নতুন প্রশ্ন পরের refresh-এ আসবে।';
+        return true;
+      }
       lastSyncError = e.toString();
       final String detail = e.toString();
-      lastSyncMessage = (Store.instance.language == 'en'
-              ? 'Could not load questions. Tap refresh. Error: '
-              : 'প্রশ্ন আসেনি। Refresh চাপো। Error: ') +
-          (detail.length > 140 ? detail.substring(0, 140) : detail);
+      final bool busy = detail.contains('57014') ||
+          detail.toLowerCase().contains('statement timeout');
+      lastSyncMessage = busy
+          ? (Store.instance.language == 'en'
+              ? 'Server is busy (timeout 57014). Wait a bit and tap refresh; '
+                  'opening a subject loads only that subject.'
+              : 'সার্ভার ব্যস্ত (timeout 57014)। একটু পরে refresh চাপো; '
+                  'বিষয় খুললে শুধু ওই বিষয়ের প্রশ্নই আসবে।')
+          : (Store.instance.language == 'en'
+                  ? 'Could not load questions. Tap refresh. Error: '
+                  : 'প্রশ্ন আসেনি। Refresh চাপো। Error: ') +
+              (detail.length > 140 ? detail.substring(0, 140) : detail);
       return false;
     } finally {
       _refreshingQuestions = false;
@@ -645,164 +665,135 @@ class AuthController extends ChangeNotifier {
       'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,updated_at';
 
   /// এক page, retry + timeout সহ। শেষ error-টাই throw হয় (আসল কারণ)।
-  Future<List<dynamic>> _fetchPage(Future<List<dynamic>> Function() run) async {
+  Future<List<dynamic>> _fetchPage(Future<List<dynamic>> Function() run,
+      {int attempts = 3}) async {
     Object? lastErr;
-    for (int attempt = 0; attempt < 4; attempt++) {
+    for (int attempt = 0; attempt < attempts; attempt++) {
       try {
-        return await run().timeout(const Duration(seconds: 60));
+        return await run().timeout(const Duration(seconds: 25));
       } catch (e) {
         lastErr = e;
-        await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+        if (attempt + 1 < attempts) {
+          await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+        }
       }
     }
     throw lastErr ?? Exception('sync failed');
   }
 
-  /// প্রশ্ন sync — পুরো ৭৫ হাজার+ প্রতি refresh-এ টানা হয় না:
-  /// ১) আগে হালকা exact-count (Home-এর মোট সংখ্যা সঙ্গে সঙ্গে ঠিক),
-  /// ২) cache থাকলে শুধু নতুন/বদলানো প্রশ্ন (updated_at cursor),
-  /// ৩) cache ফাঁকা হলেই পুরো sync, তাও ৪ page একসাথে (parallel),
-  ///    মাঝপথে কোনো page fail হলে বাকিগুলো আসে, পুরোটা বাতিল নয়।
-  /// ফেরত: true = পুরো complete, false = আংশিক (আবার refresh-এ বাকি)।
+  /// প্রশ্ন sync — হালকা (speed fix):
+  /// ১) আগে head exact-count (কোনো row আসে না, Home-এর মোট ঠিক হয়),
+  /// ২) তারপর শুধু updated_at cursor-এর পরের নতুন/বদলানো প্রশ্ন,
+  ///    সর্বোচ্চ [_syncMaxPages] page — বাকি পরের refresh-এ আসবে।
+  /// Cache ফাঁকা হলেও পুরো ৭৫ হাজার+ টানা হয় না (ওটাই Postgres
+  /// 57014 statement timeout-এর কারণ ছিল); বিষয় খুললে শুধু ওই
+  /// বিষয়ের pack আসে (downloadPack)। প্রতি page আলাদা merge হয়,
+  /// তাই মাঝপথে fail হলেও যা এসেছে তা থাকে (partial merge)।
+  /// ফেরত: true = cursor পর্যন্ত সব এসেছে, false = আংশিক/বাকি আছে।
+  static const int _syncMaxPages = 6;
+
   Future<bool> syncQuestions() async {
-    // ১) Count আগে, retry সহ — এটা fail হলে আসল error দেখাবে।
-    serverQuestionCount =
-        await _exactCountRetry('questions', equals: const <String, Object>{
-      'is_published': true,
-      'is_deleted': false,
-    });
-    notifyListeners();
+    // ১) Count আগে (head query), retry সহ।
+    try {
+      serverQuestionCount =
+          await _exactCountRetry('questions', equals: const <String, Object>{
+        'is_published': true,
+        'is_deleted': false,
+      });
+      notifyListeners();
+    } catch (e) {
+      // Cache থাকলে count fail হলেও অ্যাপ চলবে, ভুল error নয়।
+      if (Store.instance.remoteCount == 0) rethrow;
+      return false;
+    }
+    unawaited(_loadHomeStats());
 
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    String? cursor = prefs.getString(_syncCursorKey);
-    final bool hasCache = Store.instance.remoteCount > 0;
-    // Cache সার্ভারের চেয়ে অনেক ছোট হলে incremental-এ হবে না:
-    // আগে কোনো sync-এ বাদ পড়া প্রশ্ন cursor পেরিয়ে গেলে আর
-    // কখনো আসত না (HSC বিজ্ঞান 'Coming' দেখানোর কারণ)। তখন
-    // cursor বাদ দিয়ে পুরো sync।
-    final int serverTotal = serverQuestionCount ?? 0;
-    final int missing = serverTotal - Store.instance.remoteCount;
-    if (serverTotal > 0 && missing > 50 && missing * 50 > serverTotal) {
-      cursor = null;
-      await prefs.remove(_syncCursorKey);
-    }
-    if (cursor == null &&
-        hasCache &&
-        !((serverQuestionCount ?? 0) - Store.instance.remoteCount > 50 &&
-            ((serverQuestionCount ?? 0) - Store.instance.remoteCount) * 50 >
-                (serverQuestionCount ?? 0))) {
-      // পুরনো cache আছে কিন্তু cursor নেই: শেষ ১৪ দিনের নতুন প্রশ্ন
-      // টেনে merge করলেই Home ঠিক হয়ে যাবে, পুরো sync লাগবে না।
+    // Cursor না থাকলে শেষ ৭ দিন থেকে শুরু (পুরো ইতিহাস নয়);
+    // পুরনো প্রশ্ন বিষয়-pack খুললেই আসে।
+    String cursor = prefs.getString(_syncCursorKey) ??
+        DateTime.now()
+            .toUtc()
+            .subtract(const Duration(days: 7))
+            .toIso8601String();
+    final DateTime? parsed = DateTime.tryParse(cursor);
+    if (parsed == null) {
       cursor = DateTime.now()
           .toUtc()
-          .subtract(const Duration(days: 14))
+          .subtract(const Duration(days: 7))
           .toIso8601String();
     }
-
-    if (cursor != null) {
-      // ২) Incremental: শুধু cursor-এর পরের প্রশ্ন।
-      final String since = DateTime.parse(cursor)
-          .subtract(const Duration(days: 2)) // overlap, merge-এ duplicate নয়
-          .toUtc()
-          .toIso8601String();
-      final List<Question> fresh = <Question>[];
-      String maxUpdated = cursor;
-      const int page = 1000;
-      for (int from = 0;; from += page) {
-        final List<dynamic> rows = await _fetchPage(() => _db
-            .from('questions')
-            .select(_qCols)
-            .eq('is_published', true)
-            .eq('is_deleted', false)
-            .gte('updated_at', since)
-            .order('updated_at')
-            .order('id')
-            .range(from, from + page - 1));
-        for (final dynamic r in rows) {
-          final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
-          fresh.add(_questionFromRow(row));
-          final String u = (row['updated_at'] ?? '').toString();
-          if (u.compareTo(maxUpdated) > 0) maxUpdated = u;
-        }
-        if (rows.length < page) break;
-      }
-      if (fresh.isNotEmpty) {
-        await Store.instance.mergeRemotePack(fresh, await _tombstonesSafe());
-      }
-      // cursor = সবচেয়ে নতুন row-এর সময় (এখনকার সময় নয়),
-      // যাতে মাঝপথে বাদ পড়া row পরের sync-এ ধরা পড়ে।
-      await prefs.setString(_syncCursorKey, maxUpdated);
-      final int stillMissing =
-          (serverQuestionCount ?? 0) - Store.instance.remoteCount;
-      if (stillMissing > 50 && stillMissing * 50 > (serverQuestionCount ?? 0)) {
-        await prefs.remove(_syncCursorKey);
-        return syncQuestions();
-      }
-      return true;
-    }
-
-    // ৩) প্রথমবার (cache ফাঁকা): পুরো sync, ৪ page parallel।
-    final int total = serverQuestionCount ?? 0;
+    // ১ ঘণ্টা overlap: merge-এ duplicate হয় না, সীমানার row বাদ পড়ে না।
+    final String since = DateTime.parse(cursor)
+        .subtract(const Duration(hours: 1))
+        .toUtc()
+        .toIso8601String();
+    String maxUpdated = cursor;
     const int page = 1000;
-    final int pages = total <= 0 ? 1 : (total + page - 1) ~/ page;
-    int failedPages = 0;
-    int fetched = 0;
-    for (int base = 0; base < pages; base += 4) {
-      final List<Future<List<Question>>> jobs = <Future<List<Question>>>[];
-      for (int k = 0; k < 4 && base + k < pages; k++) {
-        final int from = (base + k) * page;
-        jobs.add(() async {
-          final List<dynamic> rows = await _fetchPage(() => _db
+    bool complete = false;
+    for (int p = 0; p < _syncMaxPages; p++) {
+      final int from = p * page;
+      final List<dynamic> rows;
+      try {
+        rows = await _fetchPage(
+          () => _db
               .from('questions')
               .select(_qCols)
               .eq('is_published', true)
               .eq('is_deleted', false)
+              .gte('updated_at', since)
+              .order('updated_at')
               .order('id')
-              .range(from, from + page - 1));
-          return rows
-              .map((dynamic r) =>
-                  _questionFromRow(Map<String, dynamic>.from(r as Map)))
-              .toList();
-        }());
+              .range(from, from + page - 1),
+          attempts: 2,
+        );
+      } catch (e) {
+        // এক page fail হলে আগের page-গুলো merge হয়েই আছে;
+        // cursor এগিয়ে রাখা হয় যাতে পরের refresh বাকিটা টানে।
+        await prefs.setString(_syncCursorKey, maxUpdated);
+        if (Store.instance.remoteCount > 0) return false;
+        rethrow;
       }
-      final List<List<Question>?> results = await Future.wait(
-        jobs.map((Future<List<Question>> j) async {
-          try {
-            return await j;
-          } catch (_) {
-            return null;
-          }
-        }),
-      );
-      final List<Question> batch = <Question>[];
-      for (final List<Question>? r in results) {
-        if (r == null) {
-          failedPages++;
-        } else {
-          batch.addAll(r);
-        }
+      final List<Question> fresh = <Question>[];
+      for (final dynamic r in rows) {
+        final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
+        fresh.add(_questionFromRow(row));
+        final String u = (row['updated_at'] ?? '').toString();
+        if (u.compareTo(maxUpdated) > 0) maxUpdated = u;
       }
-      fetched += batch.length;
-      if (batch.isNotEmpty) {
-        // প্রতি batch-এই merge: মাঝপথে থামলেও যা এসেছে তা থাকে।
-        // পুরো cache লেখা শুধু শেষ batch-এ (প্রতি batch-এ লিখলে
-        // ৭৫ হাজার প্রশ্নের JSON বারবার লিখতে গিয়ে sync আটকে যেত)।
-        final bool lastBatch = base + 4 >= pages;
-        await Store.instance.mergeRemotePack(batch, await _tombstonesSafe(),
-            persist: lastBatch);
+      if (fresh.isNotEmpty) {
+        await Store.instance.mergeRemotePack(fresh, await _tombstonesSafe());
         notifyListeners();
       }
+      if (rows.length < page) {
+        complete = true;
+        break;
+      }
     }
-    if (fetched == 0 && total > 0) {
-      throw Exception(
-          'No questions could be downloaded (network/server). Tap refresh.');
+    await prefs.setString(_syncCursorKey, maxUpdated);
+    return complete;
+  }
+
+  /// Home-এর বিষয়/অধ্যায় সংখ্যা server থেকে (RPC থাকলে)।
+  /// supabase/speed_indexes.sql চালানো না থাকলে চুপচাপ cache-এর
+  /// সংখ্যাই থাকে — কোনো error দেখায় না।
+  Future<void> _loadHomeStats() async {
+    try {
+      final dynamic res = await _db
+          .rpc<dynamic>('examelia_home_stats')
+          .timeout(const Duration(seconds: 10));
+      final List<dynamic> rows = res is List<dynamic> ? res : <dynamic>[res];
+      if (rows.isEmpty) return;
+      final Map<String, dynamic> row =
+          Map<String, dynamic>.from(rows.first as Map);
+      final int? total = (row['total'] as num?)?.toInt();
+      if (total != null) serverQuestionCount = total;
+      serverSubjectCount = (row['subjects'] as num?)?.toInt();
+      serverChapterCount = (row['chapters'] as num?)?.toInt();
+      notifyListeners();
+    } catch (_) {
+      // RPC এখনো তৈরি হয়নি / server ব্যস্ত: cache-এর হিসাবই চলবে।
     }
-    if (failedPages == 0) {
-      await prefs.setString(
-          _syncCursorKey, DateTime.now().toUtc().toIso8601String());
-      return true;
-    }
-    return false; // আংশিক: banner-এ ভুল "internet নেই" নয়, আবার refresh
   }
 
   Future<int> _exactCountRetry(
@@ -831,37 +822,174 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<Set<String>> fetchTombstones() async {
-    final List<dynamic> rows =
-        await _db.from('question_tombstones').select('id');
+    final List<dynamic> rows = await _db
+        .from('question_tombstones')
+        .select('id')
+        .limit(10000)
+        .timeout(const Duration(seconds: 10));
     return rows
         .map((dynamic r) => remapQuestionId((r as Map)['id'].toString()))
         .toSet();
   }
 
-  /// একটা class+subject pack download করে offline cache-এ রাখে।
-  Future<int> downloadPack(int classNo, String subject) async {
+  /// চলমান pack download (একই বিষয় দুইবার একসাথে টানা হয় না)।
+  final Map<String, Future<int>> _packJobs = <String, Future<int>>{};
+  static const String _packStampKey = 'examelia_pack_stamp_v1';
+
+  /// বিষয়ের পুরনো বানানও যাতে pack-এ আসে (canonicalSubject-এর উল্টো)।
+  List<String> _subjectVariants(String subject) {
+    const Map<String, List<String>> variants = <String, List<String>>{
+      'খ্রিস্টধর্ম শিক্ষা': <String>[
+        'খ্রিষ্টধর্ম শিক্ষা',
+        'খ্রীষ্টধর্ম শিক্ষা'
+      ],
+      'বৌদ্ধধর্ম শিক্ষা': <String>['বৌদ্ধ ধর্ম শিক্ষা'],
+      'হিন্দুধর্ম শিক্ষা': <String>['হিন্দু ধর্ম শিক্ষা'],
+      'English': <String>['English for Today'],
+      'গণিত': <String>['প্রাথমিক গণিত'],
+      'বিজ্ঞান': <String>['প্রাথমিক বিজ্ঞান'],
+    };
+    return <String>[subject, ...?variants[subject]];
+  }
+
+  /// একটা class+subject pack: শুধু ওই বিষয়ের প্রশ্ন, id ধরে
+  /// keyset pagination-এ (offset নয়, তাই গভীর page-ও দ্রুত),
+  /// প্রতি page merge — মাঝপথে থামলেও আসা প্রশ্ন থাকে।
+  /// [division] দিলে ওই বিভাগ + সাধারণ + ফাঁকা বিভাগের row আসে
+  /// (সাধারণ বিষয় যাতে বাদ না পড়ে; দেখানোর filter client-এই)।
+  Future<int> downloadPack(int classNo, String subject,
+      {String division = '', String chapter = ''}) {
     classNo = normalizeClassNo(classNo);
+    final String key = '$classNo|$division|$subject|$chapter';
+    final Future<int>? running = _packJobs[key];
+    if (running != null) return running;
+    final Future<int> job =
+        _downloadPack(classNo, subject, division: division, chapter: chapter);
+    _packJobs[key] = job;
+    return job.whenComplete(() => _packJobs.remove(key));
+  }
+
+  Future<int> _downloadPack(int classNo, String subject,
+      {String division = '', String chapter = ''}) async {
     // পুরনো class_no 10/12 row থাকলেও SSC/HSC pack-এ আসবে;
     // HSC pack-এ Admission (13) আর Admission pack-এ HSC (11/12)-ও আসবে।
     final List<int> classNos = visibleClassNos(classNo);
-    final List<Question> pack = <Question>[];
+    final List<String> subjects = _subjectVariants(subject);
+    List<String>? divisions;
+    if (classNo > 8 && division.isNotEmpty) {
+      divisions = <String>{
+        division,
+        '',
+        'সাধারণ',
+        ...?sharedSubjectDivisions['$classNo|$subject'],
+      }.toList();
+    }
     const int page = 1000;
-    for (int from = 0;; from += page) {
-      final List<dynamic> rows = await _db
-          .from('questions')
-          .select()
-          .eq('is_published', true)
-          .eq('is_deleted', false)
-          .inFilter('class_no', classNos)
-          .eq('subject', subject)
-          .order('id')
-          .range(from, from + page - 1);
-      pack.addAll(rows.map((dynamic r) =>
-          _questionFromRow(Map<String, dynamic>.from(r as Map))));
+    const int maxPages = 30;
+    int fetched = 0;
+    String lastId = '';
+    for (int p = 0; p < maxPages; p++) {
+      final List<dynamic> rows = await _fetchPage(() {
+        dynamic q = _db
+            .from('questions')
+            .select(_qCols)
+            .eq('is_published', true)
+            .eq('is_deleted', false)
+            .inFilter('class_no', classNos)
+            .inFilter('subject', subjects);
+        if (divisions != null) q = q.inFilter('division', divisions);
+        if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
+        if (lastId.isNotEmpty) q = q.gt('id', lastId);
+        return q.order('id').limit(page);
+      }, attempts: 2);
+      if (rows.isEmpty) break;
+      final List<Question> pack = rows
+          .map((dynamic r) =>
+              _questionFromRow(Map<String, dynamic>.from(r as Map)))
+          .toList();
+      fetched += pack.length;
+      lastId = (rows.last as Map)['id'].toString();
+      // শেষ page ছাড়া persist নয় (বারবার পুরো cache লেখা ভারী);
+      // মেমরিতে merge সঙ্গে সঙ্গে, তাই UI তখনই update হয়।
+      await Store.instance.mergeRemotePack(pack, await _tombstonesSafe(),
+          persist: rows.length < page);
+      notifyListeners();
       if (rows.length < page) break;
     }
-    await Store.instance.mergeRemotePack(pack, await fetchTombstones());
-    return pack.length;
+    if (fetched > 0) {
+      // persist নিশ্চিত করা (maxPages-এ থামলেও cache সেভ হবে)।
+      await Store.instance
+          .mergeRemotePack(const <Question>[], Store.instance.tombstoneIds);
+    }
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final Map<String, dynamic> stamps = <String, dynamic>{};
+      final String? raw = prefs.getString(_packStampKey);
+      if (raw != null && raw.isNotEmpty) {
+        stamps.addAll(jsonDecode(raw) as Map<String, dynamic>);
+      }
+      stamps['$classNo|$subject'] = DateTime.now().millisecondsSinceEpoch;
+      await prefs.setString(_packStampKey, jsonEncode(stamps));
+    } catch (_) {}
+    return fetched;
+  }
+
+  /// বিষয় খুললে background-এ pack টাটকা করে (UI আটকায় না)।
+  /// Cache-এ প্রশ্ন থাকলে সঙ্গে সঙ্গে দেখায়, নতুনগুলো এলে মিশে যায়।
+  /// ৩০ মিনিটের মধ্যে টানা থাকলে আবার টানে না।
+  void maybeRefreshPack(int classNo, String subject, {String division = ''}) {
+    if (user == null || subject.isEmpty) return;
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        final String? raw = prefs.getString(_packStampKey);
+        if (raw != null && raw.isNotEmpty) {
+          final Map<String, dynamic> stamps =
+              jsonDecode(raw) as Map<String, dynamic>;
+          final int at =
+              (stamps['${normalizeClassNo(classNo)}|$subject'] as num?)
+                      ?.toInt() ??
+                  0;
+          if (DateTime.now().millisecondsSinceEpoch - at <
+              const Duration(minutes: 30).inMilliseconds) {
+            return;
+          }
+        }
+        await downloadPack(classNo, subject, division: division);
+      } catch (_) {
+        // Background কাজ: fail হলে cache-এর প্রশ্নই দেখাবে।
+      }
+    }());
+  }
+
+  /// সার্ভারে প্রশ্ন খোঁজা (cache-এ সব প্রশ্ন না থাকলেও পাওয়া যায়):
+  /// stem-এ ilike, সর্বোচ্চ ২০০টা, cache-এ merge হয়ে তালিকায় আসে।
+  Future<int> searchServer(String query) async {
+    final String q = query.trim();
+    if (user == null || q.length < 2) return 0;
+    final String safe = q.replaceAll('%', '').replaceAll('_', '');
+    if (safe.length < 2) return 0;
+    final List<dynamic> rows = await _fetchPage(
+      () => _db
+          .from('questions')
+          .select(_qCols)
+          .eq('is_published', true)
+          .eq('is_deleted', false)
+          .ilike('stem', '%$safe%')
+          .order('id')
+          .limit(200),
+      attempts: 2,
+    );
+    final List<Question> found = rows
+        .map((dynamic r) =>
+            _questionFromRow(Map<String, dynamic>.from(r as Map)))
+        .toList();
+    if (found.isNotEmpty) {
+      await Store.instance
+          .mergeRemotePack(found, Store.instance.tombstoneIds, persist: false);
+      notifyListeners();
+    }
+    return found.length;
   }
 
   // ---------- Author ----------
@@ -871,13 +999,13 @@ class AuthController extends ChangeNotifier {
     String table, {
     Map<String, Object> equals = const <String, Object>{},
   }) async {
-    dynamic q = _db.from(table).select('id');
+    // Head count: কোনো row ফেরত আসে না, শুধু সংখ্যা (হালকা)।
+    dynamic q = _db.from(table).count(CountOption.exact);
     equals.forEach((String col, Object val) {
       q = q.eq(col, val);
     });
-    final PostgrestResponse<dynamic> res =
-        await q.limit(1).count(CountOption.exact);
-    return res.count;
+    final int res = await q as int;
+    return res;
   }
 
   /// Supabase-এ এখন মোট কত প্রশ্ন আছে (মুছে ফেলা বাদে)।
@@ -885,23 +1013,26 @@ class AuthController extends ChangeNotifier {
       _exactCount('questions', equals: <String, Object>{'is_deleted': false});
 
   Future<Map<String, int>> authorCounts() async {
-    final int published =
-        await _exactCount('questions', equals: <String, Object>{
-      'is_published': true,
-      'is_deleted': false,
-    });
-    final int draft = await _exactCount('questions', equals: <String, Object>{
-      'is_published': false,
-      'is_deleted': false,
-    });
-    final int deleted = await _exactCount('questions',
-        equals: <String, Object>{'is_deleted': true});
+    // সব head-count একসাথে (আগে একটার পর একটা, dashboard দেরি হতো)।
+    final List<int> r = await Future.wait(<Future<int>>[
+      _exactCountRetry('questions', equals: const <String, Object>{
+        'is_published': true,
+        'is_deleted': false,
+      }),
+      _exactCountRetry('questions', equals: const <String, Object>{
+        'is_published': false,
+        'is_deleted': false,
+      }),
+      _exactCountRetry('questions',
+          equals: const <String, Object>{'is_deleted': true}),
+      _exactCountRetry('profiles'),
+    ]);
     return <String, int>{
-      'questions': published + draft + deleted,
-      'published': published,
-      'draft': draft,
-      'deleted': deleted,
-      'users': await _exactCount('profiles'),
+      'questions': r[0] + r[1] + r[2],
+      'published': r[0],
+      'draft': r[1],
+      'deleted': r[2],
+      'users': r[3],
     };
   }
 
@@ -937,134 +1068,210 @@ class AuthController extends ChangeNotifier {
       done = end;
       onProgress?.call(done, questions.length);
     }
-    await syncQuestions();
+    unawaited(refreshQuestions(force: true));
     return done;
   }
 
-  /// ড্যাশবোর্ডের সংখ্যা: questions table থেকে শুধু দরকারি কলাম
-  /// (class_no, division, subject, source, type, is_published) page
-  /// করে এনে client-এ group করা হয়। প্রতি সারিতে আলাদা count query
-  /// করলে শত শত query লাগত; এভাবে ১৫ হাজার+ প্রশ্নেও প্রতি ১০০০
-  /// row-তে একটা করে হালকা request (কয়েকটা একসাথে parallel)।
-  /// মুছে ফেলা (is_deleted) বাদ; published সংখ্যাই মূল, লুকানো আলাদা।
+  /// ড্যাশবোর্ডের সংখ্যা (speed fix): সার্ভারেই group করে RPC
+  /// (examelia_dashboard_counts, supabase/speed_indexes.sql) —
+  /// কয়েকশো সারি আসে, ৭৫ হাজার row নয়। RPC এখনো তৈরি না হলে
+  /// (SQL চালানো হয়নি) cache-এর প্রশ্ন থেকে হিসাব, তারপর আগের
+  /// সেভ করা dashboard; কোনোটাই না থাকলে পরিষ্কার বার্তা —
+  /// ভুল করে সব 'আপলোড হয়নি' দেখানো হয় না।
+  static const String _dashCacheKey = 'examelia_dashboard_cache_v1';
+
   Future<List<DashboardRow>> authorDashboardRows() async {
-    // Cache-এ প্রশ্ন থাকলে সেখান থেকেই সঙ্গে সঙ্গে হিসাব (৭৫+ page
-    // server থেকে টানতে গিয়ে dashboard অনন্ত ঘুরত)। Cache ফাঁকা
-    // হলেই server থেকে page করে আনা হয়।
+    try {
+      final dynamic res = await _db
+          .rpc<dynamic>('examelia_dashboard_counts')
+          .timeout(const Duration(seconds: 20));
+      final List<DashboardRow> rows = _dashboardRowsFromRpc(res);
+      if (rows.isNotEmpty) {
+        unawaited(_saveDashboardCache(rows));
+        return rows;
+      }
+      // ফাঁকা মানে RPC নেই/অধিকার নেই — নিচের fallback-এ যাও।
+    } catch (_) {
+      // RPC তৈরি হয়নি (PGRST202) বা server ব্যস্ত: fallback।
+    }
     if (Store.instance.remoteCount > 0) {
-      final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
-      for (final Question q in Store.instance.questions) {
-        String division = q.division.trim();
-        if (q.classNo <= 8) {
-          division = '';
-        } else if (division.isEmpty) {
-          division = 'সাধারণ';
-        }
-        final String key = '${q.classNo}|$division|${q.subject}|${q.source}';
-        final DashboardRow d = byKey.putIfAbsent(
-          key,
-          () => DashboardRow(
-            classNo: q.classNo,
-            division: division,
-            subject: q.subject,
-            source: q.source,
-          ),
-        );
-        switch (q.type) {
-          case 'mcq':
-            d.mcq++;
-          case 'cq':
-            d.cq++;
-          case 'short':
-            d.short++;
-          default:
-            d.other++;
-        }
-      }
-      return byKey.values.toList();
+      return _dashboardRowsFromCache();
     }
-    const int page = 1000;
-    final int total = await _exactCount('questions',
-        equals: <String, Object>{'is_deleted': false});
-    final int pages = (total + page - 1) ~/ page;
+    final List<DashboardRow>? saved = await _loadDashboardCache();
+    if (saved != null && saved.isNotEmpty) return saved;
+    throw StateError(Store.instance.language == 'en'
+        ? 'Dashboard counts need one server setup: run '
+            'supabase/speed_indexes.sql once in Supabase SQL Editor, '
+            'then reopen পরিচালনা.'
+        : 'ড্যাশবোর্ডের হিসাবের জন্য একবার সার্ভার setup লাগবে: '
+            'Supabase SQL Editor-এ supabase/speed_indexes.sql ফাইলটা '
+            'একবার Run করে পরিচালনা আবার খোলো।');
+  }
+
+  /// লেখক-বইয়ের প্রশ্ন কোন source-এ থাকলেও চেনা:
+  /// HM অক্ষরপত্র বইয়ের প্রশ্ন database-এ source='book' বা
+  /// 'akkharpatra' বা textbook+source_label='অক্ষরপত্র' — সবই
+  /// একই বই। ICT-তে মাহবুবুর রহমান একইভাবে।
+  (String, String) _normalizeDashboardSource(
+      String subject, String source, String sourceLabel) {
+    final bool hm =
+        subject == 'উচ্চতর গণিত ১ম পত্র' || subject == 'উচ্চতর গণিত ২য় পত্র';
+    final bool ict = subject == 'তথ্য ও যোগাযোগ প্রযুক্তি';
+    if (source == 'akkharpatra' ||
+        (hm &&
+            (source == 'book' ||
+                ((source == 'textbook' || source == 'general') &&
+                    sourceLabel.contains('অক্ষরপত্র'))))) {
+      return ('akkharpatra', 'অক্ষরপত্র');
+    }
+    if (source == 'mahbub' ||
+        (ict &&
+            (source == 'book' ||
+                ((source == 'textbook' || source == 'general') &&
+                    sourceLabel.contains('মাহবুবুর রহমান'))))) {
+      return ('mahbub', 'মাহবুবুর রহমান');
+    }
+    if (source == 'book') return ('textbook', sourceLabel.trim());
+    return (source, '');
+  }
+
+  List<DashboardRow> _dashboardRowsFromRpc(dynamic res) {
+    if (res is! List<dynamic>) return <DashboardRow>[];
     final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
-    void absorb(List<dynamic> rows) {
-      for (final dynamic r in rows) {
-        final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
-        final int classNo =
-            normalizeClassNo((row['class_no'] as num?)?.toInt() ?? 0);
-        String division = (row['division'] ?? '').toString().trim();
-        if (classNo <= 8) {
-          division = '';
-        } else if (division.isEmpty) {
-          division = 'সাধারণ';
-        }
-        final String subject = (row['subject'] ?? '').toString();
-        final String source = (row['source'] ?? 'general').toString();
-        final String key = '$classNo|$division|$subject|$source';
-        final DashboardRow d = byKey.putIfAbsent(
-          key,
-          () => DashboardRow(
-            classNo: classNo,
-            division: division,
-            subject: subject,
-            source: source,
-          ),
-        );
-        if (row['is_published'] != true) {
-          d.hidden++;
-          continue;
-        }
-        switch ((row['type'] ?? '').toString()) {
-          case 'mcq':
-            d.mcq++;
-          case 'cq':
-            d.cq++;
-          case 'short':
-            d.short++;
-          default:
-            d.other++;
-        }
+    for (final dynamic r in res) {
+      final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
+      final int classNo =
+          normalizeClassNo((row['class_no'] as num?)?.toInt() ?? 0);
+      String division = (row['division'] ?? '').toString().trim();
+      if (classNo <= 8) {
+        division = '';
+      } else if (division.isEmpty) {
+        division = 'সাধারণ';
       }
-    }
-
-    Future<List<dynamic>> fetchPage(int p) async {
-      Object? lastErr;
-      for (int attempt = 0; attempt < 3; attempt++) {
-        try {
-          return await _db
-              .from('questions')
-              .select('class_no,division,subject,source,type,is_published')
-              .eq('is_deleted', false)
-              .order('id')
-              .range(p * page, p * page + page - 1)
-              .timeout(const Duration(seconds: 30));
-        } catch (e) {
-          lastErr = e;
-          await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
-        }
+      final String subject =
+          canonicalSubject((row['subject'] ?? '').toString());
+      final (String source, String bookLabel) = _normalizeDashboardSource(
+        subject,
+        (row['source'] ?? 'general').toString(),
+        (row['source_label'] ?? '').toString(),
+      );
+      final String key = '$classNo|$division|$subject|$source';
+      final DashboardRow d = byKey.putIfAbsent(
+        key,
+        () => DashboardRow(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          source: source,
+        ),
+      );
+      if (d.bookLabel.isEmpty && bookLabel.isNotEmpty) {
+        d.bookLabel = bookLabel;
       }
-      throw lastErr ?? Exception('dashboard page failed');
-    }
-
-    for (int start = 0; start < pages; start += 6) {
-      final List<Future<List<dynamic>>> jobs = <Future<List<dynamic>>>[
-        for (int p = start; p < start + 6 && p < pages; p++) fetchPage(p),
-      ];
-      // একটা page fail হলে পুরো dashboard বাতিল নয়।
-      for (final List<dynamic>? rows in await Future.wait(
-        jobs.map((Future<List<dynamic>> j) async {
-          try {
-            return await j;
-          } catch (_) {
-            return null;
-          }
-        }),
-      )) {
-        if (rows != null) absorb(rows);
+      final int n = (row['n'] as num?)?.toInt() ?? 0;
+      if (row['is_published'] != true) {
+        d.hidden += n;
+        continue;
+      }
+      switch ((row['type'] ?? '').toString()) {
+        case 'mcq':
+          d.mcq += n;
+        case 'cq':
+          d.cq += n;
+        case 'short':
+          d.short += n;
+        default:
+          d.other += n;
       }
     }
     return byKey.values.toList();
+  }
+
+  List<DashboardRow> _dashboardRowsFromCache() {
+    final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
+    for (final Question q in Store.instance.questions) {
+      String division = q.division.trim();
+      if (q.classNo <= 8) {
+        division = '';
+      } else if (division.isEmpty) {
+        division = 'সাধারণ';
+      }
+      final (String source, String bookLabel) =
+          _normalizeDashboardSource(q.subject, q.source, q.sourceLabel);
+      final String key = '${q.classNo}|$division|${q.subject}|$source';
+      final DashboardRow d = byKey.putIfAbsent(
+        key,
+        () => DashboardRow(
+          classNo: q.classNo,
+          division: division,
+          subject: q.subject,
+          source: source,
+        ),
+      );
+      if (d.bookLabel.isEmpty && bookLabel.isNotEmpty) {
+        d.bookLabel = bookLabel;
+      }
+      switch (q.type) {
+        case 'mcq':
+          d.mcq++;
+        case 'cq':
+          d.cq++;
+        case 'short':
+          d.short++;
+        default:
+          d.other++;
+      }
+    }
+    return byKey.values.toList();
+  }
+
+  Future<void> _saveDashboardCache(List<DashboardRow> rows) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _dashCacheKey,
+        jsonEncode(rows
+            .map((DashboardRow d) => <String, dynamic>{
+                  'classNo': d.classNo,
+                  'division': d.division,
+                  'subject': d.subject,
+                  'source': d.source,
+                  'mcq': d.mcq,
+                  'cq': d.cq,
+                  'short': d.short,
+                  'other': d.other,
+                  'hidden': d.hidden,
+                  'bookLabel': d.bookLabel,
+                })
+            .toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<List<DashboardRow>?> _loadDashboardCache() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString(_dashCacheKey);
+      if (raw == null || raw.isEmpty) return null;
+      return (jsonDecode(raw) as List<dynamic>).map((dynamic e) {
+        final Map<String, dynamic> j = Map<String, dynamic>.from(e as Map);
+        final DashboardRow d = DashboardRow(
+          classNo: (j['classNo'] as num?)?.toInt() ?? 0,
+          division: (j['division'] ?? '').toString(),
+          subject: (j['subject'] ?? '').toString(),
+          source: (j['source'] ?? 'general').toString(),
+        );
+        d.mcq = (j['mcq'] as num?)?.toInt() ?? 0;
+        d.cq = (j['cq'] as num?)?.toInt() ?? 0;
+        d.short = (j['short'] as num?)?.toInt() ?? 0;
+        d.other = (j['other'] as num?)?.toInt() ?? 0;
+        d.hidden = (j['hidden'] as num?)?.toInt() ?? 0;
+        d.bookLabel = (j['bookLabel'] ?? '').toString();
+        return d;
+      }).toList();
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<List<Map<String, dynamic>>> authorQuestions(String search) async {
@@ -1090,14 +1297,23 @@ class AuthController extends ChangeNotifier {
     await _db.from('questions').upsert(
           questionToRow(q, published: published),
         );
-    await syncQuestions();
+    if (published) {
+      await Store.instance
+          .mergeRemotePack(<Question>[q], Store.instance.tombstoneIds);
+    } else {
+      await Store.instance.removeRemoteQuestions(<String>{q.id});
+    }
   }
 
   Future<void> authorSetPublished(String id, bool published) async {
     await _db
         .from('questions')
         .update(<String, dynamic>{'is_published': published}).eq('id', id);
-    await syncQuestions();
+    if (!published) {
+      await Store.instance.removeRemoteQuestions(<String>{id});
+    } else {
+      unawaited(refreshQuestions(force: true));
+    }
   }
 
   Future<void> authorDeleteQuestion(String id) async {
@@ -1107,7 +1323,7 @@ class AuthController extends ChangeNotifier {
       'is_published': false,
       'is_deleted': true,
     });
-    await syncQuestions();
+    await Store.instance.removeRemoteQuestions(<String>{id});
   }
 
   /// একটা chunk upsert: ৩বার retry; তবু ব্যর্থ হলে অর্ধেক অর্ধেক
@@ -1297,6 +1513,10 @@ class DashboardRow {
   int short = 0;
   int other = 0;
   int hidden = 0;
+
+  /// লেখক-বইয়ের নাম (অক্ষরপত্র / মাহবুবুর রহমান) থাকলে textbook
+  /// সারির পাশে দেখায় — ওই বই-ই এই বিষয়ের textbook।
+  String bookLabel = '';
   int get total => mcq + cq + short + other;
 }
 

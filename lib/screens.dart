@@ -18,7 +18,7 @@ import 'paper_pdf.dart';
 import 'store.dart';
 import 'theme.dart';
 
-// HSC (11) ও Admission (13) একই syllabus — দুই জায়গাতেই প্রশ্ন দেখাবে।
+// Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
 // এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
 // ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
 // ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
@@ -26,17 +26,18 @@ bool classVisibleIn(int storedClassNo, int wantClassNo) {
   final int stored = normalizeClassNo(storedClassNo);
   final int want = normalizeClassNo(wantClassNo);
   if (stored == want) return true;
-  return (stored == 11 && want == 13) || (stored == 13 && want == 11);
+  // একমুখী alias: Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে,
+  // কিন্তু HSC প্রশ্ন Admission-এ কখনোই নয়।
+  return stored == 13 && want == 11;
 }
 
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
   if (want == 9) return const <int>[9, 10];
   if (want == 11) return const <int>[11, 12, 13];
-  if (want == 13) return const <int>[13, 11, 12];
+  if (want == 13) return const <int>[13]; // Admission: শুধু Admission
   return <int>[want];
 }
-
 
 /// নিচের ট্যাব বদলানোর জন্য (সেট সেভ হলে সেভ করা ট্যাবে যাওয়া)।
 final ValueNotifier<int> exameliaTab = ValueNotifier<int>(0);
@@ -750,7 +751,8 @@ class _HomeTabState extends State<HomeTab> {
                       // বিষয় → প্র্যাকটিস ট্যাব (ক্লাস/বিষয় বেছে পড়া)
                       stat(
                           Icons.menu_book_outlined,
-                          subjects.length,
+                          AuthController.instance.serverSubjectCount ??
+                              subjects.length,
                           tr('বিষয়', 'Subjects'),
                           const Color(0xFFB45309),
                           () => exameliaTab.value = 2),
@@ -766,7 +768,8 @@ class _HomeTabState extends State<HomeTab> {
                       // অধ্যায় → প্র্যাকটিস ট্যাব (বিষয়ের ভেতরে অধ্যায়ের তালিকা)
                       stat(
                           Icons.bookmark_outline,
-                          chapters.length,
+                          AuthController.instance.serverChapterCount ??
+                              chapters.length,
                           tr('অধ্যায়', 'Chapters'),
                           const Color(0xFF2563EB),
                           () => exameliaTab.value = 2),
@@ -974,9 +977,16 @@ class SubjectScreen extends StatelessWidget {
                                 content: Text(tr('প্রশ্ন লোড হচ্ছে…',
                                     'Loading questions…'))));
                             try {
-                              await AuthController.instance
-                                  .downloadPack(classNo, sub);
+                              await AuthController.instance.downloadPack(
+                                  classNo, sub,
+                                  division: division);
                             } catch (_) {}
+                          } else {
+                            // Cache আছে: সঙ্গে সঙ্গে খুলবে, নতুন প্রশ্ন
+                            // background-এ এসে মিশে যাবে (UI আটকায় না)।
+                            AuthController.instance.maybeRefreshPack(
+                                classNo, sub,
+                                division: division);
                           }
                           if (!context.mounted) return;
                           await Navigator.of(context).push(
@@ -1237,6 +1247,12 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
   final Set<String> _open = <String>{};
 
   @override
+  void initState() {
+    super.initState();
+    AuthController.instance.maybeRefreshPack(widget.classNo, widget.subject);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final List<Question> qs = Store.instance.questions
         .where((Question q) =>
@@ -1308,7 +1324,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                         ),
                                     ],
                                   ),
-            if (q.options.isNotEmpty) ...<Widget>[
+                                  if (q.options.isNotEmpty) ...<Widget>[
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 18,
@@ -1414,6 +1430,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
   int _minRating = 0;
   final Set<String> _openSections = <String>{'chapter', 'source'};
 
+  /// তালিকা পেজ ধরে দেখায় (একসাথে হাজার card নয়); সিলেকশন ও
+  /// filter আগের মতোই পুরো তালিকার ওপর কাজ করে।
+  int _visibleCount = 60;
+  String _visibleSig = '';
+
   @override
   void initState() {
     super.initState();
@@ -1422,6 +1443,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _subject = widget.subject;
     _chapter = widget.chapter;
     _sources.addAll(_sourceOptions());
+    AuthController.instance
+        .maybeRefreshPack(_classNo, _subject, division: _division);
   }
 
   /// উৎসের তালিকা: data.dart-এর উৎস + এই বিষয়ের প্রশ্নে থাকা
@@ -1494,6 +1517,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
       _boardsSel.clear();
       _year = '';
     });
+    AuthController.instance
+        .maybeRefreshPack(_classNo, _subject, division: _division);
   }
 
   void _setDivision(String d) {
@@ -1507,6 +1532,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
         ..clear()
         ..addAll(_sourceOptions());
     });
+    AuthController.instance
+        .maybeRefreshPack(_classNo, _subject, division: _division);
   }
 
   int get _activeFilterCount {
@@ -1804,6 +1831,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       ..clear()
                       ..addAll(_sourceOptions());
                   }));
+              AuthController.instance
+                  .maybeRefreshPack(_classNo, v, division: _division);
             },
           ),
           section(
@@ -2039,6 +2068,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
       animation: Store.instance,
       builder: (BuildContext context, Widget? child) {
         final List<Question> list = _filtered;
+        final String sig =
+            '$_classNo|$_division|$_subject|$_chapter|$_type|$_search|${_sources.join(',')}|${_boardsSel.join(',')}|$_year|$_reaction|$_priority|$_minRating';
+        if (sig != _visibleSig) {
+          _visibleSig = sig;
+          _visibleCount = 60;
+        }
         final int selectedCount = Store.instance.selectedIds.length;
         final bool wide = MediaQuery.of(context).size.width >= 900;
         final String subtitle = _classNo > 8
@@ -2181,8 +2216,24 @@ class _QuestionScreenState extends State<QuestionScreen> {
                     )
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                      itemCount: list.length,
+                      itemCount: (_visibleCount < list.length
+                              ? _visibleCount
+                              : list.length) +
+                          (_visibleCount < list.length ? 1 : 0),
                       itemBuilder: (BuildContext context, int i) {
+                        if (i >= _visibleCount) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: OutlinedButton.icon(
+                              onPressed: () =>
+                                  setState(() => _visibleCount += 60),
+                              icon: const Icon(Icons.expand_more),
+                              label: Text(tr(
+                                  'আরো প্রশ্ন দেখাও (${numStr(list.length - _visibleCount)}টি বাকি)',
+                                  'Show more (${list.length - _visibleCount} left)')),
+                            ),
+                          );
+                        }
                         return QuestionCard(
                           question: list[i],
                           number: i + 1,
@@ -5609,6 +5660,30 @@ class _SearchScreenState extends State<SearchScreen> {
   String _division = '';
   String _subject = '';
   String _type = '';
+  int _visibleCount = 60;
+  Timer? _searchTimer;
+  bool _serverSearching = false;
+
+  @override
+  void dispose() {
+    _searchTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Cache-এ সব প্রশ্ন থাকে না (speed fix): লেখা থামলে সার্ভারেও
+  /// খুঁজে ফল cache-এ মিশিয়ে দেয়, তালিকা নিজে নিজে update হয়।
+  void _scheduleServerSearch(String v) {
+    _searchTimer?.cancel();
+    if (v.trim().length < 2) return;
+    _searchTimer = Timer(const Duration(milliseconds: 600), () async {
+      if (!mounted) return;
+      setState(() => _serverSearching = true);
+      try {
+        await AuthController.instance.searchServer(v);
+      } catch (_) {}
+      if (mounted) setState(() => _serverSearching = false);
+    });
+  }
 
   List<Question> get _results {
     final String q = _query.trim().toLowerCase();
@@ -5677,7 +5752,13 @@ class _SearchScreenState extends State<SearchScreen> {
                             'Search by question text…'),
                         prefixIcon: Icon(Icons.search, color: kMuted),
                       ),
-                      onChanged: (String v) => setState(() => _query = v),
+                      onChanged: (String v) {
+                        setState(() {
+                          _query = v;
+                          _visibleCount = 60;
+                        });
+                        _scheduleServerSearch(v);
+                      },
                     ),
                   ),
                   Padding(
@@ -5747,7 +5828,11 @@ class _SearchScreenState extends State<SearchScreen> {
                       alignment: Alignment.centerLeft,
                       child: Text(
                           tr('মোট ${numStr(list.length)}টি প্রশ্ন পাওয়া গেছে',
-                              'Found ${numStr(list.length)} questions in total'),
+                                  'Found ${numStr(list.length)} questions in total') +
+                              (_serverSearching
+                                  ? tr(' · সার্ভারে খুঁজছে…',
+                                      ' · searching server…')
+                                  : ''),
                           style: TextStyle(color: kMuted)),
                     ),
                   ),
@@ -5760,12 +5845,30 @@ class _SearchScreenState extends State<SearchScreen> {
                                 style: TextStyle(color: kMuted)))
                         : ListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                            itemCount: list.length,
-                            itemBuilder: (BuildContext context, int i) =>
-                                QuestionCard(
-                                    question: list[i],
-                                    number: i + 1,
-                                    selectable: true),
+                            itemCount: (_visibleCount < list.length
+                                    ? _visibleCount
+                                    : list.length) +
+                                (_visibleCount < list.length ? 1 : 0),
+                            itemBuilder: (BuildContext context, int i) {
+                              if (i >= _visibleCount) {
+                                return Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 10),
+                                  child: OutlinedButton.icon(
+                                    onPressed: () =>
+                                        setState(() => _visibleCount += 60),
+                                    icon: const Icon(Icons.expand_more),
+                                    label: Text(tr(
+                                        'আরো প্রশ্ন দেখাও (${numStr(list.length - _visibleCount)}টি বাকি)',
+                                        'Show more (${list.length - _visibleCount} left)')),
+                                  ),
+                                );
+                              }
+                              return QuestionCard(
+                                  question: list[i],
+                                  number: i + 1,
+                                  selectable: true);
+                            },
                           ),
                   ),
                   if (selectedCount > 0)
