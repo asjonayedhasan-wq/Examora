@@ -35,10 +35,14 @@ bool subjectVisibleInDivision(
       shared.contains(wantDivision);
 }
 
-/// ক্লাসের তালিকা: ক্লাস ৩-৮ আলাদা, তারপর SSC, তারপর HSC।
+/// ক্লাসের তালিকা: ক্লাস ১-৮ আলাদা, তারপর SSC, তারপর HSC।
+/// (ক্লাস ১-২ আগে বাদ ছিল, akter-এর কথায় ২০২৬-১২-১৮ আবার যোগ।)
 /// ভিতরে SSC = 9, HSC = 11 হিসেবে থাকে (database-এর class_no-ও তাই);
 /// পুরনো 10 এলে SSC (9), 12 এলে HSC (11) ধরা হয়।
-const List<int> classOptions = <int>[3, 4, 5, 6, 7, 8, 9, 11];
+/// Home tile, filter, search, auto, self-test, dashboard — সবাই
+/// এই তালিকা থেকেই ক্লাস পায়, তাই এখানে বদলালেই সব জায়গায় বদলায়।
+/// Admission = 13 (HSC-র পরে, ভর্তি পরীক্ষার প্রশ্নের জন্য)।
+const List<int> classOptions = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
 
 /// পুরনো ক্লাস ১০ -> SSC (9), ক্লাস ১২ -> HSC (11); বাকি যেমন আছে।
 int normalizeClassNo(int classNo) {
@@ -86,7 +90,7 @@ const Map<String, String> sourceNames = <String, String>{
 };
 
 /// কোন ক্লাসে কোন কোন source থাকবে।
-/// ক্লাস ৩-৮: source আলাদা নেই (general)।
+/// ক্লাস ১-৮: source আলাদা নেই (general)।
 /// SSC: টেক্সটবুক / বোর্ড / স্কুল।
 /// HSC: টেক্সটবুক / বোর্ড / কলেজ।
 /// বিষয়ভেদে source: উচ্চতর গণিত ১ম ও ২য় পত্রে (HSC) বইয়ের প্রশ্ন অক্ষরপত্র নামে।
@@ -105,6 +109,7 @@ List<String> sourcesForSubject(int classNo, String subject) {
 List<String> sourcesForClass(int classNo) {
   classNo = normalizeClassNo(classNo);
   if (classNo <= 8) return const <String>['general'];
+  if (classNo == 13) return const <String>['general'];
   if (classNo == 9) return const <String>['textbook', 'board', 'school'];
   return const <String>['textbook', 'board', 'college'];
 }
@@ -394,11 +399,12 @@ String bnNum(int n) {
   }).join();
 }
 
-/// দেখানোর নাম: 9/10 = SSC, 11/12 = HSC, বাকি ক্লাস ৩-৮।
+/// দেখানোর নাম: 9/10 = SSC, 11/12 = HSC, বাকি ক্লাস ১-৮।
 String className(int classNo) {
   classNo = normalizeClassNo(classNo);
   if (classNo == 9) return 'SSC';
   if (classNo == 11) return 'HSC';
+  if (classNo == 13) return 'Admission';
   return 'ক্লাস ${bnNum(classNo)}';
 }
 
@@ -407,12 +413,25 @@ String classShortName(int classNo) {
   classNo = normalizeClassNo(classNo);
   if (classNo == 9) return 'SSC';
   if (classNo == 11) return 'HSC';
+  if (classNo == 13) return 'Admission';
   return bnNum(classNo);
 }
 
 /// ক্লাস ও বিভাগ অনুযায়ী বিষয়ের তালিকা।
 List<String> subjectsFor(int classNo, String division) {
   classNo = normalizeClassNo(classNo);
+  if (classNo <= 2) {
+    // ক্লাস ১-২: প্রাথমিকের মূল বিষয়। ধর্ম শিক্ষার আলাদা বই
+    // (ইসলাম/হিন্দু/বৌদ্ধ/খ্রিস্টধর্ম) database থেকে dynamic আসবে।
+    return const <String>[
+      'বাংলা',
+      'English',
+      'গণিত',
+      'ধর্ম শিক্ষা',
+      'সাধারণ জ্ঞান',
+      'পরিবেশ পরিচিতি',
+    ];
+  }
   if (classNo <= 5) {
     return const <String>[
       'বাংলা',
@@ -477,6 +496,56 @@ List<String> subjectsFor(int classNo, String division) {
       'ব্যবসায় উদ্যোগ',
       'বিজ্ঞান',
       'কৃষি শিক্ষা',
+    ];
+  }
+  if (classNo == 13) {
+    // Admission: বিভাগ অনুযায়ী সাধারণ ভর্তি বিষয়;
+    // বাকি বিষয় database থেকে dynamic আসবে।
+    if (division == 'বিজ্ঞান') {
+      return const <String>[
+        'পদার্থবিজ্ঞান',
+        'রসায়ন',
+        'জীববিজ্ঞান',
+        'উচ্চতর গণিত',
+        'English',
+        'বাংলা',
+        'সাধারণ জ্ঞান',
+        'তথ্য ও যোগাযোগ প্রযুক্তি',
+      ];
+    }
+    if (division == 'মানবিক') {
+      return const <String>[
+        'বাংলা',
+        'English',
+        'সাধারণ জ্ঞান',
+        'ইতিহাস',
+        'ভূগোল',
+        'পৌরনীতি ও সুশাসন',
+        'অর্থনীতি',
+        'যুক্তিবিদ্যা',
+        'তথ্য ও যোগাযোগ প্রযুক্তি',
+      ];
+    }
+    if (division == 'ব্যবসায় শিক্ষা') {
+      return const <String>[
+        'হিসাববিজ্ঞান',
+        'ব্যবসায় সংগঠন ও ব্যবস্থাপনা',
+        'ফিন্যান্স, ব্যাংকিং ও বিমা',
+        'উৎপাদন ব্যবস্থাপনা ও বিপণন',
+        'বাংলা',
+        'English',
+        'গণিত',
+        'সাধারণ জ্ঞান',
+        'তথ্য ও যোগাযোগ প্রযুক্তি',
+      ];
+    }
+    return const <String>[
+      'বাংলা',
+      'English',
+      'গণিত',
+      'সাধারণ জ্ঞান',
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'মানসিক দক্ষতা',
     ];
   }
   // HSC
