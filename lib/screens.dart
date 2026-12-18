@@ -107,6 +107,38 @@ class SectionTitle extends StatelessWidget {
 
 /// বিষয় অনুযায়ী রঙিন আইকন টাইল (daricomma ধাঁচে, Examelia রঙে)।
 (IconData, Color) subjectIcon(String subject) {
+  if (subject.contains('উচ্চতর গণিত'))
+    return (Icons.functions, const Color(0xFF0F766E));
+  if (subject.contains('পরিসংখ্যান'))
+    return (Icons.bar_chart, const Color(0xFF7C3AED));
+  if (subject.contains('মনোবিজ্ঞান'))
+    return (Icons.psychology_alt, const Color(0xFFDB2777));
+  if (subject.contains('বিপণন'))
+    return (Icons.campaign, const Color(0xFFEA580C));
+  if (subject.contains('আরবি'))
+    return (Icons.language, const Color(0xFF0F766E));
+  if (subject.contains('পালি') || subject.contains('সংস্কৃত'))
+    return (Icons.temple_buddhist, const Color(0xFFB45309));
+  if (subject.contains('হিন্দু'))
+    return (Icons.temple_hindu, const Color(0xFFEA580C));
+  if (subject.contains('বৌদ্ধ'))
+    return (Icons.temple_buddhist, const Color(0xFFD97706));
+  if (subject.contains('খ্রিস্ট') || subject.contains('খ্রিষ্ট'))
+    return (Icons.church, const Color(0xFF2563EB));
+  if (subject.contains('গার্হস্থ্য'))
+    return (Icons.home, const Color(0xFFDB2777));
+  if (subject.contains('চারু'))
+    return (Icons.palette, const Color(0xFFC026D3));
+  if (subject.contains('শারীরিক'))
+    return (Icons.sports_soccer, const Color(0xFF16A34A));
+  if (subject.contains('ক্যারিয়ার') || subject.contains('কর্ম'))
+    return (Icons.work, const Color(0xFF475569));
+  if (subject.contains('সংগীত') || subject.contains('সঙ্গীত'))
+    return (Icons.music_note, const Color(0xFF9333EA));
+  if (subject.contains('পরিবেশ'))
+    return (Icons.nature, const Color(0xFF65A30D));
+  if (subject.contains('সাধারণ জ্ঞান'))
+    return (Icons.lightbulb, const Color(0xFFD97706));
   if (subject.contains('গণিত'))
     return (Icons.calculate, const Color(0xFF0E7569));
   if (subject.contains('বাংলা'))
@@ -331,7 +363,14 @@ class _ClassPickerState extends State<ClassPicker> {
             SectionTitle(tr('ক্লাস বেছে নাও', 'Choose a class')),
             classTilesGrid(
               selected: _classNo,
-              onTap: (int c) => setState(() => _classNo = c),
+              onTap: (int c) {
+                setState(() => _classNo = c);
+                // ক্লাসে tap-এর সঙ্গে সঙ্গেই ওই ক্লাসের প্রশ্ন
+                // background-এ লোড শুরু (বিষয়ে 'Coming' নয়)।
+                if (c <= 8) {
+                  AuthController.instance.prefetchClass(c, '');
+                }
+              },
             ),
             if ((_classNo ?? 0) > 8) ...<Widget>[
               SectionTitle(tr('বিভাগ বেছে নাও', 'Choose a division')),
@@ -348,7 +387,11 @@ class _ClassPickerState extends State<ClassPicker> {
                     labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
                     backgroundColor: kSurface,
                     side: BorderSide(color: kBorder),
-                    onSelected: (_) => setState(() => _division = d),
+                    onSelected: (_) {
+                      setState(() => _division = d);
+                      AuthController.instance
+                          .prefetchClass(_classNo!, d);
+                    },
                   );
                 }).toList(),
               ),
@@ -384,6 +427,8 @@ class _ClassPickerState extends State<ClassPicker> {
 
 void openSubjects(BuildContext context, int classNo, String division,
     {bool makeMode = false, bool readMode = false}) {
+  // বিষয়ের তাক খোলার আগেই ওই ক্লাসের pack লোড শুরু।
+  AuthController.instance.prefetchClass(classNo, division);
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => SubjectScreen(
@@ -894,7 +939,8 @@ class SubjectScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Store.instance,
+      animation: Listenable.merge(
+          <Listenable>[Store.instance, AuthController.instance]),
       builder: (BuildContext context, Widget? _) => _buildShelves(context),
     );
   }
@@ -905,8 +951,8 @@ class SubjectScreen extends StatelessWidget {
     final String title = division.isEmpty
         ? classLabel(classNo)
         : '${classLabel(classNo)} · ${divisionLabel(division)}';
-    // থাকে ভাগ: SSC/HSC-তে বিভাগ অনুযায়ী, নাহলে সারি অনুযায়ী।
-    final List<(String, List<String>)> shelves = <(String, List<String>)>[];
+    // SSC/HSC-তে বিভাগ অনুযায়ী অংশ, নাহলে একটাই গ্রিড।
+    final List<(String, List<String>)> sections = <(String, List<String>)>[];
     if (classNo > 8) {
       for (final String d in divisions) {
         final List<String> inDiv = subjects.where((String sub) {
@@ -916,161 +962,165 @@ class SubjectScreen extends StatelessWidget {
               subjectVisibleInDivision(classNo, sub, q.division, d));
           return has || subjectsFor(classNo, d).contains(sub);
         }).toList();
-        // শুধু বেছে নেওয়া বিভাগের তাক আগে, বাকিগুলো পরে দেখা যাবে।
-        if (inDiv.isNotEmpty) shelves.add((divisionLabel(d), inDiv));
+        if (inDiv.isNotEmpty) sections.add((divisionLabel(d), inDiv));
       }
-      if (shelves.isEmpty) shelves.add((title, subjects));
+      if (sections.isEmpty) sections.add((title, subjects));
     } else {
-      for (int i = 0; i < subjects.length; i += 5) {
-        shelves.add((
-          tr('বইয়ের তাক ${numStr(i ~/ 5 + 1)}', 'Shelf ${i ~/ 5 + 1}'),
-          subjects.sublist(
-              i, i + 5 > subjects.length ? subjects.length : i + 5),
-        ));
-      }
+      sections.add(('', subjects));
     }
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 980),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+
+    Future<void> openSubject(String sub, int count) async {
+      // Cache-এ প্রশ্ন না থাকলে আগে শুধু এই বিষয়ের pack টেনে
+      // সরাসরি ঢোকে (prefetch চললে ওই কাজেই যোগ দেয়)।
+      if (count == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('প্রশ্ন লোড হচ্ছে…', 'Loading questions…'))));
+        try {
+          await AuthController.instance
+              .downloadPack(classNo, sub, division: division);
+        } catch (_) {}
+      } else {
+        AuthController.instance
+            .maybeRefreshPack(classNo, sub, division: division);
+      }
+      if (!context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChapterShelfScreen(
+            classNo: classNo,
+            division: division,
+            subject: sub,
+            makeMode: makeMode,
+            readMode: readMode,
+          ),
+        ),
+      );
+    }
+
+    Widget tile(String sub) {
+      final (IconData icon, Color color) = subjectIcon(sub);
+      final int count = Store.instance.questions
+          .where((Question q) =>
+              classVisibleIn(q.classNo, classNo) && q.subject == sub)
+          .length;
+      final bool loading = count == 0 &&
+          AuthController.instance.isPrefetchingClass(classNo, division);
+      return InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => openSubject(sub, count),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 14, 8, 10),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[color.withValues(alpha: 0.82), color],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(
+                  color: Color(0x26000000), blurRadius: 8, offset: Offset(0, 4)),
+            ],
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              SectionTitle(readMode
-                  ? tr('বই বেছে পড়ো', 'Pick a book to read')
-                  : makeMode
-                      ? tr('বই বেছে প্রশ্ন বানাও',
-                          'Pick a book to make questions')
-                      : tr(
-                          'বই বেছে প্র্যাকটিস করো', 'Pick a book to practice')),
-              for (final (String label, List<String> books)
-                  in shelves) ...<Widget>[
-                Padding(
-                  padding: const EdgeInsets.only(top: 10, bottom: 6),
-                  child: Text(label,
-                      style: TextStyle(
-                          fontWeight: FontWeight.w800, color: kPrimary)),
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(16),
                 ),
-                SizedBox(
-                  height: 168,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: books.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 10),
-                    itemBuilder: (BuildContext context, int i) {
-                      final String sub = books[i];
-                      final (IconData icon, Color color) = subjectIcon(sub);
-                      final int count = Store.instance.questions
-                          .where((Question q) =>
-                              classVisibleIn(q.classNo, classNo) &&
-                              q.subject == sub)
-                          .length;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () async {
-                          // Cache-এ এই বিষয়ের প্রশ্ন না থাকলে আগে
-                          // সার্ভার থেকে শুধু এই বিষয়ের pack টেনে নাও,
-                          // যাতে 'Coming'/ফাঁকা অধ্যায় না দেখায়।
-                          if (count == 0) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                                content: Text(tr('প্রশ্ন লোড হচ্ছে…',
-                                    'Loading questions…'))));
-                            try {
-                              await AuthController.instance.downloadPack(
-                                  classNo, sub,
-                                  division: division);
-                            } catch (_) {}
-                          } else {
-                            // Cache আছে: সঙ্গে সঙ্গে খুলবে, নতুন প্রশ্ন
-                            // background-এ এসে মিশে যাবে (UI আটকায় না)।
-                            AuthController.instance.maybeRefreshPack(
-                                classNo, sub,
-                                division: division);
-                          }
-                          if (!context.mounted) return;
-                          await Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => ChapterShelfScreen(
-                                classNo: classNo,
-                                division: division,
-                                subject: sub,
-                                makeMode: makeMode,
-                                readMode: readMode,
-                              ),
-                            ),
-                          );
-                        },
-                        child: Container(
-                          width: 104,
-                          padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: <Color>[
-                                color.withValues(alpha: 0.88),
-                                color,
-                              ],
-                            ),
-                            borderRadius: const BorderRadius.only(
-                              topLeft: Radius.circular(6),
-                              topRight: Radius.circular(12),
-                              bottomLeft: Radius.circular(6),
-                              bottomRight: Radius.circular(12),
-                            ),
-                            boxShadow: const <BoxShadow>[
-                              BoxShadow(
-                                  color: Color(0x33000000),
-                                  blurRadius: 6,
-                                  offset: Offset(2, 3)),
-                            ],
-                          ),
-                          child: Column(
-                            children: <Widget>[
-                              Icon(icon, color: Colors.white, size: 26),
-                              const SizedBox(height: 8),
-                              Expanded(
-                                child: Text(sub,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13,
-                                        height: 1.3)),
-                              ),
-                              Text(
-                                  count > 0
-                                      ? tr('${numStr(count)}টি প্রশ্ন',
-                                          '${numStr(count)} questions')
-                                      : tr('প্রশ্ন আসছে', 'Coming'),
-                                  style: const TextStyle(
-                                      color: Color(0xE6FFFFFF),
-                                      fontSize: 10.5)),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                child: Icon(icon, color: Colors.white, size: 30),
+              ),
+              const SizedBox(height: 9),
+              Expanded(
+                child: Text(sub,
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        height: 1.25)),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(999),
                 ),
-                Container(
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFB07D4F),
-                    borderRadius: BorderRadius.circular(4),
-                    boxShadow: const <BoxShadow>[
-                      BoxShadow(
-                          color: Color(0x33000000),
-                          blurRadius: 4,
-                          offset: Offset(0, 3)),
-                    ],
-                  ),
-                ),
-              ],
+                child: Text(
+                    count > 0
+                        ? tr('${numStr(count)}টি প্রশ্ন',
+                            '${numStr(count)} questions')
+                        : loading
+                            ? tr('লোড হচ্ছে…', 'Loading…')
+                            : tr('প্রশ্ন আসছে', 'Coming'),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700)),
+              ),
             ],
           ),
         ),
+      );
+    }
+
+    // Full screen: পুরো প্রস্থ জুড়ে square tile-এর গ্রিড
+    // (মোবাইলে ৩, বড় স্ক্রিনে বেশি)।
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) {
+          final int cols = box.maxWidth < 560
+              ? 3
+              : box.maxWidth < 900
+                  ? 4
+                  : box.maxWidth < 1300
+                      ? 6
+                      : 8;
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+            children: <Widget>[
+              SectionTitle(readMode
+                  ? tr('বিষয় বেছে পড়ো', 'Pick a subject to read')
+                  : makeMode
+                      ? tr('বিষয় বেছে প্রশ্ন বানাও',
+                          'Pick a subject to make questions')
+                      : tr('বিষয় বেছে প্র্যাকটিস করো',
+                          'Pick a subject to practice')),
+              for (final (String label, List<String> subs) in sections) ...<Widget>[
+                if (label.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 8),
+                    child: Text(label,
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: kPrimary)),
+                  ),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 0.82,
+                  ),
+                  itemCount: subs.length,
+                  itemBuilder: (BuildContext context, int i) =>
+                      tile(subs[i]),
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -6331,7 +6381,11 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                           TextStyle(color: on ? Colors.white : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
-                      onSelected: (_) => setState(() => _division = d),
+                      onSelected: (_) {
+                      setState(() => _division = d);
+                      AuthController.instance
+                          .prefetchClass(_classNo!, d);
+                    },
                     );
                   }).toList(),
                 ),

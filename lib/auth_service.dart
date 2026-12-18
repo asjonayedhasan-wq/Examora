@@ -87,7 +87,9 @@ class AuthController extends ChangeNotifier {
   int? serverQuestionCount;
   int? serverSubjectCount;
   int? serverChapterCount;
-  bool _refreshingQuestions = false;
+  Future<bool>? _refreshJob;
+  final Set<String> prefetchingClasses = <String>{};
+  final Map<String, Future<void>> _prefetchJobs = <String, Future<void>>{};
   StreamSubscription<AuthState>? _sub;
   Timer? _pushTimer;
   String _lastPushedHash = '';
@@ -501,15 +503,33 @@ class AuthController extends ChangeNotifier {
 
   /// Home refresh / app start / import-এর পর: Supabase থেকে প্রশ্ন আবার টানে।
   /// Fail হলে lastSyncError-এ কারণ থাকে (Home-এ দেখায়), cache অক্ষত থাকে।
-  Future<bool> refreshQuestions({bool force = false}) async {
-    if (user == null || _refreshingQuestions) return false;
+  Future<bool> refreshQuestions({bool force = false}) {
+    // Refresh চলমান থাকলে সঙ্গে সঙ্গে false নয় — ওই কাজটাই শেষ
+    // হওয়া পর্যন্ত অপেক্ষা করে তার ফলই ফেরত দেয়। (আগে Home
+    // খোলার auto-refresh চলার মধ্যে pull করলেই ১ সেকেন্ডের মধ্যে
+    // 'check internet' banner এসে যেত, internet ঠিক থাকলেও।)
+    final Future<bool>? running = _refreshJob;
+    if (running != null) return running;
     if (!force &&
         lastQuestionSyncAt != null &&
         DateTime.now().difference(lastQuestionSyncAt!) <
             const Duration(minutes: 2)) {
-      return true;
+      return Future<bool>.value(true);
     }
-    _refreshingQuestions = true;
+    final Future<bool> job = _refreshQuestionsInner();
+    _refreshJob = job;
+    return job.whenComplete(() {
+      if (identical(_refreshJob, job)) _refreshJob = null;
+    });
+  }
+
+  Future<bool> _refreshQuestionsInner() async {
+    // Session তৈরি হতে একটু সময় লাগতে পারে (app সবে খুলেছে):
+    // সঙ্গে সঙ্গে fail না করে সর্বোচ্চ ৫ সেকেন্ড অপেক্ষা।
+    for (int i = 0; user == null && i < 10; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (user == null) return false;
     syncing = true;
     notifyListeners();
     try {
@@ -525,6 +545,22 @@ class AuthController extends ChangeNotifier {
               : 'বেশিরভাগ প্রশ্ন এসেছে; বাকিটার জন্য আবার refresh করো।');
       return true;
     } catch (e) {
+      // একবার fail হলেই error নয়: ২ সেকেন্ড পরে আরেকবার চেষ্টা।
+      // Banner আসবে শুধু দ্বিতীয়বারও fail হলে (আর cache ফাঁকা হলে)।
+      if (Store.instance.remoteCount == 0) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        try {
+          await syncQuestions();
+          lastQuestionSyncAt = DateTime.now();
+          lastSyncError = null;
+          lastSyncMessage = Store.instance.language == 'en'
+              ? 'Synced \u2713'
+              : 'Sync হয়ে গেছে \u2713';
+          return true;
+        } catch (_) {
+          // নিচে আসল error-টাই দেখাবে।
+        }
+      }
       // Cache-এ প্রশ্ন থাকলে timeout-এর ভুল error banner দেখানো হয় না:
       // পুরনো প্রশ্ন দিয়েই অ্যাপ চলবে, পরের refresh-এ আবার চেষ্টা হবে।
       if (Store.instance.remoteCount > 0) {
@@ -550,7 +586,6 @@ class AuthController extends ChangeNotifier {
               (detail.length > 140 ? detail.substring(0, 140) : detail);
       return false;
     } finally {
-      _refreshingQuestions = false;
       syncing = false;
       notifyListeners();
     }
@@ -960,6 +995,67 @@ class AuthController extends ChangeNotifier {
         // Background কাজ: fail হলে cache-এর প্রশ্নই দেখাবে।
       }
     }());
+  }
+
+  /// ক্লাসে tap করলেই ওই ক্লাসের বিষয়গুলোর pack background-এ
+  /// টানা শুরু হয় — বিষয়ের তাক খুলতে খুলতে প্রশ্ন এসে যায়,
+  /// তাই 'Coming' দেখায় না, সরাসরি ঢোকা যায়। Cache-এ যেই
+  /// বিষয়ের প্রশ্ন আছেই সেটা আবার টানা হয় না; ৩০ মিনিটের মধ্যে
+  /// টানা (কিন্তু সত্যিই ফাঁকা) বিষয়ও আবার টানা হয় না।
+  /// একসাথে সর্বোচ্চ ৩টা pack (server-এ চাপ না দিয়ে দ্রুত)।
+  void prefetchClass(int classNo, String division) {
+    if (user == null) return;
+    classNo = normalizeClassNo(classNo);
+    final String key = '$classNo|$division';
+    if (_prefetchJobs.containsKey(key)) return;
+    final Future<void> job = _prefetchClass(classNo, division);
+    _prefetchJobs[key] = job;
+    unawaited(job.whenComplete(() => _prefetchJobs.remove(key)));
+  }
+
+  bool isPrefetchingClass(int classNo, String division) =>
+      prefetchingClasses.contains('${normalizeClassNo(classNo)}|$division');
+
+  Future<void> _prefetchClass(int classNo, String division) async {
+    final String key = '$classNo|$division';
+    prefetchingClasses.add(key);
+    notifyListeners();
+    try {
+      Map<String, dynamic> stamps = <String, dynamic>{};
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        final String? raw = prefs.getString(_packStampKey);
+        if (raw != null && raw.isNotEmpty) {
+          stamps = jsonDecode(raw) as Map<String, dynamic>;
+        }
+      } catch (_) {}
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final List<String> todo = <String>[];
+      for (final String sub
+          in Store.instance.subjectsWithRemote(classNo, division)) {
+        final bool has = Store.instance.questions.any((Question q) =>
+            classVisibleIn(q.classNo, classNo) && q.subject == sub);
+        if (has) continue;
+        final int at = (stamps['$classNo|$sub'] as num?)?.toInt() ?? 0;
+        if (now - at < const Duration(minutes: 30).inMilliseconds) continue;
+        todo.add(sub);
+      }
+      for (int i = 0; i < todo.length; i += 3) {
+        final List<String> batch = todo.sublist(
+            i, i + 3 > todo.length ? todo.length : i + 3);
+        await Future.wait(batch.map((String sub) async {
+          try {
+            await downloadPack(classNo, sub, division: division);
+          } catch (_) {
+            // একটা বিষয় fail হলে বাকিগুলো চলবে; ওই বিষয়ে
+            // tap করলে আবার চেষ্টা হবে।
+          }
+        }));
+      }
+    } finally {
+      prefetchingClasses.remove(key);
+      notifyListeners();
+    }
   }
 
   /// সার্ভারে প্রশ্ন খোঁজা (cache-এ সব প্রশ্ন না থাকলেও পাওয়া যায়):

@@ -486,16 +486,10 @@ String classShortName(int classNo) {
 List<String> subjectsFor(int classNo, String division) {
   classNo = normalizeClassNo(classNo);
   if (classNo <= 2) {
-    // ক্লাস ১-২: প্রাথমিকের মূল বিষয়। ধর্ম শিক্ষার আলাদা বই
-    // (ইসলাম/হিন্দু/বৌদ্ধ/খ্রিস্টধর্ম) database থেকে dynamic আসবে।
-    return const <String>[
-      'বাংলা',
-      'English',
-      'গণিত',
-      'ধর্ম শিক্ষা',
-      'সাধারণ জ্ঞান',
-      'পরিবেশ পরিচিতি',
-    ];
+    // ক্লাস ১-২ (NCTB): শুধু বাংলা, English, গণিত।
+    // সাধারণ জ্ঞান/ধর্ম শিক্ষা/পরিবেশ পরিচিতি এই ক্লাসে নেই —
+    // tile-ও দেখাবে না, 'Coming'-ও নয়।
+    return const <String>['বাংলা', 'English', 'গণিত'];
   }
   if (classNo <= 5) {
     return const <String>[

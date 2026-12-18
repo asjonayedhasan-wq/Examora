@@ -610,6 +610,9 @@ class Store extends ChangeNotifier {
           !subjectVisibleInDivision(classNo, q.subject, q.division, division)) {
         continue;
       }
+      // ক্লাস ১-২: database-এ অন্য বিষয়ের row থাকলেও tile নয়
+      // (NCTB-তে শুধু বাংলা/English/গণিত)।
+      if (classNo <= 2 && !result.contains(q.subject)) continue;
       if (q.subject.isNotEmpty && !result.contains(q.subject)) {
         result.add(q.subject);
       }
