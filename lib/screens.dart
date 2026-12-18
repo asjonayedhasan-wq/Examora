@@ -1,7 +1,8 @@
 // Examelia screens (Bengali UI, warm teal + amber, offline).
 
 import 'dart:async';
-import 'dart:js_interop';
+import 'web_update_stub.dart'
+    if (dart.library.js_interop) 'web_update_web.dart';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -5476,24 +5477,6 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
 }
 
 // ---- Web নতুন version Update বাটন (service worker) ----
-@JS('navigator.serviceWorker')
-external _SWContainer? get _swContainer;
-extension type _SWContainer(JSObject _) implements JSObject {
-  external JSPromise<_SWRegistration?> get ready;
-}
-extension type _SWRegistration(JSObject _) implements JSObject {
-  external _SWWorker? get installing;
-  external _SWWorker? get waiting;
-  external void addEventListener(String type, JSFunction cb);
-  external JSPromise<JSAny?> update();
-}
-extension type _SWWorker(JSObject _) implements JSObject {
-  external String get state;
-  external void addEventListener(String type, JSFunction cb);
-}
-@JS('window.location.reload')
-external void _reloadPage();
-
 class _WebUpdateButton extends StatefulWidget {
   const _WebUpdateButton();
   @override
@@ -5506,25 +5489,9 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
   void initState() {
     super.initState();
     if (!kIsWeb) return;
-    try {
-      _swContainer?.ready.toDart.then((_SWRegistration? reg) {
-        if (reg == null) return;
-        if (reg.waiting != null && mounted) setState(() => _show = true);
-        reg.addEventListener(
-            'updatefound',
-            (() {
-              final _SWWorker? w = reg.installing;
-              w?.addEventListener(
-                  'statechange',
-                  (() {
-                    if (w.state == 'installed' && mounted) {
-                      setState(() => _show = true);
-                    }
-                  }).toJS);
-            }).toJS);
-        reg.update();
-      });
-    } catch (_) {}
+    watchWebUpdate(() {
+      if (mounted) setState(() => _show = true);
+    });
   }
 
   @override
@@ -5540,7 +5507,7 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
           padding: const EdgeInsets.symmetric(horizontal: 10),
           visualDensity: VisualDensity.compact,
         ),
-        onPressed: _reloadPage,
+        onPressed: () => reloadPage(),
         icon: const Icon(Icons.system_update_alt, size: 16),
         label: const Text('Update',
             style: TextStyle(
