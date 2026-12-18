@@ -42,6 +42,24 @@ bool subjectVisibleInDivision(
 /// Home tile, filter, search, auto, self-test, dashboard — সবাই
 /// এই তালিকা থেকেই ক্লাস পায়, তাই এখানে বদলালেই সব জায়গায় বদলায়।
 /// Admission = 13 (HSC-র পরে, ভর্তি পরীক্ষার প্রশ্নের জন্য)।
+
+/// একই বিষয়ের ভিন্ন বানান/নাম এক নামে আনে, যাতে প্রশ্ন দুই
+/// বিষয়ে ভাগ হয়ে 'Coming' না দেখায়। Database-এর পুরনো row-ও
+/// পড়ার সময় এই নামে মিলে যায়।
+String canonicalSubject(String subject) {
+  final String t = subject.trim();
+  const Map<String, String> alias = <String, String>{
+    'খ্রিষ্টধর্ম শিক্ষা': 'খ্রিস্টধর্ম শিক্ষা',
+    'খ্রীষ্টধর্ম শিক্ষা': 'খ্রিস্টধর্ম শিক্ষা',
+    'বৌদ্ধ ধর্ম শিক্ষা': 'বৌদ্ধধর্ম শিক্ষা',
+    'হিন্দু ধর্ম শিক্ষা': 'হিন্দুধর্ম শিক্ষা',
+    'English for Today': 'English',
+    'প্রাথমিক গণিত': 'গণিত',
+    'প্রাথমিক বিজ্ঞান': 'বিজ্ঞান',
+  };
+  return alias[t] ?? t;
+}
+
 const List<int> classOptions = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
 
 /// পুরনো ক্লাস ১০ -> SSC (9), ক্লাস ১২ -> HSC (11); বাকি যেমন আছে।
@@ -78,40 +96,54 @@ const Map<String, String> questionTypes = <String, String>{
   'short': 'সংক্ষিপ্ত',
 };
 
-// প্রশ্নের উৎস (source) — SSC/HSC-এর জন্য
+// প্রশ্নের উৎস (source) — সব ক্লাসের জন্য।
+// 'extra' = গাইডের বাড়তি প্রশ্ন; পাশে কোনো প্রকাশনীর নাম দেখানো হয় না,
+// শুধু 'এক্সট্রা প্রশ্ন' বিভাগ হিসেবে থাকে (akter, ২০২৬-১২-১৮)।
 const Map<String, String> sourceNames = <String, String>{
   'general': 'সাধারণ',
   'textbook': 'টেক্সটবুক প্রশ্ন',
   'board': 'বোর্ড প্রশ্ন',
   'school': 'স্কুল প্রশ্ন',
   'college': 'কলেজ প্রশ্ন',
+  'extra': 'এক্সট্রা প্রশ্ন',
   'akkharpatra': 'অক্ষরপত্র',
   'mahbub': 'মাহবুবুর রহমান',
 };
 
 /// কোন ক্লাসে কোন কোন source থাকবে।
-/// ক্লাস ১-৮: source আলাদা নেই (general)।
-/// SSC: টেক্সটবুক / বোর্ড / স্কুল।
-/// HSC: টেক্সটবুক / বোর্ড / কলেজ।
+/// ক্লাস ১-৮: টেক্সটবুক / এক্সট্রা প্রশ্ন (বইয়ের প্রশ্ন database-এ
+/// 'textbook' নামেই তোলা; পুরনো 'general' থাকলে filter/dashboard-এ
+/// dynamic-ভাবে নিজে নিজেই আসে)।
+/// SSC: টেক্সটবুক / বোর্ড / স্কুল / এক্সট্রা প্রশ্ন।
+/// HSC: টেক্সটবুক / বোর্ড / কলেজ / এক্সট্রা প্রশ্ন।
+/// Admission: সাধারণ / এক্সট্রা প্রশ্ন।
 /// বিষয়ভেদে source: উচ্চতর গণিত ১ম ও ২য় পত্রে (HSC) বইয়ের প্রশ্ন অক্ষরপত্র নামে।
 List<String> sourcesForSubject(int classNo, String subject) {
   classNo = normalizeClassNo(classNo);
   if (classNo >= 11 &&
       (subject == 'উচ্চতর গণিত ১ম পত্র' || subject == 'উচ্চতর গণিত ২য় পত্র')) {
-    return const <String>['akkharpatra', 'board', 'textbook', 'college'];
+    return const <String>[
+      'akkharpatra',
+      'board',
+      'textbook',
+      'college',
+      'extra'
+    ];
   }
   if (classNo >= 11 && subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
-    return const <String>['mahbub', 'board', 'textbook', 'college'];
+    return const <String>['mahbub', 'board', 'textbook', 'college', 'extra'];
   }
   return sourcesForClass(classNo);
 }
 
 List<String> sourcesForClass(int classNo) {
   classNo = normalizeClassNo(classNo);
-  if (classNo <= 8) return const <String>['general'];
-  if (classNo == 13) return const <String>['general'];
-  if (classNo == 9) return const <String>['textbook', 'board', 'school'];
-  return const <String>['textbook', 'board', 'college'];
+  if (classNo <= 8) return const <String>['textbook', 'extra'];
+  if (classNo == 13) return const <String>['general', 'extra'];
+  if (classNo == 9) {
+    return const <String>['textbook', 'board', 'school', 'extra'];
+  }
+  return const <String>['textbook', 'board', 'college', 'extra'];
 }
 
 /// নবম ও দশম শ্রেণির গণিত বইয়ের আসল অধ্যায় (১৭টি)।
@@ -439,7 +471,10 @@ List<String> subjectsFor(int classNo, String division) {
       'গণিত',
       'বাংলাদেশ ও বিশ্বপরিচয়',
       'বিজ্ঞান',
-      'ধর্ম শিক্ষা',
+      'ইসলাম শিক্ষা',
+      'হিন্দুধর্ম শিক্ষা',
+      'বৌদ্ধধর্ম শিক্ষা',
+      'খ্রিস্টধর্ম শিক্ষা',
     ];
   }
   if (classNo <= 8) {
@@ -452,8 +487,19 @@ List<String> subjectsFor(int classNo, String division) {
       'বিজ্ঞান',
       'বাংলাদেশ ও বিশ্বপরিচয়',
       'তথ্য ও যোগাযোগ প্রযুক্তি',
-      'ধর্ম শিক্ষা',
+      'ইসলাম শিক্ষা',
+      'হিন্দুধর্ম শিক্ষা',
+      'বৌদ্ধধর্ম শিক্ষা',
+      'খ্রিস্টধর্ম শিক্ষা',
       'কৃষি শিক্ষা',
+      'গার্হস্থ্য বিজ্ঞান',
+      'চারু ও কারুকলা',
+      'শারীরিক শিক্ষা',
+      'কর্ম ও জীবনমুখী শিক্ষা',
+      'আরবি',
+      'পালি',
+      'সংস্কৃত',
+      'সংগীত',
     ];
   }
   if (classNo == 9) {
@@ -467,7 +513,17 @@ List<String> subjectsFor(int classNo, String division) {
         'গণিত',
         'বাংলাদেশ ও বিশ্বপরিচয়',
         'তথ্য ও যোগাযোগ প্রযুক্তি',
-        'ধর্ম শিক্ষা',
+        'ইসলাম শিক্ষা',
+        'হিন্দুধর্ম শিক্ষা',
+        'বৌদ্ধধর্ম শিক্ষা',
+        'খ্রিস্টধর্ম শিক্ষা',
+        'আরবি',
+        'পালি',
+        'সংস্কৃত',
+        'গার্হস্থ্য বিজ্ঞান',
+        'চারু ও কারুকলা',
+        'শারীরিক শিক্ষা',
+        'ক্যারিয়ার শিক্ষা',
       ];
     }
     if (division == 'বিজ্ঞান') {
@@ -586,6 +642,14 @@ List<String> subjectsFor(int classNo, String division) {
       'ইসলাম শিক্ষা ২য় পত্র',
       'সমাজকর্ম ১ম পত্র',
       'সমাজকর্ম ২য় পত্র',
+      'সমাজবিজ্ঞান ১ম পত্র',
+      'সমাজবিজ্ঞান ২য় পত্র',
+      'মনোবিজ্ঞান ১ম পত্র',
+      'মনোবিজ্ঞান ২য় পত্র',
+      'ইসলামের ইতিহাস ও সংস্কৃতি ১ম পত্র',
+      'ইসলামের ইতিহাস ও সংস্কৃতি ২য় পত্র',
+      'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা ১ম পত্র',
+      'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা ২য় পত্র',
     ];
   }
   // ব্যবসায় শিক্ষা
@@ -598,5 +662,7 @@ List<String> subjectsFor(int classNo, String division) {
     'ফিন্যান্স, ব্যাংকিং ও বিমা ২য় পত্র',
     'উৎপাদন ব্যবস্থাপনা ও বিপণন ১ম পত্র',
     'উৎপাদন ব্যবস্থাপনা ও বিপণন ২য় পত্র',
+    'পরিসংখ্যান ১ম পত্র',
+    'পরিসংখ্যান ২য় পত্র',
   ];
 }

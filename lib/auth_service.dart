@@ -582,7 +582,7 @@ class AuthController extends ChangeNotifier {
       id: remapQuestionId(r['id'].toString()),
       classNo: normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1),
       division: (r['division'] ?? '').toString(),
-      subject: (r['subject'] ?? '').toString(),
+      subject: canonicalSubject((r['subject'] ?? '').toString()),
       chapter: (r['chapter'] ?? '').toString(),
       source: (r['source'] ?? 'general').toString(),
       type: (r['type'] ?? 'mcq').toString(),
@@ -656,7 +656,21 @@ class AuthController extends ChangeNotifier {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     String? cursor = prefs.getString(_syncCursorKey);
     final bool hasCache = Store.instance.remoteCount > 0;
-    if (cursor == null && hasCache) {
+    // Cache সার্ভারের চেয়ে অনেক ছোট হলে incremental-এ হবে না:
+    // আগে কোনো sync-এ বাদ পড়া প্রশ্ন cursor পেরিয়ে গেলে আর
+    // কখনো আসত না (HSC বিজ্ঞান 'Coming' দেখানোর কারণ)। তখন
+    // cursor বাদ দিয়ে পুরো sync।
+    final int serverTotal = serverQuestionCount ?? 0;
+    final int missing = serverTotal - Store.instance.remoteCount;
+    if (serverTotal > 0 && missing > 50 && missing * 50 > serverTotal) {
+      cursor = null;
+      await prefs.remove(_syncCursorKey);
+    }
+    if (cursor == null &&
+        hasCache &&
+        !((serverQuestionCount ?? 0) - Store.instance.remoteCount > 50 &&
+            ((serverQuestionCount ?? 0) - Store.instance.remoteCount) * 50 >
+                (serverQuestionCount ?? 0))) {
       // পুরনো cache আছে কিন্তু cursor নেই: শেষ ১৪ দিনের নতুন প্রশ্ন
       // টেনে merge করলেই Home ঠিক হয়ে যাবে, পুরো sync লাগবে না।
       cursor = DateTime.now()
@@ -682,6 +696,7 @@ class AuthController extends ChangeNotifier {
             .eq('is_deleted', false)
             .gte('updated_at', since)
             .order('updated_at')
+            .order('id')
             .range(from, from + page - 1));
         for (final dynamic r in rows) {
           final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
@@ -694,8 +709,16 @@ class AuthController extends ChangeNotifier {
       if (fresh.isNotEmpty) {
         await Store.instance.mergeRemotePack(fresh, await _tombstonesSafe());
       }
-      await prefs.setString(
-          _syncCursorKey, DateTime.now().toUtc().toIso8601String());
+      // cursor = সবচেয়ে নতুন row-এর সময় (এখনকার সময় নয়),
+      // যাতে মাঝপথে বাদ পড়া row পরের sync-এ ধরা পড়ে।
+      await prefs.setString(_syncCursorKey, maxUpdated);
+      final int stillMissing =
+          (serverQuestionCount ?? 0) - Store.instance.remoteCount;
+      if (stillMissing > 50 &&
+          stillMissing * 50 > (serverQuestionCount ?? 0)) {
+        await prefs.remove(_syncCursorKey);
+        return syncQuestions();
+      }
       return true;
     }
 
@@ -743,7 +766,11 @@ class AuthController extends ChangeNotifier {
       fetched += batch.length;
       if (batch.isNotEmpty) {
         // প্রতি batch-এই merge: মাঝপথে থামলেও যা এসেছে তা থাকে।
-        await Store.instance.mergeRemotePack(batch, await _tombstonesSafe());
+        // পুরো cache লেখা শুধু শেষ batch-এ (প্রতি batch-এ লিখলে
+        // ৭৫ হাজার প্রশ্নের JSON বারবার লিখতে গিয়ে sync আটকে যেত)।
+        final bool lastBatch = base + 4 >= pages;
+        await Store.instance.mergeRemotePack(batch, await _tombstonesSafe(),
+            persist: lastBatch);
         notifyListeners();
       }
     }

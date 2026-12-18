@@ -868,6 +868,14 @@ class SubjectScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Store.instance,
+      builder: (BuildContext context, Widget? _) =>
+          _buildShelves(context),
+    );
+  }
+
+  Widget _buildShelves(BuildContext context) {
     final List<String> subjects =
         Store.instance.subjectsWithRemote(classNo, division);
     final String title = division.isEmpty
@@ -935,17 +943,34 @@ class SubjectScreen extends StatelessWidget {
                           .length;
                       return InkWell(
                         borderRadius: BorderRadius.circular(10),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => ChapterShelfScreen(
-                              classNo: classNo,
-                              division: division,
-                              subject: sub,
-                              makeMode: makeMode,
-                              readMode: readMode,
+                        onTap: () async {
+                          // Cache-এ এই বিষয়ের প্রশ্ন না থাকলে আগে
+                          // সার্ভার থেকে শুধু এই বিষয়ের pack টেনে নাও,
+                          // যাতে 'Coming'/ফাঁকা অধ্যায় না দেখায়।
+                          if (count == 0) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                    content: Text(tr(
+                                        'প্রশ্ন লোড হচ্ছে…',
+                                        'Loading questions…'))));
+                            try {
+                              await AuthController.instance
+                                  .downloadPack(classNo, sub);
+                            } catch (_) {}
+                          }
+                          if (!context.mounted) return;
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChapterShelfScreen(
+                                classNo: classNo,
+                                division: division,
+                                subject: sub,
+                                makeMode: makeMode,
+                                readMode: readMode,
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                         child: Container(
                           width: 104,
                           padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),

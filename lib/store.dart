@@ -97,7 +97,7 @@ class Question {
       id: remapQuestionId((j['id'] ?? '').toString().trim()),
       classNo: normalizeClassNo(parseClass(j['classNo'] ?? j['class_no'])),
       division: (j['division'] ?? '').toString(),
-      subject: (j['subject'] ?? '').toString(),
+      subject: canonicalSubject((j['subject'] ?? '').toString()),
       chapter: (j['chapter'] ?? '').toString(),
       source: (j['source'] ?? 'general').toString(),
       type: (j['type'] ?? 'mcq').toString(),
@@ -217,13 +217,15 @@ class Store extends ChangeNotifier {
   /// Supabase sync-এর পর নতুন তালিকা বসায় আর cache করে রাখে।
   Future<void> applyRemoteQuestions(
     List<Question> remote,
-    Set<String> tombstones,
-  ) async {
+    Set<String> tombstones, {
+    bool persist = true,
+  }) async {
     _remoteQuestions = remote;
     _tombstoneIds = tombstones.map(remapQuestionId).toSet();
     _rebuildQuestions();
     notifyListeners();
     // Cache ব্যর্থ হলেও (web localStorage quota) প্রশ্ন মেমরিতে থাকবে।
+    if (!persist) return;
     try {
       final String encoded = jsonEncode(<String, dynamic>{
         'questions': remote.map((Question q) => q.toJson()).toList(),
@@ -243,7 +245,8 @@ class Store extends ChangeNotifier {
 
   /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
   Future<void> mergeRemotePack(
-      List<Question> pack, Set<String> tombstones) async {
+      List<Question> pack, Set<String> tombstones,
+      {bool persist = true}) async {
     final Map<String, Question> byId = <String, Question>{
       for (final Question q in _remoteQuestions) q.id: q,
     };
@@ -251,7 +254,8 @@ class Store extends ChangeNotifier {
       byId[q.id] = q;
     }
     await applyRemoteQuestions(
-        byId.values.toList(), <String>{..._tombstoneIds, ...tombstones});
+        byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
+        persist: persist);
   }
 
   /// Account sync থেকে আসা set/marks বসায় (local-এও সেভ থাকে, offline চলবে)।
