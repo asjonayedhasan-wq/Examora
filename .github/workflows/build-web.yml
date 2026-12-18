@@ -20,11 +20,48 @@ jobs:
 
       - name: Generate web folder if missing
         run: |
-          if [ ! -d web ]; then
-            flutter create --project-name examelia --org com.examelia --platforms=web tmp_app
-            cp -r tmp_app/web web
-            rm -rf tmp_app
+          # web/ folder thakte pare (privacy.html/terms.html) kintu
+          # index.html na thakte pare — tai folder na, index.html check.
+          if [ ! -f web/index.html ]; then
+            echo "web/index.html nai, Flutter web scaffold banacchi..."
+            SCAFFOLD_DIR="$(mktemp -d)"
+            if flutter create --project-name examelia --org com.examelia --platforms=web "$SCAFFOLD_DIR/tmp_app" && [ -f "$SCAFFOLD_DIR/tmp_app/web/index.html" ]; then
+              mkdir -p web
+              # -n: privacy.html/terms.html shoho repo-r web file overwrite hobe na
+              cp -rn "$SCAFFOLD_DIR/tmp_app/web/." web/ || true
+            else
+              echo "::warning::flutter create diye scaffold hoy nai, minimal index.html/manifest.json likhchi"
+            fi
+            rm -rf "$SCAFFOLD_DIR"
           fi
+          if [ ! -f web/index.html ]; then
+            mkdir -p web
+            cat > web/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html>
+          <head>
+            <base href="$FLUTTER_BASE_HREF">
+            <meta charset="UTF-8">
+            <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+            <meta name="description" content="Examelia">
+            <meta name="mobile-web-app-capable" content="yes">
+            <meta name="apple-mobile-web-app-status-bar-style" content="black">
+            <meta name="apple-mobile-web-app-title" content="Examelia">
+            <link rel="apple-touch-icon" href="icons/Icon-192.png">
+            <link rel="icon" type="image/png" href="favicon.png"/>
+            <title>Examelia</title>
+            <link rel="manifest" href="manifest.json">
+          </head>
+          <body>
+            <script src="flutter_bootstrap.js" async></script>
+          </body>
+          </html>
+          HTML
+          fi
+          if [ ! -f web/manifest.json ]; then
+            printf '%s' '{"name":"Examelia","short_name":"Examelia","start_url":".","display":"standalone","background_color":"#0175C2","theme_color":"#0175C2","description":"Examelia","orientation":"portrait-primary","prefer_related_applications":false,"icons":[{"src":"icons/Icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icons/Icon-512.png","sizes":"512x512","type":"image/png"},{"src":"icons/Icon-maskable-192.png","sizes":"192x192","type":"image/png","purpose":"maskable"},{"src":"icons/Icon-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}' > web/manifest.json
+          fi
+          ls -la web/
           sed -i 's|<title>[^<]*</title>|<title>Examelia</title>|' web/index.html
           if [ ! -f assets/icon/ic_launcher_192.png ]; then
             mkdir -p assets/icon
@@ -171,6 +208,16 @@ jobs:
           cp assets/icon/Icon-maskable-192.png web/icons/Icon-maskable-192.png
           cp assets/icon/Icon-maskable-512.png web/icons/Icon-maskable-512.png
           sed -i 's/"name": "[^"]*"/"name": "Examelia"/; s/"short_name": "[^"]*"/"short_name": "Examelia"/' web/manifest.json
+
+      - name: Hind Siliguri font na thakle download (OFL)
+        run: |
+          mkdir -p assets/fonts
+          for w in Regular Medium SemiBold Bold; do
+            if [ ! -f "assets/fonts/HindSiliguri-$w.ttf" ]; then
+              curl -sL -o "assets/fonts/HindSiliguri-$w.ttf" "https://github.com/google/fonts/raw/main/ofl/hindsiliguri/HindSiliguri-$w.ttf"
+            fi
+          done
+          ls -la assets/fonts/
 
       - name: Flutter pub get
         run: flutter pub get
