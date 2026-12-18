@@ -714,8 +714,7 @@ class AuthController extends ChangeNotifier {
       await prefs.setString(_syncCursorKey, maxUpdated);
       final int stillMissing =
           (serverQuestionCount ?? 0) - Store.instance.remoteCount;
-      if (stillMissing > 50 &&
-          stillMissing * 50 > (serverQuestionCount ?? 0)) {
+      if (stillMissing > 50 && stillMissing * 50 > (serverQuestionCount ?? 0)) {
         await prefs.remove(_syncCursorKey);
         return syncQuestions();
       }
@@ -822,12 +821,9 @@ class AuthController extends ChangeNotifier {
   /// একটা class+subject pack download করে offline cache-এ রাখে।
   Future<int> downloadPack(int classNo, String subject) async {
     classNo = normalizeClassNo(classNo);
-    // পুরনো class_no 10/12 row থাকলেও SSC/HSC pack-এ আসবে।
-    final List<int> classNos = classNo == 9
-        ? const <int>[9, 10]
-        : classNo == 11
-            ? const <int>[11, 12]
-            : <int>[classNo];
+    // পুরনো class_no 10/12 row থাকলেও SSC/HSC pack-এ আসবে;
+    // HSC pack-এ Admission (13) আর Admission pack-এ HSC (11/12)-ও আসবে।
+    final List<int> classNos = visibleClassNos(classNo);
     final List<Question> pack = <Question>[];
     const int page = 1000;
     for (int from = 0;; from += page) {
@@ -1104,11 +1100,31 @@ class AuthController extends ChangeNotifier {
     Object? err;
     for (int attempt = 0; attempt < 3; attempt++) {
       try {
-        await _db
+        final List<dynamic> written = await _db
             .from('questions')
-            .upsert(part.map((Question q) => questionToRow(q)).toList());
-        onUploaded?.call(part.length);
-        return (part.length, const <Question>[], null);
+            .upsert(part.map((Question q) => questionToRow(q)).toList())
+            .select('id')
+            .timeout(const Duration(seconds: 90));
+        final Set<String> writtenIds =
+            written.map((dynamic r) => (r as Map)['id'].toString()).toSet();
+        final List<Question> missing = part
+            .where((Question q) => !writtenIds.contains(remapQuestionId(q.id)))
+            .toList();
+        onUploaded?.call(part.length - missing.length);
+        if (missing.isEmpty) {
+          return (part.length, const <Question>[], null);
+        }
+        return (
+          part.length - missing.length,
+          missing,
+          StateError(Store.instance.language == 'en'
+              ? 'Server accepted the upload but did not write '
+                  '${missing.length} question(s). Check পরিচালনা '
+                  'permission / login, then retry.'
+              : 'সার্ভার upload নিয়েছে কিন্তু ${missing.length}টি প্রশ্ন '
+                  'আসলে লেখেনি। পরিচালনা permission / login দেখে '
+                  'আবার চেষ্টা করো।'),
+        );
       } catch (e) {
         err = e;
         // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
@@ -1170,6 +1186,18 @@ class AuthController extends ChangeNotifier {
       );
       failed.addAll(fail);
       if (err != null) lastError = err;
+      final Set<String> failIds =
+          fail.map((Question q) => remapQuestionId(q.id)).toSet();
+      final List<Question> ok = unique
+          .sublist(start, end)
+          .where((Question q) => !failIds.contains(remapQuestionId(q.id)))
+          .toList();
+      if (ok.isNotEmpty) {
+        try {
+          await Store.instance
+              .mergeRemotePack(ok, Store.instance.tombstoneIds, persist: false);
+        } catch (_) {}
+      }
     }
     return (uploaded, failed, lastError);
   }
@@ -1202,11 +1230,8 @@ class AuthController extends ChangeNotifier {
               '($ids${failed.length > 10 ? '…' : ''})। '
               'কারণ: ${importErrorDetail(lastError ?? '')}');
     }
-    // Upload হয়ে গেলে sync ব্যর্থ হলেও import ব্যর্থ নয়।
-    try {
-      await syncQuestions();
-    } catch (_) {}
-    return unique.length;
+    unawaited(refreshQuestions(force: true));
+    return uploaded;
   }
 
   Future<List<Map<String, dynamic>>> authorUsers() async {

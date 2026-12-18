@@ -1,6 +1,7 @@
 // পরিচালনা — শুধু Supabase-এ অধিকার দেওয়া মেইলের জন্য।
 // আসল ক্ষমতা সার্ভারের RLS ঠিক করে; এই screen শুধু দেখায়।
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -168,6 +169,22 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           row ??= byKey['$classNo|$d|$subject|$source'];
         }
       }
+      // HSC <-> Admission alias: প্রশ্ন অন্য class-এ তোলা থাকলেও
+      // এই class-এর সারিতে একই সংখ্যা দেখাবে। used-এ alias key
+      // রাখায় নিচের extra-row loop একই সারি আবার যোগ করবে না;
+      // সর্বমোট (publishedTotal) database-এর সারি একবারই গোনে।
+      for (final int aliasClass in visibleClassNos(classNo)) {
+        if (aliasClass == classNo) continue;
+        final String aliasKey = '$aliasClass|$division|$subject|$source';
+        used.add(aliasKey);
+        row ??= byKey[aliasKey];
+        if (shared != null) {
+          for (final String d in shared) {
+            used.add('$aliasClass|$d|$subject|$source');
+            row ??= byKey['$aliasClass|$d|$subject|$source'];
+          }
+        }
+      }
       return row ??
           DashboardRow(
             classNo: classNo,
@@ -201,8 +218,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           // অতিরিক্ত-সারি loop তা আসল সংখ্যাসহ দেখাবে; কিছুই মুছা হয় না।
           if (classNo == 11 &&
               source == 'textbook' &&
-              (subject == 'বাংলা ২য় পত্র' ||
-                  subject == 'English 2nd Paper')) {
+              (subject == 'বাংলা ২য় পত্র' || subject == 'English 2nd Paper')) {
             continue;
           }
           rows.add(rowFor(division, subject, source));
@@ -212,7 +228,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
         final String key =
             '${r.classNo}|${r.division}|${r.subject}|${r.source}';
-        if (r.classNo == classNo &&
+        if (classVisibleIn(r.classNo, classNo) &&
             r.division == division &&
             !used.contains(key)) {
           used.add(key);
@@ -226,7 +242,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         <String, List<DashboardRow>>{};
     for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
       final String key = '${r.classNo}|${r.division}|${r.subject}|${r.source}';
-      if (r.classNo == classNo && !used.contains(key)) {
+      if (classVisibleIn(r.classNo, classNo) && !used.contains(key)) {
         extraDivisions.putIfAbsent(r.division, () => <DashboardRow>[]).add(r);
       }
     }
@@ -344,7 +360,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   subtitle: Text(
                     () {
                       final List<DashboardRow> rows = dash
-                          .where((DashboardRow r) => r.classNo == classNo)
+                          .where((DashboardRow r) =>
+                              classVisibleIn(r.classNo, classNo))
                           .toList();
                       final int total =
                           rows.fold(0, (int a, DashboardRow r) => a + r.total);
@@ -1268,10 +1285,16 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         }
         offset += count;
       }
-      // সব ওঠার পর একবার sync (প্রতি batch-এ নয়)।
-      try {
-        await AuthController.instance.syncQuestions();
-      } catch (_) {}
+      if (mounted) {
+        _setProgress(
+          label: tr('হয়ে গেছে ✓', 'Done ✓'),
+          done: grandTotal,
+          total: grandTotal,
+          detail: tr('প্রশ্ন উঠে গেছে; app পেছনে sync করছে।',
+              'Questions uploaded; syncing in the background.'),
+        );
+      }
+      unawaited(AuthController.instance.refreshQuestions(force: true));
     } catch (e) {
       if (mounted) {
         setState(() => _results.insert(0, '✗ ${_errorText(e)}'));
@@ -1317,9 +1340,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           total: retry.length,
         );
       }
-      try {
-        await AuthController.instance.syncQuestions();
-      } catch (_) {}
+      unawaited(AuthController.instance.refreshQuestions(force: true));
       if (mounted) {
         setState(() => _results.insert(
             0,

@@ -447,7 +447,10 @@ class _Parser {
   void _absorbCombiningMarks() {
     while (i < s.length) {
       final unit = s.codeUnitAt(i);
-      if (unit >= 0x0300 && unit <= 0x036F) {
+      // 0300–036F: hat/bar/dot; 20D0–20FF: vector arrow (A⃗, ∇⃗)।
+      // এগুলো আলাদা span-এ গেলে চিহ্নটা ভেঙে/সরে যেত।
+      if ((unit >= 0x0300 && unit <= 0x036F) ||
+          (unit >= 0x20D0 && unit <= 0x20FF)) {
         i++;
       } else {
         break;
@@ -977,7 +980,10 @@ class _Parser {
 
   static bool _isLatin(String c) {
     final u = c.codeUnitAt(0);
-    return (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A);
+    // À–ÿ: î ĵ (unit vector) জাতীয় অক্ষরও Latin — নাহলে ভেঙে যেত।
+    return (u >= 0x41 && u <= 0x5A) ||
+        (u >= 0x61 && u <= 0x7A) ||
+        (u >= 0xC0 && u <= 0xFF && u != 0xD7 && u != 0xF7);
   }
 
   static bool _isDigit(String c) {

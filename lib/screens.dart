@@ -760,7 +760,9 @@ class _HomeTabState extends State<HomeTab> {
                   classTilesGrid(
                     counts: <int, int>{
                       for (final int c in classOptions)
-                        c: qs.where((Question q) => q.classNo == c).length,
+                        c: qs
+                            .where((Question q) => classVisibleIn(q.classNo, c))
+                            .length,
                     },
                     onTap: (int c) => _openClass(context, c),
                   ),
@@ -870,8 +872,7 @@ class SubjectScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: Store.instance,
-      builder: (BuildContext context, Widget? _) =>
-          _buildShelves(context),
+      builder: (BuildContext context, Widget? _) => _buildShelves(context),
     );
   }
 
@@ -887,7 +888,7 @@ class SubjectScreen extends StatelessWidget {
       for (final String d in divisions) {
         final List<String> inDiv = subjects.where((String sub) {
           final bool has = Store.instance.questions.any((Question q) =>
-              q.classNo == classNo &&
+              classVisibleIn(q.classNo, classNo) &&
               q.subject == sub &&
               subjectVisibleInDivision(classNo, sub, q.division, d));
           return has || subjectsFor(classNo, d).contains(sub);
@@ -939,7 +940,8 @@ class SubjectScreen extends StatelessWidget {
                       final (IconData icon, Color color) = subjectIcon(sub);
                       final int count = Store.instance.questions
                           .where((Question q) =>
-                              q.classNo == classNo && q.subject == sub)
+                              classVisibleIn(q.classNo, classNo) &&
+                              q.subject == sub)
                           .length;
                       return InkWell(
                         borderRadius: BorderRadius.circular(10),
@@ -948,11 +950,9 @@ class SubjectScreen extends StatelessWidget {
                           // সার্ভার থেকে শুধু এই বিষয়ের pack টেনে নাও,
                           // যাতে 'Coming'/ফাঁকা অধ্যায় না দেখায়।
                           if (count == 0) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                    content: Text(tr(
-                                        'প্রশ্ন লোড হচ্ছে…',
-                                        'Loading questions…'))));
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(tr('প্রশ্ন লোড হচ্ছে…',
+                                    'Loading questions…'))));
                             try {
                               await AuthController.instance
                                   .downloadPack(classNo, sub);
@@ -1112,7 +1112,7 @@ class ChapterShelfScreen extends StatelessWidget {
                   final String ch = chapters[i];
                   final List<Question> qs = Store.instance.questions
                       .where((Question q) =>
-                          q.classNo == classNo &&
+                          classVisibleIn(q.classNo, classNo) &&
                           q.subject == subject &&
                           q.chapter == ch)
                       .toList();
@@ -1220,7 +1220,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
   Widget build(BuildContext context) {
     final List<Question> qs = Store.instance.questions
         .where((Question q) =>
-            q.classNo == widget.classNo &&
+            classVisibleIn(q.classNo, widget.classNo) &&
             q.subject == widget.subject &&
             (widget.chapter.isEmpty || q.chapter == widget.chapter))
         .toList();
@@ -1288,7 +1288,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                         ),
                                     ],
                                   ),
-                                  if (q.options.isNotEmpty) ...<Widget>[
+            if (q.options.isNotEmpty) ...<Widget>[
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 18,
@@ -1410,7 +1410,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final List<String> result =
         List<String>.of(sourcesForSubject(_classNo, _subject));
     for (final Question e in Store.instance.questions) {
-      if (e.classNo != _classNo || e.subject != _subject) continue;
+      if (!classVisibleIn(e.classNo, _classNo) || e.subject != _subject) {
+        continue;
+      }
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -1426,7 +1428,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   List<Question> get _filtered {
     final String q = _search.trim().toLowerCase();
     return Store.instance.questions.where((Question e) {
-      if (e.classNo != _classNo) return false;
+      if (!classVisibleIn(e.classNo, _classNo)) return false;
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -1592,7 +1594,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final Map<String, int> yearCount = <String, int>{};
     final Map<String, int> chapterCount = <String, int>{};
     for (final Question e in Store.instance.questions) {
-      if (e.classNo != _classNo || e.subject != _subject) continue;
+      if (!classVisibleIn(e.classNo, _classNo) || e.subject != _subject) {
+        continue;
+      }
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -2333,17 +2337,32 @@ class _QuestionCardState extends State<QuestionCard> {
                           : null,
                     ),
                   ),
-                Expanded(
-                  child: MathText(
-                    '${numStr(number)}. ${q.stem}',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: kInk,
-                      height: 1.45,
-                    ),
+                Text(
+                  '${numStr(number)}.',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: kInk,
+                    height: 1.45,
                   ),
                 ),
+                const Spacer(),
+                if ((q.source == 'board' && q.board.isNotEmpty) ||
+                    q.source == 'akkharpatra' ||
+                    q.source == 'mahbub')
+                  Flexible(
+                    child: Text(
+                      q.source == 'akkharpatra' || q.source == 'mahbub'
+                          ? (q.institution.isEmpty
+                              ? sourceLabelOf(q.source)
+                              : '${sourceLabelOf(q.source)} · ${q.institution}')
+                          : (q.year.isEmpty
+                              ? boardTitle(q.board)
+                              : '${boardTitle(q.board)} · ${q.year}'),
+                      textAlign: TextAlign.right,
+                      style: TextStyle(fontSize: 12, color: kMuted),
+                    ),
+                  ),
                 if (selectable && !q.id.startsWith('book-'))
                   PopupMenuButton<String>(
                     icon: Icon(Icons.more_vert, color: kMuted),
@@ -2394,6 +2413,19 @@ class _QuestionCardState extends State<QuestionCard> {
                     ],
                   ),
               ],
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              child: MathText(
+                q.stem,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: kInk,
+                  height: 1.45,
+                ),
+              ),
             ),
             if (q.options.isNotEmpty) ...<Widget>[
               const SizedBox(height: 10),
@@ -2464,25 +2496,6 @@ class _QuestionCardState extends State<QuestionCard> {
                     ),
                   );
                 }),
-              ),
-            ],
-            if ((q.source == 'board' && q.board.isNotEmpty) ||
-                q.source == 'akkharpatra' ||
-                q.source == 'mahbub') ...<Widget>[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  q.source == 'akkharpatra' || q.source == 'mahbub'
-                      ? (q.institution.isEmpty
-                          ? sourceLabelOf(q.source)
-                          : '${sourceLabelOf(q.source)} · ${q.institution}')
-                      : (q.year.isEmpty
-                          ? boardTitle(q.board)
-                          : '${boardTitle(q.board)} · ${q.year}'),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontSize: 12, color: kMuted),
-                ),
               ),
             ],
             if (!selectable && _picked != null) ...<Widget>[
@@ -3032,7 +3045,7 @@ class _SortScreenState extends State<SortScreen> {
     return Store.instance.questions.where((Question q) {
       if (have.contains(q.id)) return false;
       if (_list.isNotEmpty &&
-          (q.classNo != _list.first.classNo ||
+          (!classVisibleIn(q.classNo, _list.first.classNo) ||
               q.subject != _list.first.subject)) {
         return false;
       }
@@ -5580,10 +5593,12 @@ class _SearchScreenState extends State<SearchScreen> {
   List<Question> get _results {
     final String q = _query.trim().toLowerCase();
     return Store.instance.questions.where((Question e) {
-      if (_classNo != null && e.classNo != _classNo) return false;
+      if (_classNo != null && !classVisibleIn(e.classNo, _classNo!)) {
+        return false;
+      }
       if (_division.isNotEmpty &&
           !subjectVisibleInDivision(
-              e.classNo, e.subject, e.division, _division)) {
+              _classNo ?? e.classNo, e.subject, e.division, _division)) {
         return false;
       }
       if (_subject.isNotEmpty && e.subject != _subject) return false;
@@ -5600,7 +5615,9 @@ class _SearchScreenState extends State<SearchScreen> {
   List<String> get _subjectOptions {
     final Set<String> s = <String>{};
     for (final Question e in Store.instance.questions) {
-      if (_classNo == null || e.classNo == _classNo) s.add(e.subject);
+      if (_classNo == null || classVisibleIn(e.classNo, _classNo!)) {
+        s.add(e.subject);
+      }
     }
     return s.toList()..sort();
   }
@@ -5800,7 +5817,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   List<Question> get _pool {
     return Store.instance.questions.where((Question e) {
-      if (e.classNo != _classNo) return false;
+      if (!classVisibleIn(e.classNo, _classNo)) return false;
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -6083,7 +6100,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 
   List<Question> get _pool {
     return Store.instance.questions.where((Question e) {
-      if (e.classNo != _classNo) return false;
+      if (!classVisibleIn(e.classNo, _classNo)) return false;
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
