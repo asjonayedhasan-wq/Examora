@@ -32,9 +32,14 @@ class MathText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // CQ stem: উদ্দীপক first, then ক./খ./গ./ঘ. each on its own line.
+    // Code fences are left alone here; the non-code parts recurse into
+    // MathText below and get formatted there.
+    final String displayText =
+        text.contains('```') ? text : formatCqStem(text);
     // ``` fence-এর ভেতরের কোড (HTML/SQL/C) monospace বাক্সে, বাকিটা সাধারণ।
-    if (text.contains('```') && maxLines == null) {
-      final List<String> parts = text.split('```');
+    if (displayText.contains('```') && maxLines == null) {
+      final List<String> parts = displayText.split('```');
       final List<Widget> children = <Widget>[];
       for (int idx = 0; idx < parts.length; idx++) {
         String part = parts[idx];
@@ -91,7 +96,8 @@ class MathText extends StatelessWidget {
       color: base.color ?? Theme.of(context).colorScheme.onSurface,
     );
     return RichText(
-      text: TextSpan(style: effective, children: mathSpans(text, effective)),
+      text: TextSpan(
+          style: effective, children: mathSpans(displayText, effective)),
       maxLines: maxLines,
       overflow: overflow ?? TextOverflow.clip,
       textAlign: textAlign ?? TextAlign.start,
@@ -99,6 +105,71 @@ class MathText extends StatelessWidget {
       textScaler: TextScaler.noScaling,
     );
   }
+}
+
+/// CQ (সৃজনশীল) stem formatting: the উদ্দীপক stays as the first
+/// paragraph and every ক./খ./গ./ঘ. part (also ক) / (ক) variants)
+/// starts on its own new line — never on the line where the উদ্দীপক
+/// or the previous part ends.
+///
+/// Existing newlines are preserved. Only Bengali ক-ঘ markers are
+/// touched, so MCQ options and English (a)/(b) subparts are unchanged.
+/// The text is only reformatted when a ক marker is followed later by a
+/// খ marker (a real CQ/subpart sequence), so a lone "উত্তর: ক. …" MCQ
+/// answer or a single option is never broken up. A marker glued to the
+/// end of a Bengali word (e.g. "থাক.") is not a part marker.
+String formatCqStem(String text) {
+  final marker = RegExp(r'(\([কখগঘ]\)|[কখগঘ][.)])(?=\s|$)');
+  final matches = marker.allMatches(text).toList();
+  if (matches.length < 2) return text;
+
+  String letterOf(RegExpMatch m) {
+    final raw = m.group(1)!;
+    return raw.startsWith('(') ? raw[1] : raw[0];
+  }
+
+  bool isWordChar(String c) {
+    final u = c.codeUnitAt(0);
+    // Bengali letters/digits (excluding danda । U+0964) mean the marker
+    // is really the end of a word, not a CQ part.
+    return u >= 0x0980 && u <= 0x09FE && u != 0x0964;
+  }
+
+  // Valid part markers, in order; require ক before খ somewhere.
+  final valid = <RegExpMatch>[];
+  for (final m in matches) {
+    if (m.start > 0 && isWordChar(text[m.start - 1])) continue;
+    valid.add(m);
+  }
+  final letters = [for (final m in valid) letterOf(m)];
+  final kaIndex = letters.indexOf('ক');
+  if (kaIndex < 0 || !letters.sublist(kaIndex + 1).contains('খ')) {
+    return text;
+  }
+
+  final buffer = StringBuffer();
+  var cursor = 0;
+  for (final m in valid) {
+    final before = text.substring(cursor, m.start);
+    final trimmedBefore = before.trimRight();
+    final alreadyNewLine =
+        trimmedBefore.isEmpty || trimmedBefore.endsWith('\n');
+    // Keep a bare serial ("১. ক. …") or a short label ("উত্তর: ক. …")
+    // on the same line as the first part.
+    final wholeBefore = text.substring(0, m.start).trim();
+    final isBarePrefix = RegExp(r'^[০-৯0-9]+[.)]$').hasMatch(wholeBefore) ||
+        (wholeBefore.endsWith(':') && wholeBefore.length <= 20);
+    if (alreadyNewLine || isBarePrefix) {
+      buffer.write(before);
+    } else {
+      buffer.write(trimmedBefore);
+      buffer.write('\n');
+    }
+    buffer.write(m.group(1));
+    cursor = m.end;
+  }
+  buffer.write(text.substring(cursor));
+  return buffer.toString();
 }
 
 /// Parses [text] into inline spans, typesetting maths fragments as
