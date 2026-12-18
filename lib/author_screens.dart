@@ -2,8 +2,10 @@
 // আসল ক্ষমতা সার্ভারের RLS ঠিক করে; এই screen শুধু দেখায়।
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
@@ -985,17 +987,38 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   /// বড় ফাইল stream করে গোনা: পুরো ফাইল memory-তে ওঠে না,
   /// শুধু প্রশ্নের সংখ্যা বের হয়, যাতে পরে percent-টা exact হয়।
   /// ফাইল ভাঙা/অসম্পূর্ণ হলে এখানেই error, upload শুরুই হয় না।
+  /// Web-এ file_picker-এর byte stream প্রতিবার blob URL fetch করে
+  /// পড়ে — laptop browser-এ ওই পথ ভেঙে যাচ্ছিল (mobile-এ ঠিক
+  /// ছিল)। তাই web-এ ফাইলের bytes একবারই পড়ে memory থেকে
+  /// chunk করে দেওয়া হয়; count আর import একই bytes ব্যবহার
+  /// করে। Mobile-এ আগের মতোই stream (বড় ফাইল memory-তে ওঠে না)।
+  Stream<List<int>> _fileChunks(PlatformFile file, Uint8List? bytes) async* {
+    if (bytes == null) {
+      yield* file.readAsByteStream();
+      return;
+    }
+    const int chunk = 256 * 1024;
+    for (int start = 0; start < bytes.length; start += chunk) {
+      final int end =
+          start + chunk > bytes.length ? bytes.length : start + chunk;
+      yield Uint8List.sublistView(bytes, start, end);
+      // UI যেন জমে না যায়।
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
   Future<int> _countInFile(
     PlatformFile file,
     int size,
-    void Function(int bytesRead) onBytes,
-  ) async {
+    void Function(int bytesRead) onBytes, {
+    Uint8List? bytes,
+  }) async {
     final _JsonQuestionScanner scanner = _JsonQuestionScanner();
-    int bytes = 0;
+    int read = 0;
     final Stream<List<int>> counted =
-        file.readAsByteStream().map((List<int> c) {
-      bytes += c.length;
-      onBytes(bytes);
+        _fileChunks(file, bytes).map((List<int> c) {
+      read += c.length;
+      onBytes(read);
       return c;
     });
     await for (final String text
@@ -1014,6 +1037,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     int count, {
     required int offset,
     required int grandTotal,
+    Uint8List? bytes,
   }) async {
     final _JsonQuestionScanner scanner = _JsonQuestionScanner();
     int processed = 0; // উঠেছে + বাদ গেছে (percent-এর জন্য)
@@ -1062,7 +1086,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     }
 
     await for (final String text in const Utf8Decoder(allowMalformed: true)
-        .bind(file.readAsByteStream())) {
+        .bind(_fileChunks(file, bytes))) {
       scanner.feed(text);
       for (final String obj in scanner.takeReady()) {
         try {
@@ -1148,8 +1172,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       _failedQuestions = <Question>[];
       _failedTotal = 0;
       // ধাপ ১: সব ফাইল গোনা (stream, memory ছাড়া) + যাচাই।
-      final List<(PlatformFile, int, int)> counted =
-          <(PlatformFile, int, int)>[];
+      final List<(PlatformFile, int, int, Uint8List?)> counted =
+          <(PlatformFile, int, int, Uint8List?)>[];
       int grandTotal = 0;
       int totalBytes = 0;
       final List<int> sizes = <int>[];
@@ -1163,6 +1187,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         final PlatformFile file = files[i];
         final int size = sizes[i];
         try {
+          // Web: bytes একবারই পড়া (preloaded bytes, blob fetch নয়),
+          // count + import দুটোই এই bytes থেকে। Mobile: stream।
+          final Uint8List? bytes = kIsWeb ? await file.readAsBytes() : null;
           final int count = await _countInFile(file, size, (int read) {
             _setProgress(
               label: tr('${file.name} — গুনছি…', '${file.name} — counting…'),
@@ -1172,8 +1199,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
                   'File ${_fmtSize(size)} · total ${_fmtSize(totalBytes)}'),
               isBytes: true,
             );
-          });
-          counted.add((file, size, count));
+          }, bytes: bytes);
+          counted.add((file, size, count, bytes));
           grandTotal += count;
         } catch (e) {
           if (mounted) {
@@ -1185,7 +1212,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       }
       // ধাপ ২: batch ধরে upload, exact percent।
       int offset = 0;
-      for (final (PlatformFile file, int size, int count) in counted) {
+      for (final (PlatformFile file, int size, int count, Uint8List? bytes)
+          in counted) {
         if (count == 0) {
           if (mounted) {
             setState(() => _results.insert(
@@ -1198,15 +1226,24 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           }
           continue;
         }
-        final String line = await _importFileStream(
-          file,
-          size,
-          count,
-          offset: offset,
-          grandTotal: grandTotal,
-        );
+        try {
+          final String line = await _importFileStream(
+            file,
+            size,
+            count,
+            offset: offset,
+            grandTotal: grandTotal,
+            bytes: bytes,
+          );
+          if (mounted) setState(() => _results.insert(0, line));
+        } catch (e) {
+          // আসল কারণ screen-এ দেখানো, পরের ফাইল চলতে থাকে।
+          if (mounted) {
+            setState(() => _results.insert(
+                0, '${file.name} (${_fmtSize(size)}): ✗ ${_errorText(e)}'));
+          }
+        }
         offset += count;
-        if (mounted) setState(() => _results.insert(0, line));
       }
       // সব ওঠার পর একবার sync (প্রতি batch-এ নয়)।
       try {
