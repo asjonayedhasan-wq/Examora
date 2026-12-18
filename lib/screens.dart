@@ -138,6 +138,138 @@ IconData divisionIcon(String division) {
   return Icons.auto_stories;
 }
 
+
+/// সুন্দর ক্লাস tile: প্রতি row-তে ৩টা, শেষ row-তে HSC বামে,
+/// Admission মাঝখানে। Web-এ tile বেশি বড় হয় না (সর্বোচ্চ প্রস্থ বাঁধা)।
+Widget classTilesGrid({
+  required void Function(int classNo) onTap,
+  int? selected,
+  Map<int, int>? counts,
+}) {
+  const List<List<Color>> gradients = <List<Color>>[
+    <Color>[Color(0xFFF59E0B), Color(0xFFF97316)],
+    <Color>[Color(0xFF14B8A6), Color(0xFF0D9488)],
+    <Color>[Color(0xFF8B5CF6), Color(0xFF7C3AED)],
+    <Color>[Color(0xFFEC4899), Color(0xFFDB2777)],
+  ];
+  String subtitle(int c) {
+    if (c == 9) return tr('নবম-দশম', 'Class 9-10');
+    if (c == 11) return tr('একাদশ-দ্বাদশ', 'Class 11-12');
+    if (c == 13) return tr('ভর্তি পরীক্ষা', 'Admission test');
+    return classLabel(c);
+  }
+
+  return LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) {
+      final double maxW = box.maxWidth > 560 ? 560 : box.maxWidth;
+      final double tileW = (maxW - 20) / 3;
+      final double tileH = tileW * 0.92;
+      Widget tile(int i) {
+        final int c = classOptions[i];
+        final bool on = selected == c;
+        final bool adm = c == 13;
+        final int count = counts?[c] ?? 0;
+        return SizedBox(
+          width: tileW,
+          height: tileH,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => onTap(c),
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: adm
+                      ? const <Color>[Color(0xFF0F766E), Color(0xFF134E4A)]
+                      : gradients[i % gradients.length],
+                ),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: on
+                      ? Colors.white
+                      : (adm ? const Color(0xFFFBBF24) : Colors.transparent),
+                  width: on ? 3 : 2,
+                ),
+                boxShadow: const <BoxShadow>[
+                  BoxShadow(
+                      color: Color(0x2E000000),
+                      blurRadius: 10,
+                      offset: Offset(0, 4)),
+                ],
+              ),
+              child: Stack(
+                children: <Widget>[
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              classShortLabel(c),
+                              style: TextStyle(
+                                fontSize: adm ? 19 : 27,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
+                                height: 1.1,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              count > 0
+                                  ? '${subtitle(c)} · ${numStr(count)}'
+                                  : subtitle(c),
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xE6FFFFFF)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (on)
+                    const Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Icon(Icons.check_circle,
+                          color: Colors.white, size: 20),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+
+      final List<Widget> rows = <Widget>[];
+      for (int r = 0; r < classOptions.length; r += 3) {
+        final List<Widget> cells = <Widget>[];
+        for (int k = 0; k < 3; k++) {
+          if (k > 0) cells.add(const SizedBox(width: 10));
+          cells.add(r + k < classOptions.length
+              ? tile(r + k)
+              : SizedBox(width: tileW, height: tileH));
+        }
+        if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+        rows.add(Row(children: cells));
+      }
+      return Center(
+        child: SizedBox(
+          width: maxW,
+          child: Column(children: rows),
+        ),
+      );
+    },
+  );
+}
+
 /// ক্লাস বেছে নেওয়া + (SSC/HSC হলে) বিভাগ বেছে নেওয়া।
 class ClassPicker extends StatefulWidget {
   const ClassPicker({
@@ -169,51 +301,9 @@ class _ClassPickerState extends State<ClassPicker> {
           padding: const EdgeInsets.all(16),
           children: <Widget>[
             SectionTitle(tr('ক্লাস বেছে নাও', 'Choose a class')),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: classOptions.length,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: MediaQuery.of(context).size.width >= 900
-                    ? 6
-                    : MediaQuery.of(context).size.width >= 600
-                        ? 6
-                        : 4,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 1.35,
-              ),
-              itemBuilder: (BuildContext context, int i) {
-                final int c = classOptions[i]; // ৩-৮, SSC, HSC
-                final bool on = _classNo == c;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => setState(() => _classNo = c),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: on ? kAmberSoft : kSurface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: on ? kAmber : kBorder,
-                        width: on ? 2 : 1,
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: <Widget>[
-                        Text(
-                          classShortLabel(c),
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: kPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+            classTilesGrid(
+              selected: _classNo,
+              onTap: (int c) => setState(() => _classNo = c),
             ),
             if ((_classNo ?? 0) > 8) ...<Widget>[
               SectionTitle(tr('বিভাগ বেছে নাও', 'Choose a division')),
@@ -341,8 +431,6 @@ class HomeTab extends StatelessWidget {
         final Set<String> chapters =
             qs.map((Question q) => '${q.subject}|${q.chapter}').toSet();
         final String name = AuthController.instance.profile?.name ?? '';
-        final bool wide = MediaQuery.of(context).size.width >= 900;
-
         final List<QuestionSet> recent = List<QuestionSet>.of(store.sets)
           ..sort((QuestionSet a, QuestionSet b) =>
               b.createdAt.compareTo(a.createdAt));
@@ -485,48 +573,12 @@ class HomeTab extends StatelessWidget {
                 const QuickActions(),
                 // ক্লাস
                 SectionTitle(tr('ক্লাস বেছে নাও', 'Choose a class')),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: classOptions.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: wide ? 8 : 4,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    childAspectRatio: 1.15,
-                  ),
-                  itemBuilder: (BuildContext context, int i) {
-                    final int c = classOptions[i];
-                    final int count =
-                        qs.where((Question q) => q.classNo == c).length;
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => _openClass(context, c),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: kSurface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: kBorder),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: <Widget>[
-                            Text(classShortLabel(c),
-                                style: TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w900,
-                                    color: kPrimary)),
-                            if (count > 0)
-                              Text(
-                                tr('${numStr(count)} প্রশ্ন',
-                                    '${numStr(count)} Qs'),
-                                style: TextStyle(fontSize: 10.5, color: kMuted),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
+                classTilesGrid(
+                  counts: <int, int>{
+                    for (final int c in classOptions)
+                      c: qs.where((Question q) => q.classNo == c).length,
                   },
+                  onTap: (int c) => _openClass(context, c),
                 ),
                 // সাম্প্রতিক সেট
                 if (recent.isNotEmpty) ...<Widget>[

@@ -19,6 +19,7 @@ String classLabel(int classNo) {
   final int c = normalizeClassNo(classNo);
   if (c == 9) return 'SSC';
   if (c == 11) return 'HSC';
+  if (c == 13) return 'Admission';
   return isEn ? 'Class $c' : 'ক্লাস ${bnNum(c)}';
 }
 
@@ -27,6 +28,7 @@ String classShortLabel(int classNo) {
   final int c = normalizeClassNo(classNo);
   if (c == 9) return 'SSC';
   if (c == 11) return 'HSC';
+  if (c == 13) return 'Admission';
   return numStr(c);
 }
 
