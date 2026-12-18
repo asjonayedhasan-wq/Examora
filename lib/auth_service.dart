@@ -94,6 +94,8 @@ class AuthController extends ChangeNotifier {
   Timer? _pushTimer;
   String _lastPushedHash = '';
   bool _handlingSession = false;
+  Session? _pendingSession;
+  bool _hasPendingSession = false;
 
   SupabaseClient get _db => Supabase.instance.client;
   User? get user => supabaseConfigured ? _db.auth.currentUser : null;
@@ -115,8 +117,27 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _onSession(Session? session) async {
-    if (_handlingSession) return;
+    if (_handlingSession) {
+      // Event ফেলে না দিয়ে শেষেরটা queue-তে রাখা হয়।
+      _pendingSession = session;
+      _hasPendingSession = true;
+      return;
+    }
     _handlingSession = true;
+    try {
+      await _handleSession(session);
+      while (_hasPendingSession) {
+        final Session? next = _pendingSession;
+        _pendingSession = null;
+        _hasPendingSession = false;
+        await _handleSession(next);
+      }
+    } finally {
+      _handlingSession = false;
+    }
+  }
+
+  Future<void> _handleSession(Session? session) async {
     try {
       if (session == null) {
         profile = null;
@@ -142,9 +163,10 @@ class AuthController extends ChangeNotifier {
       }
       phase = AuthPhase.signedIn;
       notifyListeners();
+      unawaited(_loadCachedRole(u.id));
       unawaited(_afterLogin());
-    } finally {
-      _handlingSession = false;
+    } catch (_) {
+      // Session handling-এর ভুলে app আটকাবে না।
     }
   }
 
@@ -153,33 +175,71 @@ class AuthController extends ChangeNotifier {
     await syncAll();
   }
 
+  String _roleCacheKey(String uid) => 'examelia_is_author_$uid';
+
+  Future<void> _loadCachedRole(String uid) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final bool? cached = prefs.getBool(_roleCacheKey(uid));
+      if (cached != null && user?.id == uid && isAuthor != cached) {
+        isAuthor = cached;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
   Future<void> refreshProfileAndRole() async {
     final User? u = user;
     if (u == null) return;
+    final String uid = u.id;
+    // Role আগে ও আলাদাভাবে: profile query ধীর/fail হলেও
+    // পরিচালনা option হারাবে না। Server-ই শেষ কথা; cache শুধু
+    // একই user-এর আগের server-উত্তর, network fail হলে থাকে।
+    await _loadCachedRole(uid);
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final dynamic author = await _db
+            .rpc<dynamic>('is_author')
+            .timeout(const Duration(seconds: 15));
+        if (user?.id != uid) return;
+        isAuthor = author == true;
+        notifyListeners();
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.setBool(_roleCacheKey(uid), isAuthor);
+        } catch (_) {}
+        break;
+      } catch (_) {
+        if (attempt < 2) {
+          await Future<void>.delayed(
+              Duration(milliseconds: 700 * (attempt + 1)));
+        }
+      }
+    }
     try {
       final Map<String, dynamic>? row = await _db
           .from('profiles')
           .select('id,email,name,username')
-          .eq('id', u.id)
-          .maybeSingle();
+          .eq('id', uid)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 15));
+      if (user?.id != uid) return;
       if (row != null) {
         profile = UserProfile(
-          id: u.id,
+          id: uid,
           email: (row['email'] ?? u.email ?? '').toString(),
           name: (row['name'] ?? '').toString(),
           username: (row['username'] ?? '').toString(),
         );
       } else {
-        // Trigger কোনো কারণে profile না বানালে অ্যাপ থেকেই বানিয়ে নেয়।
         await _db.from('profiles').upsert(<String, dynamic>{
-          'id': u.id,
+          'id': uid,
           'email': u.email ?? '',
           'name': profile?.name ?? '',
           'username': profile?.username ?? '',
-        });
+        }).timeout(const Duration(seconds: 15));
       }
-      final dynamic author = await _db.rpc<dynamic>('is_author');
-      isAuthor = author == true;
     } catch (_) {
       // Offline হলে আগের session/cache দিয়েই অ্যাপ চলবে।
     }
@@ -1462,7 +1522,7 @@ class AuthController extends ChangeNotifier {
             .from('questions')
             .upsert(part.map((Question q) => questionToRow(q)).toList())
             .select('id')
-            .timeout(const Duration(seconds: 90));
+            .timeout(const Duration(seconds: 30));
         final Set<String> writtenIds =
             written.map((dynamic r) => (r as Map)['id'].toString()).toSet();
         final List<Question> missing = part
@@ -1485,17 +1545,31 @@ class AuthController extends ChangeNotifier {
         );
       } catch (e) {
         err = e;
-        // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
         final String low = e.toString().toLowerCase();
+        // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
         if (low.contains('42501') ||
             low.contains('row-level security') ||
             low.contains('pgrst204') ||
             low.contains('42703')) {
           break;
         }
+        // Timeout/network হলে একই part-ই আবার চেষ্টা; অর্ধেক ভেঙে
+        // গেলে ধীর network-এ সময় বহুগুণ বেড়ে percent আটকে থাকে।
+        final bool transient = e is TimeoutException ||
+            low.contains('timeout') ||
+            low.contains('socket') ||
+            low.contains('network') ||
+            low.contains('502') ||
+            low.contains('503') ||
+            low.contains('504') ||
+            low.contains('429');
+        if (!transient) break;
         if (attempt < 2) {
           await Future<void>.delayed(
               Duration(milliseconds: 800 * (attempt + 1)));
+        } else {
+          // শুধু এই batch-টাই বাদ; retry বাটনে এগুলোই আবার উঠবে।
+          return (0, part, err);
         }
       }
     }
@@ -1519,6 +1593,7 @@ class AuthController extends ChangeNotifier {
   Future<(int, List<Question>, Object?)> authorBulkImportBatch(
     List<Question> questions, {
     void Function(int uploadedInBatch)? onProgress,
+    bool mergeLocal = true,
   }) async {
     // একই batch-এ একই id দুইবার থাকলে Postgres upsert পুরো batch
     // ফেলে দেয় ("cannot affect row a second time") — আগে dedupe
@@ -1530,8 +1605,9 @@ class AuthController extends ChangeNotifier {
     final List<Question> unique = byId.values.toList();
     int uploaded = 0;
     final List<Question> failed = <Question>[];
+    final List<Question> okAll = <Question>[];
     Object? lastError;
-    const int chunk = 100;
+    const int chunk = 25;
     for (int start = 0; start < unique.length; start += chunk) {
       final int end =
           start + chunk > unique.length ? unique.length : start + chunk;
@@ -1544,18 +1620,21 @@ class AuthController extends ChangeNotifier {
       );
       failed.addAll(fail);
       if (err != null) lastError = err;
-      final Set<String> failIds =
-          fail.map((Question q) => remapQuestionId(q.id)).toSet();
-      final List<Question> ok = unique
-          .sublist(start, end)
-          .where((Question q) => !failIds.contains(remapQuestionId(q.id)))
-          .toList();
-      if (ok.isNotEmpty) {
-        try {
-          await Store.instance
-              .mergeRemotePack(ok, Store.instance.tombstoneIds, persist: false);
-        } catch (_) {}
+      if (mergeLocal) {
+        final Set<String> failIds =
+            fail.map((Question q) => remapQuestionId(q.id)).toSet();
+        okAll.addAll(unique
+            .sublist(start, end)
+            .where((Question q) => !failIds.contains(remapQuestionId(q.id))));
       }
+      // UI যেন জমে না যায়।
+      await Future<void>.delayed(Duration.zero);
+    }
+    if (mergeLocal && okAll.isNotEmpty) {
+      // প্রতি chunk-এ নয়, batch শেষে একবার; import আটকায় না।
+      unawaited(Store.instance
+          .mergeRemotePack(okAll, Store.instance.tombstoneIds, persist: false)
+          .then((_) {}, onError: (Object _) {}));
     }
     return (uploaded, failed, lastError);
   }

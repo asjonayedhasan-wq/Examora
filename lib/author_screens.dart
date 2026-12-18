@@ -1186,20 +1186,17 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     });
   }
 
-  /// বড় ফাইল stream করে গোনা: পুরো ফাইল memory-তে ওঠে না,
-  /// শুধু প্রশ্নের সংখ্যা বের হয়, যাতে পরে percent-টা exact হয়।
-  /// ফাইল ভাঙা/অসম্পূর্ণ হলে এখানেই error, upload শুরুই হয় না।
   /// Web-এ file_picker-এর byte stream প্রতিবার blob URL fetch করে
   /// পড়ে — laptop browser-এ ওই পথ ভেঙে যাচ্ছিল (mobile-এ ঠিক
   /// ছিল)। তাই web-এ ফাইলের bytes একবারই পড়ে memory থেকে
-  /// chunk করে দেওয়া হয়; count আর import একই bytes ব্যবহার
-  /// করে। Mobile-এ আগের মতোই stream (বড় ফাইল memory-তে ওঠে না)।
+  /// chunk করে দেওয়া হয়। Mobile-এ stream (বড় ফাইল memory-তে
+  /// ওঠে না)।
   Stream<List<int>> _fileChunks(PlatformFile file, Uint8List? bytes) async* {
     if (bytes == null) {
       yield* file.readAsByteStream();
       return;
     }
-    const int chunk = 256 * 1024;
+    const int chunk = 64 * 1024;
     for (int start = 0; start < bytes.length; start += chunk) {
       final int end =
           start + chunk > bytes.length ? bytes.length : start + chunk;
@@ -1209,59 +1206,39 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     }
   }
 
-  Future<int> _countInFile(
-    PlatformFile file,
-    int size,
-    void Function(int bytesRead) onBytes, {
-    Uint8List? bytes,
-  }) async {
-    final _JsonQuestionScanner scanner = _JsonQuestionScanner();
-    int read = 0;
-    final Stream<List<int>> counted =
-        _fileChunks(file, bytes).map((List<int> c) {
-      read += c.length;
-      onBytes(read);
-      return c;
-    });
-    await for (final String text
-        in const Utf8Decoder(allowMalformed: true).bind(counted)) {
-      scanner.feed(text);
-      scanner.takeReady(); // গোনার সময় object রাখার দরকার নেই
-    }
-    scanner.finish();
-    return scanner.objectCount;
-  }
-
-  /// এক ফাইল stream করে batch ধরে upload। ফেরত ফলাফলের লাইন।
+  /// এক ফাইল একবারই stream করে batch ধরে upload। আগে count
+  /// করার জন্য পুরো ফাইল আরেকবার পড়া হতো — বড় ফাইলে percent
+  /// অনেকক্ষণ 0%-এর কাছে আটকে থাকত। এখন percent আসল byte
+  /// progress (পড়া byte / মোট byte); batch inline upload হয়
+  /// বলে byte এগোনো মানেই আগের batch উঠে গেছে। ফেরত ফলাফল।
   Future<String> _importFileStream(
     PlatformFile file,
-    int size,
-    int count, {
-    required int offset,
-    required int grandTotal,
+    int size, {
+    required int offsetBytes,
+    required int totalBytes,
     Uint8List? bytes,
   }) async {
     final _JsonQuestionScanner scanner = _JsonQuestionScanner();
-    int processed = 0; // উঠেছে + বাদ গেছে (percent-এর জন্য)
     int uploaded = 0;
     int skipped = 0;
+    int bytesRead = 0;
     final List<Question> batch = <Question>[];
     final List<Question> failedHere = <Question>[];
     Object? lastError;
-    int lastPercent = -1;
+    DateTime lastShow = DateTime.fromMillisecondsSinceEpoch(0);
 
-    void showProgress() {
-      final int done = offset + processed;
-      final int percent = grandTotal > 0 ? (done * 100 ~/ grandTotal) : 0;
-      if (percent == lastPercent && done < grandTotal) return;
-      lastPercent = percent;
+    void showProgress({bool force = false}) {
+      final DateTime now = DateTime.now();
+      if (!force && now.difference(lastShow).inMilliseconds < 100) return;
+      lastShow = now;
       _setProgress(
         label: file.name,
-        done: done,
-        total: grandTotal,
+        done: offsetBytes + bytesRead,
+        total: totalBytes,
         detail: tr(
-            'ফাইল ${_fmtSize(size)} · এই ফাইলে ${numStr(count)}টি প্রশ্ন',
-            'File ${_fmtSize(size)} · ${numStr(count)} questions in it'),
+            'ফাইল ${_fmtSize(size)} · এখন পর্যন্ত ${numStr(uploaded)}টি প্রশ্ন উঠেছে',
+            'File ${_fmtSize(size)} · ${numStr(uploaded)} questions uploaded so far'),
+        isBytes: true,
       );
     }
 
@@ -1269,59 +1246,61 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       if (batch.isEmpty) return;
       final List<Question> part = List<Question>.of(batch);
       batch.clear();
-      final int base = processed;
       final (int up, List<Question> fail, Object? err) =
           await AuthController.instance.authorBulkImportBatch(
         part,
-        onProgress: (int inBatch) {
-          processed = base + inBatch;
-          showProgress();
-        },
+        mergeLocal: false,
+        onProgress: (int _) => showProgress(),
       );
       uploaded += up;
       failedHere.addAll(fail);
       if (err != null) lastError = err;
-      processed = base + part.length;
-      showProgress();
-      // UI যেন জমে না যায়, প্রতি batch-এর পর একটু ছাড়।
+      showProgress(force: true);
       await Future<void>.delayed(Duration.zero);
     }
 
-    await for (final String text in const Utf8Decoder(allowMalformed: true)
-        .bind(_fileChunks(file, bytes))) {
+    showProgress(force: true);
+    final Stream<List<int>> counted = _fileChunks(file, bytes).map(
+      (List<int> c) {
+        bytesRead += c.length;
+        return c;
+      },
+    );
+    await for (final String text
+        in const Utf8Decoder(allowMalformed: true).bind(counted)) {
       scanner.feed(text);
       for (final String obj in scanner.takeReady()) {
         try {
           final dynamic decoded = jsonDecode(obj);
           if (decoded is! Map) {
             skipped++;
-            processed++;
             continue;
           }
           final Question q =
               Question.fromJson(Map<String, dynamic>.from(decoded));
           if (q.id.isEmpty || q.stem.isEmpty) {
             skipped++;
-            processed++;
           } else {
             batch.add(q);
-            if (batch.length >= 200) await flush();
+            if (batch.length >= 50) await flush();
           }
         } catch (_) {
           skipped++;
-          processed++;
         }
       }
       showProgress();
+      // প্রতি chunk-এর পর UI-কে ছাড়, যাতে percent নড়ে।
+      await Future<void>.delayed(Duration.zero);
     }
     scanner.finish();
     skipped += scanner.skippedCount;
-    processed += scanner.skippedCount;
     await flush();
+    bytesRead = size;
+    showProgress(force: true);
 
+    final int count = uploaded + failedHere.length + skipped;
     if (failedHere.isNotEmpty) {
       _failedTotal += failedHere.length;
-      // আবার চেষ্টার জন্য রাখা (খুব বেশি হলে প্রথম ৫০০০টা)।
       if (_failedQuestions.length < 5000) {
         _failedQuestions
             .addAll(failedHere.take(5000 - _failedQuestions.length));
@@ -1358,11 +1337,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   }
 
   /// সরাসরি .json ফাইল বেছে আপলোড (একসাথে কয়েকটা ফাইলও হয়)।
-  /// বড় ফাইল (কয়েক দশ MB, কয়েক দশ হাজার প্রশ্ন) stream করে
-  /// ওঠে — পুরো ফাইল memory-তে ওঠে না, app আটকায় না। আগে
-  /// stream করেই গুনে নেওয়া হয়, তাই percent exact। মাঝপথে
-  /// থামলে একই ফাইল আবার দিলেই বাকিটা উঠবে (একই id বদলে
-  /// যায়, duplicate হয় না)।
+  /// বড় ফাইল একবারই stream করে ওঠে — পুরো ফাইল memory-তে
+  /// ওঠে না, percent byte অনুযায়ী আসল। মাঝপথে থামলে একই
+  /// ফাইল আবার দিলেই বাকিটা উঠবে (একই id বদলে যায়)।
   Future<void> _pickFiles() async {
     setState(() => _busy = true);
     try {
@@ -1370,90 +1347,46 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         type: FileType.custom,
         allowedExtensions: <String>['json'],
       );
-      if (files.isEmpty) return; // বাতিল করেছে
+      if (files.isEmpty) return;
       _failedQuestions = <Question>[];
       _failedTotal = 0;
-      // ধাপ ১: সব ফাইল গোনা (stream, memory ছাড়া) + যাচাই।
-      final List<(PlatformFile, int, int, Uint8List?)> counted =
-          <(PlatformFile, int, int, Uint8List?)>[];
-      int grandTotal = 0;
-      int totalBytes = 0;
       final List<int> sizes = <int>[];
+      int totalBytes = 0;
       for (final PlatformFile file in files) {
         final int size = file.lengthSync() ?? await file.length() ?? 0;
         sizes.add(size);
         totalBytes += size;
       }
-      int bytesDone = 0;
+      int offsetBytes = 0;
       for (int i = 0; i < files.length; i++) {
         final PlatformFile file = files[i];
         final int size = sizes[i];
         try {
-          // Web: bytes একবারই পড়া (preloaded bytes, blob fetch নয়),
-          // count + import দুটোই এই bytes থেকে। Mobile: stream।
           final Uint8List? bytes = kIsWeb ? await file.readAsBytes() : null;
-          final int count = await _countInFile(file, size, (int read) {
-            _setProgress(
-              label: tr('${file.name} — গুনছি…', '${file.name} — counting…'),
-              done: bytesDone + read,
-              total: totalBytes,
-              detail: tr('ফাইল ${_fmtSize(size)} · মোট ${_fmtSize(totalBytes)}',
-                  'File ${_fmtSize(size)} · total ${_fmtSize(totalBytes)}'),
-              isBytes: true,
-            );
-          }, bytes: bytes);
-          counted.add((file, size, count, bytes));
-          grandTotal += count;
-        } catch (e) {
-          if (mounted) {
-            setState(() => _results.insert(
-                0, '${file.name} (${_fmtSize(size)}): ✗ ${_errorText(e)}'));
-          }
-        }
-        bytesDone += size;
-      }
-      // ধাপ ২: batch ধরে upload, exact percent।
-      int offset = 0;
-      for (final (PlatformFile file, int size, int count, Uint8List? bytes)
-          in counted) {
-        if (count == 0) {
-          if (mounted) {
-            setState(() => _results.insert(
-                0,
-                tr(
-                    '${file.name} (${_fmtSize(size)}): ✗ কোনো প্রশ্ন '
-                        'পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
-                    '${file.name} (${_fmtSize(size)}): ✗ No questions '
-                        'found (is this a questions JSON file?)')));
-          }
-          continue;
-        }
-        try {
           final String line = await _importFileStream(
             file,
             size,
-            count,
-            offset: offset,
-            grandTotal: grandTotal,
+            offsetBytes: offsetBytes,
+            totalBytes: totalBytes,
             bytes: bytes,
           );
           if (mounted) setState(() => _results.insert(0, line));
         } catch (e) {
-          // আসল কারণ screen-এ দেখানো, পরের ফাইল চলতে থাকে।
           if (mounted) {
             setState(() => _results.insert(
                 0, '${file.name} (${_fmtSize(size)}): ✗ ${_errorText(e)}'));
           }
         }
-        offset += count;
+        offsetBytes += size;
       }
       if (mounted) {
         _setProgress(
           label: tr('হয়ে গেছে ✓', 'Done ✓'),
-          done: grandTotal,
-          total: grandTotal,
+          done: totalBytes,
+          total: totalBytes,
           detail: tr('প্রশ্ন উঠে গেছে; app পেছনে sync করছে।',
               'Questions uploaded; syncing in the background.'),
+          isBytes: true,
         );
       }
       unawaited(AuthController.instance.refreshQuestions(force: true));
@@ -1477,12 +1410,13 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       int processed = 0;
       int uploaded = 0;
       Object? lastError;
-      for (int start = 0; start < retry.length; start += 200) {
-        final int end = start + 200 > retry.length ? retry.length : start + 200;
+      for (int start = 0; start < retry.length; start += 50) {
+        final int end = start + 50 > retry.length ? retry.length : start + 50;
         final int base = processed;
         final (int up, List<Question> fail, Object? err) =
             await AuthController.instance.authorBulkImportBatch(
           retry.sublist(start, end),
+          mergeLocal: false,
           onProgress: (int inBatch) {
             _setProgress(
               label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
@@ -1571,7 +1505,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             Builder(builder: (BuildContext context) {
               final double frac =
                   (_progressDone / _progressTotal).clamp(0.0, 1.0);
-              final int percent = (frac * 100).round();
+              final String percent = (frac * 100).toStringAsFixed(1);
               return Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -1594,7 +1528,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
                           ),
                         ),
                         Text(
-                          '${numStr(percent)}%',
+                          '$percent%',
                           style: TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w900,
@@ -1618,9 +1552,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
                       _progressIsBytes
                           ? tr(
                               '${_fmtSize(_progressDone)} / '
-                                  '${_fmtSize(_progressTotal)} পড়া হয়েছে',
+                                  '${_fmtSize(_progressTotal)} হয়েছে',
                               '${_fmtSize(_progressDone)} / '
-                                  '${_fmtSize(_progressTotal)} read')
+                                  '${_fmtSize(_progressTotal)} done')
                           : tr(
                               '${numStr(_progressDone)} / ${numStr(_progressTotal)}টি প্রশ্ন উঠেছে',
                               '${numStr(_progressDone)} / ${numStr(_progressTotal)} questions uploaded'),
