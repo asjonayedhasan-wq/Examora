@@ -669,6 +669,22 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  leading: const Icon(Icons.visibility_off_outlined),
+                  title: Text(tr('ভুল / লুকানো প্রশ্ন (class → subject)',
+                      'Wrong / hidden questions (class → subject)')),
+                  subtitle: Text(tr(
+                      'Edit করে ঠিক করলে আবার visible হবে · subject অনুযায়ী download',
+                      'Edit to fix and make visible · download by subject')),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => const AuthorHiddenScreen(),
+                    ));
+                    _load();
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.people_outline),
                   title: Text(tr('User তালিকা ও পরিচালক করা/সরানো',
                       'User list and manager access')),
@@ -681,6 +697,270 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 ),
               ],
             ),
+          ),
+        ],
+      )),
+    );
+  }
+}
+
+
+/// ভুল/লুকানো প্রশ্ন: class → subject সাজানো, সংখ্যাসহ।
+class AuthorHiddenScreen extends StatefulWidget {
+  const AuthorHiddenScreen({super.key});
+  @override
+  State<AuthorHiddenScreen> createState() => _AuthorHiddenScreenState();
+}
+
+class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
+  Map<int, Map<String, int>>? _summary;
+  String? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      _summary = await AuthController.instance.authorHiddenSummary();
+      _error = null;
+    } catch (e) {
+      _error = friendlyAuthError(e);
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<int, Map<String, int>> summary =
+        _summary ?? <int, Map<String, int>>{};
+    final int total = summary.values.fold(
+        0, (int a, Map<String, int> m) => a + m.values.fold(0, (int x, int y) => x + y));
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
+        actions: <Widget>[
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        ],
+      ),
+      body: _managementColumn(_loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(child: Text(_error!))
+              : summary.isEmpty
+                  ? Center(
+                      child: Text(tr('কোনো লুকানো প্রশ্ন নেই ✓',
+                          'No hidden questions ✓')))
+                  : ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: <Widget>[
+                        Text(
+                          tr('মোট লুকানো: ${numStr(total)}টি। Subject-এ ঢুকে edit করে ঠিক করলে প্রশ্নটা আবার সবার জন্য visible হবে।',
+                              'Total hidden: ${numStr(total)}. Open a subject, edit to fix, and it becomes visible again.'),
+                          style: TextStyle(color: kMuted, height: 1.4),
+                        ),
+                        const SizedBox(height: 8),
+                        for (final int classNo in classOptions)
+                          if ((summary[classNo] ?? <String, int>{}).isNotEmpty)
+                            Card(
+                              child: ExpansionTile(
+                                title: Text(classLabel(classNo),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w900)),
+                                subtitle: Text(tr(
+                                    'লুকানো ${numStr(summary[classNo]!.values.fold(0, (int a, int b) => a + b))}টি',
+                                    '${numStr(summary[classNo]!.values.fold(0, (int a, int b) => a + b))} hidden')),
+                                children: <Widget>[
+                                  for (final MapEntry<String, int> e
+                                      in (summary[classNo]!.entries.toList()
+                                        ..sort((MapEntry<String, int> a,
+                                                MapEntry<String, int> b) =>
+                                            b.value.compareTo(a.value))))
+                                    ListTile(
+                                      title: Text(e.key.isEmpty
+                                          ? tr('(বিষয় নেই)', '(no subject)')
+                                          : e.key),
+                                      trailing: Text(numStr(e.value),
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w900)),
+                                      onTap: () async {
+                                        await Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              AuthorHiddenSubjectScreen(
+                                                  classNo: classNo,
+                                                  subject: e.key),
+                                        ));
+                                        _load();
+                                      },
+                                    ),
+                                ],
+                              ),
+                            ),
+                      ],
+                    )),
+    );
+  }
+}
+
+/// এক subject-এর লুকানো প্রশ্ন: edit→visible, JSON download।
+class AuthorHiddenSubjectScreen extends StatefulWidget {
+  const AuthorHiddenSubjectScreen(
+      {super.key, required this.classNo, required this.subject});
+  final int classNo;
+  final String subject;
+  @override
+  State<AuthorHiddenSubjectScreen> createState() =>
+      _AuthorHiddenSubjectScreenState();
+}
+
+class _AuthorHiddenSubjectScreenState
+    extends State<AuthorHiddenSubjectScreen> {
+  final List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  bool _loading = true;
+  bool _more = true;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMore(reset: true);
+  }
+
+  Future<void> _loadMore({bool reset = false}) async {
+    if (reset) {
+      _rows.clear();
+      _more = true;
+    }
+    setState(() => _loading = true);
+    try {
+      final List<Map<String, dynamic>> page = await AuthController.instance
+          .authorHiddenQuestions(widget.classNo, widget.subject,
+              offset: _rows.length, limit: 100);
+      _rows.addAll(page);
+      _more = page.length >= 100;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(friendlyAuthError(e))));
+      }
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _download() async {
+    setState(() => _busy = true);
+    try {
+      final List<Map<String, dynamic>> all = await AuthController.instance
+          .authorHiddenQuestions(widget.classNo, widget.subject, all: true);
+      final List<Map<String, dynamic>> json = all
+          .map((Map<String, dynamic> r) =>
+              AuthController.instance.questionFromRowPublic(r).toJson())
+          .toList();
+      final String safe = widget.subject
+          .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
+          .trim();
+      await FilePicker.saveFile(
+        fileName:
+            'examelia-hidden-class${widget.classNo}-$safe.json',
+        bytes: Uint8List.fromList(
+            utf8.encode(const JsonEncoder.withIndent('  ').convert(json))),
+        mimeType: 'application/json',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('${numStr(json.length)}টি প্রশ্ন download হয়েছে ✓',
+                '${numStr(json.length)} questions downloaded ✓'))));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(friendlyAuthError(e))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+            '${classLabel(widget.classNo)} · ${widget.subject}'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: tr('JSON download', 'Download JSON'),
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.download_outlined),
+            onPressed: _busy ? null : _download,
+          ),
+        ],
+      ),
+      body: _managementColumn(Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Text(
+              tr('প্রশ্নে tap করে edit করো — Save করলেই ঠিক হয়ে সবার জন্য visible হবে। ওপরের download বাটনে এই subject-এর সব লুকানো প্রশ্ন JSON-এ নামবে।',
+                  'Tap a question to edit — saving makes it visible for everyone. The download button saves all hidden questions of this subject as JSON.'),
+              style: TextStyle(color: kMuted, height: 1.4),
+            ),
+          ),
+          Expanded(
+            child: _loading && _rows.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : _rows.isEmpty
+                    ? Center(
+                        child: Text(tr('এখানে আর লুকানো প্রশ্ন নেই ✓',
+                            'No hidden questions left here ✓')))
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(14),
+                        itemCount: _rows.length + (_more ? 1 : 0),
+                        itemBuilder: (BuildContext context, int i) {
+                          if (i >= _rows.length) {
+                            return Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: OutlinedButton(
+                                onPressed:
+                                    _loading ? null : () => _loadMore(),
+                                child: Text(tr('আরো দেখাও', 'Show more')),
+                              ),
+                            );
+                          }
+                          final Map<String, dynamic> r = _rows[i];
+                          return Card(
+                            child: ListTile(
+                              leading: const Icon(Icons.edit_outlined),
+                              title: Text((r['stem'] ?? '').toString(),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis),
+                              subtitle: Text(
+                                  '${r['chapter']} • ${sourceLabelOf((r['source'] ?? '').toString())}'
+                                  '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${r['board']} ${r['year']}'}'),
+                              onTap: () async {
+                                await Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                  builder: (_) => AuthorQuestionFormScreen(
+                                    existing: AuthController.instance
+                                        .questionFromRowPublic(r),
+                                    published: true,
+                                  ),
+                                ));
+                                _loadMore(reset: true);
+                              },
+                            ),
+                          );
+                        },
+                      ),
           ),
         ],
       )),

@@ -1583,6 +1583,60 @@ class AuthController extends ChangeNotifier {
         .toList();
   }
 
+
+  /// ভুল/লুকানো (is_deleted অথবা publish নয়) প্রশ্নের class→subject সংখ্যা।
+  Future<Map<int, Map<String, int>>> authorHiddenSummary() async {
+    final Map<int, Map<String, int>> out = <int, Map<String, int>>{};
+    String lastId = '';
+    while (true) {
+      final List<dynamic> rows = await _fetchPage(() {
+        dynamic q = _db
+            .from('questions')
+            .select('id,class_no,subject')
+            .or('is_deleted.eq.true,is_published.eq.false');
+        if (lastId.isNotEmpty) q = q.gt('id', lastId);
+        return q.order('id').limit(1000);
+      });
+      if (rows.isEmpty) break;
+      for (final dynamic r in rows) {
+        final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
+        lastId = row['id'].toString();
+        final int c = normalizeClassNo((row['class_no'] as num?)?.toInt() ?? 1);
+        final String sub = (row['subject'] ?? '').toString();
+        final Map<String, int> m = out.putIfAbsent(c, () => <String, int>{});
+        m[sub] = (m[sub] ?? 0) + 1;
+      }
+      if (rows.length < 1000) break;
+    }
+    return out;
+  }
+
+  /// এক class+subject-এর লুকানো প্রশ্ন (page ধরে, download-এ সব)।
+  Future<List<Map<String, dynamic>>> authorHiddenQuestions(
+      int classNo, String subject,
+      {int offset = 0, int limit = 100, bool all = false}) async {
+    const String cols =
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    int from = offset;
+    while (true) {
+      final int take = all ? 1000 : limit;
+      final List<dynamic> rows = await _fetchPage(() => _db
+          .from('questions')
+          .select(cols)
+          .eq('class_no', classNo)
+          .eq('subject', subject)
+          .or('is_deleted.eq.true,is_published.eq.false')
+          .order('id')
+          .range(from, from + take - 1));
+      out.addAll(rows
+          .map((dynamic r) => Map<String, dynamic>.from(r as Map)));
+      if (!all || rows.length < take) break;
+      from += take;
+    }
+    return out;
+  }
+
   Question questionFromRowPublic(Map<String, dynamic> r) => _questionFromRow(r);
 
   Future<void> authorUpsertQuestion(Question q, bool published) async {
