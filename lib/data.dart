@@ -95,6 +95,144 @@ List<int> visibleClassNos(int wantClassNo) {
   return <int>[want];
 }
 
+/// HSC বিষয়ের (১ম/২য় পত্র) Admission-এ থাকা বিষয়ের নাম।
+/// Admission প্রশ্নে পত্র ভাগ থাকে না (যেমন শুধু 'রসায়ন'), তাই
+/// HSC-তে Admission-এর আলাদা বই/tile নয় (akter, ২০২৬-১২-১৯):
+/// রসায়ন ১ম পত্রের ভেতরে source filter-এ 'Admission প্রশ্ন'
+/// বাছলেই ওই প্রশ্ন পাওয়া যাবে। একই নিয়ম সব HSC বিষয়ে।
+List<String> admissionSubjectsForHsc(String hscSubject) {
+  String base = hscSubject.trim();
+  for (final String suffix in const <String>[
+    ' ১ম পত্র',
+    ' ২য় পত্র',
+    ' 1st Paper',
+    ' 2nd Paper',
+  ]) {
+    if (base.endsWith(suffix)) {
+      base = base.substring(0, base.length - suffix.length).trim();
+      break;
+    }
+  }
+  const Map<String, List<String>> alias = <String, List<String>>{
+    'English': <String>['English', 'ইংরেজি'],
+    'তথ্য ও যোগাযোগ প্রযুক্তি': <String>['তথ্য ও যোগাযোগ প্রযুক্তি', 'ICT'],
+    'পৌরনীতি ও সুশাসন': <String>['পৌরনীতি ও সুশাসন', 'পৌরনীতি'],
+    'ব্যবসায় সংগঠন ও ব্যবস্থাপনা': <String>[
+      'ব্যবসায় সংগঠন ও ব্যবস্থাপনা',
+      'ব্যবসায় সংগঠন'
+    ],
+    'ফিন্যান্স, ব্যাংকিং ও বিমা': <String>['ফিন্যান্স, ব্যাংকিং ও বিমা', 'ফিন্যান্স'],
+    'উৎপাদন ব্যবস্থাপনা ও বিপণন': <String>[
+      'উৎপাদন ব্যবস্থাপনা ও বিপণন',
+      'বিপণন'
+    ],
+  };
+  return alias[base] ?? <String>[base];
+}
+
+/// প্রশ্নের বিষয় [wantSubject]-এর ভেতরে দেখাবে কিনা।
+/// সাধারণত হুবহু মিল; শুধু Admission (13) প্রশ্ন HSC (11)
+/// বিষয়ের ভেতরে পত্র-ছাড়া নামেও মিলবে (উপরে দেখো)।
+bool subjectMatchesInClass(int storedClassNo, String storedSubject,
+    int wantClassNo, String wantSubject) {
+  if (storedSubject == wantSubject) return true;
+  if (normalizeClassNo(storedClassNo) == 13 &&
+      normalizeClassNo(wantClassNo) == 11) {
+    return admissionSubjectsForHsc(wantSubject).contains(storedSubject);
+  }
+  return false;
+}
+
+
+/// English Version বইয়ের আলাদা tile (akter, ২০২৬-১২-১৯):
+/// একই ছবি/রঙ, কিন্তু tile-এর সব লেখা English-এ, যেমন
+/// 'রসায়ন ১ম পত্র' -> 'Chemistry 1st Paper'। বাংলা/English
+/// বিষয়ের আলাদা English Version tile নেই (বই একই)।
+/// English Version প্রশ্ন চেনার নিয়ম (JSON import-এও এই নিয়ম):
+/// subject English নামে (Chemistry 1st Paper), অথবা
+/// sourceLabel/division-এ 'English Version' লেখা থাকলে।
+const Map<String, String> _englishVersionBase = <String, String>{
+  'গণিত': 'Mathematics',
+  'উচ্চতর গণিত': 'Higher Mathematics',
+  'বিজ্ঞান': 'Science',
+  'পদার্থবিজ্ঞান': 'Physics',
+  'রসায়ন': 'Chemistry',
+  'জীববিজ্ঞান': 'Biology',
+  'তথ্য ও যোগাযোগ প্রযুক্তি': 'Information and Communication Technology',
+  'বাংলাদেশ ও বিশ্বপরিচয়': 'Bangladesh and Global Studies',
+  'ইসলাম শিক্ষা': 'Islamic Studies',
+  'হিন্দুধর্ম শিক্ষা': 'Hindu Religion Studies',
+  'বৌদ্ধধর্ম শিক্ষা': 'Buddhist Religion Studies',
+  'খ্রিস্টধর্ম শিক্ষা': 'Christian Religion Studies',
+  'কৃষি শিক্ষা': 'Agriculture Studies',
+  'গার্হস্থ্য বিজ্ঞান': 'Home Science',
+  'চারু ও কারুকলা': 'Arts and Crafts',
+  'শারীরিক শিক্ষা': 'Physical Education',
+  'কর্ম ও জীবনমুখী শিক্ষা': 'Work and Life Oriented Education',
+  'ক্যারিয়ার শিক্ষা': 'Career Education',
+  'আরবি': 'Arabic',
+  'পালি': 'Pali',
+  'সংস্কৃত': 'Sanskrit',
+  'সংগীত': 'Music',
+  'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা': 'History of Bangladesh and World Civilization',
+  'ভূগোল ও পরিবেশ': 'Geography and Environment',
+  'ভূগোল': 'Geography',
+  'পৌরনীতি ও নাগরিকতা': 'Civics and Citizenship',
+  'পৌরনীতি ও সুশাসন': 'Civics and Good Governance',
+  'অর্থনীতি': 'Economics',
+  'হিসাববিজ্ঞান': 'Accounting',
+  'ফিন্যান্স ও ব্যাংকিং': 'Finance and Banking',
+  'ব্যবসায় উদ্যোগ': 'Business Entrepreneurship',
+  'ইতিহাস': 'History',
+  'যুক্তিবিদ্যা': 'Logic',
+  'সমাজকর্ম': 'Social Work',
+  'সমাজবিজ্ঞান': 'Sociology',
+  'মনোবিজ্ঞান': 'Psychology',
+  'ইসলামের ইতিহাস ও সংস্কৃতি': 'Islamic History and Culture',
+  'ব্যবসায় সংগঠন ও ব্যবস্থাপনা': 'Business Organization and Management',
+  'ফিন্যান্স, ব্যাংকিং ও বিমা': 'Finance, Banking and Insurance',
+  'উৎপাদন ব্যবস্থাপনা ও বিপণন': 'Production Management and Marketing',
+  'পরিসংখ্যান': 'Statistics',
+  'সাধারণ জ্ঞান': 'General Knowledge',
+};
+
+/// বাংলা বিষয়ের English Version নাম; না থাকলে null।
+String? englishVersionName(String subject) {
+  String base = subject.trim();
+  String paper = '';
+  if (base.endsWith(' ১ম পত্র')) {
+    paper = ' 1st Paper';
+    base = base.substring(0, base.length - ' ১ম পত্র'.length).trim();
+  } else if (base.endsWith(' ২য় পত্র')) {
+    paper = ' 2nd Paper';
+    base = base.substring(0, base.length - ' ২য় পত্র'.length).trim();
+  }
+  final String? en = _englishVersionBase[base];
+  return en == null ? null : '$en$paper';
+}
+
+/// English Version নামের বাংলা বিষয়; English Version না হলে null।
+String? banglaSubjectForEnglishVersion(String subject) {
+  final String t = subject.trim();
+  for (final MapEntry<String, String> e in _englishVersionBase.entries) {
+    if (t == e.value) return e.key;
+    if (t == '${e.value} 1st Paper') return '${e.key} ১ম পত্র';
+    if (t == '${e.value} 2nd Paper') return '${e.key} ২য় পত্র';
+  }
+  return null;
+}
+
+bool isEnglishVersionSubject(String subject) =>
+    banglaSubjectForEnglishVersion(subject) != null;
+
+/// প্রশ্নটা English Version কিনা (উপরের নিয়মে)।
+bool questionIsEnglishVersion(
+    String subject, String sourceLabel, String division) {
+  return isEnglishVersionSubject(subject) ||
+      sourceLabel.contains('English Version') ||
+      division.trim() == 'English Version';
+}
+
 /// পুরনো duplicate built-in id (…-c10-… / …-c12-…) মূল SSC/HSC id-তে বদলায়,
 /// যাতে পুরনো saved set / marks ভেঙে না যায়।
 String remapQuestionId(String id) {
@@ -132,6 +270,8 @@ const Map<String, String> sourceNames = <String, String>{
   'school': 'স্কুল প্রশ্ন',
   'college': 'কলেজ প্রশ্ন',
   'extra': 'এক্সট্রা প্রশ্ন',
+  'admission': 'Admission প্রশ্ন',
+  'english_version': 'English Version',
   'akkharpatra': 'অক্ষরপত্র',
   'mahbub': 'মাহবুবুর রহমান',
 };

@@ -37,6 +37,25 @@ List<String>? knownChapters(String subject, int classNo) {
       (c == 11 ? subjectChapters['$subject|13'] : null);
 }
 
+/// প্রশ্নটা [wantSubject]-এর ভেতরে দেখাবে কিনা — Admission
+/// (HSC ভেতরে) আর English Version (আলাদা tile) নিয়মসহ।
+/// English Version tile-এ শুধু English Version প্রশ্ন; বাংলা
+/// tile-এ English Version প্রশ্ন নয় (filter-এ আলাদা করে
+/// চালু করলে QuestionScreen-এ দেখা যাবে)।
+bool questionMatchesSubject(
+    Question q, int wantClassNo, String wantSubject) {
+  final bool evQ =
+      questionIsEnglishVersion(q.subject, q.sourceLabel, q.division);
+  final String? banglaOfEv = banglaSubjectForEnglishVersion(wantSubject);
+  if (banglaOfEv != null) {
+    if (!evQ) return false;
+    return q.subject == wantSubject ||
+        subjectMatchesInClass(q.classNo, q.subject, wantClassNo, banglaOfEv);
+  }
+  if (evQ) return false;
+  return subjectMatchesInClass(q.classNo, q.subject, wantClassNo, wantSubject);
+}
+
 class Question {
   Question({
     required this.id,
@@ -616,6 +635,10 @@ class Store extends ChangeNotifier {
     final List<String> result = List<String>.of(subjectsFor(classNo, division));
     for (final Question q in questions) {
       if (!classVisibleIn(q.classNo, classNo)) continue;
+      // HSC-তে Admission প্রশ্নের আলাদা বই/tile নয়: ওগুলো HSC
+      // বিষয়ের ভেতরে source filter-এ পাওয়া যাবে (akter,
+      // ২০২৬-১২-১৯)। তাই Admission বিষয়ের নাম tile হিসেবে নয়।
+      if (classNo == 11 && normalizeClassNo(q.classNo) == 13) continue;
       if (classNo > 8 &&
           !subjectVisibleInDivision(classNo, q.subject, q.division, division)) {
         continue;
@@ -626,6 +649,19 @@ class Store extends ChangeNotifier {
       if (q.subject.isNotEmpty && !result.contains(q.subject)) {
         result.add(q.subject);
       }
+    }
+    // English Version বইয়ের আলাদা tile, বাংলা বইয়ের ঠিক পাশে
+    // (akter, ২০২৬-১২-১৯)। Admission-এ আলাদা EV tile নয়।
+    if (classNo != 13) {
+      final List<String> withEv = <String>[];
+      for (final String sub in result) {
+        withEv.add(sub);
+        final String? ev = englishVersionName(sub);
+        if (ev != null && !result.contains(ev) && !withEv.contains(ev)) {
+          withEv.add(ev);
+        }
+      }
+      return withEv;
     }
     return result;
   }
@@ -638,7 +674,10 @@ class Store extends ChangeNotifier {
     final List<String> fromQuestions = <String>[];
     for (final Question q in questions) {
       if (!classVisibleIn(q.classNo, classNo)) continue;
-      if (q.subject != subject) continue;
+      // HSC অধ্যায়ের তালিকায় Admission-এর পরীক্ষা-নামের অধ্যায় নয়;
+      // Admission প্রশ্ন 'সব অধ্যায়' + source filter-এ পাওয়া যাবে।
+      if (classNo == 11 && normalizeClassNo(q.classNo) == 13) continue;
+      if (!questionMatchesSubject(q, classNo, subject)) continue;
       if (q.chapter.isNotEmpty && !fromQuestions.contains(q.chapter)) {
         fromQuestions.add(q.chapter);
       }

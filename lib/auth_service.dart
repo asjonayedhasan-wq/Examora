@@ -1182,7 +1182,20 @@ class AuthController extends ChangeNotifier {
       'গণিত': <String>['প্রাথমিক গণিত'],
       'বিজ্ঞান': <String>['প্রাথমিক বিজ্ঞান'],
     };
-    return <String>[subject, ...?variants[subject]];
+    // HSC বিষয়ের pack-এ Admission-এর পত্র-ছাড়া বিষয়ের প্রশ্নও
+    // আসবে (আলাদা Admission tile নেই; ভেতরে filter-এ পাওয়া যাবে)।
+    // English Version প্রশ্নও একই pack-এ আসবে: বাংলা বইয়ের
+    // pack-এ EV নাম, EV tile-এর pack-এ বাংলা নামসহ।
+    final String? evName = englishVersionName(subject);
+    final String? banglaName = banglaSubjectForEnglishVersion(subject);
+    return <String>{
+      subject,
+      ...?variants[subject],
+      ...admissionSubjectsForHsc(subject),
+      if (evName != null) evName,
+      if (banglaName != null) banglaName,
+      if (banglaName != null) ...admissionSubjectsForHsc(banglaName),
+    }.toList();
   }
 
   /// একটা class+subject pack: শুধু ওই বিষয়ের প্রশ্ন, id ধরে
@@ -1214,7 +1227,11 @@ class AuthController extends ChangeNotifier {
         division,
         '',
         'সাধারণ',
+        'English Version',
         ...?sharedSubjectDivisions['$classNo|$subject'],
+        // HSC pack-এ Admission প্রশ্ন সব বিভাগের নামে থাকতে পারে
+        // (যেমন বাংলা মানবিক নামে); দেখানোর filter client-এই।
+        if (classNo == 11) ...const <String>['বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
       }.toList();
     }
     const int page = 1000;
@@ -1331,6 +1348,9 @@ class AuthController extends ChangeNotifier {
       final List<String> todo = <String>[];
       for (final String sub
           in Store.instance.subjectsWithRemote(classNo, division)) {
+        // English Version tile-এর pack আলাদা টানা নয়: বাংলা
+        // বইয়ের pack-এই EV প্রশ্ন আসে (দ্বিগুণ download নয়)।
+        if (isEnglishVersionSubject(sub)) continue;
         final bool has = Store.instance.questions.any((Question q) =>
             classVisibleIn(q.classNo, classNo) && q.subject == sub);
         if (has) continue;

@@ -505,11 +505,10 @@ class HomeFilter extends StatefulWidget {
 }
 
 class _HomeFilterState extends State<HomeFilter> {
-  int _mode = 0; // 0 পড়া, 1 প্র্যাকটিস, 2 প্রশ্ন বানানো
+  int _mode = 0; // 0 প্র্যাকটিস, 1 প্রশ্ন বানানো (Read বাদ)
   @override
   Widget build(BuildContext context) {
     final List<String> modes = <String>[
-      tr('পড়া', 'Read'),
       tr('প্র্যাকটিস', 'Practice'),
       tr('প্রশ্ন বানানো', 'Make questions'),
     ];
@@ -529,15 +528,14 @@ class _HomeFilterState extends State<HomeFilter> {
         const SizedBox(height: 12),
         FilterCascade(
           key: ValueKey<int>(_mode),
-          buttonText: _mode == 2
+          buttonText: _mode == 1
               ? tr('বিষয় বেছে প্রশ্ন সিলেক্ট করো', 'Pick a subject and select')
               : tr('বিষয় দেখো', 'See subjects'),
           onContinue: (int c, String d) => openSubjects(
             context,
             c,
             d,
-            makeMode: _mode == 2,
-            readMode: _mode == 0,
+            makeMode: _mode == 1,
           ),
         ),
       ],
@@ -589,7 +587,7 @@ void openSubjects(BuildContext context, int classNo, String division,
   );
 }
 
-/// তিন থাকে হোমের প্রবেশ: পড়া / প্র্যাকটিস / প্রশ্ন বানানো।
+/// দুই থাকে হোমের প্রবেশ: প্র্যাকটিস / প্রশ্ন বানানো।
 class ShelfHome extends StatelessWidget {
   const ShelfHome({super.key});
   @override
@@ -674,13 +672,6 @@ class ShelfHome extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          shelf(
-              tr('পড়া', 'Read'),
-              tr('অধ্যায় শীট', 'Chapter sheets'),
-              Icons.auto_stories,
-              const Color(0xFFB45309),
-              () => pick(false, true)),
-          const SizedBox(width: 8),
           shelf(tr('প্র্যাকটিস', 'Practice'), 'Self Test', Icons.timer,
               const Color(0xFFEA580C), () => exameliaTab.value = 2),
           const SizedBox(width: 8),
@@ -1097,9 +1088,12 @@ class SubjectScreen extends StatelessWidget {
         final List<String> inDiv = subjects.where((String sub) {
           final bool has = Store.instance.questions.any((Question q) =>
               classVisibleIn(q.classNo, classNo) &&
-              q.subject == sub &&
+              questionMatchesSubject(q, classNo, sub) &&
               subjectVisibleInDivision(classNo, sub, q.division, d));
-          return has || subjectsFor(classNo, d).contains(sub);
+          // English Version tile তার বাংলা বইয়ের বিভাগেই থাকবে।
+          final String banglaSub =
+              banglaSubjectForEnglishVersion(sub) ?? sub;
+          return has || subjectsFor(classNo, d).contains(banglaSub);
         }).toList();
         if (inDiv.isNotEmpty) sections.add((divisionLabel(d), inDiv));
       }
@@ -1137,36 +1131,89 @@ class SubjectScreen extends StatelessWidget {
     }
 
     Widget tile(String sub) {
+      // HSC tile-এর সংখ্যায় ভেতরের Admission প্রশ্নও ধরা হয়;
+      // কিন্তু pack টানার সিদ্ধান্ত HSC প্রশ্ন আছে কিনা দেখে।
       final int count = Store.instance.questions
           .where((Question q) =>
-              classVisibleIn(q.classNo, classNo) && q.subject == sub)
+              classVisibleIn(q.classNo, classNo) &&
+              questionMatchesSubject(q, classNo, sub))
+          .length;
+      final int exactCount = Store.instance.questions
+          .where((Question q) =>
+              normalizeClassNo(q.classNo) == normalizeClassNo(classNo) &&
+              questionMatchesSubject(q, classNo, sub))
           .length;
       final bool loading = count == 0 &&
           AuthController.instance.isPrefetchingClass(classNo, division);
-      return InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () => openSubject(sub, count),
+      // English Version tile: একই ছবি/রঙ বাংলা বইয়ের মতোই,
+      // কিন্তু tile-এর সব লেখা English-এ (akter, ২০২৬-১২-১৯)।
+      final String? banglaOfEv = banglaSubjectForEnglishVersion(sub);
+      final bool isEv = banglaOfEv != null;
+      final (IconData sIcon, Color sColor) =
+          subjectIcon(banglaOfEv ?? sub);
+      final String evClass = classNo == 9
+          ? 'SSC'
+          : classNo == 11
+              ? 'HSC'
+              : 'Class $classNo';
+      final bool nctb = classNo <= 9; // Class 1-10 NCTB বইয়ের cover-ধাঁচ
+      return TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOutBack,
+        builder: (BuildContext c, double t, Widget? child) =>
+            Transform.scale(scale: 0.92 + 0.08 * t, child: child),
+        child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => openSubject(sub, exactCount),
         child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 14, 8, 10),
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
           decoration: BoxDecoration(
-            color: Theme.of(context).brightness == Brightness.light
-                ? Colors.white
-                : kSurface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: kBorder),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                sColor.withValues(alpha: nctb ? 0.92 : 0.78),
+                sColor.withValues(alpha: 0.55),
+              ],
+            ),
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(4),
+              bottomLeft: Radius.circular(4),
+              topRight: Radius.circular(14),
+              bottomRight: Radius.circular(14),
+            ),
+            border: Border(
+              left: BorderSide(color: sColor, width: 7),
+              top: BorderSide(color: kBorder),
+              right: BorderSide(color: kBorder),
+              bottom: BorderSide(color: kBorder),
+            ),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(color: Color(0x26000000), blurRadius: 8, offset: Offset(0, 4)),
+            ],
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
+              Icon(sIcon, color: Colors.white, size: 30),
               const SizedBox(height: 6),
+              Text(
+                  isEv
+                      ? '${nctb ? 'NCTB · ' : ''}$evClass · English Version'
+                      : nctb
+                          ? 'NCTB · ${classLabel(classNo)}'
+                          : classLabel(classNo),
+                  style: const TextStyle(color: Color(0xE6FFFFFF), fontSize: 10, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
               Expanded(
                 child: Text(sub,
                     textAlign: TextAlign.center,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: kInk,
-                        fontWeight: FontWeight.w800,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
                         fontSize: 14.5,
                         height: 1.3)),
               ),
@@ -1178,12 +1225,18 @@ class SubjectScreen extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                    count > 0
-                        ? tr('${numStr(count)}টি প্রশ্ন',
-                            '${numStr(count)} questions')
-                        : loading
-                            ? tr('লোড হচ্ছে…', 'Loading…')
-                            : tr('প্রশ্ন আসছে', 'Coming'),
+                    isEv
+                        ? count > 0
+                            ? '$count questions'
+                            : loading
+                                ? 'Loading…'
+                                : 'Coming'
+                        : count > 0
+                            ? tr('${numStr(count)}টি প্রশ্ন',
+                                '${numStr(count)} questions')
+                            : loading
+                                ? tr('লোড হচ্ছে…', 'Loading…')
+                                : tr('প্রশ্ন আসছে', 'Coming'),
                     style: TextStyle(
                         color: kPrimary,
                         fontSize: 10.5,
@@ -1191,6 +1244,7 @@ class SubjectScreen extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       );
     }
@@ -1317,7 +1371,7 @@ class ChapterShelfScreen extends StatelessWidget {
                   final List<Question> qs = Store.instance.questions
                       .where((Question q) =>
                           classVisibleIn(q.classNo, classNo) &&
-                          q.subject == subject &&
+                          questionMatchesSubject(q, classNo, subject) &&
                           q.chapter == ch)
                       .toList();
                   final int done = qs
@@ -1596,20 +1650,50 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _division = widget.division;
     _subject = widget.subject;
     _chapter = widget.chapter;
-    _sources.addAll(_sourceOptions());
+    _sources.addAll(_defaultSources());
     AuthController.instance
         .maybeRefreshPack(_classNo, _subject, division: _division);
   }
 
   /// উৎসের তালিকা: data.dart-এর উৎস + এই বিষয়ের প্রশ্নে থাকা
   /// নতুন উৎস (database-এ নতুন বই উঠলে build ছাড়াই দেখা যাবে)।
+  /// Default source: বাংলা বইয়ে English Version filter বন্ধ
+  /// থাকে (EV প্রশ্ন আলাদা tile-এ); filter চালু করলে এখানেও
+  /// দেখা যাবে। English Version tile-এ default চালু।
+  List<String> _defaultSources() {
+    final List<String> all = _sourceOptions();
+    if (!isEnglishVersionSubject(_subject)) {
+      all.remove('english_version');
+    }
+    return all;
+  }
+
   List<String> _sourceOptions() {
     final List<String> result =
         List<String>.of(sourcesForSubject(_classNo, _subject));
+    // HSC বিষয়ের ভেতরে Admission প্রশ্নের আলাদা source filter;
+    // Admission-এর আলাদা বই/tile নেই (akter, ২০২৬-১২-১৯)।
+    if (_classNo == 11 && !result.contains('admission')) {
+      result.add('admission');
+    }
+    // English Version filter-এও থাকবে (akter, ২০২৬-১২-১৯)।
+    if ((englishVersionName(_subject) != null ||
+            isEnglishVersionSubject(_subject)) &&
+        !result.contains('english_version')) {
+      result.add('english_version');
+    }
     for (final Question e in Store.instance.questions) {
-      if (!classVisibleIn(e.classNo, _classNo) || e.subject != _subject) {
+      if (!classVisibleIn(e.classNo, _classNo) ||
+          !subjectMatchesInClass(
+              e.classNo,
+              e.subject,
+              _classNo,
+              banglaSubjectForEnglishVersion(_subject) ?? _subject)) {
         continue;
       }
+      // Admission প্রশ্নের আসল source (book/general) filter-এ নয়,
+      // ওগুলো একটাই 'Admission প্রশ্ন' filter-এ আসে।
+      if (_classNo == 11 && normalizeClassNo(e.classNo) == 13) continue;
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -1626,14 +1710,32 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final String q = _search.trim().toLowerCase();
     return Store.instance.questions.where((Question e) {
       if (!classVisibleIn(e.classNo, _classNo)) return false;
+      final bool isAdmissionInHsc =
+          _classNo == 11 && normalizeClassNo(e.classNo) == 13;
       if (_classNo > 8 &&
+          !isAdmissionInHsc &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
         return false;
       }
-      if (e.subject != _subject) return false;
+      final bool evQ =
+          questionIsEnglishVersion(e.subject, e.sourceLabel, e.division);
+      if (isEnglishVersionSubject(_subject)) {
+        // English Version tile-এর ভেতরে শুধু EV প্রশ্ন।
+        if (!questionMatchesSubject(e, _classNo, _subject)) return false;
+      } else {
+        if (!subjectMatchesInClass(e.classNo, e.subject, _classNo, _subject)) {
+          return false;
+        }
+        // বাংলা বইয়ে EV প্রশ্ন শুধু English Version filter চালু থাকলে।
+        if (evQ && !_sources.contains('english_version')) return false;
+      }
+      if (evQ && !_sources.contains('english_version')) return false;
       if (_chapter.isNotEmpty && e.chapter != _chapter) return false;
-      if (_classNo > 8 && !_sources.contains(e.source)) return false;
+      if (_classNo > 8 &&
+          !_sources.contains(isAdmissionInHsc ? 'admission' : e.source)) {
+        return false;
+      }
       if (_type.isNotEmpty && e.type != _type) return false;
       if (e.source == 'board' &&
           _boardsSel.isNotEmpty &&
@@ -1666,7 +1768,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (!subs.contains(_subject)) _subject = subs.first;
       _sources
         ..clear()
-        ..addAll(_sourceOptions());
+        ..addAll(_defaultSources());
       _chapter = '';
       _boardsSel.clear();
       _year = '';
@@ -1684,7 +1786,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       _chapter = '';
       _sources
         ..clear()
-        ..addAll(_sourceOptions());
+        ..addAll(_defaultSources());
     });
     AuthController.instance
         .maybeRefreshPack(_classNo, _subject, division: _division);
@@ -1707,7 +1809,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _chapter = '';
     _sources
       ..clear()
-      ..addAll(_sourceOptions());
+      ..addAll(_defaultSources());
     _boardsSel.clear();
     _year = '';
     _type = '';
@@ -1983,7 +2085,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                     _chapter = '';
                     _sources
                       ..clear()
-                      ..addAll(_sourceOptions());
+                      ..addAll(_defaultSources());
                   }));
               AuthController.instance
                   .maybeRefreshPack(_classNo, v, division: _division);

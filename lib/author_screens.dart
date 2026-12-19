@@ -1344,6 +1344,14 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
           }
           values = all.toList();
         }
+        // English Version বিষয়ও filter-এ থাকবে।
+        final List<String> withEv = <String>[];
+        for (final String v in values) {
+          withEv.add(v);
+          final String? ev = englishVersionName(v);
+          if (ev != null && !values.contains(ev)) withEv.add(ev);
+        }
+        values = withEv;
       case 'chapter':
         values = _subject.isEmpty
             ? const <String>[]
@@ -1351,7 +1359,11 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
       case 'source':
         values = _classNo == null
             ? sourceNames.keys.toList()
-            : sourcesForSubject(_classNo!, _subject);
+            : <String>{
+                ...sourcesForSubject(_classNo!, _subject),
+                if (_classNo == 11) 'admission',
+                'english_version',
+              }.toList();
       case 'board':
         values = boards;
       case 'year':
