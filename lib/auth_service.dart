@@ -137,7 +137,7 @@ class AuthController extends ChangeNotifier {
               // otp_expired/flow_state_expired হচ্ছিল (verifier
               // overwrite/মেয়াদ)। Implicit flow-তে token সরাসরি
               // deep link-এ আসে, code exchange-ই নেই।
-              authFlowType: AuthFlowType.implicit,
+              authFlowType: AuthFlowType.pkce,
               detectSessionInUri: true,
             ));
         _supabaseReady = true;
@@ -165,7 +165,14 @@ class AuthController extends ChangeNotifier {
       // initialSession-এর ফাঁকা event দিয়ে restored session মুছবে না।
       final Session? session = state.session ?? _db.auth.currentSession;
       if (state.event == AuthChangeEvent.signedOut) {
-        unawaited(_onSession(null));
+        // Spurious signedOut (token refresh race) দিয়ে login ভাঙবে না:
+        // session এখনো থাকলে সেটাই রাখা হয়, না থাকলে refresh চেষ্টা।
+        final Session? cur = _db.auth.currentSession;
+        if (cur != null) {
+          unawaited(_onSession(cur));
+        } else {
+          unawaited(_recoverSession());
+        }
       } else {
         unawaited(_onSession(session));
       }
@@ -245,7 +252,12 @@ class AuthController extends ChangeNotifier {
       );
       // Google দিয়ে প্রথমবার এলে name/username+password setup শেষ না করে
       // Home-এ যাওয়া যাবে না (MyChat-এর মতো নিয়ম, metadata flag দিয়ে)।
+      final bool oldAccount = DateTime.now()
+              .toUtc()
+              .difference(DateTime.parse(u.createdAt).toUtc()) >
+          const Duration(minutes: 15);
       if (meta['account_setup'] != true &&
+          !oldAccount &&
           !await _setupAlreadyDone(u.id)) {
         phase = AuthPhase.needsProfileSetup;
         notifyListeners();
@@ -437,19 +449,39 @@ class AuthController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void abandonSignupHold() {
+    signupHold = false;
+  }
+
+  Future<void> _recoverSession() async {
+    try {
+      final AuthResponse r = await _db.auth.refreshSession();
+      if (r.session != null) {
+        await _onSession(r.session);
+        return;
+      }
+    } catch (_) {}
+    if (_db.auth.currentSession == null && !signupHold) {
+      await _onSession(null);
+    }
+  }
+
   Future<void> signIn(String email, String password) async {
     await init();
-    await _db.auth.signInWithPassword(
+    signupHold = false;
+    final AuthResponse r = await _db.auth.signInWithPassword(
       email: email.trim(),
       password: password,
     );
+    await _onSession(r.session ?? _db.auth.currentSession);
   }
 
   Future<void> signInWithGoogle() async {
     await init();
+    signupHold = false;
     final DateTime now = DateTime.now();
     if (_googleLaunchedAt != null &&
-        now.difference(_googleLaunchedAt!) < const Duration(seconds: 10)) {
+        now.difference(_googleLaunchedAt!) < const Duration(seconds: 30)) {
       throw StateError('google-already-open');
     }
     _googleLaunchedAt = now;
@@ -490,7 +522,11 @@ class AuthController extends ChangeNotifier {
       return;
     }
     final Session? session = _db.auth.currentSession;
-    if (session != null) await _onSession(session);
+    if (session != null) {
+      await _onSession(session);
+    } else if (_googleLaunchedAt != null) {
+      await _recoverSession();
+    }
   }
 
   Future<void> sendPasswordResetCode(String email) async {

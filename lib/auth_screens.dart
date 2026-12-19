@@ -466,7 +466,7 @@ class _AuthScreenState extends State<AuthScreen>
             ],
             selected: <bool>{_isSignup},
             onSelectionChanged: (Set<bool> v) =>
-                setState(() => _isSignup = v.first),
+                setState(() { _isSignup = v.first; if (!_isSignup) AuthController.instance.abandonSignupHold(); }),
           ),
           const SizedBox(height: 16),
           TextField(
