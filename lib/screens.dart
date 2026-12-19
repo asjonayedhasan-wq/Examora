@@ -7435,26 +7435,37 @@ class FormulaPackScreen extends StatelessWidget {
                       in ((ch)['formulas'] as List<dynamic>? ?? <dynamic>[]))
                     Card(
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 16),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: <Widget>[
                             if ('${(f as Map)['title'] ?? ''}'.isNotEmpty)
                               Text('${f['title']}',
+                                  textAlign: TextAlign.center,
                                   style: const TextStyle(
+                                      fontSize: 17,
                                       fontWeight: FontWeight.w800)),
                             Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              child: Center(
-                                  child: MathText('${f['formula'] ?? ''}',
-                                      style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w700))),
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: MathText('${f['formula'] ?? ''}',
+                                    style: const TextStyle(
+                                        fontSize: 34,
+                                        fontWeight: FontWeight.w900)),
+                              ),
                             ),
-                            if ('${f['note'] ?? ''}'.isNotEmpty)
-                              Text('${f['note']}',
-                                  style:
-                                      TextStyle(color: kMuted, fontSize: 13)),
+                            // পরিচয়: প্রতিটা চিহ্ন আলাদা লাইনে, মাঝখানে,
+                            // সূত্রের অর্ধেক font-এ (34-এর অর্ধেক 17)।
+                            for (final dynamic sym
+                                in ((f)['symbols'] as List<dynamic>? ??
+                                    <dynamic>[]))
+                              Text(
+                                  '${(sym as Map)['symbol'] ?? ''} = ${sym['meaning'] ?? ''}',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      color: kMuted, fontSize: 17)),
                           ],
                         ),
                       ),
