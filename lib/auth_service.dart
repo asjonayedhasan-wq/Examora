@@ -1060,7 +1060,7 @@ class AuthController extends ChangeNotifier {
                       ?.toInt() ??
                   0;
           if (DateTime.now().millisecondsSinceEpoch - at <
-              const Duration(minutes: 30).inMilliseconds) {
+              const Duration(minutes: 2).inMilliseconds) {
             return;
           }
         }
@@ -1111,7 +1111,7 @@ class AuthController extends ChangeNotifier {
             classVisibleIn(q.classNo, classNo) && q.subject == sub);
         if (has) continue;
         final int at = (stamps['$classNo|$sub'] as num?)?.toInt() ?? 0;
-        if (now - at < const Duration(minutes: 30).inMilliseconds) continue;
+        if (now - at < const Duration(minutes: 2).inMilliseconds) continue;
         todo.add(sub);
       }
       for (int i = 0; i < todo.length; i += 3) {
