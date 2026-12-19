@@ -121,6 +121,16 @@ class Question {
       return int.tryParse(t.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1;
     }
 
+    // JSON-এ figure/image field থাকলে stem-এ [figure:...] হয়ে
+    // ঢোকে — আলাদা DB column ছাড়াই sync/PDF-এ চিত্র থাকে।
+    String stemText = (j['stem'] ?? '').toString();
+    final String figure =
+        (j['figure'] ?? j['image'] ?? j['imageUrl'] ?? j['image_url'] ?? '')
+            .toString()
+            .trim();
+    if (figure.isNotEmpty && !stemText.contains('[figure:')) {
+      stemText = '$stemText\n[figure:$figure]';
+    }
     return Question(
       id: remapQuestionId((j['id'] ?? '').toString().trim()),
       classNo: normalizeClassNo(parseClass(j['classNo'] ?? j['class_no'])),
@@ -129,7 +139,7 @@ class Question {
       chapter: (j['chapter'] ?? '').toString(),
       source: (j['source'] ?? 'general').toString(),
       type: (j['type'] ?? 'mcq').toString(),
-      stem: (j['stem'] ?? '').toString(),
+      stem: stemText,
       options: optionList.map((dynamic e) => e.toString()).toList(),
       board: (j['board'] ?? '').toString(),
       year: (j['year'] ?? '').toString(),
@@ -203,7 +213,7 @@ class Store extends ChangeNotifier {
   /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়,
   /// ভাষা 'bn' (বাংলা) / 'en' (English)।
   String themeName = 'white';
-  double fontScale = 1.0;
+  double fontScale = 1.12; // default বড়, পড়তে আরাম
   String language = 'bn'; // নতুন user/first open: বাংলা default
 
   /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
@@ -342,7 +352,7 @@ class Store extends ChangeNotifier {
             jsonDecode(setRaw) as Map<String, dynamic>;
         themeName = (j['theme'] ?? 'white').toString();
         fontScale =
-            ((j['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.35);
+            ((j['fontScale'] as num?)?.toDouble() ?? 1.12).clamp(0.85, 1.35);
         language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
         watermarkEnabled = j['watermark'] != false;
       } catch (_) {}

@@ -101,6 +101,10 @@ class AuthController extends ChangeNotifier {
   DateTime? _googleLaunchedAt;
   bool _hasPendingSession = false;
 
+  /// MyChat-এর মতো signupHold: email code যাচাই + username/password
+  /// set শেষ না হওয়া পর্যন্ত session থাকলেও Home-এ যাবে না।
+  bool signupHold = false;
+
   SupabaseClient get _db => Supabase.instance.client;
   User? get user => supabaseConfigured ? _db.auth.currentUser : null;
   bool get signedIn => phase == AuthPhase.signedIn;
@@ -226,6 +230,12 @@ class AuthController extends ChangeNotifier {
         return;
       }
       final User u = session.user;
+      if (signupHold) {
+        // Signup-এর মাঝখানে: code মিললেও username+password বাকি।
+        phase = AuthPhase.signedOut;
+        notifyListeners();
+        return;
+      }
       final Map<String, dynamic> meta = u.userMetadata ?? <String, dynamic>{};
       profile = UserProfile(
         id: u.id,
@@ -368,40 +378,63 @@ class AuthController extends ChangeNotifier {
 
   // ---------- Sign up / Login ----------
 
-  /// Sign up শেষে session না পেলে (email verification বাকি) true ফেরত দেয়,
-  /// তখন OTP code-এর screen দেখাতে হবে।
-  Future<bool> signUp({
-    required String name,
-    required String username,
-    required String email,
-    required String password,
-  }) async {
+  /// MyChat-এর হুবহু signup: আগে শুধু email, Gmail/email-এ
+  /// verification code যাবে। Code মিললে তবেই username +
+  /// নতুন password + confirm password।
+  Future<void> sendSignupCode(String email) async {
     await init();
-    final AuthResponse res = await _db.auth.signUp(
-      email: email.trim(),
-      password: password,
-      data: <String, dynamic>{
-        'name': name.trim(),
-        'username': username.trim(),
-        'account_setup': true,
-      },
-      emailRedirectTo: _redirectTo,
-    );
-    return res.session == null;
+    signupHold = true;
+    try {
+      await _db.auth.signInWithOtp(
+        email: email.trim(),
+        shouldCreateUser: true,
+      );
+    } catch (_) {
+      signupHold = false;
+      rethrow;
+    }
   }
 
-  Future<void> verifySignupCode(String email, String code) async {
+  /// Code যাচাই। এই email-এ আগেই account থাকলে false ফেরত
+  /// দেয় (password বদলানো হয় না, login করতে বলতে হবে);
+  /// নতুন account হলে true — এরপর username+password setup।
+  Future<bool> verifySignupCode(String email, String code) async {
     await init();
-    await _db.auth.verifyOTP(
+    signupHold = true;
+    final AuthResponse r = await _db.auth.verifyOTP(
       email: email.trim(),
       token: code.trim(),
-      type: OtpType.signup,
+      type: OtpType.email,
     );
+    final User? u = r.user ?? _db.auth.currentUser;
+    if (u == null) {
+      signupHold = false;
+      throw const AuthException('Verification failed');
+    }
+    final Duration age =
+        DateTime.now().toUtc().difference(DateTime.parse(u.createdAt).toUtc());
+    if (age > const Duration(minutes: 15)) {
+      signupHold = false;
+      await _db.auth.signOut();
+      return false;
+    }
+    return true;
   }
 
   Future<void> resendSignupCode(String email) async {
     await init();
-    await _db.auth.resend(type: OtpType.signup, email: email.trim());
+    await _db.auth.signInWithOtp(
+      email: email.trim(),
+      shouldCreateUser: true,
+    );
+  }
+
+  /// Signup বাতিল: session ফেলে আবার signup tab-এ।
+  Future<void> cancelSignup() async {
+    signupHold = false;
+    try {
+      await _db.auth.signOut();
+    } catch (_) {}
   }
 
   Future<void> signIn(String email, String password) async {
@@ -416,7 +449,7 @@ class AuthController extends ChangeNotifier {
     await init();
     final DateTime now = DateTime.now();
     if (_googleLaunchedAt != null &&
-        now.difference(_googleLaunchedAt!) < const Duration(seconds: 90)) {
+        now.difference(_googleLaunchedAt!) < const Duration(seconds: 10)) {
       throw StateError('google-already-open');
     }
     _googleLaunchedAt = now;
@@ -425,7 +458,39 @@ class AuthController extends ChangeNotifier {
       OAuthProvider.google,
       redirectTo: _redirectTo,
       authScreenLaunchMode: LaunchMode.externalApplication,
+      // MyChat-এর মতো প্রতিবার account বেছে নেওয়ার সুযোগ
+      queryParams: const <String, String>{'prompt': 'select_account'},
     );
+    // Browser থেকে ফেরার session event কোনো কারণে miss হলে
+    // polling দিয়ে ধরা হবে — account বেছে নেওয়ার পর
+    // login না হয়ে আটকে থাকবে না।
+    unawaited(_pollGoogleSession());
+  }
+
+  Future<void> _pollGoogleSession() async {
+    for (int i = 0; i < 60; i++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (phase == AuthPhase.signedIn ||
+          phase == AuthPhase.needsProfileSetup) {
+        return;
+      }
+      final Session? session = _db.auth.currentSession;
+      if (session != null) {
+        await _onSession(session);
+        return;
+      }
+    }
+  }
+
+  /// App-এ ফিরে এলে (browser থেকে) session থাকলে login সম্পূর্ণ করে।
+  Future<void> checkSession() async {
+    if (!_supabaseReady || signupHold) return;
+    if (phase == AuthPhase.signedIn ||
+        phase == AuthPhase.needsProfileSetup) {
+      return;
+    }
+    final Session? session = _db.auth.currentSession;
+    if (session != null) await _onSession(session);
   }
 
   Future<void> sendPasswordResetCode(String email) async {
@@ -448,19 +513,23 @@ class AuthController extends ChangeNotifier {
       type: OtpType.recovery,
     );
     await _db.auth.updateUser(UserAttributes(password: newPassword));
+    await _db.auth.signOut();
   }
 
-  /// Google প্রথমবার: name/username + password set করে setup শেষ করে।
+  /// Signup code-এর পর / Google প্রথমবার: username + নতুন
+  /// password set করে setup শেষ করে (MyChat-এর মতো, নাম লাগে না)।
   Future<void> completeProfileSetup({
-    required String name,
+    String name = '',
     required String username,
     required String password,
   }) async {
+    final String keepName =
+        name.trim().isNotEmpty ? name.trim() : (profile?.name ?? '');
     await _db.auth.updateUser(
       UserAttributes(
         password: password,
         data: <String, dynamic>{
-          'name': name.trim(),
+          'name': keepName,
           'username': username.trim(),
           'account_setup': true,
         },
@@ -471,10 +540,11 @@ class AuthController extends ChangeNotifier {
       await _db.from('profiles').upsert(<String, dynamic>{
         'id': u.id,
         'email': u.email ?? '',
-        'name': name.trim(),
+        'name': keepName,
         'username': username.trim(),
       });
     }
+    signupHold = false;
     await _onSession(_db.auth.currentSession);
   }
 
@@ -502,6 +572,7 @@ class AuthController extends ChangeNotifier {
       throw StateError('wrong-current-password');
     }
     await _db.auth.updateUser(UserAttributes(password: newPassword));
+    await _db.auth.signOut();
   }
 
   /// Google দিয়ে sign in করা অ্যাকাউন্ট কিনা (identity দেখে)।

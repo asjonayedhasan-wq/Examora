@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 /// Renders plain question text with book / Word-equation style maths.
@@ -32,6 +34,20 @@ class MathText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // চিত্র: [figure:...] থাকলে লেখার নিচে চিত্র দেখায়।
+    if ((text.contains('[figure:') || text.contains('[চিত্র:')) &&
+        maxLines == null) {
+      final (String clean, List<String> figs) = splitFigures(text);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (clean.isNotEmpty)
+            MathText(clean, style: style, textAlign: textAlign),
+          for (final String f in figs) QuestionFigure(f),
+        ],
+      );
+    }
     // CQ stem: উদ্দীপক first, then ক./খ./গ./ঘ. each on its own line.
     // Code fences are left alone here; the non-code parts recurse into
     // MathText below and get formatted there.
@@ -91,14 +107,16 @@ class MathText extends StatelessWidget {
     // scaling off for the RichText itself (otherwise it would apply twice).
     final fontSize =
         MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14);
-    // প্রশ্নপত্রের মতো সুন্দর বাংলা: Hind Siliguri (SIL OFL 1.1,
-    // assets/fonts/OFL.txt), স্বাভাবিক ওজন — stem/option/answer
-    // bold দেখাবে না, line height একটু বেশি যাতে পড়তে আরাম হয়।
+    // প্রশ্নপত্রের মতো সুন্দর বাংলা: SolaimanLipi (SIL OFL),
+    // English Times-like LiberationSerif — Bangla glyph
+    // fallback-এ SolaimanLipi। স্বাভাবিক ওজন, line height বেশি।
     final FontWeight w = base.fontWeight ?? FontWeight.normal;
     final effective = base.copyWith(
       fontSize: fontSize,
-      fontFamily: 'HindSiliguri',
+      fontFamily: 'LiberationSerif',
       fontFamilyFallback: const <String>[
+        'SolaimanLipi',
+        'HindSiliguri',
         'Noto Serif Bengali',
         'Noto Sans Bengali',
         'serif',
@@ -1209,4 +1227,158 @@ class _Parser {
     'ᵥ': 'v',
     'ₓ': 'x',
   };
+}
+
+/// প্রশ্নের চিত্র: stem-এ [figure:...] থাকলে ছবি/আঁকা চিত্র দেখায়।
+/// [figure:https://...] ছবির link, [figure:data:image/png;base64,...]
+/// [figure:triangle] [figure:right-triangle] [figure:circle]
+/// [figure:rectangle] — label চাইলে [figure:triangle:A,B,C]
+class QuestionFigure extends StatelessWidget {
+  const QuestionFigure(this.spec, {super.key});
+  final String spec;
+
+  @override
+  Widget build(BuildContext context) {
+    final String s = spec.trim();
+    Widget child;
+    if (s.startsWith('http://') || s.startsWith('https://')) {
+      child = Image.network(
+        s,
+        height: 180,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      );
+    } else if (s.startsWith('data:image')) {
+      final int comma = s.indexOf(',');
+      child = comma < 0
+          ? const SizedBox.shrink()
+          : Image.memory(
+              Uri.parse(s).data?.contentAsBytes() ??
+                  Uint8List.fromList(const <int>[]),
+              height: 180,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            );
+    } else {
+      child = CustomPaint(
+        size: const Size(220, 160),
+        painter: _FigurePainter(s),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Center(child: child),
+    );
+  }
+}
+
+class _FigurePainter extends CustomPainter {
+  _FigurePainter(this.spec);
+  final String spec;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint line = Paint()
+      ..color = Colors.black87
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    final List<String> parts = spec.split(':');
+    final String kind = parts.first.trim().toLowerCase();
+    final List<String> labels = parts.length > 1
+        ? parts[1].split(',').map((String e) => e.trim()).toList()
+        : <String>[];
+    String label(int i, String fallback) =>
+        i < labels.length && labels[i].isNotEmpty ? labels[i] : fallback;
+    void drawLabel(String text, Offset at) {
+      final TextPainter tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: const TextStyle(
+            color: Colors.black87,
+            fontSize: 15,
+            fontFamily: 'LiberationSerif',
+            fontFamilyFallback: <String>['SolaimanLipi'],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
+    }
+
+    if (kind == 'circle') {
+      final Offset c = Offset(size.width / 2, size.height / 2);
+      canvas.drawCircle(c, 62, line);
+      canvas.drawLine(c, c + const Offset(62, 0), line);
+      canvas.drawCircle(c, 2.5, Paint()..color = Colors.black87);
+      drawLabel(label(0, 'O'), c + const Offset(-12, -12));
+      drawLabel(label(1, 'r'), c + const Offset(31, -12));
+      return;
+    }
+    if (kind == 'rectangle' || kind == 'square') {
+      final Rect r = Rect.fromLTWH(35, 25, size.width - 70, size.height - 50);
+      canvas.drawRect(r, line);
+      drawLabel(label(0, 'A'), r.topLeft + const Offset(-10, -10));
+      drawLabel(label(1, 'B'), r.topRight + const Offset(10, -10));
+      drawLabel(label(2, 'C'), r.bottomRight + const Offset(10, 10));
+      drawLabel(label(3, 'D'), r.bottomLeft + const Offset(-10, 10));
+      return;
+    }
+    // triangle / right-triangle (default)
+    final bool right = kind.contains('right');
+    final Offset a = right
+        ? const Offset(45, 25)
+        : Offset(size.width / 2, 22);
+    final Offset b = const Offset(45, 135);
+    final Offset c = Offset(size.width - 45, 135);
+    final Path path = Path()
+      ..moveTo(a.dx, a.dy)
+      ..lineTo(b.dx, b.dy)
+      ..lineTo(c.dx, c.dy)
+      ..close();
+    canvas.drawPath(path, line);
+    if (right) {
+      canvas.drawRect(
+          Rect.fromLTWH(b.dx, b.dy - 16, 16, 16), line);
+    }
+    drawLabel(label(0, 'A'), a + const Offset(0, -13));
+    drawLabel(label(1, 'B'), b + const Offset(-13, 8));
+    drawLabel(label(2, 'C'), c + const Offset(13, 8));
+  }
+
+  @override
+  bool shouldRepaint(_FigurePainter oldDelegate) => oldDelegate.spec != spec;
+}
+
+/// stem থেকে [figure:...] আলাদা করে (লেখা, figure spec list) দেয়।
+(String, List<String>) splitFigures(String text) {
+  final RegExp re = RegExp(r'\[figure:([^\]]+)\]');
+  final List<String> figs =
+      re.allMatches(text).map((RegExpMatch m) => m.group(1)!).toList();
+  String clean = text.replaceAll(re, '');
+  // Data-তে থাকা [চিত্র: ABC সমকোণী ত্রিভুজ, B বিন্দুতে সমকোণ...]
+  // বর্ণনা থেকে আসল চিত্র আঁকা হয় (trigonometry/geometry)।
+  final RegExp bn = RegExp(r'\[চিত্র:\s*([^\]]+)\]');
+  clean = clean.replaceAllMapped(bn, (Match m) {
+    final String desc = m.group(1)!;
+    final String? spec = figureSpecFromDescription(desc);
+    if (spec == null) return m.group(0)!;
+    figs.add(spec);
+    return '';
+  });
+  return (clean.trim(), figs);
+}
+
+/// চিত্রের বর্ণনা থেকে আঁকার spec; চেনা না গেলে null (লেখা থাকবে)।
+String? figureSpecFromDescription(String desc) {
+  final RegExp tri = RegExp(r'([A-Z])([A-Z])([A-Z])');
+  final RegExpMatch? tm = tri.firstMatch(desc);
+  final String labels =
+      tm == null ? '' : ':${tm.group(1)},${tm.group(2)},${tm.group(3)}';
+  if (desc.contains('সমকোণী ত্রিভুজ')) return 'right-triangle$labels';
+  if (desc.contains('ত্রিভুজ')) return 'triangle$labels';
+  if (desc.contains('বৃত্ত')) return 'circle';
+  if (desc.contains('আয়ত') || desc.contains('বর্গ')) {
+    return 'rectangle$labels';
+  }
+  return null;
 }

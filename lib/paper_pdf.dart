@@ -117,8 +117,17 @@ int paperQuestionCost(Question q, {bool withAnswer = false}) {
 /// প্রশ্নপত্রে উত্তর কখনো নয়: stem-এর ভেতরে ঢুকে থাকা
 /// 'উত্তর: ...' অংশ ও OCR-এর � চিহ্ন কাগজে দেখানো হয় না
 /// (উত্তর শুধু আলাদা উত্তরমালায়)।
+/// CQ-র marks bracket বাদ: ক. ... [১]  খ. ... [২]  [১+২+৩+৪]
+/// Math interval [0, 1] থাকবে (comma আছে বলে মিলবে না)।
+String stripCqMarks(String stem) {
+  return stem
+      .replaceAll(
+          RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\]'), '')
+      .replaceAll(RegExp(r'\s*\[নম্বর[^\]]*\]'), '');
+}
+
 String cleanPaperStem(String stem) {
-  String s = stem.replaceAll('�', '');
+  String s = stripCqMarks(stem.replaceAll('�', ''));
   final RegExp ans = RegExp(r'\s*(নমুনা\s*)?উত্তর\s*[:ঃ].*$', dotAll: true);
   s = s.replaceAll(ans, '');
   return s.trim();
@@ -135,31 +144,46 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        // Number line-এ শুধু number, board+year একদম ডানদিকে;
+        // প্রশ্নের লেখা পরের line থেকে পুরো width জুড়ে।
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Expanded(
-              child: MathText(
-                '${numStr(serial)}. ${cleanPaperStem(q.stem)}',
-                style: TextStyle(
-                  fontSize: f.fontSize,
-                  color: Colors.black,
-                  height: f.lineHeight,
-                  fontWeight: f.boldStem ? FontWeight.w700 : FontWeight.w400,
-                ),
+            Text(
+              '${numStr(serial)}.',
+              style: TextStyle(
+                fontSize: f.fontSize,
+                color: Colors.black,
+                height: f.lineHeight,
+                fontWeight: FontWeight.w700,
               ),
             ),
+            const Spacer(),
             if (f.boardTag && q.source == 'board' && q.board.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
+              Flexible(
                 child: Text(
                   q.year.isEmpty
                       ? boardTitle(q.board)
                       : '${boardTitle(q.board)} · ${q.year}',
-                  style: const TextStyle(fontSize: 11, color: Colors.black54),
+                  textAlign: TextAlign.right,
+                  style:
+                      const TextStyle(fontSize: 11, color: Colors.black54),
                 ),
               ),
           ],
+        ),
+        const SizedBox(height: 2),
+        SizedBox(
+          width: double.infinity,
+          child: MathText(
+            cleanPaperStem(q.stem),
+            style: TextStyle(
+              fontSize: f.fontSize,
+              color: Colors.black,
+              height: f.lineHeight,
+              fontWeight: f.boldStem ? FontWeight.w700 : FontWeight.w400,
+            ),
+          ),
         ),
         if (!answerOnly && q.options.isNotEmpty) ...<Widget>[
           const SizedBox(height: 6),

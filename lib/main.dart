@@ -57,7 +57,11 @@ class ExameliaApp extends StatelessWidget {
             // English: Times-ধাঁচের Liberation Serif; বাংলা glyph
             // এতে নেই বলে Hind Siliguri fallback-এ সুন্দর বাংলায় আসে।
             fontFamily: 'LiberationSerif',
-            fontFamilyFallback: const <String>['HindSiliguri', 'serif'],
+            fontFamilyFallback: const <String>[
+              'SolaimanLipi',
+              'HindSiliguri',
+              'serif'
+            ],
             brightness: pal.brightness,
             scaffoldBackgroundColor: pal.bg,
             colorScheme: ColorScheme.fromSeed(

@@ -22,6 +22,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   fonts:
+    - family: SolaimanLipi
+      fonts:
+        - asset: assets/fonts/SolaimanLipi.ttf
     - family: HindSiliguri
       fonts:
         - asset: assets/fonts/HindSiliguri-Regular.ttf

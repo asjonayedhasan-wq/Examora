@@ -1471,33 +1471,13 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Expanded(
-                                        child: MathText(
-                                            '${numStr(i + 1)}. ${q.stem}',
-                                            style: TextStyle(
-                                                color: kInk,
-                                                fontSize: 15,
-                                                height: 1.55)),
-                                      ),
-                                      if (q.source == 'board' &&
-                                          q.board.isNotEmpty)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(left: 8),
-                                          child: Text(
-                                            q.year.isEmpty
-                                                ? boardTitle(q.board)
-                                                : '${boardTitle(q.board)} · ${q.year}',
-                                            style: TextStyle(
-                                                fontSize: 11, color: kMuted),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
+                                  questionStemBlock(
+                                      i + 1,
+                                      q,
+                                      TextStyle(
+                                          color: kInk,
+                                          fontSize: 15,
+                                          height: 1.55)),
                                   if (q.options.isNotEmpty) ...<Widget>[
                                     const SizedBox(height: 8),
                                     Wrap(
@@ -2530,6 +2510,43 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 }
 
+
+/// প্রশ্নের format (printed paper-এর মতো): number line-এ শুধু
+/// number বামে, board name + year একদম ডানদিকে; প্রশ্নের লেখা
+/// পরের line থেকে পুরো width জুড়ে। CQ marks bracket থাকে না।
+Widget questionStemBlock(int number, Question q, TextStyle style) {
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '${numStr(number)}.',
+            style: style.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const Spacer(),
+          if (q.source == 'board' && q.board.isNotEmpty)
+            Flexible(
+              child: Text(
+                q.year.isEmpty
+                    ? boardTitle(q.board)
+                    : '${boardTitle(q.board)} · ${q.year}',
+                textAlign: TextAlign.right,
+                style: TextStyle(fontSize: 12, color: kMuted),
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      SizedBox(
+        width: double.infinity,
+        child: MathText(stripCqMarks(q.stem), style: style),
+      ),
+    ],
+  );
+}
+
 class QuestionCard extends StatefulWidget {
   const QuestionCard({
     super.key,
@@ -2663,7 +2680,7 @@ class _QuestionCardState extends State<QuestionCard> {
             SizedBox(
               width: double.infinity,
               child: MathText(
-                q.stem,
+                stripCqMarks(q.stem),
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
@@ -3170,7 +3187,12 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             minLines: 2,
             maxLines: 6,
             decoration: InputDecoration(
-                hintText: tr('প্রশ্নটা এখানে লেখো', 'Write the question here')),
+              hintText: tr('প্রশ্নটা এখানে লেখো', 'Write the question here'),
+              helperText: tr(
+                  'চিত্র লাগলে শেষে লেখো: [figure:triangle] / [figure:right-triangle] / [figure:circle] / ছবির link',
+                  'For a figure add at the end: [figure:triangle] / [figure:right-triangle] / [figure:circle] / image link'),
+              helperMaxLines: 2,
+            ),
           ),
           if (_type == 'mcq') ...<Widget>[
             SectionTitle(tr('অপশন (উত্তর দিতে হবে না)',
@@ -3660,10 +3682,15 @@ class _SortScreenState extends State<SortScreen> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
             child: TextField(
               controller: _name,
+              onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: tr('সেটের নাম *', 'Set name *'),
                 hintText:
                     tr('যেমন: বাংলা মডেল টেস্ট ১', 'e.g. Bangla Model Test 1'),
+                helperText: _name.text.trim().isEmpty
+                    ? tr('নাম লিখলেই Preview, PDF আর Save চালু হবে',
+                        'Write a name to enable Preview, PDF and Save')
+                    : null,
               ),
             ),
           ),
@@ -3821,7 +3848,7 @@ class _SortScreenState extends State<SortScreen> {
               children: <Widget>[
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _list.isEmpty
+                    onPressed: _list.isEmpty || _name.text.trim().isEmpty
                         ? null
                         : () {
                             Navigator.of(context).push(
@@ -3843,7 +3870,7 @@ class _SortScreenState extends State<SortScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _list.isEmpty
+                    onPressed: _list.isEmpty || _name.text.trim().isEmpty
                         ? null
                         : () => downloadPaper(
                               context,
@@ -3862,7 +3889,7 @@ class _SortScreenState extends State<SortScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: ElevatedButton(
-              onPressed: _save,
+              onPressed: _name.text.trim().isEmpty ? null : _save,
               child: Text(tr('সেট সেভ করো', 'Save set')),
             ),
           ),
@@ -4406,15 +4433,15 @@ class _PracticeScreenState extends State<PracticeScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              MathText(
-                                '${numStr(i + 1)}. ${q.stem}',
-                                style: TextStyle(
+                              questionStemBlock(
+                                i + 1,
+                                q,
+                                TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w600,
                                   color: kInk,
                                   height: 1.45,
-                                ),
-                              ),
+                                )),
                               if (q.options.isNotEmpty) ...<Widget>[
                                 const SizedBox(height: 10),
                                 Wrap(
@@ -5269,8 +5296,8 @@ class AnswerKeyScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        MathText('${numStr(n)}. ${q.stem}',
-                            style: TextStyle(color: kInk, height: 1.45)),
+                        questionStemBlock(n, q,
+                            TextStyle(color: kInk, height: 1.45)),
                         const SizedBox(height: 6),
                         MathText('${tr('উত্তর', 'Answer')}: ${q.answer}',
                             style: TextStyle(
@@ -6354,10 +6381,15 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 ),
                 TextField(
                   controller: _name,
+                  onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: tr('সেটের নাম *', 'Set name *'),
                     hintText:
                         tr('যেমন: Auto মডেল টেস্ট ১', 'e.g. Auto Model Test 1'),
+                    helperText: _name.text.trim().isEmpty
+                        ? tr('নাম লিখলেই Preview আর Save চালু হবে',
+                            'Write a name to enable Preview and Save')
+                        : null,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -6365,18 +6397,21 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                   children: <Widget>[
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => PaperPreviewScreen(
+                        onPressed: _name.text.trim().isEmpty
+                            ? null
+                            : () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => PaperPreviewScreen(
                                 title: _name.text.trim().isEmpty
                                     ? tr('প্রশ্নপত্র', 'Question paper')
                                     : _name.text.trim(),
-                                questions: List<Question>.of(_generated),
-                              ),
-                            ),
-                          );
-                        },
+                                      questions:
+                                          List<Question>.of(_generated),
+                                    ),
+                                  ),
+                                );
+                              },
                         icon: const Icon(Icons.description_outlined),
                         label: Text(tr('A4 প্রশ্নপত্র', 'A4 question paper')),
                       ),
@@ -6402,7 +6437,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 ),
                 const SizedBox(height: 10),
                 ElevatedButton.icon(
-                  onPressed: _saveSet,
+                  onPressed: _name.text.trim().isEmpty ? null : _saveSet,
                   icon: const Icon(Icons.save),
                   label: Text(tr('সেট সেভ করো', 'Save set')),
                 ),
@@ -6906,15 +6941,15 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            MathText(
-                              '${numStr(i + 1)}. ${q.stem}',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: kInk,
-                                height: 1.45,
-                              ),
-                            ),
+                            questionStemBlock(
+                                i + 1,
+                                q,
+                                TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: kInk,
+                                  height: 1.45,
+                                )),
                             if (q.options.isNotEmpty) ...<Widget>[
                               const SizedBox(height: 10),
                               ...List<Widget>.generate(q.options.length,

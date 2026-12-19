@@ -137,22 +137,30 @@ class AuthLoadingScreen extends StatelessWidget {
   }
 }
 
-/// Login + Sign up একই জায়গায়, tab বদলে।
+/// Login + Sign up — MyChat-এর হুবহু system:
+/// Sign up: শুধু email → Gmail/email-এ verification code →
+/// code মিললে username + নতুন password + confirm password।
+/// Login: email + password, অথবা Continue with Google এক click-এ
+/// (আগে sign up করা থাকলে সরাসরি ঢুকবে; প্রথমবার হলে
+/// username + password set করতে হবে)।
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen> {
+class _AuthScreenState extends State<AuthScreen>
+    with WidgetsBindingObserver {
   bool _isSignup = false;
   bool _busy = false;
   bool _showPassword = false;
-  final TextEditingController _name = TextEditingController();
+  // signup ধাপ: 0 = email, 1 = code, 2 = username+password
+  int _step = 0;
   final TextEditingController _username = TextEditingController();
   final TextEditingController _email = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _password2 = TextEditingController();
+  final TextEditingController _code = TextEditingController();
 
   Object? _shownAuthError;
 
@@ -167,64 +175,152 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     AuthController.instance.addListener(_onAuthChanged);
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Google browser থেকে app-এ ফিরলেই session check —
+    // account বেছে নেওয়ার পর login আটকে থাকবে না।
+    if (state == AppLifecycleState.resumed) {
+      AuthController.instance.checkSession();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     AuthController.instance.removeListener(_onAuthChanged);
-    _name.dispose();
     _username.dispose();
     _email.dispose();
     _password.dispose();
     _password2.dispose();
+    _code.dispose();
     super.dispose();
+  }
+
+  void _msg(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _submit() async {
     final AuthController auth = AuthController.instance;
+    final String email = _email.text.trim();
+    if (_isSignup) {
+      if (email.isEmpty || !email.contains('@')) {
+        _msg(tr('সঠিক email দাও', 'Enter a valid email'));
+        return;
+      }
+    } else if (email.isEmpty || _password.text.length < 6) {
+      _msg(tr('Email দাও এবং password কমপক্ষে ৬ অক্ষরের দাও',
+          'Enter your email and a password of at least 6 characters'));
+      return;
+    }
     setState(() => _busy = true);
     try {
       if (_isSignup) {
-        if (_name.text.trim().isEmpty || _username.text.trim().isEmpty) {
-          throw Exception('name username লাগবে');
-        }
-        if (_password.text != _password2.text) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(tr('দুটো password এক হয়নি — আবার লেখো',
-                  'The two passwords do not match — try again'))));
-          return;
-        }
-        final bool needsCode = await auth.signUp(
-          name: _name.text,
-          username: _username.text,
-          email: _email.text,
-          password: _password.text,
-        );
-        if (!mounted) return;
-        if (needsCode) {
-          await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => OtpScreen(email: _email.text.trim()),
-          ));
+        // আগে email-এ code যাবে, code মিললে তবেই account তৈরি হবে
+        await auth.sendSignupCode(email);
+        if (mounted) {
+          setState(() {
+            _step = 1;
+            _code.clear();
+          });
         }
       } else {
-        await auth.signIn(_email.text, _password.text);
+        // Login-এ কোনো verification নেই
+        await auth.signIn(email, _password.text);
       }
     } catch (e) {
       if (!mounted) return;
-      if (e.toString().contains('email not confirmed')) {
-        await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => OtpScreen(email: _email.text.trim()),
-        ));
-      } else if (e.toString().contains('name username')) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr('নাম আর username দুটোই লিখতে হবে',
-                'Both name and username are required'))));
+      if (!_isSignup &&
+          e.toString().toLowerCase().contains('not confirmed')) {
+        _msg(tr('এই email-এর sign up শেষ হয়নি। আবার sign up করো।',
+            'Sign up was not completed for this email. Please sign up again.'));
       } else {
         _showError(context, e);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmCode() async {
+    if (_code.text.trim().length < 6) {
+      _msg(tr('Email-এ আসা code-টা দাও', 'Enter the code from your email'));
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final bool isNew = await AuthController.instance
+          .verifySignupCode(_email.text, _code.text);
+      if (!mounted) return;
+      if (!isNew) {
+        setState(() {
+          _step = 0;
+          _isSignup = false;
+        });
+        _msg(tr('এই email-এ আগেই account আছে, login করো',
+            'An account already exists for this email. Please log in.'));
+      } else {
+        FocusManager.instance.primaryFocus?.unfocus();
+        setState(() {
+          _step = 2;
+          _username.clear();
+          _password.clear();
+          _password2.clear();
+        });
+      }
+    } catch (e) {
+      if (mounted) _showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _createAccount() async {
+    final String name = _username.text.trim();
+    if (name.length < 3) {
+      _msg(tr('Username কমপক্ষে ৩ অক্ষরের দাও',
+          'Username must be at least 3 characters'));
+      return;
+    }
+    if (name.contains(RegExp(r'\s'))) {
+      _msg(tr('Username-এ space থাকবে না', 'No spaces in username'));
+      return;
+    }
+    if (_password.text.length < 6) {
+      _msg(tr('Password কমপক্ষে ৬ অক্ষরের দাও',
+          'Password must be at least 6 characters'));
+      return;
+    }
+    if (_password.text != _password2.text) {
+      _msg(tr('দুটো password মিলছে না', 'Passwords do not match'));
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await AuthController.instance.completeProfileSetup(
+        username: name,
+        password: _password.text,
+      );
+    } catch (e) {
+      if (mounted) _showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cancelSignup() async {
+    await AuthController.instance.cancelSignup();
+    if (mounted) {
+      setState(() {
+        _step = 0;
+        _isSignup = true;
+      });
     }
   }
 
@@ -239,8 +335,122 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  Widget _busyOr(String label) => _busy
+      ? const SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(strokeWidth: 2))
+      : Text(label);
+
+  Widget _verifyForm() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _logoHeader(tr('Email যাচাই করো', 'Verify your email')),
+        const SizedBox(height: 20),
+        Text(
+          tr('৬ সংখ্যার code পাঠানো হয়েছে:\n${_email.text.trim()}',
+              'We sent a code to:\n${_email.text.trim()}'),
+          textAlign: TextAlign.center,
+          style: TextStyle(color: kMuted, height: 1.45),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _code,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          maxLength: 8,
+          style: const TextStyle(fontSize: 26, letterSpacing: 6),
+          decoration: InputDecoration(labelText: tr('Code', 'Code')),
+        ),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _busy ? null : _confirmCode,
+          child: _busyOr(tr('নিশ্চিত করো', 'Confirm')),
+        ),
+        TextButton(
+          onPressed: _busy
+              ? null
+              : () async {
+                  try {
+                    await AuthController.instance
+                        .resendSignupCode(_email.text);
+                    _msg(tr('নতুন code পাঠানো হয়েছে',
+                        'A new code has been sent'));
+                  } catch (e) {
+                    if (mounted) _showError(context, e);
+                  }
+                },
+          child: Text(tr('Code আসেনি? আবার পাঠাও', 'No code? Send again')),
+        ),
+        TextButton(
+          onPressed: _busy ? null : () => setState(() => _step = 0),
+          child: Text(tr('পেছনে যাও', 'Back')),
+        ),
+      ],
+    );
+  }
+
+  Widget _detailsForm() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _logoHeader(tr('Account তৈরি করো', 'Create your account')),
+        const SizedBox(height: 8),
+        Text(_email.text.trim(), style: TextStyle(color: kMuted)),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _username,
+          keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.next,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+            labelText: 'Username',
+            prefixIcon: Icon(Icons.alternate_email),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _password,
+          obscureText: !_showPassword,
+          decoration: InputDecoration(
+            labelText: tr('নতুন Password', 'New password'),
+            prefixIcon: const Icon(Icons.lock_outline),
+            suffixIcon: IconButton(
+              icon: Icon(
+                  _showPassword ? Icons.visibility_off : Icons.visibility),
+              onPressed: () =>
+                  setState(() => _showPassword = !_showPassword),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _password2,
+          obscureText: !_showPassword,
+          decoration: InputDecoration(
+            labelText: tr('আবার Password', 'Confirm password'),
+            prefixIcon: const Icon(Icons.lock_outline),
+          ),
+        ),
+        const SizedBox(height: 16),
+        ElevatedButton(
+          onPressed: _busy ? null : _createAccount,
+          child: _busyOr(tr('Account তৈরি করো', 'Create account')),
+        ),
+        TextButton(
+          onPressed: _busy ? null : _cancelSignup,
+          child: Text(tr('বাতিল', 'Cancel')),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_step == 1) return _authScaffold(context, _verifyForm());
+    if (_step == 2) return _authScaffold(context, _detailsForm());
     return _authScaffold(
       context,
       Column(
@@ -259,24 +469,6 @@ class _AuthScreenState extends State<AuthScreen> {
                 setState(() => _isSignup = v.first),
           ),
           const SizedBox(height: 16),
-          if (_isSignup) ...<Widget>[
-            TextField(
-              controller: _name,
-              decoration: InputDecoration(
-                labelText: tr('তোমার নাম', 'Your name'),
-                prefixIcon: Icon(Icons.person_outline),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _username,
-              decoration: const InputDecoration(
-                labelText: 'Username',
-                prefixIcon: Icon(Icons.alternate_email),
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
           TextField(
             controller: _email,
             keyboardType: TextInputType.emailAddress,
@@ -286,37 +478,32 @@ class _AuthScreenState extends State<AuthScreen> {
               prefixIcon: Icon(Icons.mail_outline),
             ),
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _password,
-            obscureText: !_showPassword,
-            decoration: InputDecoration(
-              labelText:
-                  _isSignup ? tr('নতুন Password', 'New password') : 'Password',
-              prefixIcon: const Icon(Icons.lock_outline),
-              suffixIcon: IconButton(
-                icon: Icon(
-                    _showPassword ? Icons.visibility_off : Icons.visibility),
-                onPressed: () => setState(() => _showPassword = !_showPassword),
-              ),
-            ),
-          ),
-          if (_isSignup) ...<Widget>[
+          if (!_isSignup) ...<Widget>[
             const SizedBox(height: 10),
             TextField(
-              controller: _password2,
+              controller: _password,
               obscureText: !_showPassword,
               decoration: InputDecoration(
-                labelText: tr('আবার Password', 'Confirm password'),
-                prefixIcon: Icon(Icons.lock_outline),
+                labelText: 'Password',
+                prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(
+                  icon: Icon(_showPassword
+                      ? Icons.visibility_off
+                      : Icons.visibility),
+                  onPressed: () =>
+                      setState(() => _showPassword = !_showPassword),
+                ),
               ),
             ),
+          ] else ...<Widget>[
             const SizedBox(height: 8),
             Text(
-              tr('Sign up-এর পর email-এ verification code যাবে। ',
-                      'After sign up, a verification code will be sent to your email. ') +
-                  tr('Code দিলেই অ্যাকাউন্ট তৈরি হয়ে যাবে।',
-                      'Enter the code to create your account.'),
+              tr('Gmail, Yahoo, Hotmail — যেকোনো email-এই হবে। '
+                  'পরবর্তী চাপলেই ওই email-এ verification code যাবে। '
+                  'Code দিলে username আর password set করে account তৈরি হবে।',
+                  'Any email works — Gmail, Yahoo, Hotmail. '
+                  'Tap Next and a verification code will be sent to your '
+                  'email. Enter it, then set a username and password.'),
               style: TextStyle(color: kMuted, fontSize: 12.5),
               textAlign: TextAlign.center,
             ),
@@ -324,14 +511,9 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 16),
           ElevatedButton(
             onPressed: _busy ? null : _submit,
-            child: _busy
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(_isSignup
-                    ? tr('Sign up করো', 'Sign up')
-                    : tr('Login করো', 'Log in')),
+            child: _busyOr(_isSignup
+                ? tr('পরবর্তী', 'Next')
+                : tr('Login করো', 'Log in')),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
@@ -354,90 +536,6 @@ class _AuthScreenState extends State<AuthScreen> {
               },
               child: Text(tr('Password ভুলে গেছো?', 'Forgot password?')),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class OtpScreen extends StatefulWidget {
-  const OtpScreen({super.key, required this.email});
-  final String email;
-  @override
-  State<OtpScreen> createState() => _OtpScreenState();
-}
-
-class _OtpScreenState extends State<OtpScreen> {
-  final TextEditingController _code = TextEditingController();
-  bool _busy = false;
-
-  @override
-  void dispose() {
-    _code.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _authScaffold(
-      context,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _logoHeader('Email verification'),
-          const SizedBox(height: 20),
-          Text(
-            tr('${widget.email} — এই email-এ verification code পাঠানো হয়েছে। ',
-                    'A verification code has been sent to ${widget.email}. ') +
-                tr('Inbox (আর Spam ফোল্ডার) দেখে code-টা এখানে লেখো।',
-                    'Check your inbox (and Spam folder) and enter the code here.'),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: kMuted, height: 1.45),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _code,
-            keyboardType: TextInputType.number,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 22, letterSpacing: 6),
-            decoration: const InputDecoration(labelText: 'Verification code'),
-          ),
-          const SizedBox(height: 16),
-          ElevatedButton(
-            onPressed: _busy
-                ? null
-                : () async {
-                    setState(() => _busy = true);
-                    try {
-                      await AuthController.instance
-                          .verifySignupCode(widget.email, _code.text);
-                      if (mounted) Navigator.of(context).pop();
-                    } catch (e) {
-                      if (mounted) _showError(context, e);
-                    } finally {
-                      if (mounted) setState(() => _busy = false);
-                    }
-                  },
-            child: Text(tr('নিশ্চিত করো', 'Confirm')),
-          ),
-          TextButton(
-            onPressed: _busy
-                ? null
-                : () async {
-                    try {
-                      await AuthController.instance
-                          .resendSignupCode(widget.email);
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: Text(tr('নতুন code পাঠানো হয়েছে',
-                                'A new code has been sent'))));
-                      }
-                    } catch (e) {
-                      if (mounted) _showError(context, e);
-                    }
-                  },
-            child: Text(tr('Code আসেনি? আবার পাঠাও', 'No code? Send again')),
-          ),
         ],
       ),
     );
@@ -573,7 +671,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 }
 
-/// Google দিয়ে প্রথমবার এলে name/username + password setup।
+/// Google দিয়ে প্রথমবার এলে username + password setup (MyChat-এর মতো)।
 class ProfileSetupScreen extends StatefulWidget {
   const ProfileSetupScreen({super.key});
   @override
@@ -581,8 +679,6 @@ class ProfileSetupScreen extends StatefulWidget {
 }
 
 class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
-  late final TextEditingController _name =
-      TextEditingController(text: AuthController.instance.profile?.name ?? '');
   final TextEditingController _username = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _password2 = TextEditingController();
@@ -590,7 +686,6 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   @override
   void dispose() {
-    _name.dispose();
     _username.dispose();
     _password.dispose();
     _password2.dispose();
@@ -609,24 +704,16 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           const SizedBox(height: 16),
           Text(
             tr(
-                '$email দিয়ে প্রথমবার এসেছো। নাম, username আর একটা password '
+                '$email দিয়ে প্রথমবার এসেছো। username আর একটা password '
                     'set করলেই অ্যাকাউন্ট তৈরি — পরে Google দিয়েও ঢুকতে পারবে, '
                     'email+password দিয়েও।',
-                'This is your first time with $email. Set your name, '
+                'This is your first time with $email. Set a '
                     'username and a password to create your account — later '
                     'you can sign in with Google or email+password.'),
             textAlign: TextAlign.center,
             style: TextStyle(color: kMuted, height: 1.45),
           ),
           const SizedBox(height: 16),
-          TextField(
-            controller: _name,
-            decoration: InputDecoration(
-              labelText: tr('তোমার নাম', 'Your name'),
-              prefixIcon: Icon(Icons.person_outline),
-            ),
-          ),
-          const SizedBox(height: 10),
           TextField(
             controller: _username,
             decoration: const InputDecoration(
@@ -663,17 +750,24 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                               'The two passwords do not match — try again'))));
                       return;
                     }
-                    if (_name.text.trim().isEmpty ||
-                        _username.text.trim().isEmpty) {
+                    if (_username.text.trim().length < 3 ||
+                        _username.text.trim().contains(RegExp(r'\s'))) {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(tr('নাম আর username দুটোই লিখতে হবে',
-                              'Both name and username are required'))));
+                          content: Text(tr(
+                              'Username কমপক্ষে ৩ অক্ষরের, space ছাড়া দাও',
+                              'Username: at least 3 characters, no spaces'))));
+                      return;
+                    }
+                    if (_password.text.length < 6) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr(
+                              'Password কমপক্ষে ৬ অক্ষরের দাও',
+                              'Password must be at least 6 characters'))));
                       return;
                     }
                     setState(() => _busy = true);
                     try {
                       await AuthController.instance.completeProfileSetup(
-                        name: _name.text,
                         username: _username.text,
                         password: _password.text,
                       );
@@ -687,7 +781,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           ),
           TextButton(
             onPressed: () => AuthController.instance.signOut(),
-            child: const Text('Logout'),
+            child: Text(tr('বাতিল / Sign out', 'Cancel / Sign out')),
           ),
         ],
       ),
