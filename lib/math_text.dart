@@ -646,12 +646,16 @@ class _Parser {
       height: 1.0,
     );
     return WidgetSpan(
-      alignment: PlaceholderAlignment.bottom,
+      // Align to the main alphabetic baseline first. Bottom alignment
+      // anchored scripts to the bottom of the tall (height 1.55) line box,
+      // so superscripts like tan²A / AC² sat low, almost like subscripts.
+      alignment: PlaceholderAlignment.baseline,
+      baseline: TextBaseline.alphabetic,
       child: Transform.translate(
-        // Bottom alignment puts the small text's baseline just below the
-        // main baseline; shift up for superscript, slightly down for
-        // subscript. Paint-only shift, so line height is undisturbed.
-        offset: Offset(0, superscript ? -fontSize * 0.44 : fontSize * 0.10),
+        // From the shared baseline: raise superscript well above the
+        // x-height, drop subscript slightly below. Paint-only shift, so
+        // line height is undisturbed.
+        offset: Offset(0, superscript ? -fontSize * 0.42 : fontSize * 0.14),
         child: RichText(
           text: TextSpan(
             style: scriptStyle,
