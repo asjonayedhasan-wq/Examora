@@ -63,6 +63,10 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   bool _dashLoading = false;
   String? _dashError;
 
+  /// Supabase storage ব্যবহার (RPC; null = SQL setup বাকি)।
+  Map<String, dynamic>? _storage;
+  bool _storageChecked = false;
+
   @override
   void initState() {
     super.initState();
@@ -71,6 +75,15 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
   Future<void> _load() async {
     _loadDashboard();
+    AuthController.instance.authorStorageUsage().then(
+        (Map<String, dynamic>? v) {
+      if (mounted) {
+        setState(() {
+          _storage = v;
+          _storageChecked = true;
+        });
+      }
+    });
     try {
       final Map<String, int> c = await AuthController.instance.authorCounts();
       if (mounted) {
@@ -412,6 +425,110 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     return children;
   }
 
+
+  String _fmtBytes(num? b) {
+    if (b == null) return '—';
+    final double v = b.toDouble();
+    if (v >= 1024 * 1024 * 1024) {
+      return '${(v / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (v >= 1024 * 1024) {
+      return '${(v / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (v >= 1024) return '${(v / 1024).toStringAsFixed(1)} KB';
+    return '${v.toInt()} B';
+  }
+
+  /// Supabase জায়গা: database কত ভরেছে / কত ফাঁকা (Free plan
+  /// 500 MB ধরে), file storage কত ব্যবহৃত (Free 1 GB ধরে)।
+  /// RPC/SQL setup না থাকলে ভুয়া সংখ্যা নয় — setup-এর কথা বলবে।
+  Widget _storageCard() {
+    if (!_storageChecked) return const SizedBox.shrink();
+    final Map<String, dynamic>? st = _storage;
+    if (st == null) {
+      return Card(
+        child: ListTile(
+          leading: const Icon(Icons.storage_outlined),
+          title: Text(tr('Supabase জায়গা (storage)', 'Supabase storage')),
+          subtitle: Text(tr(
+              'দেখতে একবার supabase/hidden_filter_storage_setup.sql ফাইলটা Supabase SQL Editor-এ Run করো।',
+              'Run supabase/hidden_filter_storage_setup.sql once in the Supabase SQL Editor to see this.')),
+        ),
+      );
+    }
+    final num dbUsed = (st['database_bytes'] as num?) ?? 0;
+    final num qUsed = (st['questions_bytes'] as num?) ?? 0;
+    final num fileUsed = (st['storage_bytes'] as num?) ?? 0;
+    const num dbLimit = 500 * 1024 * 1024; // Supabase Free database
+    const num fileLimit = 1024 * 1024 * 1024; // Supabase Free storage
+    final num dbFree = dbLimit - dbUsed;
+    final double dbPct = (dbUsed / dbLimit).clamp(0, 1).toDouble();
+    final double filePct = (fileUsed / fileLimit).clamp(0, 1).toDouble();
+    Widget bar(String label, num used, num limit, double pct) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              '$label: ${_fmtBytes(used)} / ${_fmtBytes(limit)}'
+              ' (${(pct * 100).toStringAsFixed(1)}%)'
+              ' · ${tr('ফাঁকা', 'free')} ${_fmtBytes(limit - used > 0 ? limit - used : 0)}',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            LinearProgressIndicator(
+              value: pct,
+              minHeight: 8,
+              color: pct > 0.85 ? Colors.red : kPrimary,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(children: <Widget>[
+              const Icon(Icons.storage_outlined),
+              const SizedBox(width: 8),
+              Text(tr('Supabase জায়গা', 'Supabase storage'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w900)),
+            ]),
+            const SizedBox(height: 10),
+            bar(tr('Database (প্রশ্নসহ সব)', 'Database (all, incl. questions)'),
+                dbUsed, dbLimit, dbPct),
+            Text(
+              tr('শুধু questions table: ${_fmtBytes(qUsed)}',
+                  'Questions table only: ${_fmtBytes(qUsed)}'),
+              style: TextStyle(color: kMuted),
+            ),
+            const SizedBox(height: 10),
+            bar(tr('File storage', 'File storage'), fileUsed, fileLimit,
+                filePct),
+            Text(
+              tr('সীমা Supabase Free plan ধরে (database 500 MB, file 1 GB)। Paid plan হলে সীমা বেশি — ব্যবহৃত জায়গাটা আসল।',
+                  'Limits assume the Supabase Free plan (database 500 MB, files 1 GB). On a paid plan the limit is higher — the used amount is real.'),
+              style: TextStyle(color: kMuted, height: 1.35),
+            ),
+            if (dbFree <= 0)
+              Text(
+                tr('⚠ Database Free সীমা পার হয়ে গেছে — Supabase quota warning আসতে পারে।',
+                    '⚠ Database is over the Free limit — a Supabase quota warning may come.'),
+                style: const TextStyle(
+                    color: Colors.red, fontWeight: FontWeight.w800),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _dashboardCard() {
     final List<DashboardRow> dash = _dash ?? <DashboardRow>[];
     final int publishedTotal =
@@ -625,6 +742,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             ],
           ),
           const SizedBox(height: 8),
+          _storageCard(),
+          const SizedBox(height: 6),
           _dashboardCard(),
           const SizedBox(height: 6),
           Card(
@@ -670,10 +789,10 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.visibility_off_outlined),
-                  title: Text(tr('ভুল / লুকানো প্রশ্ন (class → subject)',
-                      'Wrong / hidden questions (class → subject)')),
+                  title: Text(tr('ভুল / লুকানো প্রশ্ন (full filter)',
+                      'Wrong / hidden questions (full filter)')),
                   subtitle: Text(tr(
-                      'Edit করে ঠিক করলে আবার visible হবে · subject অনুযায়ী download',
+                      'Class→division→subject→chapter→source→board→year→type filter · edit+confirm = main bank-এ publish',
                       'Edit to fix and make visible · download by subject')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
@@ -705,7 +824,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 }
 
 
-/// ভুল/লুকানো প্রশ্ন: class → subject সাজানো, সংখ্যাসহ।
+/// ভুল/লুকানো প্রশ্ন: Home-এর মতো full filter —
+/// class → division → subject → chapter → source → board →
+/// year → type। Edit করে confirm করলে main bank-এ publish।
 class AuthorHiddenScreen extends StatefulWidget {
   const AuthorHiddenScreen({super.key});
   @override
@@ -713,134 +834,123 @@ class AuthorHiddenScreen extends StatefulWidget {
 }
 
 class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
-  Map<int, Map<String, int>>? _summary;
-  String? _error;
+  List<Map<String, dynamic>> _facets = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  int? _classNo;
+  String _division = '';
+  String _subject = '';
+  String _chapter = '';
+  String _source = '';
+  String _board = '';
+  String _year = '';
+  String _type = '';
   bool _loading = true;
+  bool _rowsLoading = false;
+  bool _more = true;
+  bool _busy = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadFacets();
   }
 
-  Future<void> _load() async {
+  Future<void> _loadFacets() async {
     setState(() => _loading = true);
     try {
-      _summary = await AuthController.instance.authorHiddenSummary();
+      _facets = await AuthController.instance.authorHiddenFacets();
       _error = null;
     } catch (e) {
       _error = friendlyAuthError(e);
     }
     if (mounted) setState(() => _loading = false);
+    await _loadRows(reset: true);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final Map<int, Map<String, int>> summary =
-        _summary ?? <int, Map<String, int>>{};
-    final int total = summary.values.fold(
-        0, (int a, Map<String, int> m) => a + m.values.fold(0, (int x, int y) => x + y));
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
-        actions: <Widget>[
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
-        ],
-      ),
-      body: _managementColumn(_loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text(_error!))
-              : summary.isEmpty
-                  ? Center(
-                      child: Text(tr('কোনো লুকানো প্রশ্ন নেই ✓',
-                          'No hidden questions ✓')))
-                  : ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: <Widget>[
-                        Text(
-                          tr('মোট লুকানো: ${numStr(total)}টি। Subject-এ ঢুকে edit করে ঠিক করলে প্রশ্নটা আবার সবার জন্য visible হবে।',
-                              'Total hidden: ${numStr(total)}. Open a subject, edit to fix, and it becomes visible again.'),
-                          style: TextStyle(color: kMuted, height: 1.4),
-                        ),
-                        const SizedBox(height: 8),
-                        for (final int classNo in classOptions)
-                          if ((summary[classNo] ?? <String, int>{}).isNotEmpty)
-                            Card(
-                              child: ExpansionTile(
-                                title: Text(classLabel(classNo),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w900)),
-                                subtitle: Text(tr(
-                                    'লুকানো ${numStr(summary[classNo]!.values.fold(0, (int a, int b) => a + b))}টি',
-                                    '${numStr(summary[classNo]!.values.fold(0, (int a, int b) => a + b))} hidden')),
-                                children: <Widget>[
-                                  for (final MapEntry<String, int> e
-                                      in (summary[classNo]!.entries.toList()
-                                        ..sort((MapEntry<String, int> a,
-                                                MapEntry<String, int> b) =>
-                                            b.value.compareTo(a.value))))
-                                    ListTile(
-                                      title: Text(e.key.isEmpty
-                                          ? tr('(বিষয় নেই)', '(no subject)')
-                                          : e.key),
-                                      trailing: Text(numStr(e.value),
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.w900)),
-                                      onTap: () async {
-                                        await Navigator.of(context).push(
-                                            MaterialPageRoute<void>(
-                                          builder: (_) =>
-                                              AuthorHiddenSubjectScreen(
-                                                  classNo: classNo,
-                                                  subject: e.key),
-                                        ));
-                                        _load();
-                                      },
-                                    ),
-                                ],
-                              ),
-                            ),
-                      ],
-                    )),
-    );
-  }
-}
-
-/// এক subject-এর লুকানো প্রশ্ন: edit→visible, JSON download।
-class AuthorHiddenSubjectScreen extends StatefulWidget {
-  const AuthorHiddenSubjectScreen(
-      {super.key, required this.classNo, required this.subject});
-  final int classNo;
-  final String subject;
-  @override
-  State<AuthorHiddenSubjectScreen> createState() =>
-      _AuthorHiddenSubjectScreenState();
-}
-
-class _AuthorHiddenSubjectScreenState
-    extends State<AuthorHiddenSubjectScreen> {
-  final List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
-  bool _loading = true;
-  bool _more = true;
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadMore(reset: true);
+  bool _matches(Map<String, dynamic> f, {String except = ''}) {
+    String v(String k) => (f[k] ?? '').toString();
+    if (except != 'class' &&
+        _classNo != null &&
+        normalizeClassNo((f['class_no'] as num?)?.toInt() ?? -1) !=
+            _classNo) {
+      return false;
+    }
+    if (except != 'division' &&
+        _division.isNotEmpty &&
+        v('division') != _division) {
+      return false;
+    }
+    if (except != 'subject' &&
+        _subject.isNotEmpty &&
+        v('subject') != _subject) {
+      return false;
+    }
+    if (except != 'chapter' &&
+        _chapter.isNotEmpty &&
+        v('chapter') != _chapter) {
+      return false;
+    }
+    if (except != 'source' && _source.isNotEmpty && v('source') != _source) {
+      return false;
+    }
+    if (except != 'board' && _board.isNotEmpty && v('board') != _board) {
+      return false;
+    }
+    if (except != 'year' && _year.isNotEmpty && v('year') != _year) {
+      return false;
+    }
+    if (except != 'type' && _type.isNotEmpty && v('type') != _type) {
+      return false;
+    }
+    return true;
   }
 
-  Future<void> _loadMore({bool reset = false}) async {
+  int get _total => _facets
+      .where((Map<String, dynamic> f) => _matches(f))
+      .fold(0, (int a, Map<String, dynamic> f) =>
+          a + ((f['n'] as num?)?.toInt() ?? 0));
+
+  /// এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
+  List<(String, int)> _options(String field, String except) {
+    final Map<String, int> m = <String, int>{};
+    for (final Map<String, dynamic> f in _facets) {
+      if (!_matches(f, except: except)) continue;
+      final String v = field == 'class_no'
+          ? '${normalizeClassNo((f['class_no'] as num?)?.toInt() ?? 1)}'
+          : (f[field] ?? '').toString();
+      if (v.isEmpty) continue;
+      m[v] = (m[v] ?? 0) + ((f['n'] as num?)?.toInt() ?? 0);
+    }
+    final List<(String, int)> out =
+        m.entries.map((MapEntry<String, int> e) => (e.key, e.value)).toList();
+    out.sort(((String, int) a, (String, int) b) => field == 'year' ||
+            field == 'class_no'
+        ? a.$1.compareTo(b.$1)
+        : b.$2.compareTo(a.$2));
+    return out;
+  }
+
+  Future<void> _loadRows({bool reset = false}) async {
     if (reset) {
       _rows.clear();
       _more = true;
     }
-    setState(() => _loading = true);
+    if (mounted) setState(() => _rowsLoading = true);
     try {
-      final List<Map<String, dynamic>> page = await AuthController.instance
-          .authorHiddenQuestions(widget.classNo, widget.subject,
-              offset: _rows.length, limit: 100);
+      final List<Map<String, dynamic>> page =
+          await AuthController.instance.authorHiddenFiltered(
+        classNo: _classNo,
+        division: _division,
+        subject: _subject,
+        chapter: _chapter,
+        source: _source,
+        board: _board,
+        year: _year,
+        type: _type,
+        offset: _rows.length,
+        limit: 100,
+      );
       _rows.addAll(page);
       _more = page.length >= 100;
     } catch (e) {
@@ -849,31 +959,43 @@ class _AuthorHiddenSubjectScreenState
             SnackBar(content: Text(friendlyAuthError(e))));
       }
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted) setState(() => _rowsLoading = false);
+  }
+
+  void _changed(void Function() apply) {
+    setState(apply);
+    _loadRows(reset: true);
   }
 
   Future<void> _download() async {
     setState(() => _busy = true);
     try {
-      final List<Map<String, dynamic>> all = await AuthController.instance
-          .authorHiddenQuestions(widget.classNo, widget.subject, all: true);
+      final List<Map<String, dynamic>> all =
+          await AuthController.instance.authorHiddenFiltered(
+        classNo: _classNo,
+        division: _division,
+        subject: _subject,
+        chapter: _chapter,
+        source: _source,
+        board: _board,
+        year: _year,
+        type: _type,
+        all: true,
+      );
       final List<Map<String, dynamic>> json = all
           .map((Map<String, dynamic> r) =>
               AuthController.instance.questionFromRowPublic(r).toJson())
           .toList();
-      final String safe = widget.subject
-          .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
-          .trim();
       await FilePicker.saveFile(
-        fileName:
-            'examelia-hidden-class${widget.classNo}-$safe.json',
+        fileName: 'examelia-hidden-filtered.json',
         bytes: Uint8List.fromList(
             utf8.encode(const JsonEncoder.withIndent('  ').convert(json))),
         mimeType: 'application/json',
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr('${numStr(json.length)}টি প্রশ্ন download হয়েছে ✓',
+            content: Text(tr(
+                '${numStr(json.length)}টি প্রশ্ন download হয়েছে ✓',
                 '${numStr(json.length)} questions downloaded ✓'))));
       }
     } catch (e) {
@@ -886,15 +1008,45 @@ class _AuthorHiddenSubjectScreenState
     }
   }
 
+  Widget _dropdown({
+    required String label,
+    required String value,
+    required List<(String, int)> options,
+    required String Function(String) labelOf,
+    required void Function(String) onChanged,
+  }) {
+    final List<String> values =
+        options.map(((String, int) e) => e.$1).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DropdownButtonFormField<String>(
+        initialValue: values.contains(value) ? value : '',
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label),
+        items: <DropdownMenuItem<String>>[
+          DropdownMenuItem<String>(
+              value: '', child: Text(tr('সব', 'All'))),
+          for (final (String, int) e in options)
+            DropdownMenuItem<String>(
+              value: e.$1,
+              child: Text('${labelOf(e.$1)} (${numStr(e.$2)})',
+                  overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (String? v) => onChanged(v ?? ''),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-            '${classLabel(widget.classNo)} · ${widget.subject}'),
+        title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
         actions: <Widget>[
           IconButton(
-            tooltip: tr('JSON download', 'Download JSON'),
+            tooltip: tr('Filter করা প্রশ্ন JSON download',
+                'Download filtered questions as JSON'),
             icon: _busy
                 ? const SizedBox(
                     width: 18,
@@ -903,67 +1055,169 @@ class _AuthorHiddenSubjectScreenState
                 : const Icon(Icons.download_outlined),
             onPressed: _busy ? null : _download,
           ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadFacets),
         ],
       ),
-      body: _managementColumn(Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text(
-              tr('প্রশ্নে tap করে edit করো — Save করলেই ঠিক হয়ে সবার জন্য visible হবে। ওপরের download বাটনে এই subject-এর সব লুকানো প্রশ্ন JSON-এ নামবে।',
-                  'Tap a question to edit — saving makes it visible for everyone. The download button saves all hidden questions of this subject as JSON.'),
-              style: TextStyle(color: kMuted, height: 1.4),
-            ),
-          ),
-          Expanded(
-            child: _loading && _rows.isEmpty
-                ? const Center(child: CircularProgressIndicator())
-                : _rows.isEmpty
-                    ? Center(
-                        child: Text(tr('এখানে আর লুকানো প্রশ্ন নেই ✓',
-                            'No hidden questions left here ✓')))
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(14),
-                        itemCount: _rows.length + (_more ? 1 : 0),
-                        itemBuilder: (BuildContext context, int i) {
-                          if (i >= _rows.length) {
-                            return Padding(
-                              padding: const EdgeInsets.all(8),
-                              child: OutlinedButton(
-                                onPressed:
-                                    _loading ? null : () => _loadMore(),
-                                child: Text(tr('আরো দেখাও', 'Show more')),
-                              ),
-                            );
-                          }
-                          final Map<String, dynamic> r = _rows[i];
-                          return Card(
-                            child: ListTile(
-                              leading: const Icon(Icons.edit_outlined),
-                              title: Text((r['stem'] ?? '').toString(),
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis),
-                              subtitle: Text(
-                                  '${r['chapter']} • ${sourceLabelOf((r['source'] ?? '').toString())}'
-                                  '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${r['board']} ${r['year']}'}'),
-                              onTap: () async {
-                                await Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                  builder: (_) => AuthorQuestionFormScreen(
-                                    existing: AuthController.instance
-                                        .questionFromRowPublic(r),
-                                    published: true,
-                                  ),
-                                ));
-                                _loadMore(reset: true);
-                              },
+      body: _managementColumn(_loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(child: Text(_error!))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: <Widget>[
+                    Text(
+                      tr('Home-এর মতো filter করে বেছে নাও। প্রশ্নে tap করে edit করো, তারপর confirm করলেই ঠিক হয়ে main question bank-এ publish হবে।',
+                          'Filter like Home. Tap a question to edit, then confirm to publish it to the main question bank.'),
+                      style: TextStyle(color: kMuted, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      color: Colors.white,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          children: <Widget>[
+                            _dropdown(
+                              label: tr('ক্লাস', 'Class'),
+                              value: _classNo?.toString() ?? '',
+                              options: _options('class_no', 'class'),
+                              labelOf: (String v) =>
+                                  classLabel(int.tryParse(v) ?? 1),
+                              onChanged: (String v) => _changed(() {
+                                _classNo = int.tryParse(v);
+                                _division = '';
+                                _subject = '';
+                                _chapter = '';
+                                _source = '';
+                                _board = '';
+                                _year = '';
+                                _type = '';
+                              }),
                             ),
-                          );
-                        },
+                            _dropdown(
+                              label: tr('বিভাগ / গ্রুপ', 'Division / group'),
+                              value: _division,
+                              options: _options('division', 'division'),
+                              labelOf: divisionLabel,
+                              onChanged: (String v) => _changed(() {
+                                _division = v;
+                                _subject = '';
+                                _chapter = '';
+                              }),
+                            ),
+                            _dropdown(
+                              label: tr('বিষয়', 'Subject'),
+                              value: _subject,
+                              options: _options('subject', 'subject'),
+                              labelOf: (String v) => v,
+                              onChanged: (String v) => _changed(() {
+                                _subject = v;
+                                _chapter = '';
+                              }),
+                            ),
+                            _dropdown(
+                              label: tr('অধ্যায়', 'Chapter'),
+                              value: _chapter,
+                              options: _options('chapter', 'chapter'),
+                              labelOf: (String v) => v,
+                              onChanged: (String v) =>
+                                  _changed(() => _chapter = v),
+                            ),
+                            _dropdown(
+                              label: tr('উৎস', 'Source'),
+                              value: _source,
+                              options: _options('source', 'source'),
+                              labelOf: sourceLabelOf,
+                              onChanged: (String v) =>
+                                  _changed(() => _source = v),
+                            ),
+                            _dropdown(
+                              label: tr('বোর্ড', 'Board'),
+                              value: _board,
+                              options: _options('board', 'board'),
+                              labelOf: boardTitle,
+                              onChanged: (String v) =>
+                                  _changed(() => _board = v),
+                            ),
+                            _dropdown(
+                              label: tr('সাল', 'Year'),
+                              value: _year,
+                              options: _options('year', 'year'),
+                              labelOf: (String v) => v,
+                              onChanged: (String v) =>
+                                  _changed(() => _year = v),
+                            ),
+                            _dropdown(
+                              label: tr('ধরন', 'Type'),
+                              value: _type,
+                              options: _options('type', 'type'),
+                              labelOf: typeLabel,
+                              onChanged: (String v) =>
+                                  _changed(() => _type = v),
+                            ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি',
+                                    'Hidden in this filter: ${numStr(_total)}'),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w900),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-          ),
-        ],
-      )),
+                    ),
+                    const SizedBox(height: 8),
+                    if (_rowsLoading && _rows.isEmpty)
+                      const Center(child: CircularProgressIndicator())
+                    else if (_rows.isEmpty)
+                      Center(
+                          child: Text(tr(
+                              'এই filter-এ লুকানো প্রশ্ন নেই ✓',
+                              'No hidden questions in this filter ✓')))
+                    else ...<Widget>[
+                      for (final Map<String, dynamic> r in _rows)
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.edit_outlined),
+                            title: Text((r['stem'] ?? '').toString(),
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis),
+                            subtitle: Text(
+                                '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1))}'
+                                '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
+                                ' • ${r['subject']} • ${r['chapter']}'
+                                ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
+                                ' • ${typeLabel((r['type'] ?? '').toString())}'
+                                '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'),
+                            onTap: () async {
+                              await Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                builder: (_) => AuthorQuestionFormScreen(
+                                  existing: AuthController.instance
+                                      .questionFromRowPublic(r),
+                                  published: true,
+                                  confirmPublish: true,
+                                ),
+                              ));
+                              _loadFacets();
+                            },
+                          ),
+                        ),
+                      if (_more)
+                        Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: OutlinedButton(
+                            onPressed: _rowsLoading
+                                ? null
+                                : () => _loadRows(),
+                            child: Text(tr('আরো দেখাও', 'Show more')),
+                          ),
+                        ),
+                    ],
+                  ],
+                )),
     );
   }
 }
@@ -1117,9 +1371,15 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
 
 class AuthorQuestionFormScreen extends StatefulWidget {
   const AuthorQuestionFormScreen(
-      {super.key, this.existing, this.published = true});
+      {super.key,
+      this.existing,
+      this.published = true,
+      this.confirmPublish = false});
   final Question? existing;
   final bool published;
+
+  /// ভুল/লুকানো থেকে এলে save-এর আগে confirm: main bank-এ publish হবে।
+  final bool confirmPublish;
   @override
   State<AuthorQuestionFormScreen> createState() =>
       _AuthorQuestionFormScreenState();
@@ -1282,6 +1542,30 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                           content: Text(tr('বিষয় আর প্রশ্ন লিখতেই হবে',
                               'Subject and question are required'))));
                       return;
+                    }
+                    if (widget.confirmPublish && _published) {
+                      final bool? ok = await showDialog<bool>(
+                        context: context,
+                        builder: (BuildContext c) => AlertDialog(
+                          title: Text(tr('Main bank-এ publish করবে?',
+                              'Publish to the main bank?')),
+                          content: Text(tr(
+                              'ঠিক করা প্রশ্নটা confirm করলেই সবার main question bank-এ চলে যাবে।',
+                              'Confirming will put this fixed question into everyone\'s main question bank.')),
+                          actions: <Widget>[
+                            TextButton(
+                              onPressed: () => Navigator.of(c).pop(false),
+                              child: Text(tr('না, এখন না', 'Not now')),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.of(c).pop(true),
+                              child: Text(tr('হ্যাঁ, publish করো',
+                                  'Yes, publish')),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return;
                     }
                     setState(() => _busy = true);
                     try {

@@ -1732,6 +1732,140 @@ class AuthController extends ChangeNotifier {
     return out;
   }
 
+
+  /// ভুল/লুকানো filter-এর সব category + সংখ্যা (class, division,
+  /// subject, chapter, source, board, year, type)। RPC থাকলে
+  /// সার্ভারেই group; না থাকলে ছোট column page ধরে হিসাব (fallback)।
+  Future<List<Map<String, dynamic>>> authorHiddenFacets() async {
+    try {
+      final dynamic res = await _db
+          .rpc<dynamic>('examelia_hidden_facets')
+          .timeout(const Duration(seconds: 20));
+      if (res is List && res.isNotEmpty) {
+        return res
+            .map((dynamic r) => Map<String, dynamic>.from(r as Map))
+            .toList();
+      }
+    } catch (_) {
+      // SQL চালানো হয়নি: নিচের fallback।
+    }
+    final Map<String, Map<String, dynamic>> agg =
+        <String, Map<String, dynamic>>{};
+    String lastId = '';
+    while (true) {
+      final List<dynamic> rows = await _fetchPage(() {
+        dynamic q = _db
+            .from('questions')
+            .select(
+                'id,class_no,division,subject,chapter,source,board,year,type')
+            .or('is_deleted.eq.true,is_published.eq.false');
+        if (lastId.isNotEmpty) q = q.gt('id', lastId);
+        return q.order('id').limit(1000);
+      });
+      if (rows.isEmpty) break;
+      for (final dynamic r in rows) {
+        final Map<String, dynamic> row =
+            Map<String, dynamic>.from(r as Map);
+        lastId = row['id'].toString();
+        row['class_no'] =
+            normalizeClassNo((row['class_no'] as num?)?.toInt() ?? 1);
+        final String key = <String>[
+          '${row['class_no']}',
+          '${row['division'] ?? ''}',
+          '${row['subject'] ?? ''}',
+          '${row['chapter'] ?? ''}',
+          '${row['source'] ?? ''}',
+          '${row['board'] ?? ''}',
+          '${row['year'] ?? ''}',
+          '${row['type'] ?? ''}',
+        ].join('|');
+        final Map<String, dynamic> m = agg.putIfAbsent(key, () {
+          final Map<String, dynamic> copy =
+              Map<String, dynamic>.from(row)..remove('id');
+          copy['n'] = 0;
+          return copy;
+        });
+        m['n'] = (m['n'] as int) + 1;
+      }
+      if (rows.length < 1000) break;
+    }
+    return agg.values.toList();
+  }
+
+  /// Full filter দিয়ে লুকানো প্রশ্ন (খালি filter = সব)।
+  Future<List<Map<String, dynamic>>> authorHiddenFiltered({
+    int? classNo,
+    String division = '',
+    String subject = '',
+    String chapter = '',
+    String source = '',
+    String board = '',
+    String year = '',
+    String type = '',
+    int offset = 0,
+    int limit = 100,
+    bool all = false,
+  }) async {
+    const String cols =
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    int from = offset;
+    while (true) {
+      final int take = all ? 1000 : limit;
+      final List<dynamic> rows = await _fetchPage(() {
+        dynamic q = _db
+            .from('questions')
+            .select(cols)
+            .or('is_deleted.eq.true,is_published.eq.false');
+        if (classNo != null) {
+          // HSC filter-এ Admission লুকানো মেশানো হবে না: শুধু নিজ class।
+          q = _db
+              .from('questions')
+              .select(cols)
+              .or('is_deleted.eq.true,is_published.eq.false')
+              .inFilter(
+                  'class_no',
+                  classNo == 9
+                      ? const <int>[9, 10]
+                      : classNo == 11
+                          ? const <int>[11, 12]
+                          : <int>[classNo]);
+        }
+        if (division.isNotEmpty) q = q.eq('division', division);
+        if (subject.isNotEmpty) q = q.eq('subject', subject);
+        if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
+        if (source.isNotEmpty) q = q.eq('source', source);
+        if (board.isNotEmpty) q = q.eq('board', board);
+        if (year.isNotEmpty) q = q.eq('year', year);
+        if (type.isNotEmpty) q = q.eq('type', type);
+        return q.order('id').range(from, from + take - 1);
+      });
+      out.addAll(rows
+          .map((dynamic r) => Map<String, dynamic>.from(r as Map)));
+      if (!all || rows.length < take) break;
+      from += take;
+    }
+    return out;
+  }
+
+  /// Supabase storage ব্যবহার (database + file storage)।
+  /// RPC না থাকলে null — UI তখন SQL setup-এর কথা বলবে,
+  /// ভুয়া সংখ্যা দেখাবে না।
+  Future<Map<String, dynamic>?> authorStorageUsage() async {
+    try {
+      final dynamic res = await _db
+          .rpc<dynamic>('examelia_storage_usage')
+          .timeout(const Duration(seconds: 20));
+      if (res is List && res.isNotEmpty) {
+        return Map<String, dynamic>.from(res.first as Map);
+      }
+      if (res is Map) return Map<String, dynamic>.from(res);
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
   Question questionFromRowPublic(Map<String, dynamic> r) => _questionFromRow(r);
 
   Future<void> authorUpsertQuestion(Question q, bool published) async {
