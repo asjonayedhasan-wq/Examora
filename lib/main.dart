@@ -1,6 +1,8 @@
 // Examelia — question set maker & practice app.
 // সবার login লাগে (Supabase); প্রথম login-এর পর cache করা প্রশ্ন offline চলবে।
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'auth_screens.dart';
@@ -13,9 +15,24 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Store.instance.load();
-  await AuthController.instance.init();
+  ErrorWidget.builder = (FlutterErrorDetails details) => const Material(
+        child: Center(child: Text('একটু সমস্যা হয়েছে, app আবার খোলো।')),
+      );
+  // আগে screen, পরে loading: Store/Auth-এর কোনোটা আটকে গেলে বা
+  // error হলেও সাদা screen হবে না, loading screen দেখাবে।
   runApp(const ExameliaApp());
+  unawaited(_boot());
+}
+
+Future<void> _boot() async {
+  try {
+    await Store.instance.load().timeout(const Duration(seconds: 20));
+  } catch (_) {}
+  try {
+    await AuthController.instance.init();
+  } catch (_) {
+    AuthController.instance.markBootFailed();
+  }
 }
 
 class ExameliaApp extends StatelessWidget {

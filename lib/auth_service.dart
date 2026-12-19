@@ -108,12 +108,26 @@ class AuthController extends ChangeNotifier {
       return;
     }
     await Supabase.initialize(
-        url: kSupabaseUrl, publishableKey: kSupabaseAnonKey);
+            url: kSupabaseUrl, publishableKey: kSupabaseAnonKey)
+        .timeout(const Duration(seconds: 20));
     _sub = _db.auth.onAuthStateChange.listen((AuthState state) {
       unawaited(_onSession(state.session));
     });
     Store.instance.addListener(_schedulePush);
-    await _onSession(_db.auth.currentSession);
+    await _onSession(_db.auth.currentSession)
+        .timeout(const Duration(seconds: 10));
+    if (phase == AuthPhase.loading) {
+      phase = AuthPhase.signedOut;
+      notifyListeners();
+    }
+  }
+
+  /// Boot-এ error হলে loading-এ আটকে না থেকে login screen দেখায়।
+  void markBootFailed() {
+    if (phase == AuthPhase.loading) {
+      phase = AuthPhase.signedOut;
+      notifyListeners();
+    }
   }
 
   Future<void> _onSession(Session? session) async {
