@@ -1,7 +1,7 @@
 # সূত্র JSON format (collector-এর জন্য)
 Bucket: `examelia-formulas` (public read, SQL একবার Run)
-Path: `<classNo>/<subject, space-এর বদলে _>.json`
-উদাহরণ: `11/পদার্থবিজ্ঞান_১ম_পত্র.json`, `9/গণিত.json`, `13/রসায়ন.json`
+Path: `<classNo>/<ASCII slug>.json` (বাংলা নামে Supabase InvalidKey দেয়)
+উদাহরণ: `11/podarthobiggan-1st-potro.json`, `9/gonit.json`, `13/rosayon-1st-potro.json`
 classNo: 6,7,8, SSC=9, HSC=11, Admission=13
 ```json
 {"classNo":11,"subject":"পদার্থবিজ্ঞান ১ম পত্র","version":2,

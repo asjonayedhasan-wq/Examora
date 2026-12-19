@@ -28,6 +28,69 @@ bool classVisibleIn(int storedClassNo, int wantClassNo) {
   return stored == 13 && want == 11;
 }
 
+/// Supabase Storage key-তে বাংলা অক্ষর চলবে না (InvalidKey 400) —
+/// তাই subject থেকে ASCII slug বানানো হয়। সূত্র pack upload ও
+/// download, আর অনিশ্চিত chunk — সব জায়গায় এই একই mapping,
+/// যাতে দুই দিকের path সবসময় মেলে। Pack-এর ভেতরে subject
+/// নাম বাংলাতেই থাকে, শুধু file-এর key ASCII।
+String storageSlugForSubject(String subject) {
+  const Map<String, String> words = <String, String>{
+    'গণিত': 'gonit',
+    'উচ্চতর': 'ucchotor',
+    'পদার্থবিজ্ঞান': 'podarthobiggan',
+    'পদার্থ': 'podartho',
+    'রসায়ন': 'rosayon',
+    'জীববিজ্ঞান': 'jibbiggan',
+    'বিজ্ঞান': 'biggan',
+    'তথ্য': 'tottho',
+    'যোগাযোগ': 'jogajog',
+    'প্রযুক্তি': 'projukti',
+    'ফিন্যান্স': 'finance',
+    'ব্যাংকিং': 'banking',
+    'বীমা': 'bima',
+    'হিসাববিজ্ঞান': 'hisabbiggan',
+    'বাংলা': 'bangla',
+    'ইংরেজি': 'english',
+    'পত্র': 'potro',
+    '১ম': '1st',
+    '২য়': '2nd',
+    'ও': 'o',
+  };
+  final String sub = canonicalSubject(subject).trim();
+  final List<String> parts = <String>[];
+  bool unknown = false;
+  for (final String w in sub.split(RegExp(r'[\s,]+'))) {
+    if (w.isEmpty) continue;
+    final String? mapped = words[w];
+    if (mapped != null) {
+      parts.add(mapped);
+    } else if (RegExp(r'^[A-Za-z0-9&+.-]+$').hasMatch(w)) {
+      parts.add(w.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-'));
+    } else {
+      unknown = true;
+    }
+  }
+  String slug = parts
+      .where((String p) => p.isNotEmpty)
+      .join('-')
+      .replaceAll(RegExp(r'-+'), '-');
+  if (slug.isEmpty || unknown) {
+    // অজানা বাংলা শব্দ থাকলে hash যোগ — দুটো আলাদা subject
+    // একই slug-এ ধাক্কা খাবে না, আর mapping স্থির থাকবে।
+    int h = 2166136261;
+    for (final int c in sub.codeUnits) {
+      h = ((h ^ c) * 16777619) & 0xffffffff;
+    }
+    final String hash = h.toRadixString(16).padLeft(8, '0');
+    slug = slug.isEmpty ? 'subject-$hash' : '$slug-$hash';
+  }
+  return slug;
+}
+
+/// সূত্র pack-এর storage path (ASCII key): <classNo>/<slug>.json
+String formulaPackPath(int classNo, String subject) =>
+    '$classNo/${storageSlugForSubject(subject)}.json';
+
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
   if (want == 9) return const <int>[9, 10];
@@ -2112,7 +2175,14 @@ class AuthController extends ChangeNotifier {
     };
   }
 
+  // ASCII slug key (সূত্র pack-এর একই mapping) + division/subject
+  // hash, যাতে একই subject-এর আলাদা division আলাদা chunk হয়।
   String _chunkPath(Map<String, dynamic> r) =>
+      'chunks/c${r['class_no']}-${storageSlugForSubject('${r['subject']}')}'
+      '-${_uncertainHash('${r['division']}|${r['subject']}')}.json';
+
+  /// আগের (শুধু hash) chunk path — থাকলে নতুন path-এ migrate হয়।
+  String _legacyChunkPath(Map<String, dynamic> r) =>
       'chunks/c${r['class_no']}-${_uncertainHash('${r['division']}|${r['subject']}')}.json';
 
   Future<dynamic> _uncertainDownloadJson(String path) async {
@@ -2235,16 +2305,27 @@ class AuthController extends ChangeNotifier {
     }
     for (final MapEntry<String, List<Map<String, dynamic>>> e
         in byChunk.entries) {
+      final String legacy = _legacyChunkPath(e.value.first);
       final Map<String, Map<String, dynamic>> merged =
           <String, Map<String, dynamic>>{
         for (final Map<String, dynamic> r
             in await _loadUncertainChunk(e.key))
           r['id'].toString(): r,
+        if (legacy != e.key)
+          for (final Map<String, dynamic> r
+              in await _loadUncertainChunk(legacy))
+            r['id'].toString(): r,
       };
       for (final Map<String, dynamic> r in e.value) {
         merged[r['id'].toString()] = r;
       }
       await _saveUncertainChunk(e.key, merged.values.toList());
+      if (legacy != e.key &&
+          (await _loadUncertainChunk(legacy)).isNotEmpty) {
+        // পুরনো hash-only chunk নতুন slug path-এ উঠে গেছে —
+        // manifest থেকে পুরনোটা সরিয়ে দেওয়া (duplicate নয়)।
+        await _saveUncertainChunk(legacy, <Map<String, dynamic>>[]);
+      }
     }
     return n;
   }
@@ -2561,7 +2642,8 @@ class AuthController extends ChangeNotifier {
     for (final Map<String, dynamic> pack in packs.values) {
       final int c = pack['classNo'] as int;
       final String sub = pack['subject'] as String;
-      final String path = '$c/${sub.replaceAll(' ', '_')}.json';
+      // ASCII slug key — বাংলা subject নামে InvalidKey হতো।
+      final String path = formulaPackPath(c, sub);
       onProgress?.call(done, packs.length, path);
       Map<String, dynamic> out = pack;
       if (merge) {
@@ -3009,12 +3091,12 @@ String friendlyAuthError(Object e) {
 
 /// সূত্র pack: Supabase file storage (bucket examelia-formulas) থেকে
 /// একবার ডাউনলোড; app ফোন storage-এ cache করে অফলাইনে পড়ে।
-/// Path: <classNo>/<subject spaces->_>.json
+/// Path: <classNo>/<ASCII slug>.json — upload-এর একই mapping
+/// (storageSlugForSubject), বাংলা নামে InvalidKey হয় বলে।
 Future<String?> downloadFormulaPack(int classNo, String subject) async {
   if (!supabaseConfigured) return null;
-  final String file = '${subject.replaceAll(' ', '_')}.json';
   final List<int> bytes = await Supabase.instance.client.storage
       .from('examelia-formulas')
-      .download('$classNo/$file');
+      .download(formulaPackPath(classNo, subject));
   return utf8.decode(bytes);
 }

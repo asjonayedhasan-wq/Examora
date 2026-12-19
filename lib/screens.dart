@@ -128,8 +128,7 @@ class SectionTitle extends StatelessWidget {
     return (Icons.church, const Color(0xFF2563EB));
   if (subject.contains('গার্হস্থ্য'))
     return (Icons.home, const Color(0xFFDB2777));
-  if (subject.contains('চারু'))
-    return (Icons.palette, const Color(0xFFC026D3));
+  if (subject.contains('চারু')) return (Icons.palette, const Color(0xFFC026D3));
   if (subject.contains('শারীরিক'))
     return (Icons.sports_soccer, const Color(0xFF16A34A));
   if (subject.contains('ক্যারিয়ার') || subject.contains('কর্ম'))
@@ -392,11 +391,10 @@ class _FilterCascadeState extends State<FilterCascade> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  tr('ফিল্টার করে প্রশ্ন বেছে নাও', 'Filter and pick questions'),
+                  tr('ফিল্টার করে প্রশ্ন বেছে নাও',
+                      'Filter and pick questions'),
                   style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
-                      color: kInk),
+                      fontSize: 17, fontWeight: FontWeight.w900, color: kInk),
                 ),
               ),
             ],
@@ -477,8 +475,7 @@ class _FilterCascadeState extends State<FilterCascade> {
                     )
                 : null,
             icon: const Icon(Icons.arrow_forward),
-            label: Text(
-                widget.buttonText ?? tr('বিষয় দেখো', 'See subjects')),
+            label: Text(widget.buttonText ?? tr('বিষয় দেখো', 'See subjects')),
           ),
           if (!ready)
             Padding(
@@ -523,8 +520,7 @@ class _HomeFilterState extends State<HomeFilter> {
               ButtonSegment<int>(value: i, label: Text(modes[i])),
           ],
           selected: <int>{_mode},
-          onSelectionChanged: (Set<int> s) =>
-              setState(() => _mode = s.first),
+          onSelectionChanged: (Set<int> s) => setState(() => _mode = s.first),
         ),
         const SizedBox(height: 12),
         FilterCascade(
@@ -588,108 +584,213 @@ void openSubjects(BuildContext context, int classNo, String division,
   );
 }
 
-/// দুই থাকে হোমের প্রবেশ: প্র্যাকটিস / প্রশ্ন বানানো।
-class ShelfHome extends StatelessWidget {
+/// হোমের প্রবেশ: প্র্যাকটিস / প্রশ্ন বানানো — বড় 3D animated কার্ড,
+/// তার নিচে সূত্রের চওড়া কার্ড। আগের ছোট tile চোখে পড়ত না।
+class ShelfHome extends StatefulWidget {
   const ShelfHome({super.key});
   @override
-  Widget build(BuildContext context) {
-    Widget shelf(String title, String sub, IconData icon, Color color,
-        VoidCallback onTap) {
-      return Expanded(
+  State<ShelfHome> createState() => _ShelfHomeState();
+}
+
+class _ShelfHomeState extends State<ShelfHome>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _float = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 2200))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _float.dispose();
+    super.dispose();
+  }
+
+  Widget _bigCard({
+    required String title,
+    required String sub,
+    required IconData icon,
+    required List<Color> colors,
+    required double phase,
+    required VoidCallback onTap,
+    bool slim = false,
+  }) {
+    return AnimatedBuilder(
+      animation: _float,
+      builder: (BuildContext context, Widget? child) {
+        final double t = (_float.value + phase) % 1.0;
+        final double wave = t < 0.5 ? t * 2 : (1 - t) * 2; // 0..1..0
+        return Transform.translate(
+          offset: Offset(0, -3.5 * wave),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.0012) // perspective = 3D depth
+              ..rotateX((wave - 0.5) * 0.045)
+              ..rotateY((0.5 - wave) * 0.03),
+            child: child,
+          ),
+        );
+      },
+      child: Material(
+        color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(24),
           onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
+          child: Ink(
             decoration: BoxDecoration(
-              color: kSurface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: kBorder),
+              gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: colors),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.35), width: 1.2),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                    color: colors.last.withValues(alpha: 0.45),
+                    blurRadius: 18,
+                    offset: const Offset(0, 10)),
+                BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.18),
+                    blurRadius: 6,
+                    offset: const Offset(0, 3)),
+              ],
             ),
-            child: Column(
+            child: Stack(
               children: <Widget>[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: <Widget>[
-                    for (int i = 0; i < 3; i++)
+                // ওপরে glossy shine — 3D ভাব
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: slim ? 26 : 44,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius:
+                          const BorderRadius.vertical(top: Radius.circular(24)),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[
+                          Colors.white.withValues(alpha: 0.28),
+                          Colors.white.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                // পেছনে বড় হালকা বৃত্ত
+                Positioned(
+                  right: -26,
+                  top: -34,
+                  child: Container(
+                    width: 118,
+                    height: 118,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white.withValues(alpha: 0.14),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      18, slim ? 14 : 20, 14, slim ? 14 : 20),
+                  child: Row(
+                    children: <Widget>[
                       Container(
-                        width: 13,
-                        height: 34.0 + i * 5,
-                        margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                        width: slim ? 50 : 66,
+                        height: slim ? 50 : 66,
                         decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.55 + i * 0.18),
-                          borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(3)),
+                          shape: BoxShape.circle,
+                          color: Colors.white.withValues(alpha: 0.22),
+                          border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.45),
+                              width: 1.4),
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.22),
+                                blurRadius: 10,
+                                offset: const Offset(0, 5)),
+                          ],
+                        ),
+                        child: Icon(icon,
+                            color: Colors.white, size: slim ? 27 : 36),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(title,
+                                style: TextStyle(
+                                    fontSize: slim ? 20 : 25,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.white,
+                                    height: 1.15)),
+                            const SizedBox(height: 3),
+                            Text(sub,
+                                style: TextStyle(
+                                    fontSize: slim ? 13 : 14.5,
+                                    color:
+                                        Colors.white.withValues(alpha: 0.92))),
+                          ],
                         ),
                       ),
-                  ],
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withValues(alpha: 0.24),
+                        ),
+                        child: const Icon(Icons.arrow_forward_rounded,
+                            color: Colors.white, size: 22),
+                      ),
+                    ],
+                  ),
                 ),
-                Container(
-                    height: 6,
-                    margin: const EdgeInsets.only(top: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFB07D4F),
-                      borderRadius: BorderRadius.circular(3),
-                    )),
-                const SizedBox(height: 8),
-                Icon(icon, color: color, size: 20),
-                const SizedBox(height: 3),
-                Text(title,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                        color: kInk)),
-                Text(sub,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 10.5, color: kMuted)),
               ],
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
 
-    void pick(bool make, bool read) {
-      Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(
-              title: Text(read
-                  ? tr('পড়া', 'Read')
-                  : make
-                      ? tr('প্রশ্ন বানানো', 'Make questions')
-                      : tr('প্র্যাকটিস', 'Practice'))),
-          body: ClassPicker(
-            onContinue: (int c, String d) =>
-                openSubjects(context, c, d, makeMode: make, readMode: read),
-          ),
-        ),
-      ));
-    }
-
+  @override
+  Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(top: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
         children: <Widget>[
-          shelf(tr('প্র্যাকটিস', 'Practice'), 'Self Test', Icons.timer,
-              const Color(0xFFEA580C), () => exameliaTab.value = 2),
-          const SizedBox(width: 8),
-          shelf(
-              tr('প্রশ্ন বানানো', 'Make questions'),
-              tr('সেট ও প্রশ্নপত্র', 'Sets & papers'),
-              Icons.edit_note,
-              const Color(0xFF0E7569),
-              () => exameliaTab.value = 1),
-          const SizedBox(width: 8),
-          shelf(
-              tr('সূত্র', 'Formulas'),
-              tr('ডাউনলোড করে অফলাইন', 'Download & offline'),
-              Icons.functions,
-              const Color(0xFF7C3AED),
-              () => Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) => const FormulaHomeScreen()))),
+          _bigCard(
+            title: tr('প্র্যাকটিস', 'Practice'),
+            sub: tr('Self Test · উত্তর দেখে শেখো',
+                'Self Test · learn with answers'),
+            icon: Icons.timer_rounded,
+            colors: const <Color>[Color(0xFFF97316), Color(0xFFC2410C)],
+            phase: 0,
+            onTap: () => exameliaTab.value = 2,
+          ),
+          const SizedBox(height: 14),
+          _bigCard(
+            title: tr('প্রশ্ন বানানো', 'Make questions'),
+            sub: tr('সেট ও প্রশ্নপত্র তৈরি করো', 'Make sets & question papers'),
+            icon: Icons.edit_note_rounded,
+            colors: const <Color>[Color(0xFF0E7569), Color(0xFF154E5A)],
+            phase: 0.5,
+            onTap: () => exameliaTab.value = 1,
+          ),
+          const SizedBox(height: 14),
+          _bigCard(
+            title: tr('সূত্র', 'Formulas'),
+            sub: tr('ডাউনলোড করে অফলাইন পড়ো', 'Download & read offline'),
+            icon: Icons.functions_rounded,
+            colors: const <Color>[Color(0xFF7C3AED), Color(0xFF5B21B6)],
+            phase: 0.25,
+            slim: true,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const FormulaHomeScreen())),
+          ),
         ],
       ),
     );
@@ -1100,8 +1201,7 @@ class SubjectScreen extends StatelessWidget {
               questionMatchesSubject(q, classNo, sub) &&
               subjectVisibleInDivision(classNo, sub, q.division, d));
           // English Version tile তার বাংলা বইয়ের বিভাগেই থাকবে।
-          final String banglaSub =
-              banglaSubjectForEnglishVersion(sub) ?? sub;
+          final String banglaSub = banglaSubjectForEnglishVersion(sub) ?? sub;
           return has || subjectsFor(classNo, d).contains(banglaSub);
         }).toList();
         if (inDiv.isNotEmpty) sections.add((divisionLabel(d), inDiv));
@@ -1158,8 +1258,7 @@ class SubjectScreen extends StatelessWidget {
       // কিন্তু tile-এর সব লেখা English-এ (akter, ২০২৬-১২-১৯)।
       final String? banglaOfEv = banglaSubjectForEnglishVersion(sub);
       final bool isEv = banglaOfEv != null;
-      final (IconData sIcon, Color sColor) =
-          subjectIcon(banglaOfEv ?? sub);
+      final (IconData sIcon, Color sColor) = subjectIcon(banglaOfEv ?? sub);
       final String evClass = classNo == 9
           ? 'SSC'
           : classNo == 11
@@ -1173,87 +1272,93 @@ class SubjectScreen extends StatelessWidget {
         builder: (BuildContext c, double t, Widget? child) =>
             Transform.scale(scale: 0.92 + 0.08 * t, child: child),
         child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => openSubject(sub, exactCount),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[
-                sColor.withValues(alpha: nctb ? 0.92 : 0.78),
-                sColor.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => openSubject(sub, exactCount),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  sColor.withValues(alpha: nctb ? 0.92 : 0.78),
+                  sColor.withValues(alpha: 0.55),
+                ],
+              ),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(4),
+                bottomLeft: Radius.circular(4),
+                topRight: Radius.circular(14),
+                bottomRight: Radius.circular(14),
+              ),
+              border: Border(
+                left: BorderSide(color: sColor, width: 7),
+                top: BorderSide(color: kBorder),
+                right: BorderSide(color: kBorder),
+                bottom: BorderSide(color: kBorder),
+              ),
+              boxShadow: const <BoxShadow>[
+                BoxShadow(
+                    color: Color(0x26000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 4)),
               ],
             ),
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(4),
-              bottomLeft: Radius.circular(4),
-              topRight: Radius.circular(14),
-              bottomRight: Radius.circular(14),
-            ),
-            border: Border(
-              left: BorderSide(color: sColor, width: 7),
-              top: BorderSide(color: kBorder),
-              right: BorderSide(color: kBorder),
-              bottom: BorderSide(color: kBorder),
-            ),
-            boxShadow: const <BoxShadow>[
-              BoxShadow(color: Color(0x26000000), blurRadius: 8, offset: Offset(0, 4)),
-            ],
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Icon(sIcon, color: Colors.white, size: 30),
-              const SizedBox(height: 6),
-              Text(
-                  isEv
-                      ? '${nctb ? 'NCTB · ' : ''}$evClass · English Version'
-                      : nctb
-                          ? 'NCTB · ${classLabel(classNo)}'
-                          : classLabel(classNo),
-                  style: const TextStyle(color: Color(0xE6FFFFFF), fontSize: 10, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              Expanded(
-                child: Text(sub,
-                    textAlign: TextAlign.center,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 14.5,
-                        height: 1.3)),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: kSoft,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(sIcon, color: Colors.white, size: 30),
+                const SizedBox(height: 6),
+                Text(
                     isEv
-                        ? count > 0
-                            ? '$count questions'
-                            : loading
-                                ? 'Loading…'
-                                : 'Coming'
-                        : count > 0
-                            ? tr('${numStr(count)}টি প্রশ্ন',
-                                '${numStr(count)} questions')
-                            : loading
-                                ? tr('লোড হচ্ছে…', 'Loading…')
-                                : tr('প্রশ্ন আসছে', 'Coming'),
-                    style: TextStyle(
-                        color: kPrimary,
-                        fontSize: 10.5,
+                        ? '${nctb ? 'NCTB · ' : ''}$evClass · English Version'
+                        : nctb
+                            ? 'NCTB · ${classLabel(classNo)}'
+                            : classLabel(classNo),
+                    style: const TextStyle(
+                        color: Color(0xE6FFFFFF),
+                        fontSize: 10,
                         fontWeight: FontWeight.w700)),
-              ),
-            ],
+                const SizedBox(height: 4),
+                Expanded(
+                  child: Text(sub,
+                      textAlign: TextAlign.center,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 14.5,
+                          height: 1.3)),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: kSoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                      isEv
+                          ? count > 0
+                              ? '$count questions'
+                              : loading
+                                  ? 'Loading…'
+                                  : 'Coming'
+                          : count > 0
+                              ? tr('${numStr(count)}টি প্রশ্ন',
+                                  '${numStr(count)} questions')
+                              : loading
+                                  ? tr('লোড হচ্ছে…', 'Loading…')
+                                  : tr('প্রশ্ন আসছে', 'Coming'),
+                      style: TextStyle(
+                          color: kPrimary,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
           ),
-        ),
         ),
       );
     }
@@ -1281,7 +1386,8 @@ class SubjectScreen extends StatelessWidget {
                           'Pick a subject to make questions')
                       : tr('বিষয় বেছে প্র্যাকটিস করো',
                           'Pick a subject to practice')),
-              for (final (String label, List<String> subs) in sections) ...<Widget>[
+              for (final (String label, List<String> subs)
+                  in sections) ...<Widget>[
                 if (label.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 12, bottom: 8),
@@ -1301,8 +1407,7 @@ class SubjectScreen extends StatelessWidget {
                     childAspectRatio: 0.82,
                   ),
                   itemCount: subs.length,
-                  itemBuilder: (BuildContext context, int i) =>
-                      tile(subs[i]),
+                  itemBuilder: (BuildContext context, int i) => tile(subs[i]),
                 ),
               ],
             ],
@@ -1693,10 +1798,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
     }
     for (final Question e in Store.instance.questions) {
       if (!classVisibleIn(e.classNo, _classNo) ||
-          !subjectMatchesInClass(
-              e.classNo,
-              e.subject,
-              _classNo,
+          !subjectMatchesInClass(e.classNo, e.subject, _classNo,
               banglaSubjectForEnglishVersion(_subject) ?? _subject)) {
         continue;
       }
@@ -2620,7 +2722,6 @@ class _QuestionScreenState extends State<QuestionScreen> {
     );
   }
 }
-
 
 /// প্রশ্নের format (printed paper-এর মতো): number line-এ শুধু
 /// number বামে, board name + year একদম ডানদিকে; প্রশ্নের লেখা
@@ -4545,14 +4646,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               questionStemBlock(
-                                i + 1,
-                                q,
-                                TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: kInk,
-                                  height: 1.45,
-                                )),
+                                  i + 1,
+                                  q,
+                                  TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: kInk,
+                                    height: 1.45,
+                                  )),
                               if (q.options.isNotEmpty) ...<Widget>[
                                 const SizedBox(height: 10),
                                 Wrap(
@@ -5285,8 +5386,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                             Expanded(
                                 child: _headerLine('classLine',
                                     const TextStyle(color: Colors.black),
-                                    align: TextAlign.end,
-                                    expand: true)),
+                                    align: TextAlign.end, expand: true)),
                           ],
                         ),
                         Row(
@@ -5300,8 +5400,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                             Expanded(
                                 child: _headerLine('marks',
                                     const TextStyle(color: Colors.black),
-                                    align: TextAlign.end,
-                                    expand: true)),
+                                    align: TextAlign.end, expand: true)),
                           ],
                         ),
                         _headerLine(
@@ -5325,12 +5424,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                       ),
                       const SizedBox(height: 10),
                       if (pi == 0)
-                        _headerLine(
-                            'footer',
-                            const TextStyle(
-                                color: Colors.black, fontSize: 12),
-                            align: TextAlign.center,
-                            expand: true)
+                        _headerLine('footer',
+                            const TextStyle(color: Colors.black, fontSize: 12),
+                            align: TextAlign.center, expand: true)
                       else if (_showLine['footer']! &&
                           _header['footer']!.isNotEmpty)
                         Text(_header['footer']!,
@@ -5407,8 +5503,8 @@ class AnswerKeyScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        questionStemBlock(n, q,
-                            TextStyle(color: kInk, height: 1.45)),
+                        questionStemBlock(
+                            n, q, TextStyle(color: kInk, height: 1.45)),
                         const SizedBox(height: 6),
                         MathText('${tr('উত্তর', 'Answer')}: ${q.answer}',
                             style: TextStyle(
@@ -6514,11 +6610,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                 Navigator.of(context).push(
                                   MaterialPageRoute<void>(
                                     builder: (_) => PaperPreviewScreen(
-                                title: _name.text.trim().isEmpty
-                                    ? tr('প্রশ্নপত্র', 'Question paper')
-                                    : _name.text.trim(),
-                                      questions:
-                                          List<Question>.of(_generated),
+                                      title: _name.text.trim().isEmpty
+                                          ? tr('প্রশ্নপত্র', 'Question paper')
+                                          : _name.text.trim(),
+                                      questions: List<Question>.of(_generated),
                                     ),
                                   ),
                                 );
@@ -6688,10 +6783,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) {
-                      setState(() => _division = d);
-                      AuthController.instance
-                          .prefetchClass(_classNo!, d);
-                    },
+                        setState(() => _division = d);
+                        AuthController.instance.prefetchClass(_classNo!, d);
+                      },
                     );
                   }).toList(),
                 ),
@@ -7276,7 +7370,10 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   List<String> get _subjects {
     final Set<String> out = <String>{};
     for (final String d in const <String>[
-      'সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'
+      'সাধারণ',
+      'বিজ্ঞান',
+      'মানবিক',
+      'ব্যবসায় শিক্ষা'
     ]) {
       out.addAll(subjectsFor(_classNo, d));
     }
@@ -7295,9 +7392,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     setState(() {
       _cached
         ..clear()
-        ..addAll(prefs
-            .getKeys()
-            .where((String k) => k.startsWith('formula_pack_')));
+        ..addAll(
+            prefs.getKeys().where((String k) => k.startsWith('formula_pack_')));
     });
   }
 
@@ -7376,16 +7472,18 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                         height: 22,
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : _cached.contains(_key(_classNo, sub))
-                        ? Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
-                            IconButton(
-                                tooltip: tr('আপডেট', 'Update'),
-                                icon: const Icon(Icons.refresh),
-                                onPressed: () =>
-                                    _download(sub, openAfter: false)),
-                            FilledButton(
-                                onPressed: () => _openCached(sub),
-                                child: Text(tr('পড়ো', 'Read'))),
-                          ])
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                                IconButton(
+                                    tooltip: tr('আপডেট', 'Update'),
+                                    icon: const Icon(Icons.refresh),
+                                    onPressed: () =>
+                                        _download(sub, openAfter: false)),
+                                FilledButton(
+                                    onPressed: () => _openCached(sub),
+                                    child: Text(tr('পড়ো', 'Read'))),
+                              ])
                         : FilledButton.icon(
                             onPressed: () => _download(sub),
                             icon: const Icon(Icons.download, size: 18),
@@ -7464,8 +7562,8 @@ class FormulaPackScreen extends StatelessWidget {
                               Text(
                                   '${(sym as Map)['symbol'] ?? ''} = ${sym['meaning'] ?? ''}',
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                      color: kMuted, fontSize: 17)),
+                                  style:
+                                      TextStyle(color: kMuted, fontSize: 17)),
                           ],
                         ),
                       ),
