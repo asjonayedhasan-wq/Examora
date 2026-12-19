@@ -1,6 +1,7 @@
 // Examelia screens (Bengali UI, warm teal + amber, offline).
 
 import 'dart:async';
+import 'dart:convert';
 import 'web_update_stub.dart'
     if (dart.library.js_interop) 'web_update_web.dart';
 import 'dart:math';
@@ -681,6 +682,14 @@ class ShelfHome extends StatelessWidget {
               Icons.edit_note,
               const Color(0xFF0E7569),
               () => exameliaTab.value = 1),
+          const SizedBox(width: 8),
+          shelf(
+              tr('সূত্র', 'Formulas'),
+              tr('ডাউনলোড করে অফলাইন', 'Download & offline'),
+              Icons.functions,
+              const Color(0xFF7C3AED),
+              () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const FormulaHomeScreen()))),
         ],
       ),
     );
@@ -7240,6 +7249,219 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
             style: TextStyle(
                 color: Color(0xFFFFF59D), fontWeight: FontWeight.w900)),
       ),
+    );
+  }
+}
+
+/// সূত্র: Class 6–Admission, বিষয় অনুযায়ী pack একবার ডাউনলোড,
+/// তারপর ফোন storage (SharedPreferences) থেকে অফলাইনে পড়া।
+/// JSON format: {"classNo":11,"subject":"...","version":1,
+///  "chapters":[{"chapter":"...","formulas":[
+///   {"title":"...","formula":"v = u + at","note":"..."}]}]}
+class FormulaHomeScreen extends StatefulWidget {
+  const FormulaHomeScreen({super.key});
+  @override
+  State<FormulaHomeScreen> createState() => _FormulaHomeScreenState();
+}
+
+class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
+  int _classNo = 11;
+  final Set<String> _cached = <String>{};
+  final Set<String> _busy = <String>{};
+
+  static const List<int> _classes = <int>[6, 7, 8, 9, 11, 13];
+
+  String _key(int c, String sub) => 'formula_pack_${c}_$sub';
+
+  List<String> get _subjects {
+    final Set<String> out = <String>{};
+    for (final String d in const <String>[
+      'সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'
+    ]) {
+      out.addAll(subjectsFor(_classNo, d));
+    }
+    return out.toList();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCached();
+  }
+
+  Future<void> _loadCached() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _cached
+        ..clear()
+        ..addAll(prefs
+            .getKeys()
+            .where((String k) => k.startsWith('formula_pack_')));
+    });
+  }
+
+  Future<void> _download(String subject, {bool openAfter = true}) async {
+    final String key = _key(_classNo, subject);
+    setState(() => _busy.add(key));
+    try {
+      final String? json = await downloadFormulaPack(_classNo, subject);
+      if (json == null || json.isEmpty) throw Exception('empty');
+      jsonDecode(json); // ভাঙা file cache হবে না
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, json);
+      await _loadCached();
+      if (openAfter && mounted) _open(subject, json);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'এই বিষয়ের সূত্র এখনো আপলোড হয়নি / ইন্টারনেট নেই',
+                'Formulas not uploaded yet / no internet'))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy.remove(key));
+    }
+  }
+
+  Future<void> _openCached(String subject) async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? json = prefs.getString(_key(_classNo, subject));
+    if (json != null && mounted) _open(subject, json);
+  }
+
+  void _open(String subject, String json) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => FormulaPackScreen(
+            classNo: _classNo, subject: subject, json: json)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('সূত্র', 'Formulas'))),
+      body: ListView(
+        padding: const EdgeInsets.all(14),
+        children: <Widget>[
+          Text(
+              tr('একবার ডাউনলোড করলেই ফোনে থাকবে — পরে ইন্টারনেট ছাড়াই পড়া যাবে।',
+                  'Download once, read offline from phone storage.'),
+              style: TextStyle(color: kMuted, fontSize: 13)),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            children: <Widget>[
+              for (final int c in _classes)
+                ChoiceChip(
+                  label: Text(className(c)),
+                  selected: _classNo == c,
+                  onSelected: (_) => setState(() => _classNo = c),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (final String sub in _subjects)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.functions, color: Color(0xFF7C3AED)),
+                title: Text(sub,
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(_cached.contains(_key(_classNo, sub))
+                    ? tr('ডাউনলোড করা আছে · অফলাইনে পড়া যাবে',
+                        'Downloaded · offline')
+                    : tr('এখনো ডাউনলোড হয়নি', 'Not downloaded')),
+                trailing: _busy.contains(_key(_classNo, sub))
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : _cached.contains(_key(_classNo, sub))
+                        ? Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                            IconButton(
+                                tooltip: tr('আপডেট', 'Update'),
+                                icon: const Icon(Icons.refresh),
+                                onPressed: () =>
+                                    _download(sub, openAfter: false)),
+                            FilledButton(
+                                onPressed: () => _openCached(sub),
+                                child: Text(tr('পড়ো', 'Read'))),
+                          ])
+                        : FilledButton.icon(
+                            onPressed: () => _download(sub),
+                            icon: const Icon(Icons.download, size: 18),
+                            label: Text(tr('ডাউনলোড', 'Download'))),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class FormulaPackScreen extends StatelessWidget {
+  const FormulaPackScreen(
+      {super.key,
+      required this.classNo,
+      required this.subject,
+      required this.json});
+  final int classNo;
+  final String subject;
+  final String json;
+
+  @override
+  Widget build(BuildContext context) {
+    List<dynamic> chapters = <dynamic>[];
+    try {
+      final dynamic decoded = jsonDecode(json);
+      if (decoded is Map && decoded['chapters'] is List) {
+        chapters = decoded['chapters'] as List<dynamic>;
+      }
+    } catch (_) {}
+    return Scaffold(
+      appBar: AppBar(title: Text('${className(classNo)} · $subject')),
+      body: chapters.isEmpty
+          ? Center(child: Text(tr('সূত্র পাওয়া যায়নি', 'No formulas')))
+          : ListView(
+              padding: const EdgeInsets.all(14),
+              children: <Widget>[
+                for (final dynamic ch in chapters) ...<Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 14, bottom: 6),
+                    child: Text('${(ch as Map)['chapter'] ?? ''}',
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w900)),
+                  ),
+                  for (final dynamic f
+                      in ((ch)['formulas'] as List<dynamic>? ?? <dynamic>[]))
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            if ('${(f as Map)['title'] ?? ''}'.isNotEmpty)
+                              Text('${f['title']}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800)),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Center(
+                                  child: MathText('${f['formula'] ?? ''}',
+                                      style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700))),
+                            ),
+                            if ('${f['note'] ?? ''}'.isNotEmpty)
+                              Text('${f['note']}',
+                                  style:
+                                      TextStyle(color: kMuted, fontSize: 13)),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
     );
   }
 }

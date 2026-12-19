@@ -1857,6 +1857,27 @@ class AuthController extends ChangeNotifier {
   /// subject, chapter, source, board, year, type)। RPC থাকলে
   /// সার্ভারেই group; না থাকলে ছোট column page ধরে হিসাব (fallback)।
   Future<List<Map<String, dynamic>>> authorHiddenFacets() async {
+    final List<Map<String, dynamic>> db = await _authorHiddenFacetsDb();
+    final List<Map<String, dynamic>> file = await authorUncertainFacets();
+    final Map<String, Map<String, dynamic>> agg =
+        <String, Map<String, dynamic>>{};
+    for (final Map<String, dynamic> f in <Map<String, dynamic>>[...db, ...file]) {
+      final String key = <String>[
+        '${f['class_no']}', '${f['division'] ?? ''}', '${f['subject'] ?? ''}',
+        '${f['chapter'] ?? ''}', '${f['source'] ?? ''}', '${f['board'] ?? ''}',
+        '${f['year'] ?? ''}', '${f['type'] ?? ''}',
+      ].join('|');
+      final Map<String, dynamic> m = agg.putIfAbsent(key, () {
+        final Map<String, dynamic> c = Map<String, dynamic>.from(f);
+        c['n'] = 0;
+        return c;
+      });
+      m['n'] = (m['n'] as int) + ((f['n'] as num?)?.toInt() ?? 0);
+    }
+    return agg.values.toList();
+  }
+
+  Future<List<Map<String, dynamic>>> _authorHiddenFacetsDb() async {
     try {
       final dynamic res = await _db
           .rpc<dynamic>('examelia_hidden_facets')
@@ -1913,6 +1934,46 @@ class AuthController extends ChangeNotifier {
 
   /// Full filter দিয়ে লুকানো প্রশ্ন (খালি filter = সব)।
   Future<List<Map<String, dynamic>>> authorHiddenFiltered({
+    int? classNo, String division = '', String subject = '',
+    String chapter = '', String source = '', String board = '',
+    String year = '', String type = '', int offset = 0,
+    int limit = 100, bool all = false,
+  }) async {
+    final List<Map<String, dynamic>> file = await authorUncertainFiltered(
+        classNo: classNo, division: division, subject: subject,
+        chapter: chapter, source: source, board: board, year: year,
+        type: type, all: all);
+    if (all) {
+      final List<Map<String, dynamic>> db = await _authorHiddenFilteredDb(
+          classNo: classNo, division: division, subject: subject,
+          chapter: chapter, source: source, board: board, year: year,
+          type: type, all: true);
+      final Set<String> seen = file
+          .map((Map<String, dynamic> r) => r['id'].toString()).toSet();
+      return <Map<String, dynamic>>[
+        ...file,
+        ...db.where((Map<String, dynamic> r) =>
+            !seen.contains(r['id'].toString())),
+      ];
+    }
+    final List<Map<String, dynamic>> filePage =
+        file.skip(offset).take(limit).toList();
+    if (filePage.length >= limit) return filePage;
+    final int dbOffset = offset > file.length ? offset - file.length : 0;
+    final List<Map<String, dynamic>> db = await _authorHiddenFilteredDb(
+        classNo: classNo, division: division, subject: subject,
+        chapter: chapter, source: source, board: board, year: year,
+        type: type, offset: dbOffset, limit: limit - filePage.length);
+    final Set<String> seen = file
+        .map((Map<String, dynamic> r) => r['id'].toString()).toSet();
+    return <Map<String, dynamic>>[
+      ...filePage,
+      ...db.where((Map<String, dynamic> r) =>
+          !seen.contains(r['id'].toString())),
+    ];
+  }
+
+  Future<List<Map<String, dynamic>>> _authorHiddenFilteredDb({
     int? classNo,
     String division = '',
     String subject = '',
@@ -1964,6 +2025,330 @@ class AuthController extends ChangeNotifier {
       from += take;
     }
     return out;
+  }
+
+
+  // ── অনিশ্চিত/ভুল প্রশ্ন: file storage (bucket examelia-uncertain) ──
+  // নিশ্চিত প্রশ্ন database-এ, অনিশ্চিত file-এ। manifest.json-এ
+  // chunk (class+division+subject) তালিকা + facet সংখ্যা থাকে;
+  // dashboard খুললে শুধু manifest, class+subject বাছলে ওই chunk।
+  static const String uncertainBucket = 'examelia-uncertain';
+  Map<String, dynamic>? _uncertainManifest;
+  final Map<String, List<Map<String, dynamic>>> _uncertainChunks =
+      <String, List<Map<String, dynamic>>>{};
+
+  /// Import JSON-এর একটা entry অনিশ্চিত/ভুল কিনা (auto split)।
+  static bool isUncertainRaw(Map<String, dynamic> j) {
+    if (j['_uncertain'] != null || j['uncertain'] == true) return true;
+    final String st = (j['status'] ?? j['state'] ?? '').toString().toLowerCase();
+    if (st.contains('uncertain') || st.contains('wrong') ||
+        st.contains('hidden') || st.contains('draft')) return true;
+    if ((j['reason'] ?? '').toString().trim().isNotEmpty &&
+        j['stem_ocr'] != null) return true;
+    if (j['is_published'] == false || j['is_deleted'] == true) return true;
+    return false;
+  }
+
+  String _uncertainHash(String t) {
+    int h = 2166136261;
+    for (final int c in t.codeUnits) {
+      h = ((h ^ c) * 16777619) & 0xffffffff;
+    }
+    return h.toRadixString(16).padLeft(8, '0');
+  }
+
+  /// কাঁচা import entry → row-আকারের map (dashboard/form একইভাবে পড়ে)।
+  Map<String, dynamic> normalizeUncertainRaw(Map<String, dynamic> j,
+      {String origin = ''}) {
+    String v(List<String> ks) {
+      for (final String k in ks) {
+        final String t = (j[k] ?? '').toString().trim();
+        if (t.isNotEmpty) return t;
+      }
+      return '';
+    }
+    final dynamic rawOpts = j['options'] ?? j['options_ocr'];
+    final List<String> options = rawOpts is List
+        ? rawOpts.map((dynamic e) => e.toString()).toList()
+        : rawOpts == null || rawOpts.toString().trim().isEmpty
+            ? <String>[]
+            : rawOpts.toString().split(RegExp(r'\n|\|'))
+                .where((String e) => e.trim().isNotEmpty).toList();
+    int classNo = 0;
+    final dynamic cn = j['classNo'] ?? j['class_no'] ?? j['class'];
+    if (cn is num) classNo = cn.toInt();
+    if (classNo == 0) classNo = int.tryParse(cn.toString()) ?? 0;
+    final String stem = v(<String>['stem', 'stem_ocr', 'question']);
+    String id = v(<String>['id']);
+    if (id.isEmpty) id = 'uncertain-${_uncertainHash(stem)}';
+    final dynamic unc = j['_uncertain'];
+    final Map<String, dynamic> meta = unc is Map
+        ? Map<String, dynamic>.from(unc)
+        : <String, dynamic>{};
+    meta['reason'] = (meta['reason'] ?? j['reason'] ?? '').toString();
+    meta['origin'] = (meta['origin'] ?? origin).toString();
+    meta['status'] = (meta['status'] ?? 'uncertain').toString();
+    meta['updatedAt'] = DateTime.now().toIso8601String();
+    return <String, dynamic>{
+      'id': id,
+      'class_no': classNo == 0 ? 0 : normalizeClassNo(classNo),
+      'division': v(<String>['division']),
+      'subject': v(<String>['subject']).isEmpty
+          ? 'অজানা বিষয়' : canonicalSubject(v(<String>['subject'])),
+      'chapter': v(<String>['chapter']),
+      'source': v(<String>['source']).isEmpty ? 'general' : v(<String>['source']),
+      'source_label': v(<String>['sourceLabel', 'source_label']),
+      'type': v(<String>['type']).isEmpty ? 'mcq' : v(<String>['type']),
+      'stem': stem,
+      'options': options,
+      'board': v(<String>['board']),
+      'year': v(<String>['year']),
+      'institution': v(<String>['institution']),
+      'answer': v(<String>['answer', 'ans_ocr']),
+      'is_published': false,
+      'is_deleted': false,
+      '_file': true,
+      '_uncertain': meta,
+    };
+  }
+
+  String _chunkPath(Map<String, dynamic> r) =>
+      'chunks/c${r['class_no']}-${_uncertainHash('${r['division']}|${r['subject']}')}.json';
+
+  Future<dynamic> _uncertainDownloadJson(String path) async {
+    try {
+      final List<int> bytes =
+          await _db.storage.from(uncertainBucket).download(path);
+      return jsonDecode(utf8.decode(bytes));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _uncertainUploadJson(String path, Object data) async {
+    await _db.storage.from(uncertainBucket).uploadBinary(
+          path,
+          Uint8List.fromList(utf8.encode(jsonEncode(data))),
+          fileOptions: const FileOptions(
+              upsert: true, contentType: 'application/json'),
+        );
+  }
+
+  Future<Map<String, dynamic>> _loadUncertainManifest(
+      {bool force = false}) async {
+    if (!force && _uncertainManifest != null) return _uncertainManifest!;
+    final dynamic m = await _uncertainDownloadJson('manifest.json');
+    _uncertainManifest = m is Map
+        ? Map<String, dynamic>.from(m)
+        : <String, dynamic>{
+            'version': 1, 'total': 0, 'chunks': <dynamic>[]
+          };
+    return _uncertainManifest!;
+  }
+
+  List<Map<String, dynamic>> _manifestChunks(Map<String, dynamic> m) =>
+      ((m['chunks'] as List<dynamic>?) ?? <dynamic>[])
+          .whereType<Map>()
+          .map((Map e) => Map<String, dynamic>.from(e))
+          .toList();
+
+  List<Map<String, dynamic>> _chunkFacets(
+      List<Map<String, dynamic>> rows) {
+    final Map<String, Map<String, dynamic>> agg =
+        <String, Map<String, dynamic>>{};
+    for (final Map<String, dynamic> r in rows) {
+      final String key = <String>[
+        '${r['class_no']}', '${r['division']}', '${r['subject']}',
+        '${r['chapter']}', '${r['source']}', '${r['board']}',
+        '${r['year']}', '${r['type']}',
+      ].join('|');
+      final Map<String, dynamic> f = agg.putIfAbsent(key, () =>
+          <String, dynamic>{
+            'class_no': r['class_no'], 'division': r['division'],
+            'subject': r['subject'], 'chapter': r['chapter'],
+            'source': r['source'], 'board': r['board'],
+            'year': r['year'], 'type': r['type'], 'n': 0,
+          });
+      f['n'] = (f['n'] as int) + 1;
+    }
+    return agg.values.toList();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadUncertainChunk(
+      String path) async {
+    final List<Map<String, dynamic>>? cached = _uncertainChunks[path];
+    if (cached != null) return cached;
+    final dynamic d = await _uncertainDownloadJson(path);
+    final List<Map<String, dynamic>> rows = d is List
+        ? d.whereType<Map>()
+            .map((Map e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
+    _uncertainChunks[path] = rows;
+    return rows;
+  }
+
+  /// Chunk লিখে manifest update (আগের manifest backup সহ)।
+  Future<void> _saveUncertainChunk(
+      String path, List<Map<String, dynamic>> rows) async {
+    final Map<String, dynamic> manifest =
+        await _loadUncertainManifest(force: true);
+    try {
+      await _uncertainUploadJson('manifest-backup.json', manifest);
+    } catch (_) {}
+    await _uncertainUploadJson(path, rows);
+    _uncertainChunks[path] = rows;
+    final List<Map<String, dynamic>> chunks = _manifestChunks(manifest)
+      ..removeWhere((Map<String, dynamic> c) => c['file'] == path);
+    if (rows.isNotEmpty) {
+      chunks.add(<String, dynamic>{
+        'file': path,
+        'classNo': rows.first['class_no'],
+        'division': rows.first['division'],
+        'subject': rows.first['subject'],
+        'count': rows.length,
+        'facets': _chunkFacets(rows),
+      });
+    }
+    manifest['chunks'] = chunks;
+    manifest['total'] = chunks.fold<int>(
+        0, (int a, Map<String, dynamic> c) =>
+            a + ((c['count'] as num?)?.toInt() ?? 0));
+    manifest['version'] = ((manifest['version'] as num?)?.toInt() ?? 1) + 1;
+    manifest['updatedAt'] = DateTime.now().toIso8601String();
+    await _uncertainUploadJson('manifest.json', manifest);
+    _uncertainManifest = manifest;
+  }
+
+  /// অনিশ্চিত entry গুলো file storage-এ (একই id replace, duplicate নয়)।
+  Future<int> authorImportUncertainRaw(
+      List<Map<String, dynamic>> raw, {String origin = ''}) async {
+    final Map<String, List<Map<String, dynamic>>> byChunk =
+        <String, List<Map<String, dynamic>>>{};
+    int n = 0;
+    for (final Map<String, dynamic> j in raw) {
+      final Map<String, dynamic> r =
+          normalizeUncertainRaw(j, origin: origin);
+      if ((r['stem'] ?? '').toString().isEmpty) continue;
+      byChunk.putIfAbsent(_chunkPath(r), () => <Map<String, dynamic>>[])
+          .add(r);
+      n++;
+    }
+    for (final MapEntry<String, List<Map<String, dynamic>>> e
+        in byChunk.entries) {
+      final Map<String, Map<String, dynamic>> merged =
+          <String, Map<String, dynamic>>{
+        for (final Map<String, dynamic> r
+            in await _loadUncertainChunk(e.key))
+          r['id'].toString(): r,
+      };
+      for (final Map<String, dynamic> r in e.value) {
+        merged[r['id'].toString()] = r;
+      }
+      await _saveUncertainChunk(e.key, merged.values.toList());
+    }
+    return n;
+  }
+
+  Future<List<Map<String, dynamic>>> authorUncertainFacets() async {
+    try {
+      final Map<String, dynamic> m = await _loadUncertainManifest();
+      final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+      for (final Map<String, dynamic> c in _manifestChunks(m)) {
+        for (final dynamic f in (c['facets'] as List<dynamic>? ?? <dynamic>[])) {
+          if (f is Map) out.add(Map<String, dynamic>.from(f));
+        }
+      }
+      return out;
+    } catch (_) {
+      return <Map<String, dynamic>>[];
+    }
+  }
+
+  /// File-এর অনিশ্চিত প্রশ্ন filter করে। class/subject না বাছলে
+  /// সব chunk নামানো হয় না (বড় হতে পারে) — তখন খালি, সংখ্যা
+  /// facet-এ দেখা যাবে। all=true হলে সব chunk (download-এর জন্য)।
+  Future<List<Map<String, dynamic>>> authorUncertainFiltered({
+    int? classNo, String division = '', String subject = '',
+    String chapter = '', String source = '', String board = '',
+    String year = '', String type = '', bool all = false,
+  }) async {
+    if (!all && classNo == null && subject.isEmpty) {
+      return <Map<String, dynamic>>[];
+    }
+    try {
+      final Map<String, dynamic> m = await _loadUncertainManifest();
+      final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+      for (final Map<String, dynamic> c in _manifestChunks(m)) {
+        if (classNo != null &&
+            normalizeClassNo((c['classNo'] as num?)?.toInt() ?? -1) !=
+                classNo) continue;
+        if (division.isNotEmpty && c['division'] != division) continue;
+        if (subject.isNotEmpty && c['subject'] != subject) continue;
+        for (final Map<String, dynamic> r
+            in await _loadUncertainChunk(c['file'].toString())) {
+          if (chapter.isNotEmpty && r['chapter'] != chapter) continue;
+          if (source.isNotEmpty && r['source'] != source) continue;
+          if (board.isNotEmpty && r['board'] != board) continue;
+          if (year.isNotEmpty && r['year'] != year) continue;
+          if (type.isNotEmpty && r['type'] != type) continue;
+          out.add(r);
+        }
+      }
+      return out;
+    } catch (_) {
+      return <Map<String, dynamic>>[];
+    }
+  }
+
+  Future<bool> authorRemoveUncertain(String id,
+      {Map<String, dynamic>? hint}) async {
+    final Map<String, dynamic> m = await _loadUncertainManifest();
+    final List<Map<String, dynamic>> chunks = _manifestChunks(m);
+    chunks.sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+      bool hit(Map<String, dynamic> c) => hint != null &&
+          c['subject'] == hint['subject'] &&
+          normalizeClassNo((c['classNo'] as num?)?.toInt() ?? -1) ==
+              normalizeClassNo((hint['class_no'] as num?)?.toInt() ?? -2);
+      return (hit(b) ? 1 : 0) - (hit(a) ? 1 : 0);
+    });
+    for (final Map<String, dynamic> c in chunks) {
+      final String path = c['file'].toString();
+      final List<Map<String, dynamic>> rows =
+          await _loadUncertainChunk(path);
+      if (rows.any((Map<String, dynamic> r) => r['id'].toString() == id)) {
+        await _saveUncertainChunk(path, rows
+            .where((Map<String, dynamic> r) => r['id'].toString() != id)
+            .toList());
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Draft: edit করা প্রশ্ন file-এই সেভ (publish নয়)।
+  Future<void> authorSaveUncertainDraft(Question q,
+      {Map<String, dynamic>? original}) async {
+    if (original != null &&
+        (original['subject'] != q.subject ||
+            normalizeClassNo((original['class_no'] as num?)?.toInt() ?? -1) !=
+                normalizeClassNo(q.classNo))) {
+      await authorRemoveUncertain(q.id, hint: original);
+    }
+    final Map<String, dynamic> raw = q.toJson();
+    raw['_uncertain'] = <String, dynamic>{
+      'reason': ((original?['_uncertain'] as Map?)?['reason'] ?? '')
+          .toString(),
+      'status': 'draft',
+    };
+    await authorImportUncertainRaw(<Map<String, dynamic>>[raw],
+        origin: 'dashboard-draft');
+  }
+
+  /// Publish: আগে database main bank, সফল হলে file থেকে সরানো।
+  Future<void> authorPublishUncertain(Question q,
+      {Map<String, dynamic>? original}) async {
+    await authorUpsertQuestion(q, true);
+    await authorRemoveUncertain(q.id, hint: original);
   }
 
   /// Supabase storage ব্যবহার (database + file storage)।
@@ -2320,4 +2705,16 @@ String friendlyAuthError(Object e) {
   final String short = raw.length > 160 ? '${raw.substring(0, 160)}…' : raw;
   return t('কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করো [$short]',
       'Something went wrong — please try again [$short]');
+}
+
+/// সূত্র pack: Supabase file storage (bucket examelia-formulas) থেকে
+/// একবার ডাউনলোড; app ফোন storage-এ cache করে অফলাইনে পড়ে।
+/// Path: <classNo>/<subject spaces->_>.json
+Future<String?> downloadFormulaPack(int classNo, String subject) async {
+  if (!supabaseConfigured) return null;
+  final String file = '${subject.replaceAll(' ', '_')}.json';
+  final List<int> bytes = await Supabase.instance.client.storage
+      .from('examelia-formulas')
+      .download('$classNo/$file');
+  return utf8.decode(bytes);
 }

@@ -1061,8 +1061,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                   padding: const EdgeInsets.all(16),
                   children: <Widget>[
                     Text(
-                      tr('Home-এর মতো filter করে বেছে নাও। প্রশ্নে tap করে edit করো, তারপর confirm করলেই ঠিক হয়ে main question bank-এ publish হবে।',
-                          'Filter like Home. Tap a question to edit, then confirm to publish it to the main question bank.'),
+                      tr('Home-এর মতো filter করে বেছে নাও। অনিশ্চিত প্রশ্ন file storage-এ থাকে — তালিকা দেখতে ক্লাস+বিষয় বাছো। প্রশ্নে tap করে edit করো: Draft save = file-এই থাকবে, Publish confirm = main bank-এ যাবে।',
+                          'Filter like Home. Uncertain questions live in file storage — pick class+subject to list them. Tap to edit: Draft save keeps it in the file, Publish confirm moves it to the main bank.'),
                       style: TextStyle(color: kMuted, height: 1.4),
                     ),
                     const SizedBox(height: 12),
@@ -1183,7 +1183,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                                 ' • ${r['subject']} • ${r['chapter']}'
                                 ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
                                 ' • ${typeLabel((r['type'] ?? '').toString())}'
-                                '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'),
+                                '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                                '${r['_file'] == true ? tr(' • File storage', ' • File storage') : ''}'),
                             onTap: () async {
                               await Navigator.of(context)
                                   .push(MaterialPageRoute<void>(
@@ -1192,6 +1193,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                                       .questionFromRowPublic(r),
                                   published: true,
                                   confirmPublish: true,
+                                  uncertainRow:
+                                      r['_file'] == true ? r : null,
                                 ),
                               ));
                               _loadFacets();
@@ -1682,9 +1685,13 @@ class AuthorQuestionFormScreen extends StatefulWidget {
       {super.key,
       this.existing,
       this.published = true,
-      this.confirmPublish = false});
+      this.confirmPublish = false,
+      this.uncertainRow});
   final Question? existing;
   final bool published;
+
+  /// File storage-এর অনিশ্চিত প্রশ্ন হলে মূল row (reason সহ)।
+  final Map<String, dynamic>? uncertainRow;
 
   /// ভুল/লুকানো থেকে এলে save-এর আগে confirm: main bank-এ publish হবে।
   final bool confirmPublish;
@@ -1832,6 +1839,18 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
               lines: 4),
           _field(_answer, tr('উত্তর / পুরো সমাধান', 'Answer / full solution'),
               lines: 4),
+          if (widget.uncertainRow != null)
+            Card(
+              color: kSoft,
+              child: ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(tr('অনিশ্চিত প্রশ্ন — file storage-এ আছে',
+                    'Uncertain question — in file storage')),
+                subtitle: Text(
+                    '${((widget.uncertainRow!['_uncertain'] as Map?)?['reason'] ?? '').toString()}'
+                    '${tr('\nPublish বন্ধ রেখে সেভ = Draft (file-এই থাকবে)। Publish চালু করে সেভ = main bank-এ যাবে, file থেকে সরবে।', '\nSave with Publish off = Draft (stays in file). Save with Publish on = moves to main bank, removed from file.')}'),
+              ),
+            ),
           SwitchListTile(
             title: Text(tr('সবার জন্য Publish', 'Publish for everyone')),
             subtitle: Text(tr('বন্ধ থাকলে খসড়া হিসেবে লুকানো থাকবে',
@@ -1897,8 +1916,16 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         answer: _answer.text.trim(),
                         sourceLabel: _sourceLabel.text.trim(),
                       );
-                      await AuthController.instance
-                          .authorUpsertQuestion(q, _published);
+                      if (widget.uncertainRow != null && _published) {
+                        await AuthController.instance.authorPublishUncertain(
+                            q, original: widget.uncertainRow);
+                      } else if (widget.uncertainRow != null) {
+                        await AuthController.instance.authorSaveUncertainDraft(
+                            q, original: widget.uncertainRow);
+                      } else {
+                        await AuthController.instance
+                            .authorUpsertQuestion(q, _published);
+                      }
                       if (mounted) Navigator.of(context).pop();
                     } catch (e) {
                       if (mounted) {
@@ -1909,7 +1936,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                       if (mounted) setState(() => _busy = false);
                     }
                   },
-            child: Text(tr('Supabase-এ সেভ করো', 'Save to Supabase')),
+            child: Text(widget.uncertainRow == null ? tr('Supabase-এ সেভ করো', 'Save to Supabase') : (_published ? tr('Publish করো (main bank)', 'Publish (main bank)') : tr('Draft save (file storage)', 'Draft save (file storage)'))),
           ),
         ],
       ),
@@ -2006,8 +2033,38 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     int grandTotal = 0,
   }) async {
     try {
-      final List<Question> questions = _parse(text);
-      final int total = grandTotal > 0 ? grandTotal : questions.length;
+      // Auto split: নিশ্চিত → database, অনিশ্চিত/ভুল → file storage।
+      final String clean = text.replaceFirst('\uFEFF', '').trim();
+      final dynamic decoded = jsonDecode(clean);
+      final dynamic list = decoded is List
+          ? decoded
+          : (decoded is Map ? decoded['questions'] : null);
+      if (list is! List) {
+        throw FormatException(tr(
+            'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+            'No JSON array found (is this a questions JSON file?)'));
+      }
+      final bool allUncertain =
+          label.toLowerCase().contains('uncertain');
+      final List<Question> questions = <Question>[];
+      final List<Map<String, dynamic>> uncertain =
+          <Map<String, dynamic>>[];
+      for (final dynamic e in list) {
+        if (e is! Map) continue;
+        final Map<String, dynamic> raw = Map<String, dynamic>.from(e);
+        if (allUncertain || AuthController.isUncertainRaw(raw)) {
+          uncertain.add(raw);
+        } else {
+          final Question q = Question.fromJson(raw);
+          if (q.id.isNotEmpty && q.stem.isNotEmpty) questions.add(q);
+        }
+      }
+      if (questions.isEmpty && uncertain.isEmpty) {
+        throw FormatException(tr('কোনো প্রশ্ন পাওয়া যায়নি',
+            'No questions found'));
+      }
+      final int total =
+          grandTotal > 0 ? grandTotal : questions.length + uncertain.length;
       if (mounted) {
         setState(() {
           _progressLabel = label;
@@ -2015,19 +2072,28 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           _progressTotal = total;
         });
       }
-      final int n = await AuthController.instance.authorBulkImport(
-        questions,
-        onProgress: (int done, int _) {
-          if (mounted) {
-            setState(() {
-              _progressDone = offset + done;
-              _progressTotal = total;
-            });
-          }
-        },
-      );
-      return tr('$label: ${numStr(n)}টি প্রশ্ন Supabase-এ উঠেছে ✓',
-          '$label: ${numStr(n)} questions uploaded to Supabase ✓');
+      int n = 0;
+      if (questions.isNotEmpty) {
+        n = await AuthController.instance.authorBulkImport(
+          questions,
+          onProgress: (int done, int _) {
+            if (mounted) {
+              setState(() {
+                _progressDone = offset + done;
+                _progressTotal = total;
+              });
+            }
+          },
+        );
+      }
+      int u = 0;
+      if (uncertain.isNotEmpty) {
+        u = await AuthController.instance
+            .authorImportUncertainRaw(uncertain, origin: label);
+      }
+      return tr(
+          '$label: ${numStr(n)}টি database-এ, ${numStr(u)}টি অনিশ্চিত file storage-এ উঠেছে ✓',
+          '$label: ${numStr(n)} to database, ${numStr(u)} uncertain to file storage ✓');
     } catch (e) {
       return '$label: ✗ ${_errorText(e)}';
     }
@@ -2095,6 +2161,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     int skipped = 0;
     int bytesRead = 0;
     final List<Question> batch = <Question>[];
+    final List<Map<String, dynamic>> uncertainBatch =
+        <Map<String, dynamic>>[];
+    int uncertainUploaded = 0;
+    final bool allUncertain =
+        file.name.toLowerCase().contains('uncertain');
     final List<Question> failedHere = <Question>[];
     Object? lastError;
     DateTime lastShow = DateTime.fromMillisecondsSinceEpoch(0);
@@ -2112,6 +2183,15 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             'File ${_fmtSize(size)} · ${numStr(uploaded)} questions uploaded so far'),
         isBytes: true,
       );
+    }
+
+    Future<void> flushUncertain() async {
+      if (uncertainBatch.isEmpty) return;
+      final List<Map<String, dynamic>> part =
+          List<Map<String, dynamic>>.of(uncertainBatch);
+      uncertainBatch.clear();
+      uncertainUploaded += await AuthController.instance
+          .authorImportUncertainRaw(part, origin: file.name);
     }
 
     Future<void> flush() async {
@@ -2148,13 +2228,20 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             skipped++;
             continue;
           }
-          final Question q =
-              Question.fromJson(Map<String, dynamic>.from(decoded));
-          if (q.id.isEmpty || q.stem.isEmpty) {
-            skipped++;
+          final Map<String, dynamic> raw =
+              Map<String, dynamic>.from(decoded);
+          if (allUncertain || AuthController.isUncertainRaw(raw)) {
+            // অনিশ্চিত: database নয়, file storage (auto)।
+            uncertainBatch.add(raw);
+            if (uncertainBatch.length >= 200) await flushUncertain();
           } else {
-            batch.add(q);
-            if (batch.length >= 50) await flush();
+            final Question q = Question.fromJson(raw);
+            if (q.id.isEmpty || q.stem.isEmpty) {
+              skipped++;
+            } else {
+              batch.add(q);
+              if (batch.length >= 50) await flush();
+            }
           }
         } catch (_) {
           skipped++;
@@ -2167,10 +2254,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     scanner.finish();
     skipped += scanner.skippedCount;
     await flush();
+    await flushUncertain();
     bytesRead = size;
     showProgress(force: true);
 
-    final int count = uploaded + failedHere.length + skipped;
+    final int count = uploaded + uncertainUploaded + failedHere.length + skipped;
     if (failedHere.isNotEmpty) {
       _failedTotal += failedHere.length;
       if (_failedQuestions.length < 5000) {
@@ -2179,7 +2267,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       }
     }
     final String sizeText = _fmtSize(size);
-    if (uploaded == 0 && failedHere.isEmpty) {
+    if (uploaded == 0 && uncertainUploaded == 0 && failedHere.isEmpty) {
       return tr(
           '${file.name} ($sizeText): ✗ কোনো প্রশ্ন পাওয়া যায়নি '
               '($skippedটি বাদ গেছে — id/stem নেই)',
@@ -2187,10 +2275,12 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
               '($skipped skipped — missing id/stem)');
     }
     final StringBuffer line = StringBuffer(tr(
-        '${file.name} ($sizeText): ${numStr(uploaded)}/${numStr(count)}টি '
-            'প্রশ্ন Supabase-এ উঠেছে',
-        '${file.name} ($sizeText): ${numStr(uploaded)}/${numStr(count)} '
-            'questions uploaded to Supabase'));
+        '${file.name} ($sizeText): ${numStr(uploaded)}টি database-এ, '
+            '${numStr(uncertainUploaded)}টি অনিশ্চিত file storage-এ '
+            '(মোট ${numStr(count)})',
+        '${file.name} ($sizeText): ${numStr(uploaded)} to database, '
+            '${numStr(uncertainUploaded)} uncertain to file storage '
+            '(total ${numStr(count)})'));
     if (failedHere.isNotEmpty) {
       line.write(tr(
           '; ${numStr(failedHere.length)}টি ওঠেনি — কারণ: '
