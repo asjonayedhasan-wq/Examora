@@ -94,6 +94,8 @@ class AuthController extends ChangeNotifier {
   Timer? _pushTimer;
   String _lastPushedHash = '';
   bool _handlingSession = false;
+  Future<void>? _initJob;
+  bool _supabaseReady = false;
   Session? _pendingSession;
   bool _hasPendingSession = false;
 
@@ -101,30 +103,76 @@ class AuthController extends ChangeNotifier {
   User? get user => supabaseConfigured ? _db.auth.currentUser : null;
   bool get signedIn => phase == AuthPhase.signedIn;
 
-  Future<void> init() async {
+  Future<void> init() {
+    // একবারই চলবে; Google tap-সহ সবাই এই একই কাজের জন্য অপেক্ষা করে,
+    // তাই initialize শেষ হওয়ার আগে login চাপলেও ভাঙবে না।
+    return _initJob ??= _initInner();
+  }
+
+  Future<void> _initInner() async {
     if (!supabaseConfigured) {
       phase = AuthPhase.setupNeeded;
       notifyListeners();
       return;
     }
-    await Supabase.initialize(
-            url: kSupabaseUrl, publishableKey: kSupabaseAnonKey)
-        .timeout(const Duration(seconds: 20));
-    _sub = _db.auth.onAuthStateChange.listen((AuthState state) {
-      unawaited(_onSession(state.session));
+    // Timeout দিয়ে initialize ফেলে দেওয়া যাবে না: ধীর network-এ
+    // session refresh-এ ২০ সেকেন্ডের বেশি লাগলে আগের code listener
+    // বসানোর আগেই থেমে যেত — login থাকলেও logout দেখাত, আর
+    // Google থেকে ফিরে এলেও session ধরার কেউ থাকত না।
+    // Error হলে আবার চেষ্টা, তবু listener বসানো পর্যন্ত যাওয়া হয়।
+    Object? lastErr;
+    for (int attempt = 0; attempt < 3 && !_supabaseReady; attempt++) {
+      try {
+        await Supabase.initialize(
+            url: kSupabaseUrl, publishableKey: kSupabaseAnonKey);
+        _supabaseReady = true;
+      } catch (e) {
+        lastErr = e;
+        // ইতিমধ্যে initialize হয়ে থাকলে সেটাই ব্যবহার হবে।
+        try {
+          _db;
+          _supabaseReady = true;
+        } catch (_) {
+          await Future<void>.delayed(Duration(seconds: 2 + attempt * 3));
+        }
+      }
+    }
+    if (!_supabaseReady) {
+      // সত্যিই চালু হয়নি: পরের চেষ্টায় আবার init চলতে পারবে।
+      _initJob = null;
+      phase = AuthPhase.signedOut;
+      notifyListeners();
+      if (lastErr != null) throw lastErr;
+      return;
+    }
+    _sub ??= _db.auth.onAuthStateChange.listen((AuthState state) {
+      // initialSession-এর ফাঁকা event দিয়ে restored session মুছবে না।
+      final Session? session = state.session ?? _db.auth.currentSession;
+      if (state.event == AuthChangeEvent.signedOut) {
+        unawaited(_onSession(null));
+      } else {
+        unawaited(_onSession(session));
+      }
     });
     Store.instance.addListener(_schedulePush);
-    await _onSession(_db.auth.currentSession)
-        .timeout(const Duration(seconds: 10));
+    await _onSession(_db.auth.currentSession);
     if (phase == AuthPhase.loading) {
-      phase = AuthPhase.signedOut;
+      // Session থাকলে কখনোই জোর করে signedOut নয়।
+      phase = _db.auth.currentSession == null
+          ? AuthPhase.signedOut
+          : AuthPhase.signedIn;
       notifyListeners();
     }
   }
 
-  /// Boot-এ error হলে loading-এ আটকে না থেকে login screen দেখায়।
+  /// Boot-এ error হলেও session থাকলে login screen দেখাবে না।
   void markBootFailed() {
-    if (phase == AuthPhase.loading) {
+    if (phase != AuthPhase.loading) return;
+    bool hasSession = false;
+    try {
+      hasSession = _supabaseReady && _db.auth.currentSession != null;
+    } catch (_) {}
+    if (!hasSession) {
       phase = AuthPhase.signedOut;
       notifyListeners();
     }
@@ -170,11 +218,13 @@ class AuthController extends ChangeNotifier {
       );
       // Google দিয়ে প্রথমবার এলে name/username+password setup শেষ না করে
       // Home-এ যাওয়া যাবে না (MyChat-এর মতো নিয়ম, metadata flag দিয়ে)।
-      if (meta['account_setup'] != true) {
+      if (meta['account_setup'] != true &&
+          !await _setupAlreadyDone(u.id)) {
         phase = AuthPhase.needsProfileSetup;
         notifyListeners();
         return;
       }
+      unawaited(_rememberSetupDone(u.id));
       phase = AuthPhase.signedIn;
       notifyListeners();
       unawaited(_loadCachedRole(u.id));
@@ -182,6 +232,45 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       // Session handling-এর ভুলে app আটকাবে না।
     }
+  }
+
+  String _setupDoneKey(String uid) => 'examelia_setup_done_$uid';
+
+  Future<void> _rememberSetupDone(String uid) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_setupDoneKey(uid), true);
+    } catch (_) {}
+  }
+
+  /// Google login-এ metadata-র account_setup flag হারিয়ে গেলেও
+  /// পুরনো user-কে আবার নতুন password set করতে বলা হবে না:
+  /// এই ফোনে আগে setup শেষ হয়ে থাকলে, বা profiles-এ username
+  /// থাকলেই setup শেষ ধরা হয় (flag-টা ফিরিয়ে লিখে দেওয়া হয়)।
+  Future<bool> _setupAlreadyDone(String uid) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_setupDoneKey(uid)) == true) return true;
+    } catch (_) {}
+    try {
+      final Map<String, dynamic>? row = await _db
+          .from('profiles')
+          .select('username,name')
+          .eq('id', uid)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 8));
+      final String username = (row?['username'] ?? '').toString().trim();
+      if (username.isNotEmpty) {
+        if (profile != null && profile!.username.isEmpty) {
+          profile!.username = username;
+        }
+        unawaited(_rememberSetupDone(uid));
+        unawaited(_db.auth.updateUser(UserAttributes(
+            data: <String, dynamic>{'account_setup': true})));
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
   Future<void> _afterLogin() async {
@@ -270,6 +359,7 @@ class AuthController extends ChangeNotifier {
     required String email,
     required String password,
   }) async {
+    await init();
     final AuthResponse res = await _db.auth.signUp(
       email: email.trim(),
       password: password,
@@ -284,6 +374,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> verifySignupCode(String email, String code) async {
+    await init();
     await _db.auth.verifyOTP(
       email: email.trim(),
       token: code.trim(),
@@ -292,10 +383,12 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> resendSignupCode(String email) async {
+    await init();
     await _db.auth.resend(type: OtpType.signup, email: email.trim());
   }
 
   Future<void> signIn(String email, String password) async {
+    await init();
     await _db.auth.signInWithPassword(
       email: email.trim(),
       password: password,
@@ -303,6 +396,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> signInWithGoogle() async {
+    await init();
     await _db.auth.signInWithOAuth(
       OAuthProvider.google,
       redirectTo: _redirectTo,
@@ -311,6 +405,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> sendPasswordResetCode(String email) async {
+    await init();
     await _db.auth.resetPasswordForEmail(
       email.trim(),
       redirectTo: _redirectTo,
@@ -322,6 +417,7 @@ class AuthController extends ChangeNotifier {
     String code,
     String newPassword,
   ) async {
+    await init();
     await _db.auth.verifyOTP(
       email: email.trim(),
       token: code.trim(),

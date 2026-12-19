@@ -31,7 +31,12 @@ Future<void> _boot() async {
   try {
     await AuthController.instance.init();
   } catch (_) {
-    AuthController.instance.markBootFailed();
+    // একবার fail হলে আবার চেষ্টা; session থাকলে logout দেখাবে না।
+    try {
+      await AuthController.instance.init();
+    } catch (_) {
+      AuthController.instance.markBootFailed();
+    }
   }
 }
 
