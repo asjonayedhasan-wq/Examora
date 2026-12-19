@@ -154,8 +154,25 @@ class _AuthScreenState extends State<AuthScreen> {
   final TextEditingController _password = TextEditingController();
   final TextEditingController _password2 = TextEditingController();
 
+  Object? _shownAuthError;
+
+  void _onAuthChanged() {
+    final Object? e = AuthController.instance.lastAuthError;
+    if (e != null && !identical(e, _shownAuthError) && mounted) {
+      _shownAuthError = e;
+      _showError(context, e);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    AuthController.instance.addListener(_onAuthChanged);
+  }
+
   @override
   void dispose() {
+    AuthController.instance.removeListener(_onAuthChanged);
     _name.dispose();
     _username.dispose();
     _email.dispose();

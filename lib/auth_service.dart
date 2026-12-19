@@ -97,6 +97,8 @@ class AuthController extends ChangeNotifier {
   Future<void>? _initJob;
   bool _supabaseReady = false;
   Session? _pendingSession;
+  Object? lastAuthError;
+  DateTime? _googleLaunchedAt;
   bool _hasPendingSession = false;
 
   SupabaseClient get _db => Supabase.instance.client;
@@ -127,7 +129,11 @@ class AuthController extends ChangeNotifier {
             url: kSupabaseUrl,
             publishableKey: kSupabaseAnonKey,
             authOptions: const FlutterAuthClientOptions(
-              authFlowType: AuthFlowType.pkce,
+              // PKCE-তে Google থেকে ফেরা code exchange-এ বারবার
+              // otp_expired/flow_state_expired হচ্ছিল (verifier
+              // overwrite/মেয়াদ)। Implicit flow-তে token সরাসরি
+              // deep link-এ আসে, code exchange-ই নেই।
+              authFlowType: AuthFlowType.implicit,
               detectSessionInUri: true,
             ));
         _supabaseReady = true;
@@ -151,6 +157,7 @@ class AuthController extends ChangeNotifier {
       return;
     }
     _sub ??= _db.auth.onAuthStateChange.listen((AuthState state) {
+      if (state.session != null) lastAuthError = null;
       // initialSession-এর ফাঁকা event দিয়ে restored session মুছবে না।
       final Session? session = state.session ?? _db.auth.currentSession;
       if (state.event == AuthChangeEvent.signedOut) {
@@ -158,6 +165,11 @@ class AuthController extends ChangeNotifier {
       } else {
         unawaited(_onSession(session));
       }
+    }, onError: (Object e) {
+      // Deep link থেকে session বানাতে fail হলে (আগে চুপচাপ
+      // হারিয়ে যেত) login screen-এ আসল error দেখানো হবে।
+      lastAuthError = e;
+      notifyListeners();
     });
     Store.instance.addListener(_schedulePush);
     await _onSession(_db.auth.currentSession);
@@ -402,6 +414,13 @@ class AuthController extends ChangeNotifier {
 
   Future<void> signInWithGoogle() async {
     await init();
+    final DateTime now = DateTime.now();
+    if (_googleLaunchedAt != null &&
+        now.difference(_googleLaunchedAt!) < const Duration(seconds: 90)) {
+      throw StateError('google-already-open');
+    }
+    _googleLaunchedAt = now;
+    lastAuthError = null;
     await _db.auth.signInWithOAuth(
       OAuthProvider.google,
       redirectTo: _redirectTo,
@@ -1921,6 +1940,17 @@ String friendlyAuthError(Object e) {
   final bool en = Store.instance.language == 'en';
   String t(String bn, String english) => en ? english : bn;
   final String msg = e.toString().toLowerCase();
+  if (msg.contains('google-already-open')) {
+    return t('Google login আগেই খোলা আছে — browser-এ account বেছে নাও',
+        'Google login is already open — pick your account in the browser');
+  }
+  if (msg.contains('otp_expired') ||
+      msg.contains('flow_state') ||
+      msg.contains('code verifier')) {
+    final String code = e is AuthException ? (e.code ?? '') : '';
+    return t('Google login শেষ হয়নি — আবার Continue with Google চাপো [$code]',
+        'Google login did not finish — tap Continue with Google again [$code]');
+  }
   if (msg.contains('wrong-current-password')) {
     return t('বর্তমান password ভুল হয়েছে — আবার লেখো',
         'Current password is wrong — try again');
