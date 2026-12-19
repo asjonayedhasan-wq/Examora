@@ -7445,6 +7445,7 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
 
 /// সূত্র: Class 6–Admission, বিষয় অনুযায়ী pack একবার ডাউনলোড,
 /// তারপর ফোন storage (SharedPreferences) থেকে অফলাইনে পড়া।
+/// বিষয় → অধ্যায়ের তালিকা → ওই অধ্যায়ের সূত্র।
 /// শুধু upload করা বিষয়ই দেখাবে — upload হয়নি এমন বিষয় লুকানো
 /// থাকবে (akter, ২০২৬-১২-২০)। কোন pack আছে তা bucket list করে
 /// জানা হয়; ফোনে ডাউনলোড করা বিষয় অফলাইনেও দেখাবে।
@@ -7835,6 +7836,68 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   }
 }
 
+/// একটা অধ্যায়: নাম + শুধু ওই অধ্যায়ের সূত্র (pack-এর ক্রমেই)।
+class _FormulaChapter {
+  const _FormulaChapter(this.name, this.formulas);
+  final String name;
+  final List<Map<dynamic, dynamic>> formulas;
+}
+
+/// pack JSON → অধ্যায়ের তালিকা। স্বাভাবিক format chapters[]; pack-এ
+/// chapters না থাকলে flat formulas[]-কে প্রতিটা সূত্রের chapter
+/// অনুযায়ী ভাগ করা হয়, chapter-ও না থাকলে একটাই “সব সূত্র”
+/// অধ্যায় — যাতে যেকোনো পুরনো pack-ও ভেঙে না পড়ে।
+List<_FormulaChapter> _formulaChapters(String json) {
+  dynamic decoded;
+  try {
+    decoded = jsonDecode(json);
+  } catch (_) {
+    return const <_FormulaChapter>[];
+  }
+  List<Map<dynamic, dynamic>> asFormulas(dynamic raw) =>
+      (raw as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map<dynamic, dynamic>>()
+          .toList();
+
+  if (decoded is Map && decoded['chapters'] is List) {
+    final List<_FormulaChapter> out = <_FormulaChapter>[];
+    for (final dynamic ch in decoded['chapters'] as List<dynamic>) {
+      if (ch is! Map) continue;
+      final List<Map<dynamic, dynamic>> formulas =
+          asFormulas(ch['formulas']);
+      if (formulas.isEmpty) continue;
+      String name =
+          '${ch['chapter'] ?? ch['name'] ?? ch['title'] ?? ''}'.trim();
+      if (name.isEmpty) name = tr('সাধারণ সূত্র', 'General formulas');
+      out.add(_FormulaChapter(name, formulas));
+    }
+    if (out.isNotEmpty) return out;
+  }
+
+  final List<Map<dynamic, dynamic>> flat = decoded is Map
+      ? asFormulas(decoded['formulas'])
+      : decoded is List
+          ? asFormulas(decoded)
+          : const <Map<dynamic, dynamic>>[];
+  if (flat.isEmpty) return const <_FormulaChapter>[];
+  final Map<String, List<Map<dynamic, dynamic>>> grouped =
+      <String, List<Map<dynamic, dynamic>>>{};
+  for (final Map<dynamic, dynamic> f in flat) {
+    String name = '${f['chapter'] ?? ''}'.trim();
+    if (name.isEmpty) name = tr('সব সূত্র', 'All formulas');
+    grouped.putIfAbsent(name, () => <Map<dynamic, dynamic>>[]).add(f);
+  }
+  return grouped.entries
+      .map((MapEntry<String, List<Map<dynamic, dynamic>>> e) =>
+          _FormulaChapter(e.key, e.value))
+      .toList();
+}
+
+/// বিষয়ে ঢুকলে প্রথমে শুধু অধ্যায়গুলো — একটার নিচে আরেকটা
+/// (বড় screen/web-এ দুই column)। অধ্যায়ে চাপ দিলে শুধু ওই
+/// অধ্যায়ের সূত্র খুলবে; back দিলে আবার এই অধ্যায়ের তালিকায়,
+/// আবার back দিলে বিষয়ের তালিকায় ফেরত (Navigator push, তাই
+/// ফোনের back button-ও ধাপে ধাপে কাজ করে)।
 class FormulaPackScreen extends StatelessWidget {
   const FormulaPackScreen(
       {super.key,
@@ -7845,172 +7908,95 @@ class FormulaPackScreen extends StatelessWidget {
   final String subject;
   final String json;
 
-  static const Color _violet = Color(0xFF7C3AED);
-
-  Widget _chapterHeader(String chapter, int count) {
-    return Container(
-      margin: const EdgeInsets.only(top: 18, bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: <Color>[kPrimary, kPrimary2],
+  Widget _chapterRow(BuildContext context, int index, _FormulaChapter ch,
+      Color color) {
+    final Color deep = Color.lerp(color, Colors.black, 0.25)!;
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => FormulaChapterScreen(
+                classNo: classNo,
+                subject: subject,
+                chapter: ch.name,
+                chapterIndex: index,
+                formulas: ch.formulas,
+              ))),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 84),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: kSurface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: kBorder),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+                color: color.withValues(alpha: 0.14),
+                blurRadius: 10,
+                offset: const Offset(0, 4)),
+          ],
         ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-              color: kPrimary.withValues(alpha: 0.35),
-              blurRadius: 10,
-              offset: const Offset(0, 5)),
-        ],
-      ),
-      child: Row(
-        children: <Widget>[
-          const Icon(Icons.menu_book, color: Colors.white, size: 20),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(chapter,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w900)),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.22),
-              borderRadius: BorderRadius.circular(99),
-            ),
-            child: Text(tr('${numStr(count)}টি সূত্র', '$count formulas'),
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _formulaCard(Map<dynamic, dynamic> f) {
-    final String title = '${f['title'] ?? ''}'.trim();
-    final List<dynamic> symbols =
-        (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: kSurface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: kBorder),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-              color: Color(0x1F7C3AED), blurRadius: 14, offset: Offset(0, 6)),
-          BoxShadow(
-              color: Color(0x14000000), blurRadius: 5, offset: Offset(0, 2)),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
+        child: Row(
           children: <Widget>[
-            // ওপরে রঙিন strip
+            // অধ্যায়ের ক্রমিক নম্বর — শান্ত রঙের ব্যাজ।
             Container(
-              height: 6,
-              decoration: const BoxDecoration(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                   colors: <Color>[
-                    Color(0xFF8B5CF6),
-                    Color(0xFF1D6F77),
-                    Color(0xFFF59E0B)
+                    Color.lerp(color, Colors.white, 0.22)!,
+                    color,
+                    deep,
                   ],
+                  stops: const <double>[0, 0.55, 1],
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  if (title.isNotEmpty) ...<Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: _violet.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(99),
-                        border:
-                            Border.all(color: _violet.withValues(alpha: 0.25)),
-                      ),
-                      child: Text(title,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              color: _violet,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900)),
-                    ),
-                    const SizedBox(height: 14),
-                  ],
-                  // সূত্র: হালকা রঙের বাক্সে, অনেক বড়, মাঝখানে —
-                  // দূর থেকেও পড়া যাবে।
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 20),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[
-                          _violet.withValues(alpha: 0.08),
-                          kSoft,
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(18),
-                      border:
-                          Border.all(color: _violet.withValues(alpha: 0.18)),
-                    ),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: MathText('${f['formula'] ?? ''}',
-                          style: TextStyle(
-                              color: kInk,
-                              fontSize: 36,
-                              fontWeight: FontWeight.w900,
-                              height: 1.25)),
-                    ),
-                  ),
-                  if (symbols.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 14),
-                    // পরিচয়: প্রতিটা চিহ্ন আলাদা লাইনে, মাঝখানে,
-                    // সূত্রের প্রায় অর্ধেক font-এ (36-এর অর্ধেক 18)।
-                    for (final dynamic sym in symbols)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2.5),
-                        child: Text.rich(
-                          TextSpan(
-                            children: <InlineSpan>[
-                              TextSpan(
-                                text: '${(sym as Map)['symbol'] ?? ''}',
-                                style: const TextStyle(
-                                    color: _violet,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w900),
-                              ),
-                              TextSpan(
-                                text: '  =  ${sym['meaning'] ?? ''}',
-                                style: TextStyle(
-                                    color: kMuted,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                  ],
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                      color: color.withValues(alpha: 0.35),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3)),
                 ],
               ),
+              child: Center(
+                child: Text(numStr(index + 1),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900)),
+              ),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Text(ch.name,
+                      style: TextStyle(
+                          color: kInk,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w900,
+                          height: 1.3)),
+                  const SizedBox(height: 4),
+                  Text(
+                      tr('${numStr(ch.formulas.length)}টি সূত্র',
+                          '${ch.formulas.length} formulas'),
+                      style: TextStyle(
+                          color: kMuted,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(color: kSoft, shape: BoxShape.circle),
+              child: Icon(Icons.chevron_right, color: deep, size: 21),
             ),
           ],
         ),
@@ -8020,13 +8006,11 @@ class FormulaPackScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    List<dynamic> chapters = <dynamic>[];
-    try {
-      final dynamic decoded = jsonDecode(json);
-      if (decoded is Map && decoded['chapters'] is List) {
-        chapters = decoded['chapters'] as List<dynamic>;
-      }
-    } catch (_) {}
+    final List<_FormulaChapter> chapters = _formulaChapters(json);
+    final int total = chapters.fold<int>(
+        0, (int a, _FormulaChapter ch) => a + ch.formulas.length);
+    final Color color = subjectIcon(subject).$2;
+    final Color deep = Color.lerp(color, Colors.black, 0.25)!;
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(title: Text('${className(classNo)} · $subject')),
@@ -8048,24 +8032,304 @@ class FormulaPackScreen extends StatelessWidget {
             )
           : Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 26),
-                  children: <Widget>[
-                    for (final dynamic ch in chapters) ...<Widget>[
-                      _chapterHeader(
-                          '${(ch as Map)['chapter'] ?? ''}',
-                          ((ch)['formulas'] as List<dynamic>? ?? <dynamic>[])
-                              .length),
-                      for (final dynamic f
-                          in ((ch)['formulas'] as List<dynamic>? ??
-                              <dynamic>[]))
-                        _formulaCard(f as Map<dynamic, dynamic>),
-                    ],
-                  ],
+                constraints: const BoxConstraints(maxWidth: 920),
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints box) {
+                    // মোবাইলে এক column-এ নিচে নিচে; বড়
+                    // screen/web-এ দুই column।
+                    final bool wide = box.maxWidth >= 720;
+                    final double rowWidth =
+                        wide ? (box.maxWidth - 28 - 12) / 2 : box.maxWidth - 28;
+                    return ListView(
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
+                      children: <Widget>[
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                                color: color.withValues(alpha: 0.25)),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              subjectTile(subject, size: 54),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(subject,
+                                        style: TextStyle(
+                                            color: kInk,
+                                            fontSize: 19,
+                                            fontWeight: FontWeight.w900,
+                                            height: 1.25)),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                        tr(
+                                            '${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
+                                            '${className(classNo)} · ${chapters.length} chapters · $total formulas'),
+                                        style: TextStyle(
+                                            color: deep,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800)),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                        tr(
+                                            'অধ্যায়ে চাপ দিলে শুধু ওই অধ্যায়ের সূত্র দেখাবে।',
+                                            'Tap a chapter to see only its formulas.'),
+                                        style: TextStyle(
+                                            color: kMuted,
+                                            fontSize: 12.5,
+                                            height: 1.35)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: <Widget>[
+                            for (int i = 0; i < chapters.length; i++)
+                              SizedBox(
+                                width: rowWidth,
+                                child: _chapterRow(
+                                    context, i, chapters[i], color),
+                              ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
     );
   }
+}
+
+/// একটা অধ্যায়ের সূত্র — শুধু এই অধ্যায়েরগুলোই। Back দিলে
+/// অধ্যায়ের তালিকায় ফেরত যাবে।
+class FormulaChapterScreen extends StatelessWidget {
+  const FormulaChapterScreen({
+    super.key,
+    required this.classNo,
+    required this.subject,
+    required this.chapter,
+    required this.chapterIndex,
+    required this.formulas,
+  });
+  final int classNo;
+  final String subject;
+  final String chapter;
+  final int chapterIndex;
+  final List<Map<dynamic, dynamic>> formulas;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color = subjectIcon(subject).$2;
+    return Scaffold(
+      backgroundColor: kBg,
+      appBar: AppBar(title: Text(chapter)),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
+            children: <Widget>[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(18),
+                  border:
+                      Border.all(color: color.withValues(alpha: 0.25)),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    subjectTile(subject, size: 42),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                              tr(
+                                  'অধ্যায় ${numStr(chapterIndex + 1)} · $chapter',
+                                  'Chapter ${chapterIndex + 1} · $chapter'),
+                              style: TextStyle(
+                                  color: kInk,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  height: 1.3)),
+                          const SizedBox(height: 2),
+                          Text(
+                              tr(
+                                  '${className(classNo)} · $subject · ${numStr(formulas.length)}টি সূত্র',
+                                  '${className(classNo)} · $subject · ${formulas.length} formulas'),
+                              style: TextStyle(
+                                  color: kMuted,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (formulas.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 30),
+                  child: Text(tr('সূত্র পাওয়া যায়নি', 'No formulas'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: kInk,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800)),
+                )
+              else
+                for (final Map<dynamic, dynamic> f in formulas)
+                  _formulaCard(f),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// একটা সূত্রের কার্ড: ওপরে নাম, মাঝখানে অনেক বড় সূত্র,
+/// নিচে প্রতিটা চিহ্নের পরিচয় আলাদা লাইনে প্রায় অর্ধেক font-এ।
+Widget _formulaCard(Map<dynamic, dynamic> f) {
+  const Color violet = Color(0xFF7C3AED);
+  final String title = '${f['title'] ?? ''}'.trim();
+  final List<dynamic> symbols =
+      (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
+  return Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    decoration: BoxDecoration(
+      color: kSurface,
+      borderRadius: BorderRadius.circular(22),
+      border: Border.all(color: kBorder),
+      boxShadow: const <BoxShadow>[
+        BoxShadow(
+            color: Color(0x1F7C3AED), blurRadius: 14, offset: Offset(0, 6)),
+        BoxShadow(
+            color: Color(0x14000000), blurRadius: 5, offset: Offset(0, 2)),
+      ],
+    ),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          // ওপরে রঙিন strip
+          Container(
+            height: 6,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[
+                  Color(0xFF8B5CF6),
+                  Color(0xFF1D6F77),
+                  Color(0xFFF59E0B)
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                if (title.isNotEmpty) ...<Widget>[
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: violet.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: violet.withValues(alpha: 0.25)),
+                    ),
+                    child: Text(title,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: violet,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900)),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                // সূত্র: হালকা রঙের বাক্সে, অনেক বড়, মাঝখানে —
+                // দূর থেকেও পড়া যাবে।
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        violet.withValues(alpha: 0.08),
+                        kSoft,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: violet.withValues(alpha: 0.18)),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: MathText('${f['formula'] ?? ''}',
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 36,
+                            fontWeight: FontWeight.w900,
+                            height: 1.25)),
+                  ),
+                ),
+                if (symbols.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 14),
+                  // পরিচয়: প্রতিটা চিহ্ন আলাদা লাইনে, মাঝখানে,
+                  // সূত্রের প্রায় অর্ধেক font-এ (36-এর অর্ধেক 18)।
+                  for (final dynamic sym in symbols)
+                    if (sym is Map)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2.5),
+                        child: Text.rich(
+                          TextSpan(
+                            children: <InlineSpan>[
+                              TextSpan(
+                                text: '${sym['symbol'] ?? ''}',
+                                style: const TextStyle(
+                                    color: violet,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w900),
+                              ),
+                              TextSpan(
+                                text: '  =  ${sym['meaning'] ?? ''}',
+                                style: TextStyle(
+                                    color: kMuted,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
