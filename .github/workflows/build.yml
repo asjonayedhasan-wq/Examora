@@ -83,8 +83,18 @@ jobs:
                       "            </intent-filter>\n"
                   )
                   text = text.replace("        </activity>", intent + "        </activity>", 1)
+              # Google থেকে ফেরার deep link: singleTop + exported
+              # না থাকলে browser থেকে app-এ ফিরে login হয় না।
+              if 'android:launchMode=' not in text:
+                  text = text.replace(
+                      'android:name=".MainActivity"',
+                      'android:name=".MainActivity"\n            android:launchMode="singleTop"\n            android:exported="true"',
+                      1,
+                  )
               manifest.write_text(text, encoding="utf-8")
               print("Manifest label set to Examelia")
+              assert 'android:scheme="examelia"' in text, "deep link missing"
+              assert 'android:host="login-callback"' in text, "deep link host missing"
           # Downloads/Examelia folder-e sorasori PDF save-er MethodChannel
           _kotlin_lines = [
               'package __PKG__',
