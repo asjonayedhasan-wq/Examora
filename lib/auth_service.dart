@@ -2351,6 +2351,306 @@ class AuthController extends ChangeNotifier {
     await authorRemoveUncertain(q.id, hint: original);
   }
 
+
+  // ── পরিচালনা থেকে file storage আপলোড (সূত্র + অনিশ্চিত) ──
+  // supabase.com-এ যাওয়া লাগবে না: app থেকেই JSON বেছে দিলে
+  // সূত্র class+subject অনুযায়ী ভাগ হয়ে examelia-formulas
+  // bucket-এ pack হিসেবে উঠবে; অনিশ্চিত প্রশ্নের JSON হলে
+  // examelia-uncertain bucket-এ যাবে। লেখার অনুমতি শুধু
+  // author-এর (formulas_storage_setup.sql-এর policy)।
+  static const String formulasBucket = 'examelia-formulas';
+
+  Map<String, dynamic> _normalizeFormula(Map<dynamic, dynamic> f) {
+    final List<Map<String, dynamic>> symbols =
+        <Map<String, dynamic>>[];
+    final dynamic rawSym = f['symbols'];
+    if (rawSym is List) {
+      for (final dynamic e in rawSym) {
+        if (e is Map) {
+          final String sym = (e['symbol'] ?? '').toString().trim();
+          final String mean = (e['meaning'] ?? '').toString().trim();
+          if (sym.isNotEmpty && mean.isNotEmpty) {
+            symbols.add(<String, dynamic>{
+              'symbol': sym,
+              'meaning': mean,
+            });
+          }
+        }
+      }
+    } else if (rawSym is Map) {
+      rawSym.forEach((dynamic k, dynamic v) {
+        if (k.toString().trim().isNotEmpty &&
+            v.toString().trim().isNotEmpty) {
+          symbols.add(<String, dynamic>{
+            'symbol': k.toString().trim(),
+            'meaning': v.toString().trim(),
+          });
+        }
+      });
+    }
+    return <String, dynamic>{
+      'title': (f['title'] ?? '').toString().trim(),
+      'formula': (f['formula'] ?? '').toString().trim(),
+      if (symbols.isNotEmpty) 'symbols': symbols,
+    };
+  }
+
+  /// যেকোনো সূত্র/অনিশ্চিত JSON → file storage। ফেরত: ফলাফলের
+  /// লাইনগুলো (কোন pack কোথায় উঠল, কয়টা সূত্র/প্রশ্ন)।
+  /// merge=true হলে আগের pack-এর সাথে মিলিয়ে যোগ (একই
+  /// অধ্যায়+নাম+সূত্র duplicate নয়); false হলে পুরোপুরি replace।
+  Future<List<String>> authorUploadFileStorageJson(
+    dynamic decoded, {
+    String origin = '',
+    bool merge = true,
+    void Function(int done, int total, String label)? onProgress,
+  }) async {
+    final List<String> lines = <String>[];
+    // ── অনিশ্চিত প্রশ্ন কিনা আগে দেখা ──
+    List<Map<String, dynamic>> questionEntries = <Map<String, dynamic>>[];
+    bool looksFormula = false;
+    if (decoded is Map) {
+      if (decoded['chapters'] is List ||
+          decoded['formulas'] is List ||
+          decoded['packs'] is List ||
+          decoded['type'] == 'formulas') {
+        looksFormula = true;
+      } else if (decoded['questions'] is List) {
+        questionEntries = (decoded['questions'] as List<dynamic>)
+            .whereType<Map>()
+            .map((Map e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } else if (decoded is List) {
+      final List<Map<String, dynamic>> maps = decoded
+          .whereType<Map>()
+          .map((Map e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (maps.any((Map<String, dynamic> e) =>
+          e['chapters'] is List || e['formula'] != null)) {
+        looksFormula = true;
+      } else {
+        questionEntries = maps;
+      }
+    }
+    if (!looksFormula && questionEntries.isNotEmpty) {
+      final bool fileUncertain =
+          origin.toLowerCase().contains('uncertain');
+      final List<Map<String, dynamic>> uncertain =
+          questionEntries
+              .where((Map<String, dynamic> e) =>
+                  fileUncertain || isUncertainRaw(e))
+              .toList();
+      final int certain = questionEntries.length - uncertain.length;
+      if (uncertain.isEmpty) {
+        throw StateError(
+            'এগুলো নিশ্চিত প্রশ্ন — প্রশ্ন import (JSON) দিয়ে দাও, '
+            'file storage-এ নয়।');
+      }
+      final int n =
+          await authorImportUncertainRaw(uncertain, origin: origin);
+      lines.add('অনিশ্চিত প্রশ্ন $nটি → examelia-uncertain '
+          'bucket (class+subject chunk) ✓');
+      if (certain > 0) {
+        lines.add('নিশ্চিত প্রশ্ন $certainটি এখানে ওঠেনি — '
+            'সেগুলো প্রশ্ন import দিয়ে দাও।');
+      }
+      return lines;
+    }
+    if (!looksFormula) {
+      throw StateError(
+          'সূত্র বা অনিশ্চিত প্রশ্নের JSON চেনা গেল না। সূত্রের '
+          'JSON-এ formulas/chapters থাকতে হবে।');
+    }
+
+    // ── সূত্র: class+subject pack-এ ভাগ ──
+    // key: classNo|subject → pack map (chapters তালিকা সহ)
+    final Map<String, Map<String, dynamic>> packs =
+        <String, Map<String, dynamic>>{};
+    int totalFormulas = 0;
+    int skipped = 0;
+
+    void addFormula(int classNo, String subject, String chapter,
+        Map<dynamic, dynamic> raw) {
+      final int c = normalizeClassNo(classNo);
+      final String sub = canonicalSubject(subject);
+      final Map<String, dynamic> f = _normalizeFormula(raw);
+      if (!const <int>[6, 7, 8, 9, 11, 13].contains(c) ||
+          sub.isEmpty ||
+          (f['formula'] as String).isEmpty) {
+        skipped++;
+        return;
+      }
+      final Map<String, dynamic> pack = packs.putIfAbsent(
+          '$c|$sub',
+          () => <String, dynamic>{
+                'classNo': c,
+                'subject': sub,
+                'version': 2,
+                'chapters': <Map<String, dynamic>>[],
+              });
+      final List<Map<String, dynamic>> chapters =
+          pack['chapters'] as List<Map<String, dynamic>>;
+      final String chName =
+          chapter.trim().isEmpty ? 'সাধারণ' : chapter.trim();
+      Map<String, dynamic>? ch;
+      for (final Map<String, dynamic> e in chapters) {
+        if (e['chapter'] == chName) ch = e;
+      }
+      ch ??= <String, dynamic>{
+        'chapter': chName,
+        'formulas': <Map<String, dynamic>>[],
+      };
+      if (!chapters.contains(ch)) chapters.add(ch);
+      (ch['formulas'] as List<Map<String, dynamic>>).add(f);
+      totalFormulas++;
+    }
+
+    void addPack(Map<dynamic, dynamic> pack) {
+      final int c =
+          (pack['classNo'] as num?)?.toInt() ??
+              int.tryParse('${pack['classNo']}') ??
+              0;
+      final String sub = (pack['subject'] ?? '').toString();
+      for (final dynamic ch in (pack['chapters'] as List<dynamic>? ??
+          <dynamic>[])) {
+        if (ch is! Map) continue;
+        for (final dynamic f
+            in (ch['formulas'] as List<dynamic>? ?? <dynamic>[])) {
+          if (f is Map) {
+            addFormula(c, sub, (ch['chapter'] ?? '').toString(), f);
+          }
+        }
+      }
+    }
+
+    void addEntries(List<dynamic> entries) {
+      for (final dynamic e in entries) {
+        if (e is! Map) continue;
+        if (e['chapters'] is List) {
+          addPack(e);
+        } else {
+          addFormula(
+            (e['classNo'] as num?)?.toInt() ??
+                int.tryParse('${e['classNo']}') ??
+                0,
+            (e['subject'] ?? '').toString(),
+            (e['chapter'] ?? '').toString(),
+            e,
+          );
+        }
+      }
+    }
+
+    if (decoded is Map && decoded['chapters'] is List) {
+      addPack(decoded);
+    } else if (decoded is Map && decoded['packs'] is List) {
+      addEntries(decoded['packs'] as List<dynamic>);
+    } else if (decoded is Map && decoded['formulas'] is List) {
+      addEntries(decoded['formulas'] as List<dynamic>);
+    } else if (decoded is List) {
+      addEntries(decoded);
+    }
+    if (packs.isEmpty) {
+      throw StateError(
+          'কোনো সূত্র পাওয়া গেল না (class 6/7/8/SSC/HSC/Admission '
+          '+ subject + formula লাগবে)।');
+    }
+
+    int done = 0;
+    for (final Map<String, dynamic> pack in packs.values) {
+      final int c = pack['classNo'] as int;
+      final String sub = pack['subject'] as String;
+      final String path = '$c/${sub.replaceAll(' ', '_')}.json';
+      onProgress?.call(done, packs.length, path);
+      Map<String, dynamic> out = pack;
+      if (merge) {
+        // আগের pack থাকলে মিলিয়ে যোগ — পুরনো সূত্র হারাবে না।
+        try {
+          final List<int> bytes =
+              await _db.storage.from(formulasBucket).download(path);
+          final dynamic old = jsonDecode(utf8.decode(bytes));
+          if (old is Map && old['chapters'] is List) {
+            final Map<String, Map<String, dynamic>> mergedPacks =
+                <String, Map<String, dynamic>>{};
+            // পুরনোটা আগে বসিয়ে নতুনটা মেলানো: একই
+            // অধ্যায়+নাম+সূত্র থাকলে নতুনটাই থাকবে।
+            final List<Map<String, dynamic>> chapters =
+                <Map<String, dynamic>>[];
+            void mergeChapter(String name,
+                List<Map<String, dynamic>> formulas) {
+              Map<String, dynamic>? ch;
+              for (final Map<String, dynamic> e in chapters) {
+                if (e['chapter'] == name) ch = e;
+              }
+              ch ??= <String, dynamic>{
+                'chapter': name,
+                'formulas': <Map<String, dynamic>>[],
+              };
+              if (!chapters.contains(ch)) chapters.add(ch);
+              final List<Map<String, dynamic>> list =
+                  ch['formulas'] as List<Map<String, dynamic>>;
+              for (final Map<String, dynamic> f in formulas) {
+                list.removeWhere((Map<String, dynamic> e) =>
+                    e['title'] == f['title'] &&
+                    e['formula'] == f['formula']);
+                list.add(f);
+              }
+            }
+
+            for (final dynamic ch in old['chapters'] as List<dynamic>) {
+              if (ch is Map) {
+                mergeChapter(
+                  (ch['chapter'] ?? '').toString(),
+                  (ch['formulas'] as List<dynamic>? ?? <dynamic>[])
+                      .whereType<Map>()
+                      .map((Map e) => _normalizeFormula(e))
+                      .where((Map<String, dynamic> e) =>
+                          (e['formula'] as String).isNotEmpty)
+                      .toList(),
+                );
+              }
+            }
+            for (final Map<String, dynamic> ch
+                in pack['chapters'] as List<Map<String, dynamic>>) {
+              mergeChapter(ch['chapter'] as String,
+                  ch['formulas'] as List<Map<String, dynamic>>);
+            }
+            mergedPacks[path] = <String, dynamic>{
+              'classNo': c,
+              'subject': sub,
+              'version':
+                  (((old['version'] as num?)?.toInt() ?? 1) + 1),
+              'chapters': chapters,
+            };
+            out = mergedPacks[path]!;
+          }
+        } catch (_) {
+          // আগের pack নেই — নতুন করেই উঠবে।
+        }
+      }
+      await _db.storage.from(formulasBucket).uploadBinary(
+            path,
+            Uint8List.fromList(utf8.encode(jsonEncode(out))),
+            fileOptions: const FileOptions(
+                upsert: true, contentType: 'application/json'),
+          );
+      done++;
+      final int n = (out['chapters'] as List<dynamic>).fold<int>(
+          0,
+          (int a, dynamic ch) =>
+              a + ((ch as Map)['formulas'] as List<dynamic>).length);
+      lines.add('$path — $nটি সূত্র ✓');
+      onProgress?.call(done, packs.length, path);
+    }
+    lines.insert(
+        0,
+        'সূত্র মোট $totalFormulasটি, ${packs.length}টা pack-এ ভাগ হয়ে '
+        'examelia-formulas bucket-এ উঠেছে ✓'
+        '${skipped > 0 ? ' ($skippedটি বাদ: class/subject/formula নেই)' : ''}');
+    return lines;
+  }
+
   /// Supabase storage ব্যবহার (database + file storage)।
   /// RPC না থাকলে null — UI তখন SQL setup-এর কথা বলবে,
   /// ভুয়া সংখ্যা দেখাবে না।

@@ -788,6 +788,23 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  leading: const Icon(Icons.cloud_upload_outlined),
+                  title: Text(tr('সূত্র / File storage আপলোড',
+                      'Formulas / file storage upload')),
+                  subtitle: Text(tr(
+                      'সূত্রের JSON দিলে class+subject ভাগ হয়ে bucket-এ উঠবে; অনিশ্চিত প্রশ্নও এখান থেকে',
+                      'Formula JSON split by class+subject into the bucket')),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) =>
+                          const AuthorFileStorageUploadScreen(),
+                    ));
+                    _load();
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.visibility_off_outlined),
                   title: Text(tr('ভুল / লুকানো প্রশ্ন (full filter)',
                       'Wrong / hidden questions (full filter)')),
@@ -2718,6 +2735,180 @@ class _JsonQuestionScanner {
       }
     }
     return -1;
+  }
+}
+
+/// পরিচালনা থেকে সরাসরি file storage আপলোড — supabase.com-এ
+/// যাওয়া লাগবে না। সূত্রের JSON দিলে class+subject অনুযায়ী
+/// ভাগ হয়ে examelia-formulas bucket-এ pack উঠবে; অনিশ্চিত
+/// প্রশ্নের JSON দিলে examelia-uncertain bucket-এ যাবে।
+class AuthorFileStorageUploadScreen extends StatefulWidget {
+  const AuthorFileStorageUploadScreen({super.key});
+
+  @override
+  State<AuthorFileStorageUploadScreen> createState() =>
+      _AuthorFileStorageUploadScreenState();
+}
+
+class _AuthorFileStorageUploadScreenState
+    extends State<AuthorFileStorageUploadScreen> {
+  final TextEditingController _json = TextEditingController();
+  final List<String> _results = <String>[];
+  bool _busy = false;
+  bool _merge = true;
+  String _progress = '';
+
+  @override
+  void dispose() {
+    _json.dispose();
+    super.dispose();
+  }
+
+  Future<void> _uploadText(String name, String text) async {
+    try {
+      final dynamic decoded = jsonDecode(text);
+      final List<String> lines = await AuthController.instance
+          .authorUploadFileStorageJson(
+        decoded,
+        origin: name,
+        merge: _merge,
+        onProgress: (int done, int total, String label) {
+          if (mounted) {
+            setState(() => _progress = '$done/$total pack · $label');
+          }
+        },
+      );
+      if (mounted) {
+        setState(() => _results.insertAll(0, <String>[
+              '$name:',
+              ...lines.map((String l) => '  $l'),
+            ]));
+      }
+    } catch (e) {
+      final String msg = e.toString();
+      final String hint = (msg.contains('row-level security') ||
+              msg.contains('42501') ||
+              msg.contains('Unauthorized') ||
+              msg.contains('403'))
+          ? '\n  → Supabase SQL Editor-এ formulas_storage_setup.sql '
+              'আবার Run করো (author আপলোডের অনুমতি ওখানেই আছে)।'
+          : '';
+      if (mounted) {
+        setState(() => _results.insert(0, '$name: ✗ $msg$hint'));
+      }
+    }
+  }
+
+  Future<void> _pickFiles() async {
+    setState(() {
+      _busy = true;
+      _progress = '';
+    });
+    try {
+      final List<PlatformFile> files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: <String>['json'],
+      );
+      for (final PlatformFile file in files) {
+        final Uint8List bytes = await file.readAsBytes();
+        await _uploadText(file.name, utf8.decode(bytes));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _results.insert(0, '✗ $e'));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = '';
+        });
+      }
+    }
+  }
+
+  Future<void> _uploadPaste() async {
+    setState(() => _busy = true);
+    await _uploadText(tr('Paste করা JSON', 'Pasted JSON'), _json.text);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+          title: Text(tr('সূত্র / File storage আপলোড',
+              'Formulas / file storage upload'))),
+      body: _managementColumn(ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          Text(
+            tr(
+                'এখান থেকে সরাসরি আপলোড হবে — supabase.com-এ '
+                    'যাওয়া লাগবে না।\n\n'
+                    '• সূত্রের JSON (একসাথে সব class-এর এক ফাইল হলেও '
+                    'চলবে): নিজে নিজে class+subject অনুযায়ী ভাগ '
+                    'হয়ে সূত্রের bucket-এ pack হিসেবে উঠবে।\n'
+                    '• অনিশ্চিত/ভুল প্রশ্নের JSON: অনিশ্চিত bucket-এ '
+                    'যাবে, ভুল/লুকানো তালিকায় দেখাবে।\n'
+                    '• নিশ্চিত প্রশ্ন এখানে নয় — সেগুলো প্রশ্ন '
+                    'import দিয়ে দাও।',
+                'Upload directly from here — no need to open '
+                    'supabase.com. Formula JSON is split by '
+                    'class+subject into packs; uncertain-question '
+                    'JSON goes to the uncertain bucket.'),
+            style: TextStyle(color: kMuted, height: 1.45),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('আগের সূত্রের সাথে মিলিয়ে যোগ করো',
+                'Merge with existing formulas')),
+            subtitle: Text(tr(
+                'বন্ধ থাকলে ওই subject-এর pack পুরোপুরি বদলে যাবে',
+                'Off = replace that subject pack completely')),
+            value: _merge,
+            onChanged:
+                _busy ? null : (bool v) => setState(() => _merge = v),
+          ),
+          const SizedBox(height: 8),
+          ElevatedButton.icon(
+            onPressed: _busy ? null : _pickFiles,
+            icon: const Icon(Icons.cloud_upload_outlined),
+            label: Text(_busy
+                ? tr('আপলোড হচ্ছে…', 'Uploading…')
+                : tr('JSON ফাইল বেছে আপলোড',
+                    'Pick JSON file(s) to upload')),
+          ),
+          if (_progress.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(_progress,
+                style: TextStyle(color: kMuted, fontSize: 13)),
+          ],
+          const SizedBox(height: 18),
+          TextField(
+            controller: _json,
+            maxLines: 8,
+            decoration: const InputDecoration(
+              hintText: '{"type":"formulas","formulas":[…]}',
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: _busy ? null : _uploadPaste,
+            child: Text(tr('Paste করা JSON আপলোড করো',
+                'Upload pasted JSON')),
+          ),
+          if (_results.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 18),
+            for (final String line in _results)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(line,
+                    style: const TextStyle(height: 1.4)),
+              ),
+          ],
+        ],
+      )),
+    );
   }
 }
 
