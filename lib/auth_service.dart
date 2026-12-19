@@ -89,7 +89,23 @@ String storageSlugForSubject(String subject) {
 
 /// সূত্র pack-এর storage path (ASCII key): <classNo>/<slug>.json
 String formulaPackPath(int classNo, String subject) =>
-    '$classNo/${storageSlugForSubject(subject)}.json';
+    '$classNo/${storageSlugForSubject(formulaSubjectFor(classNo, subject))}.json';
+
+/// সূত্র pack-এর subject নাম upload/download দুই দিকেই এক:
+/// Admission (13) তালিকায় subject পত্র ছাড়া (পদার্থবিজ্ঞান),
+/// কিন্তু সূত্র JSON-এ ১ম/২য় পত্র আলাদা থাকতে পারে — pack
+/// পত্র ছাড়া নামে উঠবে, নাহলে download-এ মিলবে না।
+String formulaSubjectFor(int classNo, String subject) {
+  String sub = canonicalSubject(subject).trim();
+  if (normalizeClassNo(classNo) == 13) {
+    sub = sub
+        .replaceAll(RegExp(r'\s*[১২]ম\s*পত্র$'), '')
+        .replaceAll(RegExp(r'\s*২য়\s*পত্র$'), '')
+        .trim();
+  }
+  return sub;
+}
+
 
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
@@ -2486,6 +2502,18 @@ class AuthController extends ChangeNotifier {
     bool merge = true,
     void Function(int done, int total, String label)? onProgress,
   }) async {
+    // Web-এ session মেয়াদ শেষ থাকলে storage 403 দেয় —
+    // আগে refresh করে নেওয়া, না হলে পরিষ্কার বার্তা।
+    if (_db.auth.currentSession == null) {
+      try {
+        await _db.auth.refreshSession();
+      } catch (_) {}
+    }
+    if (_db.auth.currentSession == null) {
+      throw StateError(
+          'লগইন session নেই/মেয়াদ শেষ — আবার লগইন করে '
+          'পরিচালনা থেকে আপলোড করো।');
+    }
     final List<String> lines = <String>[];
     // ── অনিশ্চিত প্রশ্ন কিনা আগে দেখা ──
     List<Map<String, dynamic>> questionEntries = <Map<String, dynamic>>[];
@@ -2554,7 +2582,7 @@ class AuthController extends ChangeNotifier {
     void addFormula(int classNo, String subject, String chapter,
         Map<dynamic, dynamic> raw) {
       final int c = normalizeClassNo(classNo);
-      final String sub = canonicalSubject(subject);
+      final String sub = formulaSubjectFor(c, subject);
       final Map<String, dynamic> f = _normalizeFormula(raw);
       if (!const <int>[6, 7, 8, 9, 11, 13].contains(c) ||
           sub.isEmpty ||

@@ -1070,6 +1070,8 @@ class _HomeTabState extends State<HomeTab> {
                           () => exameliaTab.value = 2),
                     ],
                   ),
+                  // বড় 3D কার্ড: প্র্যাকটিস / প্রশ্ন বানানো / সূত্র
+                  const ShelfHome(),
                   // বড় বাটন: Search / Auto / Self Test
                   const QuickActions(),
                   // Filter-first: class box/icon নেই, filter দিয়েই শুরু।

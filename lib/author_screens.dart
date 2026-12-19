@@ -2766,7 +2766,8 @@ class _AuthorFileStorageUploadScreenState
 
   Future<void> _uploadText(String name, String text) async {
     try {
-      final dynamic decoded = jsonDecode(text);
+      final dynamic decoded =
+          jsonDecode(text.replaceFirst('\uFEFF', '').trim());
       final List<String> lines = await AuthController.instance
           .authorUploadFileStorageJson(
         decoded,
@@ -2805,13 +2806,35 @@ class _AuthorFileStorageUploadScreenState
       _progress = '';
     });
     try {
-      final List<PlatformFile> files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: <String>['json'],
-      );
+      // Web/Android-এ custom .json filter-এ ফাইল ধূসর
+      // (select করা যায় না) হতে পারে — তাই any, নাম যাচাই
+      // এখানে। Bytes একবারই পড়া (web blob সমস্যা এড়াতে)।
+      final List<PlatformFile> files =
+          await FilePicker.pickFiles(type: FileType.any);
       for (final PlatformFile file in files) {
-        final Uint8List bytes = await file.readAsBytes();
-        await _uploadText(file.name, utf8.decode(bytes));
+        try {
+          if (!file.name.toLowerCase().endsWith('.json')) {
+            if (mounted) {
+              setState(() => _results.insert(
+                  0, '${file.name}: ✗ শুধু .json ফাইল দাও'));
+            }
+            continue;
+          }
+          final Uint8List bytes = await file.readAsBytes();
+          if (bytes.isEmpty) {
+            if (mounted) {
+              setState(() => _results.insert(
+                  0, '${file.name}: ✗ ফাইল খালি'));
+            }
+            continue;
+          }
+          await _uploadText(file.name, utf8.decode(bytes));
+        } catch (e) {
+          if (mounted) {
+            setState(
+                () => _results.insert(0, '${file.name}: ✗ $e'));
+          }
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _results.insert(0, '✗ $e'));
