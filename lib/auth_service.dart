@@ -3128,3 +3128,22 @@ Future<String?> downloadFormulaPack(int classNo, String subject) async {
       .download(formulaPackPath(classNo, subject));
   return utf8.decode(bytes);
 }
+
+/// ওই class-এ bucket-এ upload থাকা সূত্র pack file-এর নামের set।
+/// সূত্র তালিকায় শুধু upload করা বিষয় দেখাতে লাগে — upload হয়নি
+/// এমন বিষয় লুকানো থাকবে। List ব্যর্থ হলে (অফলাইন) null —
+/// তখন app আগের জানা তালিকা / ডাউনলোড করা বিষয়ই দেখাবে।
+Future<Set<String>?> uploadedFormulaPackNames(int classNo) async {
+  if (!supabaseConfigured) return null;
+  try {
+    final List<FileObject> files = await Supabase.instance.client.storage
+        .from('examelia-formulas')
+        .list(path: '$classNo');
+    return files
+        .map((FileObject f) => f.name)
+        .where((String n) => n.endsWith('.json'))
+        .toSet();
+  } catch (_) {
+    return null;
+  }
+}

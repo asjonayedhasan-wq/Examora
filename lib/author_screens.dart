@@ -39,10 +39,10 @@ List<int> visibleClassNos(int wantClassNo) {
 /// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
 /// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
 /// মোবাইলে প্রস্থ এর চেয়ে কম, তাই কোনো বদল হয় না।
-Widget _managementColumn(Widget child) {
+Widget _managementColumn(Widget child, {double maxWidth = 760}) {
   return Center(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 760),
+      constraints: BoxConstraints(maxWidth: maxWidth),
       child: child,
     ),
   );
@@ -700,6 +700,53 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // সব কাজ সামনে: প্রথমেই action grid, scroll করে নিচে যেতে হয় না।
+    // Web/বড় পর্দায় একাধিক column, মোবাইলে ২ column।
+    Widget action(IconData icon, String title, String sub, Color color,
+        Future<void> Function() go) {
+      return Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () async {
+            await go();
+            if (mounted) _load();
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.13),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: color, size: 24),
+                ),
+                const SizedBox(height: 10),
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 15.5, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 3),
+                Text(sub,
+                    style: TextStyle(fontSize: 12, color: kMuted, height: 1.35),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<void> push(Widget screen) =>
+        Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => screen,
+        ));
+
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('পরিচালনা', 'Management')),
@@ -707,135 +754,116 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
         ],
       ),
-      body: _managementColumn(ListView(
-        padding: const EdgeInsets.all(16),
-        children: <Widget>[
-          if (_error != null)
-            Card(
-              child: ListTile(
-                leading: Icon(Icons.error_outline, color: kAmber),
-                title: Text(_error!),
-                subtitle: Text(tr(
-                    'SQL setup শেষ হয়েছে কিনা আর ইন্টারনেট আছে কিনা দেখো',
-                    'Check the SQL setup and your internet connection')),
-              ),
-            ),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.3,
-            children: <Widget>[
-              _tile(tr('Supabase-এ প্রশ্ন', 'Questions in Supabase'),
-                  _counts?['questions'], Icons.quiz_outlined),
-              _tile(tr('Publish করা', 'Published'), _counts?['published'],
-                  Icons.public),
-              _tile(tr('খসড়া / লুকানো', 'Draft / hidden'), _counts?['draft'],
-                  Icons.visibility_off),
-              _tile(tr('মোট User', 'Total users'), _counts?['users'],
-                  Icons.people_outline),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _storageCard(),
-          const SizedBox(height: 6),
-          _dashboardCard(),
-          const SizedBox(height: 6),
-          Card(
-            child: Column(
+      body: _managementColumn(
+        LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints c) {
+            final int cols = c.maxWidth > 1080 ? 3 : 2;
+            final bool wide = c.maxWidth > 900;
+            return ListView(
+              padding: const EdgeInsets.all(16),
               children: <Widget>[
-                ListTile(
-                  leading: const Icon(Icons.add_circle_outline),
-                  title: Text(tr('নতুন প্রশ্ন যোগ করো', 'Add a new question')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => const AuthorQuestionFormScreen(),
-                    ));
-                    _load();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.list_alt),
-                  title: Text(tr('Supabase-এর প্রশ্ন দেখো / বদলাও',
-                      'View / edit Supabase questions')),
-                  subtitle: Text(tr(
-                      'Home/Practice-এর মতো full filter: Class→division→subject→chapter→source→board→year→type',
-                      'Full filter like Home/Practice')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => const AuthorQuestionListScreen(),
-                    ));
-                    _load();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.upload_file_outlined),
-                  title: Text(tr('একসাথে অনেক প্রশ্ন import (JSON)',
-                      'Import many questions at once (JSON)')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => const AuthorBulkImportScreen(),
-                    ));
-                    _load();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.cloud_upload_outlined),
-                  title: Text(tr('সূত্র / File storage আপলোড',
-                      'Formulas / file storage upload')),
-                  subtitle: Text(tr(
-                      'সূত্রের JSON দিলে class+subject ভাগ হয়ে bucket-এ উঠবে; অনিশ্চিত প্রশ্নও এখান থেকে',
-                      'Formula JSON split by class+subject into the bucket')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) =>
-                          const AuthorFileStorageUploadScreen(),
-                    ));
-                    _load();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.visibility_off_outlined),
-                  title: Text(tr('ভুল / লুকানো প্রশ্ন (full filter)',
-                      'Wrong / hidden questions (full filter)')),
-                  subtitle: Text(tr(
-                      'Class→division→subject→chapter→source→board→year→type filter · edit+confirm = main bank-এ publish',
-                      'Edit to fix and make visible · download by subject')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => const AuthorHiddenScreen(),
-                    ));
-                    _load();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.people_outline),
-                  title: Text(tr('User তালিকা ও পরিচালক করা/সরানো',
-                      'User list and manager access')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const AuthorUsersScreen(),
+                if (_error != null)
+                  Card(
+                    child: ListTile(
+                      leading: Icon(Icons.error_outline, color: kAmber),
+                      title: Text(_error!),
+                      subtitle: Text(tr(
+                          'SQL setup শেষ হয়েছে কিনা আর ইন্টারনেট আছে কিনা দেখো',
+                          'Check the SQL setup and your internet connection')),
                     ),
                   ),
+                GridView.count(
+                  crossAxisCount: cols,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: wide ? 1.55 : 1.18,
+                  children: <Widget>[
+                    action(
+                        Icons.upload_file_outlined,
+                        tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
+                        tr('একসাথে অনেক প্রশ্ন database-এ',
+                            'Many questions at once'),
+                        const Color(0xFF0E7569),
+                        () => push(const AuthorBulkImportScreen())),
+                    action(
+                        Icons.cloud_upload_outlined,
+                        tr('সূত্র / File storage', 'Formulas / file storage'),
+                        tr('সূত্রের JSON bucket-এ আপলোড',
+                            'Upload formula JSON'),
+                        const Color(0xFF7C3AED),
+                        () => push(const AuthorFileStorageUploadScreen())),
+                    action(
+                        Icons.add_circle_outline,
+                        tr('নতুন প্রশ্ন যোগ', 'Add a question'),
+                        tr('একটা করে প্রশ্ন লিখে যোগ',
+                            'Write one question'),
+                        const Color(0xFFB45309),
+                        () => push(const AuthorQuestionFormScreen())),
+                    action(
+                        Icons.list_alt,
+                        tr('প্রশ্ন দেখো / বদলাও', 'View / edit questions'),
+                        tr('Full filter দিয়ে খুঁজে বদলাও',
+                            'Find with full filter'),
+                        const Color(0xFF2563EB),
+                        () => push(const AuthorQuestionListScreen())),
+                    action(
+                        Icons.visibility_off_outlined,
+                        tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden'),
+                        tr('ঠিক করে main bank-এ publish',
+                            'Fix and publish'),
+                        const Color(0xFFDB2777),
+                        () => push(const AuthorHiddenScreen())),
+                    action(
+                        Icons.people_outline,
+                        tr('User ও পরিচালক', 'Users & managers'),
+                        tr('তালিকা, পরিচালক করা/সরানো',
+                            'List and manager access'),
+                        const Color(0xFF475569),
+                        () => push(const AuthorUsersScreen())),
+                  ],
                 ),
+                const SizedBox(height: 12),
+                GridView.count(
+                  crossAxisCount: wide ? 4 : 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: wide ? 1.7 : 1.45,
+                  children: <Widget>[
+                    _tile(tr('Supabase-এ প্রশ্ন', 'Questions in Supabase'),
+                        _counts?['questions'], Icons.quiz_outlined),
+                    _tile(tr('Publish করা', 'Published'),
+                        _counts?['published'], Icons.public),
+                    _tile(tr('খসড়া / লুকানো', 'Draft / hidden'),
+                        _counts?['draft'], Icons.visibility_off),
+                    _tile(tr('মোট User', 'Total users'), _counts?['users'],
+                        Icons.people_outline),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (wide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(child: _storageCard()),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 2, child: _dashboardCard()),
+                    ],
+                  )
+                else ...<Widget>[
+                  _storageCard(),
+                  const SizedBox(height: 6),
+                  _dashboardCard(),
+                ],
               ],
-            ),
-          ),
-        ],
-      )),
+            );
+          },
+        ),
+        maxWidth: 1280,
+      ),
     );
   }
 }

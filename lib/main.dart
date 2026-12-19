@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'auth_screens.dart';
 import 'i18n.dart';
@@ -164,6 +165,15 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   int _tab = 0;
 
+  // ব্যাক বাটন: আগের tab/function-এ ধাপে ধাপে ফেরা।
+  // ভেতরের screen (Navigator.push) আগের মতোই এক ধাপ করে pop হয়;
+  // tab বদলালে আগের tab এই history-তে থাকে, ব্যাকে সেখানে ফেরে।
+  // একদম হোমে পৌঁছালে পরপর দুইবার ব্যাক চাপলে তবেই app বন্ধ হয়।
+  final List<int> _tabHistory = <int>[];
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  bool _syncingTab = false;
+  DateTime? _lastHomeBackAt;
+
   @override
   void initState() {
     super.initState();
@@ -177,7 +187,57 @@ class _ShellState extends State<Shell> {
   }
 
   void _onTabRequest() {
-    if (mounted) setState(() => _tab = exameliaTab.value);
+    if (_syncingTab || !mounted) return;
+    _selectTab(exameliaTab.value);
+  }
+
+  void _selectTab(int i, {bool record = true}) {
+    if (i == _tab) return;
+    if (record && (_tabHistory.isEmpty || _tabHistory.last != _tab)) {
+      _tabHistory.add(_tab);
+      if (_tabHistory.length > 30) _tabHistory.removeAt(0);
+    }
+    _lastHomeBackAt = null;
+    setState(() => _tab = i);
+    if (exameliaTab.value != i) {
+      _syncingTab = true;
+      exameliaTab.value = i;
+      _syncingTab = false;
+    }
+  }
+
+  void _handleBack() {
+    final ScaffoldState? scaffold = _scaffoldKey.currentState;
+    if (scaffold != null && scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
+      return;
+    }
+    if (_tabHistory.isNotEmpty) {
+      final int prev = _tabHistory.removeLast();
+      _selectTab(prev, record: false);
+      return;
+    }
+    if (_tab != 0) {
+      _selectTab(0, record: false);
+      return;
+    }
+    final DateTime now = DateTime.now();
+    if (_lastHomeBackAt != null &&
+        now.difference(_lastHomeBackAt!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastHomeBackAt = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            tr('আবার ব্যাক চাপলে app বন্ধ হবে', 'Press back again to exit'),
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
   }
 
   @override
@@ -195,136 +255,148 @@ class _ShellState extends State<Shell> {
       Icons.school,
       Icons.folder_special,
     ];
-    return Scaffold(
-      drawer: AnimatedBuilder(
-        animation: AuthController.instance,
-        builder: (BuildContext context, Widget? child) => buildAppDrawer(
-          context,
-          () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => const AuthorDashboardScreen(),
-            ),
-          ),
-        ),
-      ),
-      appBar: AppBar(
-        leading: Builder(
-          builder: (BuildContext context) => IconButton(
-            tooltip: tr('মেনু', 'Menu'),
-            icon: const Icon(Icons.menu),
-            onPressed: () => Scaffold.of(context).openDrawer(),
-          ),
-        ),
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: kAmber,
-                borderRadius: BorderRadius.circular(10),
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, void result) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: AnimatedBuilder(
+          animation: AuthController.instance,
+          builder: (BuildContext context, Widget? child) => buildAppDrawer(
+            context,
+            () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AuthorDashboardScreen(),
               ),
-              child:
-                  const Icon(Icons.check, color: Color(0xFF154E5A), size: 20),
             ),
-            const SizedBox(width: 10),
-            Text.rich(
-              TextSpan(
-                children: <InlineSpan>[
-                  const TextSpan(text: 'Exam'),
-                  TextSpan(
-                    text: 'elia',
-                    style: TextStyle(color: kAmber),
+          ),
+        ),
+        appBar: AppBar(
+          leading: Builder(
+            builder: (BuildContext context) => IconButton(
+              tooltip: tr('মেনু', 'Menu'),
+              icon: const Icon(Icons.menu),
+              onPressed: () => Scaffold.of(context).openDrawer(),
+            ),
+          ),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: kAmber,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.check,
+                  color: Color(0xFF154E5A),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text.rich(
+                TextSpan(
+                  children: <InlineSpan>[
+                    const TextSpan(text: 'Exam'),
+                    TextSpan(
+                      text: 'elia',
+                      style: TextStyle(color: kAmber),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            if (wide)
+              ...List<Widget>.generate(
+                labels.length,
+                (int i) => TextButton.icon(
+                  onPressed: () => _selectTab(i),
+                  icon: Icon(
+                    icons[i],
+                    size: 18,
+                    color: _tab == i ? kAmber : Colors.white,
                   ),
-                ],
+                  label: Text(
+                    labels[i],
+                    style: TextStyle(
+                      color: _tab == i ? kAmber : Colors.white,
+                      fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
               ),
+            IconButton(
+              tooltip: tr('প্রশ্ন খুঁজো', 'Search questions'),
+              icon: const Icon(Icons.search),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
+                );
+              },
+            ),
+            IconButton(
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SettingsScreen(),
+                  ),
+                );
+              },
             ),
           ],
         ),
-        actions: <Widget>[
-          if (wide)
-            ...List<Widget>.generate(
-              labels.length,
-              (int i) => TextButton.icon(
-                onPressed: () {
-                  exameliaTab.value = i;
-                  setState(() => _tab = i);
-                },
-                icon: Icon(icons[i],
-                    size: 18, color: _tab == i ? kAmber : Colors.white),
-                label: Text(
-                  labels[i],
-                  style: TextStyle(
-                    color: _tab == i ? kAmber : Colors.white,
-                    fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
-                    fontSize: 15,
+        body: IndexedStack(
+          index: _tab,
+          children: const <Widget>[
+            HomeTab(),
+            SetTab(),
+            PracticeTab(),
+            SavedTab(),
+          ],
+        ),
+        bottomNavigationBar: wide
+            ? null
+            : NavigationBar(
+                selectedIndex: _tab,
+                backgroundColor: kSurface,
+                indicatorColor: kAmberSoft,
+                onDestinationSelected: _selectTab,
+                destinations: <NavigationDestination>[
+                  NavigationDestination(
+                    icon: const Icon(Icons.home_outlined),
+                    selectedIcon: Icon(Icons.home, color: kPrimary),
+                    label: tr('হোম', 'Home'),
                   ),
-                ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.playlist_add_outlined),
+                    selectedIcon: Icon(
+                      Icons.playlist_add_check,
+                      color: kPrimary,
+                    ),
+                    label: tr('সেট বানাও', 'Make set'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.school_outlined),
+                    selectedIcon: Icon(Icons.school, color: kPrimary),
+                    label: tr('প্র্যাকটিস', 'Practice'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.folder_outlined),
+                    selectedIcon: Icon(Icons.folder_special, color: kPrimary),
+                    label: tr('সেভ করা', 'Saved'),
+                  ),
+                ],
               ),
-            ),
-          IconButton(
-            tooltip: tr('প্রশ্ন খুঁজো', 'Search questions'),
-            icon: const Icon(Icons.search),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
-              );
-            },
-          ),
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-              );
-            },
-          ),
-        ],
       ),
-      body: IndexedStack(
-        index: _tab,
-        children: const <Widget>[
-          HomeTab(),
-          SetTab(),
-          PracticeTab(),
-          SavedTab(),
-        ],
-      ),
-      bottomNavigationBar: wide
-          ? null
-          : NavigationBar(
-              selectedIndex: _tab,
-              backgroundColor: kSurface,
-              indicatorColor: kAmberSoft,
-              onDestinationSelected: (int i) {
-                exameliaTab.value = i;
-                setState(() => _tab = i);
-              },
-              destinations: <NavigationDestination>[
-                NavigationDestination(
-                  icon: const Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home, color: kPrimary),
-                  label: tr('হোম', 'Home'),
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.playlist_add_outlined),
-                  selectedIcon: Icon(Icons.playlist_add_check, color: kPrimary),
-                  label: tr('সেট বানাও', 'Make set'),
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.school_outlined),
-                  selectedIcon: Icon(Icons.school, color: kPrimary),
-                  label: tr('প্র্যাকটিস', 'Practice'),
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.folder_outlined),
-                  selectedIcon: Icon(Icons.folder_special, color: kPrimary),
-                  label: tr('সেভ করা', 'Saved'),
-                ),
-              ],
-            ),
     );
   }
 }
