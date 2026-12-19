@@ -332,7 +332,7 @@ jobs:
               print("signing patched")
           PYEOF
           else
-            echo "KEYSTORE_BASE64 secret nai, debug signing hobe"
+            echo "::error::KEYSTORE_BASE64 secret nai — debug signing hole update-e login/session hariye jabe, build bondho"; exit 1
           fi
 
       - name: Hind Siliguri font na thakle download (OFL)
