@@ -304,8 +304,8 @@ class AuthController extends ChangeNotifier {
           profile!.username = username;
         }
         unawaited(_rememberSetupDone(uid));
-        unawaited(_db.auth.updateUser(UserAttributes(
-            data: <String, dynamic>{'account_setup': true})));
+        unawaited(_db.auth.updateUser(
+            UserAttributes(data: <String, dynamic>{'account_setup': true})));
         return true;
       }
     } catch (_) {}
@@ -347,8 +347,7 @@ class AuthController extends ChangeNotifier {
         isAuthor = author == true;
         notifyListeners();
         try {
-          final SharedPreferences prefs =
-              await SharedPreferences.getInstance();
+          final SharedPreferences prefs = await SharedPreferences.getInstance();
           await prefs.setBool(_roleCacheKey(uid), isAuthor);
         } catch (_) {}
         break;
@@ -502,8 +501,7 @@ class AuthController extends ChangeNotifier {
   Future<void> _pollGoogleSession() async {
     for (int i = 0; i < 60; i++) {
       await Future<void>.delayed(const Duration(seconds: 2));
-      if (phase == AuthPhase.signedIn ||
-          phase == AuthPhase.needsProfileSetup) {
+      if (phase == AuthPhase.signedIn || phase == AuthPhase.needsProfileSetup) {
         return;
       }
       final Session? session = _db.auth.currentSession;
@@ -517,8 +515,7 @@ class AuthController extends ChangeNotifier {
   /// App-এ ফিরে এলে (browser থেকে) session থাকলে login সম্পূর্ণ করে।
   Future<void> checkSession() async {
     if (!_supabaseReady || signupHold) return;
-    if (phase == AuthPhase.signedIn ||
-        phase == AuthPhase.needsProfileSetup) {
+    if (phase == AuthPhase.signedIn || phase == AuthPhase.needsProfileSetup) {
       return;
     }
     final Session? session = _db.auth.currentSession;
@@ -1342,8 +1339,8 @@ class AuthController extends ChangeNotifier {
         todo.add(sub);
       }
       for (int i = 0; i < todo.length; i += 3) {
-        final List<String> batch = todo.sublist(
-            i, i + 3 > todo.length ? todo.length : i + 3);
+        final List<String> batch =
+            todo.sublist(i, i + 3 > todo.length ? todo.length : i + 3);
         await Future.wait(batch.map((String sub) async {
           try {
             await downloadPack(classNo, sub, division: division);
@@ -1491,10 +1488,9 @@ class AuthController extends ChangeNotifier {
     // কখনো দেখাবে না: RPC আর cache-এর মধ্যে প্রতি সারিতে
     // বড় সংখ্যাটাই আসল ধরা হয় (import-এর পর cache আগে
     // update হলেও 'নেই/আপলোড হয়নি' ভুল দেখাবে না)।
-    final List<DashboardRow> cacheRows =
-        Store.instance.questions.isEmpty
-            ? <DashboardRow>[]
-            : _dashboardRowsFromCache();
+    final List<DashboardRow> cacheRows = Store.instance.questions.isEmpty
+        ? <DashboardRow>[]
+        : _dashboardRowsFromCache();
     if (rpcRows.isNotEmpty || cacheRows.isNotEmpty) {
       final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
       String keyOf(DashboardRow r) =>
@@ -1552,7 +1548,6 @@ class AuthController extends ChangeNotifier {
     if (source == 'book') return ('textbook', sourceLabel.trim());
     return (source, '');
   }
-
 
   String _normDivision(int classNo, String division) {
     final String d = division.trim();
@@ -1714,6 +1709,77 @@ class AuthController extends ChangeNotifier {
         .toList();
   }
 
+  /// View/Edit (সব প্রশ্ন) filter-এর category + সংখ্যা।
+  /// RPC (supabase/hidden_filter_storage_setup.sql-এর
+  /// examelia_all_facets) থাকলে সার্ভারেই group; SQL এখনো
+  /// চালানো না হলে ফাঁকা — UI তখন জানা তালিকা থেকে option
+  /// দেখায় (সংখ্যা ছাড়া), filter query তবু ঠিকমতো চলে।
+  /// সব প্রশ্ন page ধরে গোনা হয় না (Disk IO বাঁচাতে)।
+  Future<List<Map<String, dynamic>>> authorAllFacets() async {
+    try {
+      final dynamic res = await _db
+          .rpc<dynamic>('examelia_all_facets')
+          .timeout(const Duration(seconds: 20));
+      if (res is List && res.isNotEmpty) {
+        return res
+            .map((dynamic r) => Map<String, dynamic>.from(r as Map))
+            .toList();
+      }
+    } catch (_) {
+      // SQL চালানো হয়নি: UI-র static option fallback।
+    }
+    return <Map<String, dynamic>>[];
+  }
+
+  /// View/Edit: Home/Practice-এর মতো full filter দিয়ে সব প্রশ্ন
+  /// (publish + খসড়া + লুকানো) — class → division → subject →
+  /// chapter → source → board → year → type, সঙ্গে search।
+  /// খালি filter = সব; page ধরে (offset/limit) আসে।
+  Future<List<Map<String, dynamic>>> authorQuestionsFiltered({
+    String search = '',
+    int? classNo,
+    String division = '',
+    String subject = '',
+    String chapter = '',
+    String source = '',
+    String board = '',
+    String year = '',
+    String type = '',
+    int offset = 0,
+    int limit = 100,
+  }) async {
+    const String cols =
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    final List<dynamic> rows = await _fetchPage(() {
+      dynamic q = _db.from('questions').select(cols);
+      if (classNo != null) {
+        // Dashboard-এ নিজ class-ই: HSC filter-এ Admission
+        // মেশানো হবে না (hidden filter-এর মতোই); SSC=9/10,
+        // HSC=11/12 পুরনো row-ও আসবে।
+        q = q.inFilter(
+            'class_no',
+            classNo == 9
+                ? const <int>[9, 10]
+                : classNo == 11
+                    ? const <int>[11, 12]
+                    : <int>[classNo]);
+      }
+      if (division.isNotEmpty) q = q.eq('division', division);
+      if (subject.isNotEmpty) q = q.eq('subject', subject);
+      if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
+      if (source.isNotEmpty) q = q.eq('source', source);
+      if (board.isNotEmpty) q = q.eq('board', board);
+      if (year.isNotEmpty) q = q.eq('year', year);
+      if (type.isNotEmpty) q = q.eq('type', type);
+      if (search.trim().isNotEmpty) {
+        q = q.ilike('stem', '%${search.trim()}%');
+      }
+      return q.order('id').range(offset, offset + limit - 1);
+    });
+    return rows
+        .map((dynamic r) => Map<String, dynamic>.from(r as Map))
+        .toList();
+  }
 
   /// ভুল/লুকানো (is_deleted অথবা publish নয়) প্রশ্নের class→subject সংখ্যা।
   Future<Map<int, Map<String, int>>> authorHiddenSummary() async {
@@ -1760,14 +1826,12 @@ class AuthController extends ChangeNotifier {
           .or('is_deleted.eq.true,is_published.eq.false')
           .order('id')
           .range(from, from + take - 1));
-      out.addAll(rows
-          .map((dynamic r) => Map<String, dynamic>.from(r as Map)));
+      out.addAll(rows.map((dynamic r) => Map<String, dynamic>.from(r as Map)));
       if (!all || rows.length < take) break;
       from += take;
     }
     return out;
   }
-
 
   /// ভুল/লুকানো filter-এর সব category + সংখ্যা (class, division,
   /// subject, chapter, source, board, year, type)। RPC থাকলে
@@ -1800,8 +1864,7 @@ class AuthController extends ChangeNotifier {
       });
       if (rows.isEmpty) break;
       for (final dynamic r in rows) {
-        final Map<String, dynamic> row =
-            Map<String, dynamic>.from(r as Map);
+        final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
         lastId = row['id'].toString();
         row['class_no'] =
             normalizeClassNo((row['class_no'] as num?)?.toInt() ?? 1);
@@ -1816,8 +1879,8 @@ class AuthController extends ChangeNotifier {
           '${row['type'] ?? ''}',
         ].join('|');
         final Map<String, dynamic> m = agg.putIfAbsent(key, () {
-          final Map<String, dynamic> copy =
-              Map<String, dynamic>.from(row)..remove('id');
+          final Map<String, dynamic> copy = Map<String, dynamic>.from(row)
+            ..remove('id');
           copy['n'] = 0;
           return copy;
         });
@@ -1876,8 +1939,7 @@ class AuthController extends ChangeNotifier {
         if (type.isNotEmpty) q = q.eq('type', type);
         return q.order('id').range(from, from + take - 1);
       });
-      out.addAll(rows
-          .map((dynamic r) => Map<String, dynamic>.from(r as Map)));
+      out.addAll(rows.map((dynamic r) => Map<String, dynamic>.from(r as Map)));
       if (!all || rows.length < take) break;
       from += take;
     }
@@ -2227,7 +2289,10 @@ String friendlyAuthError(Object e) {
       msg.contains('clientexception')) {
     return t('ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না', 'No internet connection');
   }
-  if ((msg.contains('otp') || msg.contains('token has expired')) && !msg.contains('oauth') && !msg.contains('pkce') && !msg.contains('code verifier')) {
+  if ((msg.contains('otp') || msg.contains('token has expired')) &&
+      !msg.contains('oauth') &&
+      !msg.contains('pkce') &&
+      !msg.contains('code verifier')) {
     return t('Code ভুল বা মেয়াদ শেষ — নতুন code নাও',
         'Wrong or expired code — get a new one');
   }

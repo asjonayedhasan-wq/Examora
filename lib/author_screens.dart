@@ -75,8 +75,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
   Future<void> _load() async {
     _loadDashboard();
-    AuthController.instance.authorStorageUsage().then(
-        (Map<String, dynamic>? v) {
+    AuthController.instance
+        .authorStorageUsage()
+        .then((Map<String, dynamic>? v) {
       if (mounted) {
         setState(() {
           _storage = v;
@@ -335,8 +336,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       for (final DashboardRow r in byKey.values) {
         if (!classVisibleIn(r.classNo, classNo)) continue;
         if (r.classNo != classNo && subjectTotals.isNotEmpty) continue;
-        subjectTotals[r.subject] =
-            (subjectTotals[r.subject] ?? 0) + r.total;
+        subjectTotals[r.subject] = (subjectTotals[r.subject] ?? 0) + r.total;
       }
       final List<String> subs = subjectTotals.keys.toList()..sort();
       if (subs.isNotEmpty) {
@@ -365,9 +365,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   child: Text(
                     '$sub · ${tr('মোট', 'Total')}',
                     style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: kInk),
+                        fontSize: 13, fontWeight: FontWeight.w800, color: kInk),
                   ),
                 ),
                 _numCell(total, bold: true),
@@ -424,7 +422,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     extraDivisions.forEach(addGroup);
     return children;
   }
-
 
   String _fmtBytes(num? b) {
     if (b == null) return '—';
@@ -765,6 +762,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   leading: const Icon(Icons.list_alt),
                   title: Text(tr('Supabase-এর প্রশ্ন দেখো / বদলাও',
                       'View / edit Supabase questions')),
+                  subtitle: Text(tr(
+                      'Home/Practice-এর মতো full filter: Class→division→subject→chapter→source→board→year→type',
+                      'Full filter like Home/Practice')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
                     await Navigator.of(context).push(MaterialPageRoute<void>(
@@ -823,7 +823,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   }
 }
 
-
 /// ভুল/লুকানো প্রশ্ন: Home-এর মতো full filter —
 /// class → division → subject → chapter → source → board →
 /// year → type। Edit করে confirm করলে main bank-এ publish।
@@ -872,8 +871,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     String v(String k) => (f[k] ?? '').toString();
     if (except != 'class' &&
         _classNo != null &&
-        normalizeClassNo((f['class_no'] as num?)?.toInt() ?? -1) !=
-            _classNo) {
+        normalizeClassNo((f['class_no'] as num?)?.toInt() ?? -1) != _classNo) {
       return false;
     }
     if (except != 'division' &&
@@ -906,10 +904,9 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     return true;
   }
 
-  int get _total => _facets
-      .where((Map<String, dynamic> f) => _matches(f))
-      .fold(0, (int a, Map<String, dynamic> f) =>
-          a + ((f['n'] as num?)?.toInt() ?? 0));
+  int get _total => _facets.where((Map<String, dynamic> f) => _matches(f)).fold(
+      0,
+      (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
 
   /// এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
   List<(String, int)> _options(String field, String except) {
@@ -924,10 +921,10 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     }
     final List<(String, int)> out =
         m.entries.map((MapEntry<String, int> e) => (e.key, e.value)).toList();
-    out.sort(((String, int) a, (String, int) b) => field == 'year' ||
-            field == 'class_no'
-        ? a.$1.compareTo(b.$1)
-        : b.$2.compareTo(a.$2));
+    out.sort(((String, int) a, (String, int) b) =>
+        field == 'year' || field == 'class_no'
+            ? a.$1.compareTo(b.$1)
+            : b.$2.compareTo(a.$2));
     return out;
   }
 
@@ -955,8 +952,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
       _more = page.length >= 100;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(friendlyAuthError(e))));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
     }
     if (mounted) setState(() => _rowsLoading = false);
@@ -1000,8 +997,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(friendlyAuthError(e))));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1015,8 +1012,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     required String Function(String) labelOf,
     required void Function(String) onChanged,
   }) {
-    final List<String> values =
-        options.map(((String, int) e) => e.$1).toList();
+    final List<String> values = options.map(((String, int) e) => e.$1).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: DropdownButtonFormField<String>(
@@ -1024,8 +1020,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
         isExpanded: true,
         decoration: InputDecoration(labelText: label),
         items: <DropdownMenuItem<String>>[
-          DropdownMenuItem<String>(
-              value: '', child: Text(tr('সব', 'All'))),
+          DropdownMenuItem<String>(value: '', child: Text(tr('সব', 'All'))),
           for (final (String, int) e in options)
             DropdownMenuItem<String>(
               value: e.$1,
@@ -1173,8 +1168,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                       const Center(child: CircularProgressIndicator())
                     else if (_rows.isEmpty)
                       Center(
-                          child: Text(tr(
-                              'এই filter-এ লুকানো প্রশ্ন নেই ✓',
+                          child: Text(tr('এই filter-এ লুকানো প্রশ্ন নেই ✓',
                               'No hidden questions in this filter ✓')))
                     else ...<Widget>[
                       for (final Map<String, dynamic> r in _rows)
@@ -1182,8 +1176,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                           child: ListTile(
                             leading: const Icon(Icons.edit_outlined),
                             title: Text((r['stem'] ?? '').toString(),
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis),
+                                maxLines: 3, overflow: TextOverflow.ellipsis),
                             subtitle: Text(
                                 '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1))}'
                                 '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
@@ -1192,8 +1185,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                                 ' • ${typeLabel((r['type'] ?? '').toString())}'
                                 '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'),
                             onTap: () async {
-                              await Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
+                              await Navigator.of(context)
+                                  .push(MaterialPageRoute<void>(
                                 builder: (_) => AuthorQuestionFormScreen(
                                   existing: AuthController.instance
                                       .questionFromRowPublic(r),
@@ -1209,9 +1202,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                         Padding(
                           padding: const EdgeInsets.all(8),
                           child: OutlinedButton(
-                            onPressed: _rowsLoading
-                                ? null
-                                : () => _loadRows(),
+                            onPressed: _rowsLoading ? null : () => _loadRows(),
                             child: Text(tr('আরো দেখাও', 'Show more')),
                           ),
                         ),
@@ -1222,6 +1213,9 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   }
 }
 
+/// View/Edit: Home/Practice-এর মতো full filter —
+/// class → division → subject → chapter → source → board →
+/// year → type, সঙ্গে search। সব প্রশ্ন (publish/খসড়া/লুকানো)।
 class AuthorQuestionListScreen extends StatefulWidget {
   const AuthorQuestionListScreen({super.key});
   @override
@@ -1231,13 +1225,24 @@ class AuthorQuestionListScreen extends StatefulWidget {
 
 class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   final TextEditingController _search = TextEditingController();
-  List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _facets = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  int? _classNo;
+  String _division = '';
+  String _subject = '';
+  String _chapter = '';
+  String _source = '';
+  String _board = '';
+  String _year = '';
+  String _type = '';
   bool _loading = true;
+  bool _rowsLoading = false;
+  bool _more = true;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadFacets();
   }
 
   @override
@@ -1246,125 +1251,416 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _loadFacets() async {
     setState(() => _loading = true);
+    // Facets না এলেও (SQL চালানো হয়নি) filter চলবে —
+    // তখন জানা তালিকা থেকে option, সংখ্যা ছাড়া।
+    _facets = await AuthController.instance.authorAllFacets();
+    if (mounted) setState(() => _loading = false);
+    await _loadRows(reset: true);
+  }
+
+  bool _matches(Map<String, dynamic> f, {String except = ''}) {
+    String v(String k) => (f[k] ?? '').toString();
+    if (except != 'class' &&
+        _classNo != null &&
+        normalizeClassNo((f['class_no'] as num?)?.toInt() ?? -1) != _classNo) {
+      return false;
+    }
+    if (except != 'division' &&
+        _division.isNotEmpty &&
+        v('division') != _division) {
+      return false;
+    }
+    if (except != 'subject' &&
+        _subject.isNotEmpty &&
+        v('subject') != _subject) {
+      return false;
+    }
+    if (except != 'chapter' &&
+        _chapter.isNotEmpty &&
+        v('chapter') != _chapter) {
+      return false;
+    }
+    if (except != 'source' && _source.isNotEmpty && v('source') != _source) {
+      return false;
+    }
+    if (except != 'board' && _board.isNotEmpty && v('board') != _board) {
+      return false;
+    }
+    if (except != 'year' && _year.isNotEmpty && v('year') != _year) {
+      return false;
+    }
+    if (except != 'type' && _type.isNotEmpty && v('type') != _type) {
+      return false;
+    }
+    return true;
+  }
+
+  int get _total => _facets.where((Map<String, dynamic> f) => _matches(f)).fold(
+      0,
+      (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
+
+  /// Facets থেকে এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
+  List<(String, int)> _facetOptions(String field, String except) {
+    final Map<String, int> m = <String, int>{};
+    for (final Map<String, dynamic> f in _facets) {
+      if (!_matches(f, except: except)) continue;
+      final String v = field == 'class_no'
+          ? '${normalizeClassNo((f['class_no'] as num?)?.toInt() ?? 1)}'
+          : (f[field] ?? '').toString();
+      if (v.isEmpty) continue;
+      m[v] = (m[v] ?? 0) + ((f['n'] as num?)?.toInt() ?? 0);
+    }
+    final List<(String, int)> out =
+        m.entries.map((MapEntry<String, int> e) => (e.key, e.value)).toList();
+    out.sort(((String, int) a, (String, int) b) =>
+        field == 'year' || field == 'class_no'
+            ? a.$1.compareTo(b.$1)
+            : b.$2.compareTo(a.$2));
+    return out;
+  }
+
+  /// SQL/facets না থাকলে জানা তালিকা থেকে option (সংখ্যা ০ =
+  /// পাশে সংখ্যা দেখাবে না)। Class/division অনুযায়ী বিষয়,
+  /// বিষয় অনুযায়ী অধ্যায় — Home/Practice-এর cascade-এর মতোই।
+  List<(String, int)> _staticOptions(String field) {
+    List<String> values;
+    switch (field) {
+      case 'class_no':
+        values = classOptions.map((int c) => '$c').toList();
+      case 'division':
+        values =
+            (_classNo == null || _classNo! > 8) ? divisions : const <String>[];
+      case 'subject':
+        if (_classNo == null) {
+          values = const <String>[];
+        } else if (_division.isNotEmpty) {
+          values = subjectsFor(_classNo!, _division);
+        } else {
+          final Set<String> all = <String>{};
+          for (final String d in divisions) {
+            all.addAll(subjectsFor(_classNo!, d));
+          }
+          values = all.toList();
+        }
+      case 'chapter':
+        values = _subject.isEmpty
+            ? const <String>[]
+            : chaptersFor(_subject, _classNo ?? 0);
+      case 'source':
+        values = _classNo == null
+            ? sourceNames.keys.toList()
+            : sourcesForSubject(_classNo!, _subject);
+      case 'board':
+        values = boards;
+      case 'year':
+        values =
+            List<String>.generate(12, (int i) => '${DateTime.now().year - i}');
+      case 'type':
+        values = questionTypes.keys.toList();
+      default:
+        values = const <String>[];
+    }
+    return values.map((String v) => (v, 0)).toList();
+  }
+
+  List<(String, int)> _options(String field, String except) =>
+      _facets.isNotEmpty ? _facetOptions(field, except) : _staticOptions(field);
+
+  Future<void> _loadRows({bool reset = false}) async {
+    if (reset) {
+      _rows.clear();
+      _more = true;
+    }
+    if (mounted) setState(() => _rowsLoading = true);
     try {
-      _rows = await AuthController.instance.authorQuestions(_search.text);
+      final List<Map<String, dynamic>> page =
+          await AuthController.instance.authorQuestionsFiltered(
+        search: _search.text,
+        classNo: _classNo,
+        division: _division,
+        subject: _subject,
+        chapter: _chapter,
+        source: _source,
+        board: _board,
+        year: _year,
+        type: _type,
+        offset: _rows.length,
+        limit: 100,
+      );
+      _rows.addAll(page);
+      _more = page.length >= 100;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted) setState(() => _rowsLoading = false);
+  }
+
+  void _changed(void Function() apply) {
+    setState(apply);
+    _loadRows(reset: true);
+  }
+
+  Widget _dropdown({
+    required String label,
+    required String value,
+    required List<(String, int)> options,
+    required String Function(String) labelOf,
+    required void Function(String) onChanged,
+  }) {
+    final List<String> values = options.map(((String, int) e) => e.$1).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DropdownButtonFormField<String>(
+        initialValue: values.contains(value) ? value : '',
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label),
+        items: <DropdownMenuItem<String>>[
+          DropdownMenuItem<String>(value: '', child: Text(tr('সব', 'All'))),
+          for (final (String, int) e in options)
+            DropdownMenuItem<String>(
+              value: e.$1,
+              child: Text(
+                  e.$2 > 0
+                      ? '${labelOf(e.$1)} (${numStr(e.$2)})'
+                      : labelOf(e.$1),
+                  overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (String? v) => onChanged(v ?? ''),
+      ),
+    );
+  }
+
+  Widget _filterPanel() {
+    return Card(
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.filter_alt_outlined, color: kPrimary, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    tr('ফিল্টার করে প্রশ্ন বেছে নাও',
+                        'Filter and pick questions'),
+                    style: TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w900, color: kInk),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _dropdown(
+              label: tr('ক্লাস', 'Class'),
+              value: _classNo?.toString() ?? '',
+              options: _options('class_no', 'class'),
+              labelOf: (String v) => classLabel(int.tryParse(v) ?? 1),
+              onChanged: (String v) => _changed(() {
+                _classNo = int.tryParse(v);
+                _division = '';
+                _subject = '';
+                _chapter = '';
+                _source = '';
+                _board = '';
+                _year = '';
+                _type = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিভাগ / গ্রুপ', 'Division / group'),
+              value: _division,
+              options: _options('division', 'division'),
+              labelOf: divisionLabel,
+              onChanged: (String v) => _changed(() {
+                _division = v;
+                _subject = '';
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিষয়', 'Subject'),
+              value: _subject,
+              options: _options('subject', 'subject'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() {
+                _subject = v;
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('অধ্যায়', 'Chapter'),
+              value: _chapter,
+              options: _options('chapter', 'chapter'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _chapter = v),
+            ),
+            _dropdown(
+              label: tr('উৎস', 'Source'),
+              value: _source,
+              options: _options('source', 'source'),
+              labelOf: sourceLabelOf,
+              onChanged: (String v) => _changed(() => _source = v),
+            ),
+            _dropdown(
+              label: tr('বোর্ড', 'Board'),
+              value: _board,
+              options: _options('board', 'board'),
+              labelOf: boardTitle,
+              onChanged: (String v) => _changed(() => _board = v),
+            ),
+            _dropdown(
+              label: tr('সাল', 'Year'),
+              value: _year,
+              options: _options('year', 'year'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _year = v),
+            ),
+            _dropdown(
+              label: tr('ধরন', 'Type'),
+              value: _type,
+              options: _options('type', 'type'),
+              labelOf: typeLabel,
+              onChanged: (String v) => _changed(() => _type = v),
+            ),
+            if (_facets.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  tr('Filter-এ মোট প্রশ্ন: ${numStr(_total)}টি',
+                      'Questions in this filter: ${numStr(_total)}'),
+                  style: const TextStyle(fontWeight: FontWeight.w900),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar:
-          AppBar(title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions'))),
-      body: _managementColumn(Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: TextField(
-              controller: _search,
-              decoration: InputDecoration(
-                hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: IconButton(
-                    icon: const Icon(Icons.arrow_forward), onPressed: _load),
-              ),
-              onSubmitted: (_) => _load(),
-            ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _rows.isEmpty
-                    ? Center(
-                        child: Text(
-                          tr(
-                              'Supabase-এ এখনো প্রশ্ন ওঠেনি।\n'
-                                  'নতুন প্রশ্ন যোগ বা bulk import দিয়ে শুরু করো।',
-                              'No questions in Supabase yet.\n'
-                                  'Start by adding a question or bulk importing.'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: kMuted),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        itemCount: _rows.length,
-                        itemBuilder: (BuildContext context, int i) {
-                          final Map<String, dynamic> r = _rows[i];
-                          final bool published = r['is_published'] == true;
-                          final bool deleted = r['is_deleted'] == true;
-                          return Card(
-                            child: ListTile(
-                              title: Text(
-                                (r['stem'] ?? '').toString(),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                '${classLabel((r['class_no'] as num?)?.toInt() ?? 9)} • ${r['subject']} • '
-                                '${r['chapter']}'
-                                '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? ' • Publish' : tr(' • খসড়া', ' • Draft')}',
-                              ),
-                              trailing: PopupMenuButton<String>(
-                                onSelected: (String v) async {
-                                  final AuthController auth =
-                                      AuthController.instance;
-                                  try {
-                                    if (v == 'edit') {
-                                      await Navigator.of(context)
-                                          .push(MaterialPageRoute<void>(
-                                        builder: (_) =>
-                                            AuthorQuestionFormScreen(
-                                          existing:
-                                              auth.questionFromRowPublic(r),
-                                          published: published,
-                                        ),
-                                      ));
-                                    } else if (v == 'toggle') {
-                                      await auth.authorSetPublished(
-                                          r['id'].toString(), !published);
-                                    } else if (v == 'delete') {
-                                      await auth.authorDeleteQuestion(
-                                          r['id'].toString());
-                                    }
-                                  } catch (e) {
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(SnackBar(
-                                              content:
-                                                  Text(friendlyAuthError(e))));
-                                    }
-                                  }
-                                  _load();
-                                },
-                                itemBuilder: (_) => <PopupMenuEntry<String>>[
-                                  PopupMenuItem<String>(
-                                      value: 'edit',
-                                      child: Text(tr('বদলাও', 'Edit'))),
-                                  PopupMenuItem<String>(
-                                      value: 'toggle',
-                                      child: Text(tr('Publish / লুকাও',
-                                          'Publish / hide'))),
-                                  PopupMenuItem<String>(
-                                      value: 'delete',
-                                      child: Text(tr('মুছে ফেলো', 'Delete'))),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-          ),
+      appBar: AppBar(
+        title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions')),
+        actions: <Widget>[
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadFacets),
         ],
-      )),
+      ),
+      body: _managementColumn(_loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(14),
+              children: <Widget>[
+                _filterPanel(),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _search,
+                  decoration: InputDecoration(
+                    hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: IconButton(
+                        icon: const Icon(Icons.arrow_forward),
+                        onPressed: () => _loadRows(reset: true)),
+                  ),
+                  onSubmitted: (_) => _loadRows(reset: true),
+                ),
+                const SizedBox(height: 10),
+                if (_rowsLoading && _rows.isEmpty)
+                  const Center(child: CircularProgressIndicator())
+                else if (_rows.isEmpty)
+                  Center(
+                    child: Text(
+                      tr('এই filter-এ প্রশ্ন নেই।',
+                          'No questions in this filter.'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kMuted),
+                    ),
+                  )
+                else ...<Widget>[
+                  for (final Map<String, dynamic> r in _rows)
+                    Builder(builder: (BuildContext context) {
+                      final bool published = r['is_published'] == true;
+                      final bool deleted = r['is_deleted'] == true;
+                      return Card(
+                        child: ListTile(
+                          title: Text(
+                            (r['stem'] ?? '').toString(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 9))}'
+                            '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
+                            ' • ${r['subject']} • ${r['chapter']}'
+                            ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
+                            ' • ${typeLabel((r['type'] ?? '').toString())}'
+                            '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                            '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? ' • Publish' : tr(' • খসড়া', ' • Draft')}',
+                          ),
+                          trailing: PopupMenuButton<String>(
+                            onSelected: (String v) async {
+                              final AuthController auth =
+                                  AuthController.instance;
+                              try {
+                                if (v == 'edit') {
+                                  await Navigator.of(context)
+                                      .push(MaterialPageRoute<void>(
+                                    builder: (_) => AuthorQuestionFormScreen(
+                                      existing: auth.questionFromRowPublic(r),
+                                      published: published,
+                                    ),
+                                  ));
+                                } else if (v == 'toggle') {
+                                  await auth.authorSetPublished(
+                                      r['id'].toString(), !published);
+                                } else if (v == 'delete') {
+                                  await auth
+                                      .authorDeleteQuestion(r['id'].toString());
+                                }
+                              } catch (e) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content: Text(friendlyAuthError(e))));
+                                }
+                              }
+                              _loadFacets();
+                            },
+                            itemBuilder: (_) => <PopupMenuEntry<String>>[
+                              PopupMenuItem<String>(
+                                  value: 'edit',
+                                  child: Text(tr('বদলাও', 'Edit'))),
+                              PopupMenuItem<String>(
+                                  value: 'toggle',
+                                  child: Text(
+                                      tr('Publish / লুকাও', 'Publish / hide'))),
+                              PopupMenuItem<String>(
+                                  value: 'delete',
+                                  child: Text(tr('মুছে ফেলো', 'Delete'))),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                  if (_more)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: OutlinedButton(
+                        onPressed: _rowsLoading ? null : () => _loadRows(),
+                        child: Text(tr('আরো দেখাও', 'Show more')),
+                      ),
+                    ),
+                ],
+              ],
+            )),
     );
   }
 }
@@ -1559,8 +1855,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                             ),
                             ElevatedButton(
                               onPressed: () => Navigator.of(c).pop(true),
-                              child: Text(tr('হ্যাঁ, publish করো',
-                                  'Yes, publish')),
+                              child: Text(
+                                  tr('হ্যাঁ, publish করো', 'Yes, publish')),
                             ),
                           ],
                         ),
