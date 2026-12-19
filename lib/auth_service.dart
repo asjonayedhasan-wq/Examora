@@ -124,7 +124,12 @@ class AuthController extends ChangeNotifier {
     for (int attempt = 0; attempt < 3 && !_supabaseReady; attempt++) {
       try {
         await Supabase.initialize(
-            url: kSupabaseUrl, publishableKey: kSupabaseAnonKey);
+            url: kSupabaseUrl,
+            publishableKey: kSupabaseAnonKey,
+            authOptions: const FlutterAuthClientOptions(
+              authFlowType: AuthFlowType.pkce,
+              detectSessionInUri: true,
+            ));
         _supabaseReady = true;
       } catch (e) {
         lastErr = e;
@@ -1951,7 +1956,7 @@ String friendlyAuthError(Object e) {
       msg.contains('clientexception')) {
     return t('ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না', 'No internet connection');
   }
-  if (msg.contains('token') || msg.contains('otp') || msg.contains('expired')) {
+  if ((msg.contains('otp') || msg.contains('token has expired')) && !msg.contains('oauth') && !msg.contains('pkce') && !msg.contains('code verifier')) {
     return t('Code ভুল বা মেয়াদ শেষ — নতুন code নাও',
         'Wrong or expired code — get a new one');
   }
