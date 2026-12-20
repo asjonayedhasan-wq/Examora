@@ -227,631 +227,46 @@ Widget exameliaBackButton(BuildContext context) {
   );
 }
 
-/// নিজের আঁকা animated-style বইয়ের ছবি (Class 1–Admission সব)।
-/// ছবির ফাইল/base64 নেই — CustomPainter-এ vector আঁকা, তাই যেকোনো
-/// আকারে HD-র মতো পরিষ্কার, কিন্তু decode-এর ভার নেই, offline সঙ্গে
-/// সঙ্গে আসে। প্রতি বিষয়ে পড়ার ঘরের উষ্ণ দৃশ্য: জানালা, টেবিল,
-/// lamp-এর আলো, খোলা বই আর বিষয়ের জিনিস।
-class BookArt extends StatelessWidget {
-  const BookArt({super.key, required this.subject});
-  final String subject;
-
-  @override
-  Widget build(BuildContext context) {
-    final String fam = _artFamily(subject);
-    return RepaintBoundary(
-      child: CustomPaint(
-        painter: _BookArtPainter(fam),
-        size: Size.infinite,
-      ),
-    );
-  }
-}
-
-String _artFamily(String subject) {
-  final String s = subject;
-  if (s.contains('উচ্চতর গণিত') || s.contains('Higher Math')) return 'hm';
-  if (s.contains('পদার্থ') || s.contains('Physics')) return 'physics';
-  if (s.contains('রসায়ন') || s.contains('Chemistry')) return 'chemistry';
-  if (s.contains('জীব') || s.contains('Biology')) return 'biology';
-  if (s.contains('তথ্য') || s.contains('ICT') ||
-      s.contains('Information and Communication')) return 'ict';
-  if (s.contains('বাংলা')) return 'bangla';
-  if (s.contains('English')) return 'english';
-  if (s.contains('গণিত') || s.contains('Math')) return 'math';
-  if (s.contains('বাংলাদেশ') || s.contains('Bangladesh')) return 'bgs';
-  if (s.contains('বিজ্ঞান') || s.contains('Science')) return 'science';
-  if (s.contains('ইসলাম') || s.contains('ধর্ম')) return 'islam';
-  if (s.contains('হিন্দু')) return 'hindu';
-  if (s.contains('বৌদ্ধ') || s.contains('পালি')) return 'buddho';
-  if (s.contains('খ্রিস্ট') || s.contains('খ্রিষ্ট')) return 'khristo';
-  if (s.contains('কৃষি') || s.contains('Agriculture')) return 'agri';
-  if (s.contains('গার্হস্থ্য')) return 'home';
-  if (s.contains('চারু')) return 'art';
-  if (s.contains('ইতিহাস') || s.contains('History')) return 'history';
-  if (s.contains('ভূগোল') || s.contains('Geography')) return 'geography';
-  if (s.contains('পৌরনীতি') || s.contains('Civics')) return 'civics';
-  if (s.contains('অর্থনীতি') || s.contains('Economics')) return 'econ';
-  if (s.contains('হিসাব') || s.contains('Accounting')) return 'accounting';
-  if (s.contains('ফিন্যান্স') || s.contains('Finance')) return 'finance';
-  if (s.contains('ব্যবসায়') || s.contains('বিপণন') ||
-      s.contains('উৎপাদন') || s.contains('Marketing')) return 'business';
-  if (s.contains('যুক্তিবিদ্যা')) return 'logic';
-  if (s.contains('মনোবিজ্ঞান')) return 'psych';
-  if (s.contains('সমাজ')) return 'civics';
-  if (s.contains('পরিসংখ্যান')) return 'hm';
-  if (s.contains('আরবি') || s.contains('সংস্কৃত')) return 'bangla';
-  if (s.contains('শারীরিক')) return 'sport';
-  if (s.contains('সংগীত') || s.contains('সঙ্গীত')) return 'music';
-  if (s.contains('পরিবেশ')) return 'biology';
-  if (s.contains('কর্ম') || s.contains('ক্যারিয়ার')) return 'business';
-  return 'general';
-}
-
-/// (আকাশ-উপর, আকাশ-নিচ, প্রধান রঙ, সহায়ক রঙ)
-const Map<String, (Color, Color, Color, Color)> _artPalettes =
-    <String, (Color, Color, Color, Color)>{
-  'bangla': (Color(0xFFFFE3B3), Color(0xFFFFB37A), Color(0xFFB45309), Color(0xFF0F766E)),
-  'english': (Color(0xFFD6E9FF), Color(0xFF93C5FD), Color(0xFF2563EB), Color(0xFFF59E0B)),
-  'math': (Color(0xFFCFF7E8), Color(0xFF6EE7B7), Color(0xFF0E7569), Color(0xFFF59E0B)),
-  'hm': (Color(0xFFD9F2EC), Color(0xFF5FB8A6), Color(0xFF0F766E), Color(0xFF7C3AED)),
-  'physics': (Color(0xFFE4DEFF), Color(0xFFA78BFA), Color(0xFF6D28D9), Color(0xFFFBBF24)),
-  'chemistry': (Color(0xFFFFDCEC), Color(0xFFF9A8C9), Color(0xFFDB2777), Color(0xFF0891B2)),
-  'biology': (Color(0xFFD9F7C4), Color(0xFF86D97C), Color(0xFF15803D), Color(0xFFF59E0B)),
-  'science': (Color(0xFFCDEFF7), Color(0xFF67C7DE), Color(0xFF0891B2), Color(0xFF16A34A)),
-  'ict': (Color(0xFFDDE3FF), Color(0xFF8B93F8), Color(0xFF4F46E5), Color(0xFF22D3EE)),
-  'bgs': (Color(0xFFD2F2D8), Color(0xFF7ED491), Color(0xFF15803D), Color(0xFFDC2626)),
-  'geography': (Color(0xFFD6F0FF), Color(0xFF7CC7E8), Color(0xFF0284C7), Color(0xFF16A34A)),
-  'islam': (Color(0xFFD8F3E6), Color(0xFF7FCBA8), Color(0xFF0F766E), Color(0xFFF59E0B)),
-  'hindu': (Color(0xFFFFE8C7), Color(0xFFFFBE78), Color(0xFFEA580C), Color(0xFFB45309)),
-  'buddho': (Color(0xFFFFF0C9), Color(0xFFF5C86B), Color(0xFFD97706), Color(0xFF92400E)),
-  'khristo': (Color(0xFFDCEBFF), Color(0xFF93B8F5), Color(0xFF2563EB), Color(0xFFF59E0B)),
-  'agri': (Color(0xFFEAF7C3), Color(0xFFA3D65C), Color(0xFF65A30D), Color(0xFFF59E0B)),
-  'home': (Color(0xFFFFE0EC), Color(0xFFF5A3C0), Color(0xFFDB2777), Color(0xFFF59E0B)),
-  'art': (Color(0xFFF3E0FF), Color(0xFFD8A7F5), Color(0xFFC026D3), Color(0xFFF59E0B)),
-  'history': (Color(0xFFF7E8CF), Color(0xFFE3C08D), Color(0xFF92400E), Color(0xFFB45309)),
-  'civics': (Color(0xFFE2E8F0), Color(0xFFA8BDD4), Color(0xFF475569), Color(0xFFF59E0B)),
-  'econ': (Color(0xFFE7F7C8), Color(0xFFB5DE7A), Color(0xFF65A30D), Color(0xFF0F766E)),
-  'accounting': (Color(0xFFF0E2FF), Color(0xFFC4A3F5), Color(0xFF9333EA), Color(0xFFF59E0B)),
-  'finance': (Color(0xFFD3F5E3), Color(0xFF7AD6A8), Color(0xFF059669), Color(0xFFF59E0B)),
-  'business': (Color(0xFFFFE7CF), Color(0xFFFFB877), Color(0xFFEA580C), Color(0xFF0F766E)),
-  'logic': (Color(0xFFE6E0FF), Color(0xFFB3A6F5), Color(0xFF6D28D9), Color(0xFFF59E0B)),
-  'psych': (Color(0xFFFFE0F0), Color(0xFFF5A3CC), Color(0xFFDB2777), Color(0xFF7C3AED)),
-  'sport': (Color(0xFFD8F7D0), Color(0xFF8FE388), Color(0xFF16A34A), Color(0xFF2563EB)),
-  'music': (Color(0xFFF0E2FF), Color(0xFFC4A3F5), Color(0xFF9333EA), Color(0xFFDB2777)),
-  'general': (Color(0xFFFFEBC9), Color(0xFFF5C877), Color(0xFF0E7569), Color(0xFFF59E0B)),
-};
-
-class _BookArtPainter extends CustomPainter {
-  const _BookArtPainter(this.fam);
-  final String fam;
-
-  Paint _p(Color c) => Paint()..color = c;
-  Paint _s(Color c, double w) => Paint()
-    ..color = c
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = w
-    ..strokeCap = StrokeCap.round;
-
-  void _text(Canvas cv, String t, Offset at, double size, Color c,
-      {bool bold = true}) {
-    final TextPainter tp = TextPainter(
-      text: TextSpan(
-          text: t,
-          style: TextStyle(
-              color: c,
-              fontSize: size,
-              fontWeight: bold ? FontWeight.w900 : FontWeight.w700)),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(cv, at - Offset(tp.width / 2, tp.height / 2));
-  }
-
-  void _book(Canvas cv, Rect r, Color cover) {
-    // খোলা বই: মলাট, দুই পাতা, লেখার লাইন, মাঝের ভাঁজ।
-    final RRect outer = RRect.fromRectAndRadius(
-        r.inflate(r.width * 0.035), Radius.circular(r.width * 0.07));
-    cv.drawRRect(outer, _p(cover));
-    final Path page = Path()
-      ..moveTo(r.left, r.top + r.height * 0.16)
-      ..quadraticBezierTo(r.center.dx, r.top - r.height * 0.10,
-          r.center.dx, r.top + r.height * 0.14)
-      ..lineTo(r.center.dx, r.bottom)
-      ..quadraticBezierTo(
-          r.center.dx, r.bottom - r.height * 0.22, r.left, r.bottom)
-      ..close();
-    cv.drawPath(page, _p(const Color(0xFFFFFBEB)));
-    final Path page2 = Path()
-      ..moveTo(r.right, r.top + r.height * 0.16)
-      ..quadraticBezierTo(r.center.dx, r.top - r.height * 0.10,
-          r.center.dx, r.top + r.height * 0.14)
-      ..lineTo(r.center.dx, r.bottom)
-      ..quadraticBezierTo(
-          r.center.dx, r.bottom - r.height * 0.22, r.right, r.bottom)
-      ..close();
-    cv.drawPath(page2, _p(const Color(0xFFFFF3D6)));
-    final Paint line = _s(const Color(0xFFC9B18C), r.width * 0.016);
-    for (int i = 0; i < 3; i++) {
-      final double y = r.top + r.height * (0.34 + i * 0.20);
-      cv.drawLine(Offset(r.left + r.width * 0.09, y),
-          Offset(r.center.dx - r.width * 0.07, y - r.height * 0.05), line);
-      cv.drawLine(Offset(r.center.dx + r.width * 0.07, y - r.height * 0.05),
-          Offset(r.right - r.width * 0.09, y), line);
-    }
-    cv.drawLine(Offset(r.center.dx, r.top + r.height * 0.14),
-        Offset(r.center.dx, r.bottom), _s(const Color(0xFFE3CBA0), 2));
-  }
-
-  void _lamp(Canvas cv, Offset base, double h, Color accent) {
-    // টেবিল lamp: আলোর আভা, ছায়া-ঢাকনা, দণ্ড, ভিত্তি।
-    cv.drawCircle(base + Offset(0, -h * 0.92), h * 0.52,
-        _p(const Color(0xFFFFE9A8).withValues(alpha: 0.45)));
-    cv.drawLine(base, base + Offset(0, -h * 0.78),
-        _s(const Color(0xFF5B4636), h * 0.055));
-    final Path shade = Path()
-      ..moveTo(base.dx - h * 0.30, base.dy - h * 0.74)
-      ..lineTo(base.dx - h * 0.16, base.dy - h * 1.08)
-      ..lineTo(base.dx + h * 0.16, base.dy - h * 1.08)
-      ..lineTo(base.dx + h * 0.30, base.dy - h * 0.74)
-      ..close();
-    cv.drawPath(shade, _p(accent));
-    cv.drawCircle(base + Offset(0, -h * 0.78), h * 0.10,
-        _p(const Color(0xFFFFF3B0)));
-    cv.drawOval(
-        Rect.fromCenter(
-            center: base, width: h * 0.52, height: h * 0.13),
-        _p(const Color(0xFF5B4636)));
-  }
-
-  void _plant(Canvas cv, Offset base, double h, Color leaf) {
-    cv.drawPath(
-        Path()
-          ..moveTo(base.dx - h * 0.20, base.dy - h * 0.30)
-          ..lineTo(base.dx + h * 0.20, base.dy - h * 0.30)
-          ..lineTo(base.dx + h * 0.14, base.dy)
-          ..lineTo(base.dx - h * 0.14, base.dy)
-          ..close(),
-        _p(const Color(0xFFB4653A)));
-    for (final double a in <double>[-0.7, -0.25, 0.25, 0.7]) {
-      final Offset tip =
-          base + Offset(sin(a) * h * 0.42, -h * (0.72 - a.abs() * 0.18));
-      cv.drawLine(base + Offset(0, -h * 0.28), tip, _s(leaf, h * 0.045));
-      cv.drawOval(
-          Rect.fromCenter(center: tip, width: h * 0.26, height: h * 0.15),
-          _p(leaf));
-    }
-  }
-
-  void _motif(Canvas cv, Size size, Color main, Color accent) {
-    final double w = size.width, h = size.height;
-    final Offset c = Offset(w * 0.50, h * 0.40);
-    final double u = w / 100;
-    switch (fam) {
-      case 'physics':
-        for (final double a in <double>[0, 1.05, 2.1]) {
-          cv.save();
-          cv.translate(c.dx, c.dy);
-          cv.rotate(a);
-          cv.drawOval(
-              Rect.fromCenter(
-                  center: Offset.zero, width: 62 * u, height: 24 * u),
-              _s(Colors.white.withValues(alpha: 0.9), 2.4 * u));
-          cv.drawCircle(Offset(31 * u, 0), 4.2 * u, _p(accent));
-          cv.restore();
-        }
-        cv.drawCircle(c, 8 * u, _p(accent));
-        cv.drawCircle(c - Offset(2.5 * u, 2.5 * u), 3 * u,
-            _p(Colors.white.withValues(alpha: 0.75)));
-      case 'chemistry':
-      case 'science':
-        final Path flask = Path()
-          ..moveTo(c.dx - 6 * u, c.dy - 26 * u)
-          ..lineTo(c.dx + 6 * u, c.dy - 26 * u)
-          ..lineTo(c.dx + 6 * u, c.dy - 8 * u)
-          ..lineTo(c.dx + 22 * u, c.dy + 22 * u)
-          ..quadraticBezierTo(
-              c.dx, c.dy + 30 * u, c.dx - 22 * u, c.dy + 22 * u)
-          ..lineTo(c.dx - 6 * u, c.dy - 8 * u)
-          ..close();
-        cv.drawPath(flask, _p(Colors.white.withValues(alpha: 0.85)));
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 15 * u, c.dy + 8 * u)
-              ..quadraticBezierTo(
-                  c.dx, c.dy + 2 * u, c.dx + 15 * u, c.dy + 8 * u)
-              ..lineTo(c.dx + 20 * u, c.dy + 21 * u)
-              ..quadraticBezierTo(
-                  c.dx, c.dy + 28 * u, c.dx - 20 * u, c.dy + 21 * u)
-              ..close(),
-            _p(main.withValues(alpha: 0.85)));
-        for (final (double dx, double dy, double r) in <(double, double, double)>[
-          (-8, -2, 3.4), (5, -10, 2.6), (9, 4, 4), (-3, 12, 2.4)
-        ]) {
-          cv.drawCircle(c + Offset(dx * u, dy * u), r * u,
-              _p(Colors.white.withValues(alpha: 0.8)));
-        }
-        cv.drawCircle(c + Offset(26 * u, -22 * u), 5 * u, _p(accent));
-        cv.drawCircle(c + Offset(-28 * u, -14 * u), 3.6 * u, _p(accent));
-      case 'biology':
-        for (int i = 0; i < 6; i++) {
-          final double y = c.dy - 26 * u + i * 10 * u;
-          final double dx = sin(i * 1.05) * 13 * u;
-          cv.drawLine(Offset(c.dx - dx, y), Offset(c.dx + dx, y),
-              _s(Colors.white.withValues(alpha: 0.85), 2.2 * u));
-          cv.drawCircle(Offset(c.dx - dx, y), 4.4 * u, _p(main));
-          cv.drawCircle(Offset(c.dx + dx, y), 4.4 * u, _p(accent));
-        }
-        _plant(cv, Offset(w * 0.80, h * 0.66), 34 * u, main);
-      case 'ict':
-        final RRect chip = RRect.fromRectAndRadius(
-            Rect.fromCenter(center: c, width: 40 * u, height: 40 * u),
-            Radius.circular(7 * u));
-        cv.drawRRect(chip, _p(main));
-        cv.drawRRect(
-            RRect.fromRectAndRadius(
-                Rect.fromCenter(center: c, width: 22 * u, height: 22 * u),
-                Radius.circular(4 * u)),
-            _p(accent));
-        for (int i = -1; i <= 1; i++) {
-          final Paint pin = _s(Colors.white, 2.6 * u);
-          cv.drawLine(c + Offset(i * 13 * u, -20 * u),
-              c + Offset(i * 13 * u, -30 * u), pin);
-          cv.drawLine(c + Offset(i * 13 * u, 20 * u),
-              c + Offset(i * 13 * u, 30 * u), pin);
-          cv.drawLine(c + Offset(-20 * u, i * 13 * u),
-              c + Offset(-30 * u, i * 13 * u), pin);
-          cv.drawLine(c + Offset(20 * u, i * 13 * u),
-              c + Offset(30 * u, i * 13 * u), pin);
-          cv.drawCircle(c + Offset(i * 13 * u, -32 * u), 2.6 * u, _p(accent));
-          cv.drawCircle(c + Offset(32 * u, i * 13 * u), 2.6 * u, _p(accent));
-        }
-      case 'math':
-      case 'hm':
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 30 * u, c.dy + 24 * u)
-              ..lineTo(c.dx + 2 * u, c.dy - 26 * u)
-              ..lineTo(c.dx + 32 * u, c.dy + 24 * u)
-              ..close(),
-            _s(Colors.white, 3.4 * u));
-        cv.drawCircle(c + Offset(2 * u, 8 * u), 15 * u,
-            _s(accent, 3 * u));
-        cv.drawLine(c + Offset(-30 * u, 24 * u), c + Offset(2 * u, 8 * u),
-            _s(Colors.white.withValues(alpha: 0.8), 2 * u));
-        _text(cv, 'π', c + Offset(-34 * u, -24 * u), 22 * u, main);
-        _text(cv, 'x²', c + Offset(36 * u, -20 * u), 17 * u, accent);
-        _text(cv, '√', c + Offset(38 * u, 18 * u), 20 * u, main);
-      case 'english':
-        for (final (String t, double dx, double dy, double s, Color col)
-            in <(String, double, double, double, Color)>[
-          ('A', -26, -14, 34, main), ('a', 2, -24, 28, accent),
-          ('B', 28, -6, 30, main), ('b', -14, 16, 24, accent),
-          ('C', 18, 20, 24, Colors.white),
-        ]) {
-          cv.drawCircle(c + Offset(dx * u, dy * u), s * 0.62 * u,
-              _p(Colors.white.withValues(alpha: 0.75)));
-          _text(cv, t, c + Offset(dx * u, dy * u), s * u, col);
-        }
-      case 'bangla':
-        _text(cv, 'অ', c + Offset(-26 * u, -16 * u), 36 * u, main);
-        _text(cv, 'আ', c + Offset(8 * u, -26 * u), 30 * u, accent);
-        _text(cv, 'ক', c + Offset(32 * u, -2 * u), 30 * u, main);
-        _text(cv, 'খ', c + Offset(-10 * u, 14 * u), 24 * u, Colors.white);
-        // কলম
-        cv.save();
-        cv.translate(c.dx + 26 * u, c.dy + 18 * u);
-        cv.rotate(0.7);
-        cv.drawRRect(
-            RRect.fromRectAndRadius(
-                Rect.fromCenter(
-                    center: Offset.zero, width: 7 * u, height: 34 * u),
-                Radius.circular(3 * u)),
-            _p(accent));
-        cv.drawPath(
-            Path()
-              ..moveTo(-3.5 * u, 17 * u)
-              ..lineTo(3.5 * u, 17 * u)
-              ..lineTo(0, 25 * u)
-              ..close(),
-            _p(const Color(0xFF374151)));
-        cv.restore();
-      case 'bgs':
-      case 'geography':
-        cv.drawCircle(c, 27 * u, _p(const Color(0xFF38BDF8)));
-        for (final Rect r in <Rect>[
-          Rect.fromCenter(
-              center: c + Offset(-11 * u, -9 * u),
-              width: 24 * u, height: 15 * u),
-          Rect.fromCenter(
-              center: c + Offset(13 * u, 3 * u),
-              width: 20 * u, height: 17 * u),
-          Rect.fromCenter(
-              center: c + Offset(-7 * u, 15 * u),
-              width: 16 * u, height: 11 * u),
-        ]) {
-          cv.drawOval(r, _p(const Color(0xFF4ADE80)));
-        }
-        cv.drawOval(
-            Rect.fromCenter(center: c, width: 54 * u, height: 20 * u),
-            _s(Colors.white.withValues(alpha: 0.75), 2 * u));
-        cv.drawCircle(c + Offset(20 * u, -24 * u), 5 * u,
-            _p(const Color(0xFFDC2626)));
-      case 'islam':
-      case 'hindu':
-      case 'buddho':
-      case 'khristo':
-        // গম্বুজ/মন্দির-ধাঁচের ভবন + চাঁদ/সূর্য
-        cv.drawCircle(c + Offset(30 * u, -26 * u), 10 * u, _p(accent));
-        if (fam == 'islam') {
-          cv.drawCircle(c + Offset(34 * u, -29 * u), 8.5 * u,
-              _p(const Color(0xFFBFE8D2)));
-        }
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 20 * u, c.dy + 6 * u)
-              ..quadraticBezierTo(c.dx, c.dy - 34 * u, c.dx + 20 * u,
-                  c.dy + 6 * u)
-              ..close(),
-            _p(main));
-        cv.drawRect(
-            Rect.fromCenter(
-                center: c + Offset(0, 18 * u), width: 52 * u, height: 24 * u),
-            _p(Colors.white.withValues(alpha: 0.92)));
-        for (final double dx in <double>[-16, 0, 16]) {
-          cv.drawRRect(
-              RRect.fromRectAndRadius(
-                  Rect.fromCenter(
-                      center: c + Offset(dx * u, 20 * u),
-                      width: 9 * u, height: 17 * u),
-                  Radius.circular(4 * u)),
-              _p(main.withValues(alpha: 0.75)));
-        }
-        for (final double dx in <double>[-34, 34]) {
-          cv.drawRect(
-              Rect.fromCenter(
-                  center: c + Offset(dx * u, 12 * u),
-                  width: 8 * u, height: 36 * u),
-              _p(main.withValues(alpha: 0.8)));
-          cv.drawCircle(c + Offset(dx * u, -8 * u), 6 * u, _p(accent));
-        }
-      case 'accounting':
-      case 'finance':
-      case 'econ':
-        for (int i = 0; i < 4; i++) {
-          final double bh = (16 + i * 10) * u;
-          cv.drawRRect(
-              RRect.fromRectAndRadius(
-                  Rect.fromLTWH(c.dx - 34 * u + i * 17 * u,
-                      c.dy + 26 * u - bh, 12 * u, bh),
-                  Radius.circular(3 * u)),
-              _p(i.isEven ? main : accent));
-        }
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 36 * u, c.dy + 8 * u)
-              ..lineTo(c.dx - 12 * u, c.dy - 8 * u)
-              ..lineTo(c.dx + 8 * u, c.dy - 2 * u)
-              ..lineTo(c.dx + 34 * u, c.dy - 28 * u),
-            _s(Colors.white, 3.4 * u));
-        cv.drawCircle(c + Offset(30 * u, -30 * u), 11 * u,
-            _p(const Color(0xFFFBBF24)));
-        _text(cv, '৳', c + Offset(30 * u, -30 * u), 15 * u,
-            const Color(0xFF92400E));
-      case 'business':
-        cv.drawRect(
-            Rect.fromCenter(
-                center: c + Offset(0, 12 * u), width: 56 * u, height: 34 * u),
-            _p(Colors.white.withValues(alpha: 0.95)));
-        for (int i = 0; i < 5; i++) {
-          cv.drawArc(
-              Rect.fromCenter(
-                  center: c + Offset(-24 * u + i * 12 * u, -6 * u),
-                  width: 13 * u, height: 14 * u),
-              0, pi, true, _p(i.isEven ? main : accent));
-        }
-        cv.drawRRect(
-            RRect.fromRectAndRadius(
-                Rect.fromCenter(
-                    center: c + Offset(0, 16 * u),
-                    width: 24 * u, height: 22 * u),
-                Radius.circular(3 * u)),
-            _p(main.withValues(alpha: 0.8)));
-      case 'history':
-      case 'civics':
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 38 * u, c.dy - 14 * u)
-              ..lineTo(c.dx, c.dy - 34 * u)
-              ..lineTo(c.dx + 38 * u, c.dy - 14 * u)
-              ..close(),
-            _p(main));
-        for (final double dx in <double>[-28, -10, 10, 28]) {
-          cv.drawRect(
-              Rect.fromCenter(
-                  center: c + Offset(dx * u, 8 * u),
-                  width: 9 * u, height: 40 * u),
-              _p(Colors.white.withValues(alpha: 0.95)));
-        }
-        cv.drawRect(
-            Rect.fromCenter(
-                center: c + Offset(0, 30 * u), width: 76 * u, height: 7 * u),
-            _p(main));
-      case 'agri':
-        for (int i = 0; i < 3; i++) {
-          cv.drawArc(
-              Rect.fromCenter(
-                  center: Offset(w * 0.5, h * (0.62 + i * 0.07)),
-                  width: w * (0.9 - i * 0.14), height: h * 0.20),
-              0.15, pi - 0.3, false,
-              _s(const Color(0xFF65A30D).withValues(alpha: 0.65), 3 * u));
-        }
-        _plant(cv, Offset(w * 0.38, h * 0.62), 52 * u, main);
-        _plant(cv, Offset(w * 0.62, h * 0.64), 42 * u, accent);
-        cv.drawCircle(Offset(w * 0.80, h * 0.18), 11 * u,
-            _p(const Color(0xFFFBBF24)));
-      case 'home':
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 34 * u, c.dy - 2 * u)
-              ..lineTo(c.dx, c.dy - 32 * u)
-              ..lineTo(c.dx + 34 * u, c.dy - 2 * u)
-              ..close(),
-            _p(main));
-        cv.drawRect(
-            Rect.fromCenter(
-                center: c + Offset(0, 16 * u), width: 52 * u, height: 32 * u),
-            _p(Colors.white.withValues(alpha: 0.95)));
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx, c.dy + 24 * u)
-              ..cubicTo(c.dx - 16 * u, c.dy + 10 * u, c.dx - 8 * u,
-                  c.dy - 2 * u, c.dx, c.dy + 6 * u)
-              ..cubicTo(c.dx + 8 * u, c.dy - 2 * u, c.dx + 16 * u,
-                  c.dy + 10 * u, c.dx, c.dy + 24 * u),
-            _p(accent));
-      case 'art':
-        cv.drawCircle(c, 28 * u, _p(const Color(0xFFFFFBEB)));
-        for (final (double dx, double dy, Color col)
-            in <(double, double, Color)>[
-          (-15, -12, Color(0xFFEF4444)), (2, -19, Color(0xFFF59E0B)),
-          (17, -8, Color(0xFF22C55E)), (15, 12, Color(0xFF3B82F6)),
-          (-4, 17, Color(0xFFC026D3)),
-        ]) {
-          cv.drawCircle(c + Offset(dx * u, dy * u), 7.5 * u, _p(col));
-        }
-        cv.save();
-        cv.translate(c.dx + 30 * u, c.dy + 22 * u);
-        cv.rotate(-0.6);
-        cv.drawRRect(
-            RRect.fromRectAndRadius(
-                Rect.fromCenter(
-                    center: Offset.zero, width: 6 * u, height: 36 * u),
-                Radius.circular(3 * u)),
-            _p(const Color(0xFF92400E)));
-        cv.drawCircle(Offset(0, -20 * u), 5 * u, _p(main));
-        cv.restore();
-      case 'logic':
-      case 'psych':
-        cv.drawCircle(c + Offset(-16 * u, -8 * u), 19 * u,
-            _p(Colors.white.withValues(alpha: 0.9)));
-        cv.drawCircle(c + Offset(18 * u, -14 * u), 15 * u,
-            _p(accent.withValues(alpha: 0.85)));
-        _text(cv, '?', c + Offset(-16 * u, -8 * u), 26 * u, main);
-        _text(cv, '!', c + Offset(18 * u, -14 * u), 22 * u, Colors.white);
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 24 * u, c.dy + 12 * u)
-              ..quadraticBezierTo(c.dx, c.dy + 30 * u, c.dx + 26 * u,
-                  c.dy + 8 * u),
-            _s(main, 3.4 * u));
-      case 'sport':
-        cv.drawCircle(c, 26 * u, _p(Colors.white));
-        cv.drawCircle(c, 26 * u, _s(main, 2.6 * u));
-        cv.drawPath(
-            Path()
-              ..moveTo(c.dx - 9 * u, c.dy - 9 * u)
-              ..lineTo(c.dx + 9 * u, c.dy - 9 * u)
-              ..lineTo(c.dx + 13 * u, c.dy + 6 * u)
-              ..lineTo(c.dx, c.dy + 15 * u)
-              ..lineTo(c.dx - 13 * u, c.dy + 6 * u)
-              ..close(),
-            _p(main));
-        for (final double a in <double>[0.4, 1.7, 2.9, 4.2, 5.5]) {
-          cv.drawLine(c + Offset(cos(a) * 13 * u, sin(a) * 13 * u),
-              c + Offset(cos(a) * 25 * u, sin(a) * 25 * u),
-              _s(main, 2.2 * u));
-        }
-      case 'music':
-        _text(cv, '♪', c + Offset(-20 * u, -12 * u), 44 * u, main);
-        _text(cv, '♫', c + Offset(20 * u, 4 * u), 38 * u, accent);
-        _text(cv, '♩', c + Offset(-2 * u, 22 * u), 28 * u, Colors.white);
-      default:
-        _text(cv, '★', c + Offset(-28 * u, -20 * u), 24 * u, accent);
-        _text(cv, '✎', c + Offset(28 * u, -14 * u), 26 * u, main);
-        cv.drawCircle(c + Offset(0, -6 * u), 17 * u,
-            _p(Colors.white.withValues(alpha: 0.85)));
-        _text(cv, 'অ', c + Offset(0, -6 * u), 22 * u, main);
-    }
-  }
-
-  @override
-  void paint(Canvas cv, Size size) {
-    final (Color top, Color bottom, Color main, Color accent) =
-        _artPalettes[fam] ?? _artPalettes['general']!;
-    final Rect full = Offset.zero & size;
-    cv.drawRect(
-        full,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: <Color>[top, bottom],
-          ).createShader(full));
-    final double w = size.width, h = size.height;
-    // জানালার খিলান + বাইরের আলো
-    final RRect window = RRect.fromRectAndCorners(
-      Rect.fromLTWH(w * 0.58, h * 0.06, w * 0.34, h * 0.46),
-      topLeft: Radius.circular(w * 0.17),
-      topRight: Radius.circular(w * 0.17),
-      bottomLeft: const Radius.circular(8),
-      bottomRight: const Radius.circular(8),
-    );
-    cv.drawRRect(window, _p(Colors.white.withValues(alpha: 0.55)));
-    cv.drawRRect(window, _s(Colors.white.withValues(alpha: 0.8), 3));
-    cv.drawLine(Offset(w * 0.75, h * 0.08), Offset(w * 0.75, h * 0.52),
-        _s(Colors.white.withValues(alpha: 0.8), 2.5));
-    cv.drawCircle(Offset(w * 0.84, h * 0.20), w * 0.055,
-        _p(const Color(0xFFFFD166)));
-    // ভাসা তারা/বিন্দু
-    for (final (double dx, double dy, double r) in <(double, double, double)>[
-      (0.10, 0.14, 0.018), (0.22, 0.08, 0.013), (0.44, 0.12, 0.015),
-      (0.14, 0.34, 0.012), (0.90, 0.60, 0.014),
-    ]) {
-      cv.drawCircle(Offset(w * dx, h * dy), w * r,
-          _p(Colors.white.withValues(alpha: 0.8)));
-    }
-    // বিষয়ের ছবি মাঝখানে
-    _motif(cv, size, main, accent);
-    // টেবিল
-    cv.drawRect(Rect.fromLTWH(0, h * 0.78, w, h * 0.22),
-        _p(const Color(0xFF8A5A3B)));
-    cv.drawRect(Rect.fromLTWH(0, h * 0.78, w, h * 0.035),
-        _p(const Color(0xFFA9714B)));
-    // খোলা বই টেবিলে
-    _book(
-        cv,
-        Rect.fromCenter(
-            center: Offset(w * 0.46, h * 0.82),
-            width: w * 0.56,
-            height: h * 0.20),
-        main);
-    // lamp বাঁয়ে, গাছ ডানে
-    _lamp(cv, Offset(w * 0.13, h * 0.80), h * 0.34, accent);
-    _plant(cv, Offset(w * 0.88, h * 0.80), h * 0.26,
-        const Color(0xFF2E9E5B));
-    // বইয়ের স্তূপ ডানে
-    for (int i = 0; i < 3; i++) {
-      cv.drawRRect(
-          RRect.fromRectAndRadius(
-              Rect.fromLTWH(w * (0.70 + i * 0.012), h * (0.735 - i * 0.045),
-                  w * 0.20, h * 0.04),
-              Radius.circular(3)),
-          _p(<Color>[main, accent, const Color(0xFF0F766E)][i]));
-    }
-  }
-
-  @override
-  bool shouldRepaint(_BookArtPainter old) => old.fam != fam;
-}
-
-Widget subjectTile(String subject, {double size = 42}) {
-  // ছোট জায়গাতেও নিজের আঁকা ছবি (icon নয়), হালকা।
-  return SizedBox(
+/// বিষয়ের খুব ছোট icon (daricomma ধাঁচে ছোট icon + নামের row;
+/// বড় বইয়ের ছবি নেই — akter, ২০২৬-১২-২০)। হালকা, offline
+/// সঙ্গে সঙ্গে আসে, কোনো ছবি-decode নেই।
+Widget subjectTile(String subject, {double size = 36}) {
+  final (IconData icon, Color color) = subjectIcon(subject);
+  return Container(
     width: size,
     height: size,
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(size * 0.24),
-      child: BookArt(subject: subject),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.13),
+      borderRadius: BorderRadius.circular(size * 0.28),
+    ),
+    child: Icon(icon, color: color, size: size * 0.58),
+  );
+}
+
+/// ছোট icon + নাম + সংখ্যা — বিষয়/অধ্যায় বাছাইয়ের একটাই row ধরন।
+Widget subjectRow({
+  required String subject,
+  required String title,
+  required String subtitle,
+  required VoidCallback? onTap,
+  Widget? trailing,
+}) {
+  return Card(
+    margin: const EdgeInsets.only(bottom: 8),
+    child: ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      leading: subjectTile(subject, size: 36),
+      title: Text(title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+      subtitle: Text(subtitle,
+          style: TextStyle(color: kMuted, fontSize: 12.5)),
+      trailing: trailing ??
+          Icon(Icons.chevron_right, color: kMuted, size: 20),
+      onTap: onTap,
     ),
   );
 }
@@ -1809,156 +1224,42 @@ class SubjectScreen extends StatelessWidget {
     }
 
     Widget tile(String sub) {
-      // HSC tile-এর সংখ্যায় ভেতরের Admission প্রশ্নও ধরা হয়;
-      // কিন্তু pack টানার সিদ্ধান্ত HSC প্রশ্ন আছে কিনা দেখে।
       final int count = countFor(sub);
       final int exactCount = countFor(sub, exact: true);
       final bool loading = count == 0 &&
           AuthController.instance.isPrefetchingClass(classNo, division);
-      // English Version tile: একই ছবি/রঙ বাংলা বইয়ের মতোই,
-      // কিন্তু tile-এর সব লেখা English-এ (akter, ২০২৬-১২-১৯)।
       final String? banglaOfEv = banglaSubjectForEnglishVersion(sub);
       final bool isEv = banglaOfEv != null;
-      final Color sColor = subjectIcon(banglaOfEv ?? sub).$2;
       final String evClass = classNo == 9
           ? 'SSC'
           : classNo == 11
               ? 'HSC'
               : 'Class $classNo';
-      // ১ম/২য় পত্র badge — ছবি দেখেই কোন পত্র বোঝা যাবে।
-      final String paperBadge = sub.contains('১ম')
-          ? '১'
-          : sub.contains('২য়')
-              ? '২'
-              : sub.contains('1st')
-                  ? '1'
-                  : sub.contains('2nd')
-                      ? '2'
-                      : '';
-      final Color deep = Color.lerp(sColor, Colors.black, 0.30)!;
-      // নিজের আঁকা animated-style ছবি ওপরে, নাম+সংখ্যা নিচে।
-      // কোনো ছবি-decode/animation নেই — মেনু সঙ্গে সঙ্গে খোলে।
-      return RepaintBoundary(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: () => openSubject(sub, exactCount),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: sColor.withValues(alpha: 0.35)),
-              boxShadow: const <BoxShadow>[
-                BoxShadow(
-                    color: Color(0x1A000000),
-                    blurRadius: 6,
-                    offset: Offset(0, 3)),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Expanded(
-                    flex: 62,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        BookArt(subject: banglaOfEv ?? sub),
-                        if (paperBadge.isNotEmpty)
-                          Positioned(
-                            top: 8,
-                            right: 8,
-                            child: Container(
-                              width: 28,
-                              height: 28,
-                              alignment: Alignment.center,
-                              decoration: const BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Text(paperBadge,
-                                  style: TextStyle(
-                                      color: deep,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w900)),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    flex: 38,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          Flexible(
-                            child: Text(sub,
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color: deep,
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 15.5,
-                                    height: 1.22)),
-                          ),
-                          const SizedBox(height: 5),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: sColor.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                                isEv
-                                    ? count > 0
-                                        ? '$evClass · $count questions'
-                                        : loading
-                                            ? 'Loading…'
-                                            : 'Coming'
-                                    : count > 0
-                                        ? tr('${numStr(count)}টি প্রশ্ন',
-                                            '${numStr(count)} questions')
-                                        : loading
-                                            ? tr('লোড হচ্ছে…', 'Loading…')
-                                            : tr('প্রশ্ন আসছে', 'Coming'),
-                                style: TextStyle(
-                                    color: deep,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w900)),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      return subjectRow(
+        subject: banglaOfEv ?? sub,
+        title: sub,
+        subtitle: isEv
+            ? count > 0
+                ? '$evClass · $count questions'
+                : loading
+                    ? 'Loading…'
+                    : 'Coming'
+            : count > 0
+                ? tr('${numStr(count)}টি প্রশ্ন', '${numStr(count)} questions')
+                : loading
+                    ? tr('লোড হচ্ছে…', 'Loading…')
+                    : tr('প্রশ্ন আসছে', 'Coming'),
+        onTap: () => openSubject(sub, exactCount),
       );
-
     }
 
-    // Full screen: বইয়ের গ্রিড — ফোনে প্রতি সারিতে ২টা,
-    // বড় স্ক্রিনে বেশি।
+    // আগের filter ধরন: ছোট icon + নামের row তালিকা।
     return Scaffold(
       appBar: AppBar(leading: exameliaBackButton(context), title: Text(title)),
-      body: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints box) {
-          // প্রতি সারিতে ২টা বই (ফোনে) — বড় ছবি, নাম পরিষ্কার।
-          final int cols = box.maxWidth < 560
-              ? 2
-              : box.maxWidth < 900
-                  ? 3
-                  : box.maxWidth < 1300
-                      ? 4
-                      : 5;
-          return ListView(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980),
+          child: ListView(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
             children: <Widget>[
               SectionTitle(readMode
@@ -1979,29 +1280,17 @@ class SubjectScreen extends StatelessWidget {
                             fontWeight: FontWeight.w800,
                             color: kPrimary)),
                   ),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: 0.80,
-                  ),
-                  itemCount: subs.length,
-                  itemBuilder: (BuildContext context, int i) => tile(subs[i]),
-                ),
+                for (final String sub in subs) tile(sub),
               ],
             ],
-          );
-        },
+          ),
+        ),
       ),
     );
   }
 }
 
-/// অধ্যায়গুলো পাশাপাশি থাকে, একটার পর একটা ওঠার animation সহ।
-/// প্রতি অধ্যায়ে প্র্যাকটিসের অগ্রগতি বার।
+/// অধ্যায়ের তালিকা: ছোট icon + নামের row (আগের filter ধরন)।
 class ChapterShelfScreen extends StatelessWidget {
   const ChapterShelfScreen({
     super.key,
@@ -2070,74 +1359,17 @@ class ChapterShelfScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 10,
-                runSpacing: 14,
-                children: List<Widget>.generate(chapters.length, (int i) {
-                  final String ch = chapters[i];
-                  final int total = chapterCounts[ch] ?? 0;
-                  final int done = chapterDone[ch] ?? 0;
-                  final (IconData icon, Color color) = subjectIcon(subject);
-                  return RepaintBoundary(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => openChapter(ch),
-                      child: Container(
-                        width: 150,
-                        padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
-                        decoration: BoxDecoration(
-                          color: kSurface,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border(
-                            left: BorderSide(color: color, width: 7),
-                            top: BorderSide(color: kBorder),
-                            right: BorderSide(color: kBorder),
-                            bottom: const BorderSide(
-                                color: Color(0xFFB07D4F), width: 6),
-                          ),
-                          boxShadow: const <BoxShadow>[
-                            BoxShadow(
-                                color: Color(0x22000000),
-                                blurRadius: 5,
-                                offset: Offset(0, 3)),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Icon(icon, color: color, size: 20),
-                            const SizedBox(height: 6),
-                            Text(ch,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: kInk,
-                                    fontSize: 13,
-                                    height: 1.3)),
-                            const SizedBox(height: 8),
-                            Text(
-                                total == 0
-                                    ? tr('প্রশ্ন নেই', 'No questions')
-                                    : tr(
-                                        '${numStr(done)}/${numStr(total)} প্র্যাকটিস',
-                                        '${numStr(done)}/${numStr(total)} practiced'),
-                                style: TextStyle(fontSize: 11, color: kMuted)),
-                            const SizedBox(height: 4),
-                            LinearProgressIndicator(
-                              value: total == 0 ? 0 : done / total,
-                              minHeight: 5,
-                              borderRadius: BorderRadius.circular(99),
-                              backgroundColor: kSoft,
-                              color: color,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              ),
+              for (final String ch in chapters)
+                subjectRow(
+                  subject: subject,
+                  title: ch,
+                  subtitle: (chapterCounts[ch] ?? 0) == 0
+                      ? tr('প্রশ্ন নেই', 'No questions')
+                      : tr(
+                          '${numStr(chapterDone[ch] ?? 0)}/${numStr(chapterCounts[ch] ?? 0)} প্র্যাকটিস',
+                          '${numStr(chapterDone[ch] ?? 0)}/${numStr(chapterCounts[ch] ?? 0)} practiced'),
+                  onTap: () => openChapter(ch),
+                ),
             ],
           ),
         ),
@@ -8092,84 +7324,29 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   Widget _subjectCard(String sub) {
     final bool cached = _cached.contains(_key(_classNo, sub));
     final bool busy = _busy.contains(_key(_classNo, sub));
-    final (IconData icon, Color color) = subjectIcon(sub);
-    final Color deep = Color.lerp(color, Colors.black, 0.28)!;
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
+    return subjectRow(
+      subject: sub,
+      title: sub,
+      subtitle: cached
+          ? tr('পড়ো · অফলাইন', 'Read · offline')
+          : tr('ডাউনলোড করো', 'Download'),
       onTap: busy ? null : () => cached ? _openCached(sub) : _download(sub),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-        decoration: BoxDecoration(
-          color: kSurface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: kBorder),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-                color: color.withValues(alpha: 0.22),
-                blurRadius: 12,
-                offset: const Offset(0, 6)),
-          ],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            subjectTile(sub, size: 58),
-            const SizedBox(height: 9),
-            Expanded(
-              child: Center(
-                child: Text(sub,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: kInk,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w900,
-                        height: 1.25)),
-              ),
-            ),
-            const SizedBox(height: 7),
-            if (busy)
-              const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-            else
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: cached ? const Color(0xFFE7F6EC) : kSoft,
-                  borderRadius: BorderRadius.circular(99),
+      trailing: busy
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2))
+          : Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+              if (cached)
+                IconButton(
+                  tooltip: tr('আপডেট', 'Update'),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  onPressed: () => _download(sub, openAfter: false),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(cached ? Icons.offline_pin : Icons.download,
-                        size: 15,
-                        color: cached ? const Color(0xFF15803D) : deep),
-                    const SizedBox(width: 4),
-                    Text(
-                        cached
-                            ? tr('পড়ো · অফলাইন', 'Read · offline')
-                            : tr('ডাউনলোড করো', 'Download'),
-                        style: TextStyle(
-                            color: cached ? const Color(0xFF15803D) : deep,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w900)),
-                  ],
-                ),
-              ),
-            if (cached)
-              TextButton.icon(
-                onPressed: () => _download(sub, openAfter: false),
-                icon: const Icon(Icons.refresh, size: 15),
-                label: Text(tr('আপডেট', 'Update'),
-                    style: const TextStyle(fontSize: 12)),
-              ),
-          ],
-        ),
-      ),
+              Icon(cached ? Icons.offline_pin : Icons.download,
+                  size: 20,
+                  color: cached ? const Color(0xFF15803D) : kMuted),
+            ]),
     );
   }
 
@@ -8191,7 +7368,6 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       ),
       body: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints box) {
-          final int cols = box.maxWidth < 560 ? 2 : 3;
           return ListView(
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
             children: <Widget>[
@@ -8314,19 +7490,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                    childAspectRatio: 0.86,
-                  ),
-                  itemCount: subjects.length,
-                  itemBuilder: (BuildContext context, int i) =>
-                      _subjectCard(subjects[i]),
-                ),
+                for (final String sub in subjects) _subjectCard(sub),
               ],
             ],
           );
@@ -8553,7 +7717,7 @@ class FormulaPackScreen extends StatelessWidget {
                           ),
                           child: Row(
                             children: <Widget>[
-                              subjectTile(subject, size: 54),
+                              subjectTile(subject, size: 36),
                               const SizedBox(width: 14),
                               Expanded(
                                 child: Column(
@@ -8653,7 +7817,7 @@ class FormulaChapterScreen extends StatelessWidget {
                 ),
                 child: Row(
                   children: <Widget>[
-                    subjectTile(subject, size: 42),
+                    subjectTile(subject, size: 32),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
