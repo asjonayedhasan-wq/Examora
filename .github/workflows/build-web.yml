@@ -240,17 +240,14 @@ jobs:
           path: build/web
           if-no-files-found: error
 
-      # Web-only deploy-e live APK/update.json muche jeno na jay:
-      # ager hosting theke namiye abar ek deploy-e tule dii.
-      - name: Preserve APK + update.json (in-app update)
+      # APK Supabase storage-e thake (Firebase Spark-e APK nishiddho);
+      # web-only deploy-e shudhu update.json/version.json preserve kori
+      # jeno mobile in-app update check bondho na hoy.
+      - name: Preserve update.json (in-app update)
         run: |
-          mkdir -p build/web/apk
-          for f in app-arm64-v8a-release.apk app-armeabi-v7a-release.apk; do
-            curl -sfL -o "build/web/apk/$f" "https://examelia.web.app/apk/$f" || rm -f "build/web/apk/$f"
-          done
           curl -sfL -o build/web/update.json "https://examelia.web.app/update.json" || rm -f build/web/update.json
           curl -sfL -o build/web/version.json "https://examelia.web.app/version.json" || rm -f build/web/version.json
-          ls -lh build/web/apk/ build/web/update.json 2>/dev/null || true
+          ls -lh build/web/update.json 2>/dev/null || true
 
       - name: Deploy to Firebase Hosting (secret thakle)
         if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
