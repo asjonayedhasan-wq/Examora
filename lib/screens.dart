@@ -64,6 +64,132 @@ Widget managementButton(BuildContext context) {
   );
 }
 
+/// Author edit mode: top bar-এর pencil icon tap করলে প্রতি প্রশ্নে
+/// pencil (edit) দেখায়, আবার tap করলে লুকায়। Default বন্ধ —
+/// প্রশ্নের page পরিষ্কার থাকে। শুধু author-এর জন্য।
+final ValueNotifier<bool> authorEditMode = ValueNotifier<bool>(false);
+
+Widget authorEditToggleButton(BuildContext context) {
+  return AnimatedBuilder(
+    animation: AuthController.instance,
+    builder: (BuildContext context, Widget? child) =>
+        AuthController.instance.isAuthor
+            ? ValueListenableBuilder<bool>(
+                valueListenable: authorEditMode,
+                builder: (BuildContext context, bool on, Widget? child) =>
+                    IconButton(
+                  tooltip: on
+                      ? tr('Edit বন্ধ করো', 'Turn edit off')
+                      : tr('পরিচালনা: edit চালু করো',
+                          'Management: turn edit on'),
+                  icon: Icon(
+                    on ? Icons.edit : Icons.edit_outlined,
+                    color: on ? kAmber : null,
+                  ),
+                  onPressed: () => authorEditMode.value = !on,
+                ),
+              )
+            : const SizedBox.shrink(),
+  );
+}
+
+/// নতুন প্রশ্ন আনার বাটন: শুধু refresh চিহ্ন নয়, ছোট সুন্দর
+/// লেখাসহ pill — দেখলেই বোঝা যায় এতে নতুন প্রশ্ন আসবে।
+Widget reloadNewQuestionsButton({
+  required bool syncing,
+  required VoidCallback? onPressed,
+}) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: FilledButton.tonalIcon(
+      onPressed: syncing ? null : onPressed,
+      icon: syncing
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2))
+          : const Icon(Icons.refresh, size: 18),
+      label: Text(syncing
+          ? tr('আসছে…', 'Loading…')
+          : tr('নতুন প্রশ্ন আনো', 'New questions')),
+      style: FilledButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(99)),
+      ),
+    ),
+  );
+}
+
+/// Top bar থেকে মোড বদল: White → Dark → AMOLED → White।
+/// Settings-এ না গিয়েই বিষয়/অধ্যায়ের ভেতর থেকে বদলানো যায়।
+Widget themeModeTopButton() {
+  return AnimatedBuilder(
+    animation: Store.instance,
+    builder: (BuildContext context, Widget? child) {
+      final String mode = Store.instance.themeName;
+      final (IconData icon, String label, String next) = switch (mode) {
+        'dark' => (Icons.dark_mode, 'Dark', 'amoled'),
+        'amoled' => (Icons.nightlight_round, 'AMOLED', 'white'),
+        _ => (Icons.light_mode, 'White', 'dark'),
+      };
+      return IconButton(
+        tooltip: tr('মোড: $label — tap করে বদলাও',
+            'Mode: $label — tap to change'),
+        icon: Icon(icon),
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+        onPressed: () => Store.instance.setTheme(next),
+      );
+    },
+  );
+}
+
+/// Top bar থেকে font ছোট/বড়: tap করলে মাপ বাছাই আসে,
+/// বাছলেই সঙ্গে সঙ্গে পুরো app-এ প্রয়োগ ও save হয়।
+Widget fontSizeTopButton() {
+  return AnimatedBuilder(
+    animation: Store.instance,
+    builder: (BuildContext context, Widget? child) {
+      final double cur = Store.instance.fontScale;
+      final List<(double, String)> sizes = <(double, String)>[
+        (0.95, tr('ছোট', 'Small')),
+        (1.12, tr('স্বাভাবিক', 'Normal')),
+        (1.25, tr('বড়', 'Large')),
+        (1.35, tr('আরো বড়', 'Extra large')),
+      ];
+      return PopupMenuButton<double>(
+        tooltip: tr('Font ছোট/বড়', 'Font size'),
+        icon: const Icon(Icons.text_fields),
+        padding: EdgeInsets.zero,
+        onSelected: (double v) => Store.instance.setFontScale(v),
+        itemBuilder: (BuildContext context) => <PopupMenuEntry<double>>[
+          for (final (double v, String label) in sizes)
+            PopupMenuItem<double>(
+              value: v,
+              child: Row(children: <Widget>[
+                Icon(
+                    (cur - v).abs() < 0.03
+                        ? Icons.check_circle
+                        : Icons.circle_outlined,
+                    size: 18,
+                    color: kPrimary),
+                const SizedBox(width: 10),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 14 * v / 1.12,
+                        fontWeight: FontWeight.w700)),
+              ]),
+            ),
+        ],
+      );
+    },
+  );
+}
+
 /// প্রথমবার বিষয়/অধ্যায় খুললে download হচ্ছে দেখায় (spinner +
 /// কত প্রশ্ন এসেছে), শেষ হলে প্রশ্ন খোলে। Cache থাকলে এটা আসে না,
 /// সঙ্গে সঙ্গে offline খোলে। Download চলার সময় UI আটকায় না।
@@ -795,7 +921,7 @@ class ShelfHome extends StatelessWidget {
             title: tr('সূত্র', 'Formulas'),
             sub: tr('ডাউনলোড করে অফলাইন পড়ো', 'Download & read offline'),
             icon: Icons.functions_rounded,
-            accent: const Color(0xFF6D28D9),
+            accent: const Color(0xFF1D6F77),
             slim: true,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => const FormulaHomeScreen())),
@@ -1005,9 +1131,8 @@ class _HomeTabState extends State<HomeTab> {
                                     tr('নতুন প্রশ্ন আসেনি। নিচে টেনে বা refresh বাটনে চাপ দাও।',
                                         'New questions did not load. Pull down or tap refresh.'),
                                 style: const TextStyle(fontSize: 13))),
-                        IconButton(
-                          icon: const Icon(Icons.refresh),
-                          tooltip: tr('Refresh', 'Refresh'),
+                        reloadNewQuestionsButton(
+                          syncing: AuthController.instance.syncing,
                           onPressed: _refresh,
                         ),
                       ]),
@@ -1018,20 +1143,13 @@ class _HomeTabState extends State<HomeTab> {
                             AuthController.instance.syncing
                                 ? tr('নতুন প্রশ্ন আসছে…',
                                     'Loading new questions…')
-                                : tr('সর্বশেষ প্রশ্ন দেখতে refresh করো',
-                                    'Refresh for latest questions'),
+                                : tr('নতুন প্রশ্ন যোগ হলে এখানে চাপ দাও',
+                                    'Tap to get newly added questions'),
                             style: TextStyle(fontSize: 12, color: kMuted))),
                     const _WebUpdateButton(),
-                    IconButton(
-                      icon: AuthController.instance.syncing
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.refresh),
-                      tooltip: tr('Refresh', 'Refresh'),
-                      onPressed:
-                          AuthController.instance.syncing ? null : _refresh,
+                    reloadNewQuestionsButton(
+                      syncing: AuthController.instance.syncing,
+                      onPressed: _refresh,
                     ),
                   ]),
                   // হিসাব
@@ -1416,7 +1534,31 @@ class ChapterShelfScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), title: Text(subject)),
+      appBar: AppBar(leading: exameliaBackButton(context),
+        title: Text(subject),
+        actions: <Widget>[
+          AnimatedBuilder(
+            animation: AuthController.instance,
+            builder: (BuildContext context, Widget? child) =>
+                reloadNewQuestionsButton(
+              syncing: AuthController.instance
+                  .isDownloadingPack(classNo, subject),
+              onPressed: () async {
+                final int n = await AuthController.instance
+                    .downloadPack(classNo, subject, division: division);
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(n > 0
+                      ? tr('নতুন প্রশ্ন এসেছে ✓', 'New questions loaded ✓')
+                      : tr('নতুন প্রশ্ন আসেনি — ইন্টারনেট দেখো',
+                          'Could not load — check internet')),
+                ));
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 980),
@@ -2503,6 +2645,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
             actions: <Widget>[
               // পরিচালনা শুধু প্রশ্ন বানানোতে (edit যেখানে হয়)।
               if (widget.makeMode) managementButton(context),
+              // Author edit mode toggle (pencil): tap = প্রতি প্রশ্নে
+              // pencil দেখাও/লুকাও।
+              authorEditToggleButton(context),
+              themeModeTopButton(),
+              fontSizeTopButton(),
               IconButton(
                   tooltip: 'Filter',
                   icon: Badge(
@@ -2606,7 +2753,13 @@ class _QuestionCardState extends State<QuestionCard> {
     final int number = widget.number;
     final List<String> letters = optionLetters();
     return Card(
-      child: Padding(
+      // প্রশ্ন বানানো (selectable) mode-এ পুরো কার্ডে tap = select/deselect।
+      // Practice mode-এ selectable false, তাই আগের মতোই।
+      child: InkWell(
+        onTap: selectable
+            ? () => Store.instance.toggleSelected(q.id)
+            : null,
+        child: Padding(
         padding: const EdgeInsets.all(13),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2668,19 +2821,31 @@ class _QuestionCardState extends State<QuestionCard> {
                       style: TextStyle(fontSize: 12, color: kMuted),
                     ),
                   ),
+                // Pencil শুধু author edit mode চালু থাকলে দেখায়
+                // (top bar-এর pencil icon দিয়ে toggle)।
                 if (AuthController.instance.isAuthor)
-                  IconButton(
-                    tooltip: tr('পরিচালনা: edit করো', 'Management: edit'),
-                    icon: Icon(Icons.edit_outlined, color: kPrimary),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => AuthorQuestionFormScreen(
-                          existing: q,
-                          published: true,
-                          confirmPublish: true,
-                        ),
-                      ),
-                    ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: authorEditMode,
+                    builder: (BuildContext context, bool on, Widget? child) =>
+                        on
+                            ? IconButton(
+                                tooltip: tr('পরিচালনা: edit করো',
+                                    'Management: edit'),
+                                icon: Icon(Icons.edit_outlined,
+                                    color: kPrimary),
+                                onPressed: () =>
+                                    Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        AuthorQuestionFormScreen(
+                                      existing: q,
+                                      published: true,
+                                      confirmPublish: true,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
                   ),
                 if (selectable && !q.id.startsWith('book-'))
                   PopupMenuButton<String>(
@@ -2762,8 +2927,9 @@ class _QuestionCardState extends State<QuestionCard> {
                   final bool pickedUnknown = _picked == i && correct == null;
                   return InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    onTap:
-                        selectable ? null : () => setState(() => _picked = i),
+                    onTap: selectable
+                        ? () => Store.instance.toggleSelected(q.id)
+                        : () => setState(() => _picked = i),
                     child: Container(
                       width: (MediaQuery.of(context).size.width - 110) / 2,
                       padding: const EdgeInsets.symmetric(
@@ -2858,6 +3024,7 @@ class _QuestionCardState extends State<QuestionCard> {
               AnswerToggle(answer: q.answer, explanation: q.explanation),
             QuestionMarks(question: q),
           ],
+        ),
         ),
       ),
     );
@@ -4490,6 +4657,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
       appBar: AppBar(
         leading: exameliaBackButton(context),
         title: Text(widget.title),
+        actions: <Widget>[
+          authorEditToggleButton(context),
+          themeModeTopButton(),
+          fontSizeTopButton(),
+        ],
       ),
       body: Column(
         children: <Widget>[
@@ -7354,7 +7526,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   bool _loadingList = true;
 
   static const List<int> _classes = <int>[6, 7, 8, 9, 11, 13];
-  static const Color _violet = Color(0xFF7C3AED);
+  static const Color _accent = Color(0xFF1D6F77); // শান্ত study teal
 
   String _key(int c, String sub) => 'formula_pack_${c}_$sub';
 
@@ -7533,15 +7705,15 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: <Color>[
-                      Color(0xFF8B5CF6),
-                      Color(0xFF7C3AED),
-                      Color(0xFF5B21B6)
+                      Color(0xFF3E9C96),
+                      Color(0xFF1D6F77),
+                      Color(0xFF154E5A)
                     ],
                   ),
                   borderRadius: BorderRadius.circular(22),
                   boxShadow: const <BoxShadow>[
                     BoxShadow(
-                        color: Color(0x557C3AED),
+                        color: Color(0x551D6F77),
                         blurRadius: 16,
                         offset: Offset(0, 8)),
                   ],
@@ -7590,7 +7762,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 36),
                   child: Column(
                     children: <Widget>[
-                      const CircularProgressIndicator(color: _violet),
+                      const CircularProgressIndicator(color: _accent),
                       const SizedBox(height: 12),
                       Text(
                           tr('কোন বিষয়ের সূত্র আপলোড হয়েছে দেখা হচ্ছে…',
@@ -7633,7 +7805,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                       ChoiceChip(
                         label: Text(className(c)),
                         selected: _classNo == c,
-                        selectedColor: _violet,
+                        selectedColor: _accent,
                         labelStyle: TextStyle(
                             color: _classNo == c ? Colors.white : kInk,
                             fontWeight: FontWeight.w800),
@@ -7969,7 +8141,11 @@ class FormulaChapterScreen extends StatelessWidget {
       appBar: AppBar(
         leading: exameliaBackButton(context),
         title: Text(chapter),
-        actions: <Widget>[managementButton(context)],
+        actions: <Widget>[
+          managementButton(context),
+          themeModeTopButton(),
+          fontSizeTopButton(),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
@@ -8051,7 +8227,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     required String subject,
     required String chapter,
     required int index}) {
-  const Color violet = Color(0xFF7C3AED);
+  const Color accent = Color(0xFF1D6F77);
   final String title = '${f['title'] ?? ''}'.trim();
   final List<dynamic> symbols =
       (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
@@ -8063,7 +8239,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
       border: Border.all(color: kBorder),
       boxShadow: const <BoxShadow>[
         BoxShadow(
-            color: Color(0x1F7C3AED), blurRadius: 14, offset: Offset(0, 6)),
+            color: Color(0x1F1D6F77), blurRadius: 14, offset: Offset(0, 6)),
         BoxShadow(
             color: Color(0x14000000), blurRadius: 5, offset: Offset(0, 2)),
       ],
@@ -8079,7 +8255,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 colors: <Color>[
-                  Color(0xFF8B5CF6),
+                  Color(0xFF5FA8A0),
                   Color(0xFF1D6F77),
                   Color(0xFFF59E0B)
                 ],
@@ -8096,14 +8272,14 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     decoration: BoxDecoration(
-                      color: violet.withValues(alpha: 0.10),
+                      color: accent.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(99),
-                      border: Border.all(color: violet.withValues(alpha: 0.25)),
+                      border: Border.all(color: accent.withValues(alpha: 0.25)),
                     ),
                     child: Text(title,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                            color: violet,
+                            color: accent,
                             fontSize: 16,
                             fontWeight: FontWeight.w900)),
                   ),
@@ -8133,12 +8309,12 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: <Color>[
-                        violet.withValues(alpha: 0.08),
+                        accent.withValues(alpha: 0.08),
                         kSoft,
                       ],
                     ),
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: violet.withValues(alpha: 0.18)),
+                    border: Border.all(color: accent.withValues(alpha: 0.18)),
                   ),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
@@ -8164,7 +8340,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                               TextSpan(
                                 text: '${sym['symbol'] ?? ''}',
                                 style: const TextStyle(
-                                    color: violet,
+                                    color: accent,
                                     fontSize: 18,
                                     fontWeight: FontWeight.w900),
                               ),

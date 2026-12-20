@@ -271,7 +271,10 @@ class _ShellState extends State<Shell> {
       },
       child: Scaffold(
         key: _scaffoldKey,
-        drawer: AnimatedBuilder(
+        // Hamburger/drawer শুধু Home-এ; Practice/Make/সূত্রের ভেতরে নয়।
+        drawer: _tab != 0
+            ? null
+            : AnimatedBuilder(
           animation: AuthController.instance,
           builder: (BuildContext context, Widget? child) => buildAppDrawer(
             context,
@@ -331,14 +334,6 @@ class _ShellState extends State<Shell> {
           actions: <Widget>[
             // পরিচালনা Home/tab-এ নয়: শুধু প্রশ্ন বানানো আর
             // সূত্রের ভেতরে, যেখানে edit করা যায়।
-            if (_tab != 0)
-              Builder(
-                builder: (BuildContext context) => IconButton(
-                  tooltip: tr('মেনু', 'Menu'),
-                  icon: const Icon(Icons.menu),
-                  onPressed: () => Scaffold.of(context).openDrawer(),
-                ),
-              ),
             if (wide)
               ...List<Widget>.generate(
                 labels.length,
