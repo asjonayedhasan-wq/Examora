@@ -368,7 +368,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
 
   /// A4 পৃষ্ঠা অনুযায়ী ভাগ (preview-র মতোই, একটু কম ধারণক্ষমতা
   /// যাতে পৃষ্ঠা উপচে না পড়ে)।
-  List<List<Question>> get _pages {
+  late final List<List<Question>> _pages = _computePages();
+  List<List<Question>> _computePages() {
     if (widget.omr) {
       final List<Question> mcqs =
           widget.questions.where((Question q) => q.options.isNotEmpty).toList();

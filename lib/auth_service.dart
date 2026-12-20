@@ -1179,6 +1179,9 @@ class AuthController extends ChangeNotifier {
     String maxUpdated = cursor;
     const int page = 1000;
     bool complete = false;
+    // সব page জমিয়ে একবার merge: প্রতি page-এ পুরো তালিকা
+    // rebuild + সব screen refilter হতো (chapter tap আটকাত)।
+    final List<Question> allFresh = <Question>[];
     for (int p = 0; p < _syncMaxPages; p++) {
       final int from = p * page;
       final List<dynamic> rows;
@@ -1198,6 +1201,11 @@ class AuthController extends ChangeNotifier {
       } catch (e) {
         // এক page fail হলে আগের page-গুলো merge হয়েই আছে;
         // cursor এগিয়ে রাখা হয় যাতে পরের refresh বাকিটা টানে।
+        if (allFresh.isNotEmpty) {
+          await Store.instance
+              .mergeRemotePack(allFresh, await _tombstonesSafe());
+          notifyListeners();
+        }
         await prefs.setString(_syncCursorKey, maxUpdated);
         if (Store.instance.remoteCount > 0) return false;
         rethrow;
@@ -1209,14 +1217,15 @@ class AuthController extends ChangeNotifier {
         final String u = (row['updated_at'] ?? '').toString();
         if (u.compareTo(maxUpdated) > 0) maxUpdated = u;
       }
-      if (fresh.isNotEmpty) {
-        await Store.instance.mergeRemotePack(fresh, await _tombstonesSafe());
-        notifyListeners();
-      }
+      allFresh.addAll(fresh);
       if (rows.length < page) {
         complete = true;
         break;
       }
+    }
+    if (allFresh.isNotEmpty) {
+      await Store.instance.mergeRemotePack(allFresh, await _tombstonesSafe());
+      notifyListeners();
     }
     await prefs.setString(_syncCursorKey, maxUpdated);
     return complete;
@@ -1318,16 +1327,28 @@ class AuthController extends ChangeNotifier {
   /// প্রতি page merge — মাঝপথে থামলেও আসা প্রশ্ন থাকে।
   /// [division] দিলে ওই বিভাগ + সাধারণ + ফাঁকা বিভাগের row আসে
   /// (সাধারণ বিষয় যাতে বাদ না পড়ে; দেখানোর filter client-এই)।
+  /// Download চলছে কিনা + কত প্রশ্ন এসেছে (UI spinner-এর জন্য)।
+  final ValueNotifier<int> packDownloaded = ValueNotifier<int>(0);
+  bool isDownloadingPack(int classNo, String subject) =>
+      _packJobs.keys.any((String k) =>
+          k.startsWith('${normalizeClassNo(classNo)}|') &&
+          k.contains('|$subject|'));
+
   Future<int> downloadPack(int classNo, String subject,
       {String division = '', String chapter = ''}) {
     classNo = normalizeClassNo(classNo);
     final String key = '$classNo|$division|$subject|$chapter';
     final Future<int>? running = _packJobs[key];
     if (running != null) return running;
+    packDownloaded.value = 0;
     final Future<int> job =
         _downloadPack(classNo, subject, division: division, chapter: chapter);
     _packJobs[key] = job;
-    return job.whenComplete(() => _packJobs.remove(key));
+    notifyListeners();
+    return job.whenComplete(() {
+      _packJobs.remove(key);
+      notifyListeners();
+    });
   }
 
   Future<int> _downloadPack(int classNo, String subject,
@@ -1353,6 +1374,13 @@ class AuthController extends ChangeNotifier {
     const int maxPages = 30;
     int fetched = 0;
     String lastId = '';
+    // Page জমিয়ে শেষে একবার merge (প্রতি page-এ rebuild নয়)।
+    // Cache ফাঁকা থাকলেই প্রথম page সঙ্গে সঙ্গে merge হয়,
+    // যাতে খালি বিষয়ে ঢুকলে প্রশ্ন তাড়াতাড়ি দেখা যায়।
+    final bool hadCached =
+        Store.instance.hasSubjectQuestions(classNo, subject);
+    final List<Question> collected = <Question>[];
+    final Set<String> tombs = await _tombstonesSafe();
     for (int p = 0; p < maxPages; p++) {
       final List<dynamic> rows = await _fetchPage(() {
         dynamic q = _db
@@ -1374,17 +1402,17 @@ class AuthController extends ChangeNotifier {
           .toList();
       fetched += pack.length;
       lastId = (rows.last as Map)['id'].toString();
-      // শেষ page ছাড়া persist নয় (বারবার পুরো cache লেখা ভারী);
-      // মেমরিতে merge সঙ্গে সঙ্গে, তাই UI তখনই update হয়।
-      await Store.instance.mergeRemotePack(pack, await _tombstonesSafe(),
-          persist: rows.length < page);
-      notifyListeners();
+      collected.addAll(pack);
+      packDownloaded.value = fetched;
+      if (!hadCached && p == 0 && pack.isNotEmpty) {
+        await Store.instance.mergeRemotePack(pack, tombs, persist: false);
+        notifyListeners();
+      }
       if (rows.length < page) break;
     }
-    if (fetched > 0) {
-      // persist নিশ্চিত করা (maxPages-এ থামলেও cache সেভ হবে)।
-      await Store.instance
-          .mergeRemotePack(const <Question>[], Store.instance.tombstoneIds);
+    if (collected.isNotEmpty) {
+      await Store.instance.mergeRemotePack(collected, tombs);
+      notifyListeners();
     }
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -1415,10 +1443,20 @@ class AuthController extends ChangeNotifier {
               (stamps['${normalizeClassNo(classNo)}|$subject'] as num?)
                       ?.toInt() ??
                   0;
-          if (DateTime.now().millisecondsSinceEpoch - at <
-              const Duration(minutes: 2).inMilliseconds) {
+          // Cache থাকলে ৬ ঘণ্টার মধ্যে আবার পুরো pack টানা নয়:
+          // আগে ২ মিনিট পরপরই chapter খুললেই পুরো বিষয় আবার
+          // download+merge হতো, app আটকে যেত। নতুন প্রশ্ন
+          // cursor sync-এ এমনিতেই আসে।
+          if (Store.instance.hasSubjectQuestions(classNo, subject) &&
+              DateTime.now().millisecondsSinceEpoch - at <
+                  const Duration(hours: 6).inMilliseconds) {
             return;
           }
+        }
+        // Navigation/chapter খোলার মুহূর্তে network কাজ নয়:
+        // cache-এর প্রশ্ন আগে দেখাক, refresh একটু পরে।
+        if (Store.instance.hasSubjectQuestions(classNo, subject)) {
+          await Future<void>.delayed(const Duration(seconds: 4));
         }
         await downloadPack(classNo, subject, division: division);
       } catch (_) {
@@ -1466,11 +1504,10 @@ class AuthController extends ChangeNotifier {
         // English Version tile-এর pack আলাদা টানা নয়: বাংলা
         // বইয়ের pack-এই EV প্রশ্ন আসে (দ্বিগুণ download নয়)।
         if (isEnglishVersionSubject(sub)) continue;
-        final bool has = Store.instance.questions.any((Question q) =>
-            classVisibleIn(q.classNo, classNo) && q.subject == sub);
+        final bool has = Store.instance.hasSubjectQuestions(classNo, sub);
         if (has) continue;
         final int at = (stamps['$classNo|$sub'] as num?)?.toInt() ?? 0;
-        if (now - at < const Duration(minutes: 2).inMilliseconds) continue;
+        if (now - at < const Duration(hours: 6).inMilliseconds) continue;
         todo.add(sub);
       }
       for (int i = 0; i < todo.length; i += 3) {

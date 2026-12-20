@@ -267,6 +267,48 @@ class Store extends ChangeNotifier {
   /// id দিয়ে সরাসরি খোঁজা (৭৫ হাজার প্রশ্নে linear scan নয়)।
   Map<String, Question> _byId = <String, Question>{};
 
+  /// class|subject index: chapter/subject খুললে শুধু ওই বিষয়ের
+  /// প্রশ্নই scan হয়, পুরো ৭৫ হাজার নয়। Data বদলালে একবার তৈরি।
+  Map<String, List<Question>> _subjectIndex = <String, List<Question>>{};
+  Map<String, Set<String>> _subjectDivisions = <String, Set<String>>{};
+
+  /// (subject, EV?, class, division) -> count, একবার হিসাব।
+  Map<(String, bool, int, String), int> groupCounts =
+      <(String, bool, int, String), int>{};
+  int subjectCount = 0;
+  int chapterCount = 0;
+
+  final Map<String, List<String>> _subjectsCache = <String, List<String>>{};
+  final Map<String, List<String>> _chaptersCache = <String, List<String>>{};
+
+  /// শুধু এই class+subject-এর প্রশ্ন (Admission HSC-তে, EV জোড়াসহ)।
+  List<Question> questionsForSubject(int classNo, String subject) {
+    classNo = normalizeClassNo(classNo);
+    final Set<String> names = <String>{subject};
+    final String? bangla = banglaSubjectForEnglishVersion(subject);
+    if (bangla != null) names.add(bangla);
+    final String? ev = englishVersionName(subject);
+    if (ev != null) names.add(ev);
+    final List<Question> out = <Question>[];
+    for (final int c in visibleClassNos(classNo)) {
+      for (final String n in names) {
+        final List<Question>? list = _subjectIndex['$c|$n'];
+        if (list != null) out.addAll(list);
+      }
+      if (c == 13 && classNo == 11) {
+        for (final String n in admissionSubjectsForHsc(subject)) {
+          if (names.contains(n)) continue;
+          final List<Question>? list = _subjectIndex['13|$n'];
+          if (list != null) out.addAll(list);
+        }
+      }
+    }
+    return out;
+  }
+
+  bool hasSubjectQuestions(int classNo, String subject) =>
+      questionsForSubject(classNo, subject).isNotEmpty;
+
   /// নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
   /// একই id হলে Supabase-এরটাই জেতে; tombstone থাকলে প্রশ্নটা সরে যায়।
   void _rebuildQuestions() {
@@ -288,6 +330,30 @@ class Store extends ChangeNotifier {
         .map((String id) => byId[id]!)
         .toList();
     _byId = <String, Question>{for (final Question q in questions) q.id: q};
+    // Index/count এক pass-এ; screen build-এ আর পুরো scan নয়।
+    _subjectIndex = <String, List<Question>>{};
+    _subjectDivisions = <String, Set<String>>{};
+    groupCounts = <(String, bool, int, String), int>{};
+    final Set<String> subs = <String>{};
+    final Set<String> chaps = <String>{};
+    for (final Question q in questions) {
+      final int c = normalizeClassNo(q.classNo);
+      (_subjectIndex['$c|${q.subject}'] ??= <Question>[]).add(q);
+      (_subjectDivisions['$c|${q.subject}'] ??= <String>{}).add(q.division);
+      final (String, bool, int, String) key = (
+        q.subject,
+        questionIsEnglishVersion(q.subject, q.sourceLabel, q.division),
+        c,
+        q.division,
+      );
+      groupCounts[key] = (groupCounts[key] ?? 0) + 1;
+      if (q.subject.isNotEmpty) subs.add(q.subject);
+      chaps.add('${q.subject}|${q.chapter}');
+    }
+    subjectCount = subs.length;
+    chapterCount = chaps.length;
+    _subjectsCache.clear();
+    _chaptersCache.clear();
     dataVersion.value++;
   }
 
@@ -459,16 +525,28 @@ class Store extends ChangeNotifier {
     }
     final String? remoteRaw = prefs.getString(_remoteCacheKey);
     if (remoteRaw != null && remoteRaw.isNotEmpty) {
+      // ৭৫ হাজার প্রশ্নের cache decode main thread-এ নয়:
+      // আলাদা isolate-এ, তাই app খোলা/chapter tap আটকায় না।
       try {
-        final Map<String, dynamic> j =
-            jsonDecode(remoteRaw) as Map<String, dynamic>;
-        _remoteQuestions = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
-            .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
-            .toList();
-        _tombstoneIds = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
-            .map((dynamic e) => remapQuestionId(e.toString()))
-            .toSet();
-      } catch (_) {}
+        final (List<Question>, Set<String>) decoded =
+            await compute(_decodeRemoteCache, remoteRaw);
+        _remoteQuestions = decoded.$1;
+        _tombstoneIds = decoded.$2;
+      } catch (_) {
+        try {
+          final Map<String, dynamic> j =
+              jsonDecode(remoteRaw) as Map<String, dynamic>;
+          _remoteQuestions =
+              ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+                  .map((dynamic e) =>
+                      Question.fromJson(e as Map<String, dynamic>))
+                  .toList();
+          _tombstoneIds =
+              ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+                  .map((dynamic e) => remapQuestionId(e.toString()))
+                  .toSet();
+        } catch (_) {}
+      }
     }
     final String? sRaw = prefs.getString(_setsKey);
     if (sRaw != null && sRaw.isNotEmpty) {
@@ -689,26 +767,27 @@ class Store extends ChangeNotifier {
   /// 'সাধারণ' বিভাগে দেখায় (যাতে হারিয়ে না যায়)।
   List<String> subjectsWithRemote(int classNo, String division) {
     classNo = normalizeClassNo(classNo);
+    final String cacheKey = '$classNo|$division';
+    final List<String>? hit = _subjectsCache[cacheKey];
+    if (hit != null) return List<String>.of(hit);
     final List<String> result = List<String>.of(subjectsFor(classNo, division));
-    for (final Question q in questions) {
-      if (!classVisibleIn(q.classNo, classNo)) continue;
-      // HSC-তে Admission প্রশ্নের আলাদা বই/tile নয়: ওগুলো HSC
-      // বিষয়ের ভেতরে source filter-এ পাওয়া যাবে (akter,
-      // ২০২৬-১২-১৯)। তাই Admission বিষয়ের নাম tile হিসেবে নয়।
-      if (classNo == 11 && normalizeClassNo(q.classNo) == 13) continue;
+    // পুরো প্রশ্ন scan নয়: index-এর subject entry (কয়েকশো) দেখা হয়।
+    _subjectDivisions.forEach((String key, Set<String> divs) {
+      final int bar = key.indexOf('|');
+      final int qClass = int.tryParse(key.substring(0, bar)) ?? 0;
+      final String subject = key.substring(bar + 1);
+      if (!classVisibleIn(qClass, classNo)) return;
+      if (classNo == 11 && qClass == 13) return;
+      if (subject.isEmpty || result.contains(subject)) return;
+      if (classNo <= 2) return;
       if (classNo > 8 &&
-          !subjectVisibleInDivision(classNo, q.subject, q.division, division)) {
-        continue;
+          !divs.any((String d) =>
+              subjectVisibleInDivision(classNo, subject, d, division))) {
+        return;
       }
-      // ক্লাস ১-২: database-এ অন্য বিষয়ের row থাকলেও tile নয়
-      // (NCTB-তে শুধু বাংলা/English/গণিত)।
-      if (classNo <= 2 && !result.contains(q.subject)) continue;
-      if (q.subject.isNotEmpty && !result.contains(q.subject)) {
-        result.add(q.subject);
-      }
-    }
-    // English Version বইয়ের আলাদা tile, বাংলা বইয়ের ঠিক পাশে
-    // (akter, ২০২৬-১২-১৯)। Admission-এ আলাদা EV tile নয়।
+      result.add(subject);
+    });
+    List<String> out = result;
     if (classNo != 13) {
       final List<String> withEv = <String>[];
       for (final String sub in result) {
@@ -718,9 +797,10 @@ class Store extends ChangeNotifier {
           withEv.add(ev);
         }
       }
-      return withEv;
+      out = withEv;
     }
-    return result;
+    _subjectsCache[cacheKey] = out;
+    return List<String>.of(out);
   }
 
   /// অধ্যায়ের তালিকা: বইয়ের জানা অধ্যায় + প্রশ্ন থেকে পাওয়া নতুন অধ্যায়।
@@ -728,11 +808,11 @@ class Store extends ChangeNotifier {
   /// 'অধ্যায় ১-১২' নাম দিয়ে ভরে না); প্রশ্নও না থাকলে সাধারণ নাম।
   List<String> chaptersWithRemote(String subject, int classNo) {
     classNo = normalizeClassNo(classNo);
+    final String cacheKey = '$classNo|$subject';
+    final List<String>? hit = _chaptersCache[cacheKey];
+    if (hit != null) return List<String>.of(hit);
     final List<String> fromQuestions = <String>[];
-    for (final Question q in questions) {
-      if (!classVisibleIn(q.classNo, classNo)) continue;
-      // HSC অধ্যায়ের তালিকায় Admission-এর পরীক্ষা-নামের অধ্যায় নয়;
-      // Admission প্রশ্ন 'সব অধ্যায়' + source filter-এ পাওয়া যাবে।
+    for (final Question q in questionsForSubject(classNo, subject)) {
       if (classNo == 11 && normalizeClassNo(q.classNo) == 13) continue;
       if (!questionMatchesSubject(q, classNo, subject)) continue;
       if (q.chapter.isNotEmpty && !fromQuestions.contains(q.chapter)) {
@@ -740,14 +820,19 @@ class Store extends ChangeNotifier {
       }
     }
     final List<String>? known = knownChapters(subject, classNo);
+    final List<String> out;
     if (known != null) {
-      return <String>[
+      out = <String>[
         ...known,
         ...fromQuestions.where((String c) => !known.contains(c)),
       ];
+    } else if (fromQuestions.isNotEmpty) {
+      out = fromQuestions;
+    } else {
+      out = chaptersFor(subject, classNo);
     }
-    if (fromQuestions.isNotEmpty) return fromQuestions;
-    return chaptersFor(subject, classNo);
+    _chaptersCache[cacheKey] = out;
+    return List<String>.of(out);
   }
 
   Future<QuestionSet> duplicateSet(QuestionSet set) async {
@@ -788,3 +873,17 @@ int? correctOptionIndex(Question q) {
 
 
 String _encodeRemoteCache(Map<String, dynamic> data) => jsonEncode(data);
+
+/// Cache decode isolate-এ (main thread/UI আটকায় না)।
+(List<Question>, Set<String>) _decodeRemoteCache(String raw) {
+  final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
+  final List<Question> qs =
+      ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+          .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
+          .toList();
+  final Set<String> tombs =
+      ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+          .map((dynamic e) => remapQuestionId(e.toString()))
+          .toSet();
+  return (qs, tombs);
+}

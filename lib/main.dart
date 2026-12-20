@@ -329,27 +329,8 @@ class _ShellState extends State<Shell> {
             ],
           ),
           actions: <Widget>[
-            // পরিচালনা: শুধু server-verified author login-এ,
-            // Make/Practiceসহ সব tab-এর ওপরে। সাধারণ user দেখবে না।
-            AnimatedBuilder(
-              animation: AuthController.instance,
-              builder: (BuildContext context, Widget? child) =>
-                  AuthController.instance.isAuthor
-                      ? TextButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const AuthorDashboardScreen(),
-                            ),
-                          ),
-                          icon: const Icon(Icons.admin_panel_settings,
-                              size: 18, color: Colors.white),
-                          label: Text(tr('পরিচালনা', 'Management'),
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800)),
-                        )
-                      : const SizedBox.shrink(),
-            ),
+            // পরিচালনা Home/tab-এ নয়: শুধু প্রশ্ন বানানো আর
+            // সূত্রের ভেতরে, যেখানে edit করা যায়।
             if (_tab != 0)
               Builder(
                 builder: (BuildContext context) => IconButton(

@@ -64,6 +64,54 @@ Widget managementButton(BuildContext context) {
   );
 }
 
+/// প্রথমবার বিষয়/অধ্যায় খুললে download হচ্ছে দেখায় (spinner +
+/// কত প্রশ্ন এসেছে), শেষ হলে প্রশ্ন খোলে। Cache থাকলে এটা আসে না,
+/// সঙ্গে সঙ্গে offline খোলে। Download চলার সময় UI আটকায় না।
+Future<void> showPackDownloading(
+    BuildContext context, Future<int> job, String title) async {
+  bool done = false;
+  unawaited(job.whenComplete(() {
+    done = true;
+    if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
+  }));
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (BuildContext c) => AlertDialog(
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const CircularProgressIndicator(),
+          const SizedBox(height: 16),
+          Text(tr('download হচ্ছে…', 'Downloading…'),
+              style: const TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(title, textAlign: TextAlign.center),
+          const SizedBox(height: 6),
+          ValueListenableBuilder<int>(
+            valueListenable: AuthController.instance.packDownloaded,
+            builder: (BuildContext c, int n, Widget? _) => Text(
+              n > 0
+                  ? tr('${numStr(n)}টি প্রশ্ন এসেছে',
+                      '$n questions downloaded')
+                  : tr('প্রথমবারই download হবে, পরে offline চলবে',
+                      'First time only, then it works offline'),
+              style: TextStyle(color: kMuted, fontSize: 12.5),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (!done) {
+    try {
+      await job.timeout(const Duration(seconds: 90));
+    } catch (_) {}
+  }
+}
+
 /// প্রশ্নপত্র PDF download (web-এ download, mobile-এ share/save)।
 Future<void> downloadPaper(
   BuildContext context, {
@@ -842,13 +890,10 @@ class _HomeTabState extends State<HomeTab> {
           <Listenable>[Store.instance, AuthController.instance]),
       builder: (BuildContext context, Widget? child) {
         final Store store = Store.instance;
-        final List<Question> qs = store.questions;
-        final Set<String> subjects = qs
-            .map((Question q) => q.subject)
-            .where((String s) => s.isNotEmpty)
-            .toSet();
-        final Set<String> chapters =
-            qs.map((Question q) => '${q.subject}|${q.chapter}').toSet();
+        // Count Store-এ একবার হিসাব করা; প্রতি rebuild-এ
+        // ৭৫ হাজার প্রশ্ন map করে set বানানো নয়।
+        final int subjectTotal = store.subjectCount;
+        final int chapterTotal = store.chapterCount;
         final String name = AuthController.instance.profile?.name ?? '';
         final List<QuestionSet> recent = List<QuestionSet>.of(store.sets)
           ..sort((QuestionSet a, QuestionSet b) =>
@@ -996,7 +1041,7 @@ class _HomeTabState extends State<HomeTab> {
                       stat(
                           Icons.quiz_outlined,
                           AuthController.instance.serverQuestionCount ??
-                              qs.length,
+                              store.questions.length,
                           tr('মোট প্রশ্ন', 'Questions'),
                           const Color(0xFF0E7569),
                           () => Navigator.of(context).push(
@@ -1008,7 +1053,7 @@ class _HomeTabState extends State<HomeTab> {
                       stat(
                           Icons.menu_book_outlined,
                           AuthController.instance.serverSubjectCount ??
-                              subjects.length,
+                              subjectTotal,
                           tr('বিষয়', 'Subjects'),
                           const Color(0xFFB45309),
                           () => exameliaTab.value = 2),
@@ -1025,7 +1070,7 @@ class _HomeTabState extends State<HomeTab> {
                       stat(
                           Icons.bookmark_outline,
                           AuthController.instance.serverChapterCount ??
-                              chapters.length,
+                              chapterTotal,
                           tr('অধ্যায়', 'Chapters'),
                           const Color(0xFF2563EB),
                           () => exameliaTab.value = 2),
@@ -1064,7 +1109,7 @@ class _HomeTabState extends State<HomeTab> {
                           ),
                         ),
                   ],
-                  if (qs.isEmpty)
+                  if (store.questions.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 18),
                       child: Text(
@@ -1155,23 +1200,15 @@ class SubjectScreen extends StatelessWidget {
         : '${classLabel(classNo)} · ${divisionLabel(division)}';
     // একবারেই count: আগে প্রতি tile-এ পুরো প্রশ্ন-তালিকা দুইবার
     // scan হতো (লক্ষ প্রশ্নে মেনু slow)। এখন group করে এক pass।
+    // Count Store-এ data বদলালে একবার হিসাব; build-এ scan নয়।
     final Map<(String, bool, int, String), int> grouped =
-        <(String, bool, int, String), int>{};
-    for (final Question q in Store.instance.questions) {
-      if (!classVisibleIn(q.classNo, classNo)) continue;
-      final (String, bool, int, String) key = (
-        q.subject,
-        questionIsEnglishVersion(q.subject, q.sourceLabel, q.division),
-        normalizeClassNo(q.classNo),
-        q.division,
-      );
-      grouped[key] = (grouped[key] ?? 0) + 1;
-    }
+        Store.instance.groupCounts;
     int countFor(String sub, {bool exact = false}) {
       final String? banglaOfEv = banglaSubjectForEnglishVersion(sub);
       int total = 0;
       grouped.forEach(((String, bool, int, String) key, int n) {
         final (String qSub, bool evQ, int qClass, String _) = key;
+        if (!classVisibleIn(qClass, classNo)) return;
         if (exact && qClass != normalizeClassNo(classNo)) return;
         final bool match = banglaOfEv != null
             ? evQ &&
@@ -1187,6 +1224,7 @@ class SubjectScreen extends StatelessWidget {
       final String? banglaOfEv = banglaSubjectForEnglishVersion(sub);
       for (final (String, bool, int, String) key in grouped.keys) {
         final (String qSub, bool evQ, int qClass, String qDiv) = key;
+        if (!classVisibleIn(qClass, classNo)) continue;
         final bool match = banglaOfEv != null
             ? evQ &&
                 (qSub == sub ||
@@ -1220,12 +1258,15 @@ class SubjectScreen extends StatelessWidget {
       // Cache-এ প্রশ্ন না থাকলে আগে শুধু এই বিষয়ের pack টেনে
       // সরাসরি ঢোকে (prefetch চললে ওই কাজেই যোগ দেয়)।
       if (count == 0) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr('প্রশ্ন লোড হচ্ছে…', 'Loading questions…'))));
         try {
-          await AuthController.instance
-              .downloadPack(classNo, sub, division: division);
+          await showPackDownloading(
+            context,
+            AuthController.instance
+                .downloadPack(classNo, sub, division: division),
+            sub,
+          );
         } catch (_) {}
+        if (!context.mounted) return;
       } else {
         AuthController.instance
             .maybeRefreshPack(classNo, sub, division: division);
@@ -1331,7 +1372,31 @@ class ChapterShelfScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final List<String> chapters =
         Store.instance.chaptersWithRemote(subject, classNo);
-    void openChapter(String chapter) {
+    // এক pass-এ অধ্যায়ের count (আগে প্রতি অধ্যায়ে পুরো তালিকা scan)।
+    final Map<String, int> chapterCounts = <String, int>{};
+    final Map<String, int> chapterDone = <String, int>{};
+    for (final Question q
+        in Store.instance.questionsForSubject(classNo, subject)) {
+      if (!questionMatchesSubject(q, classNo, subject)) continue;
+      chapterCounts[q.chapter] = (chapterCounts[q.chapter] ?? 0) + 1;
+      if (Store.instance.reactions.containsKey(q.id)) {
+        chapterDone[q.chapter] = (chapterDone[q.chapter] ?? 0) + 1;
+      }
+    }
+    void openChapter(String chapter) async {
+      // অধ্যায়ে cache-এর প্রশ্ন না থাকলে download হচ্ছে দেখিয়ে
+      // শুধু ওই অধ্যায়ের প্রশ্ন টেনে তারপর খোলে।
+      if (chapter.isNotEmpty && (chapterCounts[chapter] ?? 0) == 0) {
+        try {
+          await showPackDownloading(
+            context,
+            AuthController.instance.downloadPack(classNo, subject,
+                division: division, chapter: chapter),
+            chapter,
+          );
+        } catch (_) {}
+        if (!context.mounted) return;
+      }
       if (readMode) {
         Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => ChapterSheetScreen(
@@ -1350,17 +1415,6 @@ class ChapterShelfScreen extends StatelessWidget {
       }
     }
 
-    // এক pass-এ অধ্যায়ের count (আগে প্রতি অধ্যায়ে পুরো তালিকা scan)।
-    final Map<String, int> chapterCounts = <String, int>{};
-    final Map<String, int> chapterDone = <String, int>{};
-    for (final Question q in Store.instance.questions) {
-      if (!classVisibleIn(q.classNo, classNo)) continue;
-      if (!questionMatchesSubject(q, classNo, subject)) continue;
-      chapterCounts[q.chapter] = (chapterCounts[q.chapter] ?? 0) + 1;
-      if (Store.instance.reactions.containsKey(q.id)) {
-        chapterDone[q.chapter] = (chapterDone[q.chapter] ?? 0) + 1;
-      }
-    }
     return Scaffold(
       appBar: AppBar(leading: exameliaBackButton(context), title: Text(subject)),
       body: Center(
@@ -1426,9 +1480,9 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<Question> qs = Store.instance.questions
+    final List<Question> qs = Store.instance
+        .questionsForSubject(widget.classNo, widget.subject)
         .where((Question q) =>
-            classVisibleIn(q.classNo, widget.classNo) &&
             q.subject == widget.subject &&
             (widget.chapter.isEmpty || q.chapter == widget.chapter))
         .toList();
@@ -1646,10 +1700,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
         !result.contains('english_version')) {
       result.add('english_version');
     }
-    for (final Question e in Store.instance.questions) {
-      if (!classVisibleIn(e.classNo, _classNo) ||
-          !subjectMatchesInClass(e.classNo, e.subject, _classNo,
-              banglaSubjectForEnglishVersion(_subject) ?? _subject)) {
+    for (final Question e
+        in Store.instance.questionsForSubject(_classNo, _subject)) {
+      if (!subjectMatchesInClass(e.classNo, e.subject, _classNo,
+          banglaSubjectForEnglishVersion(_subject) ?? _subject)) {
         continue;
       }
       // Admission প্রশ্নের আসল source (book/general) filter-এ নয়,
@@ -1681,8 +1735,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   List<Question> _computeFiltered() {
     final String q = _search.trim().toLowerCase();
-    return Store.instance.questions.where((Question e) {
-      if (!classVisibleIn(e.classNo, _classNo)) return false;
+    // শুধু এই বিষয়ের প্রশ্ন scan হয় (index), পুরো ৭৫ হাজার নয়:
+    // chapter tap-এ সঙ্গে সঙ্গে cache-এর প্রশ্ন দেখা যায়।
+    return Store.instance
+        .questionsForSubject(_classNo, _subject)
+        .where((Question e) {
       final bool isAdmissionInHsc =
           _classNo == 11 && normalizeClassNo(e.classNo) == 13;
       if (_classNo > 8 &&
@@ -1869,10 +1926,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final Map<String, int> boardCount = <String, int>{};
     final Map<String, int> yearCount = <String, int>{};
     final Map<String, int> chapterCount = <String, int>{};
-    for (final Question e in Store.instance.questions) {
-      if (!classVisibleIn(e.classNo, _classNo) || e.subject != _subject) {
-        continue;
-      }
+    for (final Question e
+        in Store.instance.questionsForSubject(_classNo, _subject)) {
+      if (e.subject != _subject) continue;
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -2511,7 +2567,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ],
             ),
             actions: <Widget>[
-              managementButton(context),
+              // পরিচালনা শুধু প্রশ্ন বানানোতে (edit যেখানে হয়)।
+              if (widget.makeMode) managementButton(context),
               IconButton(
                   tooltip: 'Filter',
                   icon: Badge(
@@ -3395,7 +3452,11 @@ class _SortScreenState extends State<SortScreen> {
 
   List<Question> _pool({String type = ''}) {
     final Set<String> have = _list.map((Question q) => q.id).toSet();
-    return Store.instance.questions.where((Question q) {
+    final Iterable<Question> base = _list.isEmpty
+        ? Store.instance.questions
+        : Store.instance
+            .questionsForSubject(_list.first.classNo, _list.first.subject);
+    return base.where((Question q) {
       if (have.contains(q.id)) return false;
       if (_list.isNotEmpty &&
           (!classVisibleIn(q.classNo, _list.first.classNo) ||
@@ -4441,12 +4502,16 @@ class PracticeScreen extends StatefulWidget {
 class _PracticeScreenState extends State<PracticeScreen> {
   final Map<String, int> _answers = <String, int>{};
   final Set<String> _done = <String>{};
+  // সঠিক উত্তরের index একবার হিসাব (প্রতি answer/build-এ নয়)।
+  late final Map<String, int?> _correct = <String, int?>{
+    for (final Question q in widget.questions) q.id: correctOptionIndex(q),
+  };
 
   String get _feedbackSummary {
     int right = 0;
     int wrong = 0;
     for (final Question q in widget.questions) {
-      final int? c = correctOptionIndex(q);
+      final int? c = _correct[q.id];
       if (c == null || !_answers.containsKey(q.id)) continue;
       if (_answers[q.id] == c) {
         right++;
@@ -4474,7 +4539,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
       appBar: AppBar(
         leading: exameliaBackButton(context),
         title: Text(widget.title),
-        actions: <Widget>[managementButton(context)],
       ),
       body: Column(
         children: <Widget>[
@@ -5072,7 +5136,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   }
 
   /// A4 পৃষ্ঠায় যতটুকু আটে ততটুকু — লেখার দৈর্ঘ্য ধরে পৃষ্ঠা ভাগ।
-  List<List<Question>> get _pages {
+  late final List<List<Question>> _pages = _computePages();
+  List<List<Question>> _computePages() {
     final List<List<Question>> pages = <List<Question>>[];
     List<Question> cur = <Question>[];
     int used = 0;
@@ -6039,7 +6104,15 @@ class _SearchScreenState extends State<SearchScreen> {
 
   List<Question> _computeResults() {
     final String q = _query.trim().toLowerCase();
-    return Store.instance.questions.where((Question e) {
+    // বিষয় বাছা থাকলে শুধু ওই বিষয় scan; ফল সর্বোচ্চ ২০০টা
+    // (পুরো ৭৫ হাজারে প্রতি অক্ষরে scan নয়)।
+    final Iterable<Question> base = (_subject.isNotEmpty && _classNo != null)
+        ? Store.instance.questionsForSubject(_classNo!, _subject)
+        : Store.instance.questions;
+    final List<Question> out = <Question>[];
+    for (final Question e in base) {
+      if (out.length >= 200) break;
+      final bool ok = () {
       if (_classNo != null && !classVisibleIn(e.classNo, _classNo!)) {
         return false;
       }
@@ -6055,8 +6128,11 @@ class _SearchScreenState extends State<SearchScreen> {
           !e.options.any((String o) => o.toLowerCase().contains(q))) {
         return false;
       }
-      return true;
-    }).toList();
+        return true;
+      }();
+      if (ok) out.add(e);
+    }
+    return out;
   }
 
   List<String> get _subjectOptions {
@@ -6065,9 +6141,12 @@ class _SearchScreenState extends State<SearchScreen> {
       return _cachedSubjects!;
     }
     final Set<String> s = <String>{};
-    for (final Question e in Store.instance.questions) {
-      if (_classNo == null || classVisibleIn(e.classNo, _classNo!)) {
-        s.add(e.subject);
+    for (final String key in Store.instance.groupCounts.keys
+        .map(((String, bool, int, String) k) => '${k.$3}|${k.$1}')) {
+      final int bar = key.indexOf('|');
+      final int c = int.tryParse(key.substring(0, bar)) ?? 0;
+      if (_classNo == null || classVisibleIn(c, _classNo!)) {
+        s.add(key.substring(bar + 1));
       }
     }
     final List<String> result = s.toList()..sort();
@@ -6311,8 +6390,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   final TextEditingController _name = TextEditingController();
 
   List<Question> get _pool {
-    return Store.instance.questions.where((Question e) {
-      if (!classVisibleIn(e.classNo, _classNo)) return false;
+    return Store.instance
+        .questionsForSubject(_classNo, _subject)
+        .where((Question e) {
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -6601,8 +6681,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   double _negative = 0;
 
   List<Question> get _pool {
-    return Store.instance.questions.where((Question e) {
-      if (!classVisibleIn(e.classNo, _classNo)) return false;
+    return Store.instance
+        .questionsForSubject(_classNo, _subject)
+        .where((Question e) {
       if (_classNo > 8 &&
           !subjectVisibleInDivision(
               _classNo, e.subject, e.division, _division)) {
@@ -7612,7 +7693,20 @@ class _FormulaChapter {
 /// chapters না থাকলে flat formulas[]-কে প্রতিটা সূত্রের chapter
 /// অনুযায়ী ভাগ করা হয়, chapter-ও না থাকলে একটাই “সব সূত্র”
 /// অধ্যায় — যাতে যেকোনো পুরনো pack-ও ভেঙে না পড়ে।
+final Map<int, List<_FormulaChapter>> _formulaCache =
+    <int, List<_FormulaChapter>>{};
+
 List<_FormulaChapter> _formulaChapters(String json) {
+  final int key = Object.hash(json.length, json.hashCode);
+  final List<_FormulaChapter>? hit = _formulaCache[key];
+  if (hit != null) return hit;
+  final List<_FormulaChapter> out = _parseFormulaChapters(json);
+  if (_formulaCache.length > 8) _formulaCache.clear();
+  _formulaCache[key] = out;
+  return out;
+}
+
+List<_FormulaChapter> _parseFormulaChapters(String json) {
   dynamic decoded;
   try {
     decoded = jsonDecode(json);
