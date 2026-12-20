@@ -94,6 +94,34 @@ jobs:
                       'android:name=".MainActivity"\n            android:launchMode="singleTop"\n            android:exported="true"',
                       1,
                   )
+              # In-app update: notification + APK install permission,
+              # FileProvider diye cache-er APK installer-e deowa.
+              for perm in ("POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES"):
+                  if perm not in text:
+                      text = text.replace(
+                          "<application",
+                          '<uses-permission android:name="android.permission.'
+                          + perm + '"/>\n    <application',
+                          1,
+                      )
+              if "fileprovider" not in text:
+                  prov = (
+                      '        <provider android:name="androidx.core.content.FileProvider" '
+                      'android:authorities="com.examelia.examelia.fileprovider" '
+                      'android:exported="false" android:grantUriPermissions="true">\n'
+                      '            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" '
+                      'android:resource="@xml/file_paths"/>\n'
+                      '        </provider>\n'
+                  )
+                  text = text.replace("    </application>", prov + "    </application>", 1)
+              xml_dir = pathlib.Path("android/app/src/main/res/xml")
+              xml_dir.mkdir(parents=True, exist_ok=True)
+              (xml_dir / "file_paths.xml").write_text(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<paths><cache-path name="cache" path="."/>'
+                  '<files-path name="files" path="."/></paths>\n',
+                  encoding="utf-8",
+              )
               manifest.write_text(text, encoding="utf-8")
               print("Manifest label set to Examelia")
               assert 'android:scheme="examelia"' in text, "deep link missing"
@@ -102,10 +130,18 @@ jobs:
           _kotlin_lines = [
               'package __PKG__',
               '',
+              'import android.app.NotificationChannel',
+              'import android.app.NotificationManager',
+              'import android.app.PendingIntent',
               'import android.content.ContentValues',
+              'import android.content.Context',
+              'import android.content.Intent',
+              'import android.content.pm.PackageManager',
+              'import android.net.Uri',
               'import android.os.Build',
               'import android.os.Environment',
               'import android.provider.MediaStore',
+              'import android.provider.Settings',
               'import io.flutter.embedding.android.FlutterActivity',
               'import io.flutter.embedding.engine.FlutterEngine',
               'import io.flutter.plugin.common.MethodChannel',
@@ -113,6 +149,74 @@ jobs:
               'import java.io.FileOutputStream',
               '',
               'class MainActivity : FlutterActivity() {',
+              '    @Volatile private var updPct = -1',
+              '    @Volatile private var updState = "idle"',
+              '    @Volatile private var updCode = ""',
+              '',
+              '    // In-app update: APK cache-e download, tarpor installer.',
+              '    private fun downloadAndInstallApk(url: String) {',
+              '        updPct = -1; updState = "downloading"; updCode = ""',
+              '        Thread {',
+              '            try {',
+              '                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection',
+              '                conn.instanceFollowRedirects = true',
+              '                conn.connectTimeout = 20000; conn.readTimeout = 60000',
+              '                conn.setRequestProperty("User-Agent", "Examelia")',
+              '                if (conn.responseCode !in 200..299) { updState = "error"; updCode = "UDL" + conn.responseCode; return@Thread }',
+              '                val total = conn.contentLengthLong',
+              '                val out = File(cacheDir, "examelia-update.apk")',
+              '                conn.inputStream.use { inp ->',
+              '                    FileOutputStream(out).use { fos ->',
+              '                        val buf = ByteArray(64 * 1024); var got = 0L',
+              '                        while (true) {',
+              '                            val n = inp.read(buf); if (n < 0) break',
+              '                            fos.write(buf, 0, n); got += n',
+              '                            if (total > 0) updPct = (got * 100 / total).toInt()',
+              '                        }',
+              '                    }',
+              '                }',
+              '                if (out.length() < 1000000) { updState = "error"; updCode = "UDL2"; return@Thread }',
+              '                updPct = 100; updState = "installing"',
+              '                runOnUiThread {',
+              '                    try {',
+              '                        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {',
+              '                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))',
+              '                            updState = "error"; updCode = "UIN1"; return@runOnUiThread',
+              '                        }',
+              '                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", out)',
+              '                        val i = Intent(Intent.ACTION_VIEW).apply {',
+              '                            setDataAndType(uri, "application/vnd.android.package-archive")',
+              '                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)',
+              '                        }',
+              '                        startActivity(i); updState = "done"',
+              '                    } catch (e: Exception) { updState = "error"; updCode = "UIN2" }',
+              '                }',
+              '            } catch (e: Exception) { updState = "error"; updCode = "UDL3" }',
+              '        }.start()',
+              '    }',
+              '',
+              '    private fun showUpdateNotification(title: String, body: String) {',
+              '        try {',
+              '            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {',
+              '                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4801)',
+              '            }',
+              '            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager',
+              '            if (Build.VERSION.SDK_INT >= 26) {',
+              '                nm.createNotificationChannel(NotificationChannel("app_update", "App updates", NotificationManager.IMPORTANCE_HIGH))',
+              '            }',
+              '            val launch = packageManager.getLaunchIntentForPackage(packageName)',
+              '            val pi = if (launch == null) null else PendingIntent.getActivity(this, 4801, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)',
+              '            var icon = resources.getIdentifier("ic_launcher", "mipmap", packageName)',
+              '            if (icon == 0) icon = android.R.drawable.stat_sys_download_done',
+              '            val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(this, "app_update") else android.app.Notification.Builder(this)',
+              '            b.setSmallIcon(icon).setContentTitle(title).setContentText(body)',
+              '                .setStyle(android.app.Notification.BigTextStyle().bigText(body))',
+              '                .setAutoCancel(true)',
+              '            if (pi != null) b.setContentIntent(pi)',
+              '            nm.notify(4801, b.build())',
+              '        } catch (e: Exception) { }',
+              '    }',
+              '',
               '    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {',
               '        super.configureFlutterEngine(flutterEngine)',
               '        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "examelia/downloads")',
@@ -127,6 +231,28 @@ jobs:
               '                    }',
               '                } else {',
               '                    result.notImplemented()',
+              '                }',
+              '            }',
+              '        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "examelia/app")',
+              '            .setMethodCallHandler { call, result ->',
+              '                when (call.method) {',
+              '                    "deviceSupport" -> result.success(mapOf("sdk" to Build.VERSION.SDK_INT, "abis" to Build.SUPPORTED_ABIS.toList()))',
+              '                    "downloadAndInstallApk" -> { downloadAndInstallApk(call.argument<String>("url") ?: ""); result.success(null) }',
+              '                    "updateProgress" -> result.success(mapOf("pct" to updPct, "state" to updState, "code" to updCode))',
+              '                    "showUpdateNotification" -> { showUpdateNotification(call.argument<String>("title") ?: "Examelia", call.argument<String>("body") ?: ""); result.success(null) }',
+              '                    "fetchUrl" -> {',
+              '                        val url = call.argument<String>("url") ?: ""',
+              '                        Thread {',
+              '                            try {',
+              '                                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection',
+              '                                conn.connectTimeout = 15000; conn.readTimeout = 15000',
+              '                                conn.setRequestProperty("Cache-Control", "no-cache")',
+              '                                val body = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().readText() else ""',
+              '                                runOnUiThread { result.success(body) }',
+              '                            } catch (e: Exception) { runOnUiThread { result.success("") } }',
+              '                        }.start()',
+              '                    }',
+              '                    else -> result.notImplemented()',
               '                }',
               '            }',
               '    }',
@@ -444,7 +570,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           EXAMELIA_SUPABASE_URL: ${{ secrets.EXAMELIA_SUPABASE_URL }}
           EXAMELIA_SUPABASE_ANON_KEY: ${{ secrets.EXAMELIA_SUPABASE_ANON_KEY }}
-        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
+        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=EXAMELIA_BUILD=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
 
       - name: Remove x86_64 APK (phone-e lage na)
         run: rm -f build/app/outputs/flutter-apk/app-x86_64-release.apk
@@ -460,12 +586,19 @@ jobs:
       # APK artifact আগের মতোই থাকে সরাসরি share করার জন্য।
 
   build-web:
+    needs: build
     runs-on: ubuntu-latest
     env:
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download APKs (in-app update hosting-er jonno)
+        uses: actions/download-artifact@v4
+        with:
+          name: examelia-apk
+          path: apk-artifact
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -681,8 +814,36 @@ jobs:
         env:
           EXAMELIA_SUPABASE_URL: ${{ secrets.EXAMELIA_SUPABASE_URL }}
           EXAMELIA_SUPABASE_ANON_KEY: ${{ secrets.EXAMELIA_SUPABASE_ANON_KEY }}
-        run: flutter build web --release --build-number=${{ github.run_number }} --dart-define=EXAMELIA_BUILD=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
+        run: flutter build web --release --dart-define=EXAMELIA_BUILD=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
 
+
+      # APK + update.json ek deploy-e hosting-e: mobile app ekhan
+      # thekei notun version check kore in-app download/install kore.
+      - name: Copy APKs + update.json to hosting
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          mkdir -p build/web/apk
+          cp apk-artifact/app-arm64-v8a-release.apk build/web/apk/
+          cp apk-artifact/app-armeabi-v7a-release.apk build/web/apk/
+          ls -lh build/web/apk/
+          python3 - <<'PYEOF'
+          import json, os, pathlib, re
+          def read(p):
+              f = pathlib.Path(p)
+              return f.read_text(encoding='utf-8').strip() if f.exists() else ''
+          m = re.search(r'^version:\s*([0-9.]+)', read('pubspec.yaml'), re.M)
+          data = {
+              'build': int(os.environ['RUN_NUMBER']),
+              'version': m.group(1) if m else '',
+              'notes': read('release_notes.txt') or 'নতুন আপডেট এসেছে।',
+          }
+          pathlib.Path('build/web/update.json').write_text(
+              json.dumps(data, ensure_ascii=False), encoding='utf-8')
+          pathlib.Path('build/web/version.json').write_text(
+              json.dumps(data, ensure_ascii=False), encoding='utf-8')
+          print('update.json', data)
+          PYEOF
 
       - name: firebase.json na thakle baniye nao
         run: |
