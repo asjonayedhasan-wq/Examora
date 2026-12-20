@@ -696,7 +696,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         padding: const EdgeInsets.all(14),
         child: Column(
           children: <Widget>[
-            Icon(icon, color: kPrimary, size: 26),
+            Icon(icon, color: kPrimary, size: 38),
             const SizedBox(height: 5),
             Text(value == null ? '…' : '$value',
                 style:
@@ -724,26 +724,31 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             if (mounted) _load();
           },
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              // সব মাঝখানে: বড় topic icon, তার নিচে নাম ও বিবরণ।
+              crossAxisAlignment: CrossAxisAlignment.center,
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
                 Container(
-                  width: 44,
-                  height: 44,
+                  width: 72,
+                  height: 72,
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.13),
-                    borderRadius: BorderRadius.circular(12),
+                    color: color.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                        color: color.withValues(alpha: 0.35), width: 2),
                   ),
-                  child: Icon(icon, color: color, size: 24),
+                  child: Icon(icon, color: color, size: 40),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 9),
                 Text(title,
+                    textAlign: TextAlign.center,
                     style: const TextStyle(
-                        fontSize: 15.5, fontWeight: FontWeight.w800)),
+                        fontSize: 15.5, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 3),
                 Text(sub,
+                    textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, color: kMuted, height: 1.35),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis),
@@ -790,45 +795,45 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   physics: const NeverScrollableScrollPhysics(),
                   mainAxisSpacing: 10,
                   crossAxisSpacing: 10,
-                  childAspectRatio: wide ? 1.55 : 1.18,
+                  childAspectRatio: wide ? 1.35 : 0.98,
                   children: <Widget>[
                     action(
-                        Icons.upload_file_outlined,
+                        Icons.file_upload,
                         tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
                         tr('একসাথে অনেক প্রশ্ন database-এ',
                             'Many questions at once'),
                         const Color(0xFF0E7569),
                         () => push(const AuthorBulkImportScreen())),
                     action(
-                        Icons.cloud_upload_outlined,
+                        Icons.functions,
                         tr('সূত্র / File storage', 'Formulas / file storage'),
                         tr('সূত্রের JSON bucket-এ আপলোড',
                             'Upload formula JSON'),
                         const Color(0xFF7C3AED),
                         () => push(const AuthorFileStorageUploadScreen())),
                     action(
-                        Icons.add_circle_outline,
+                        Icons.edit_note,
                         tr('নতুন প্রশ্ন যোগ', 'Add a question'),
                         tr('একটা করে প্রশ্ন লিখে যোগ',
                             'Write one question'),
                         const Color(0xFFB45309),
                         () => push(const AuthorQuestionFormScreen())),
                     action(
-                        Icons.list_alt,
+                        Icons.manage_search,
                         tr('প্রশ্ন দেখো / বদলাও', 'View / edit questions'),
                         tr('Full filter দিয়ে খুঁজে বদলাও',
                             'Find with full filter'),
                         const Color(0xFF2563EB),
                         () => push(const AuthorQuestionListScreen())),
                     action(
-                        Icons.visibility_off_outlined,
+                        Icons.visibility_off,
                         tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden'),
                         tr('ঠিক করে main bank-এ publish',
                             'Fix and publish'),
                         const Color(0xFFDB2777),
                         () => push(const AuthorHiddenScreen())),
                     action(
-                        Icons.people_outline,
+                        Icons.groups,
                         tr('User ও পরিচালক', 'Users & managers'),
                         tr('তালিকা, পরিচালক করা/সরানো',
                             'List and manager access'),
@@ -852,7 +857,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                     _tile(tr('খসড়া / লুকানো', 'Draft / hidden'),
                         _counts?['draft'], Icons.visibility_off),
                     _tile(tr('মোট User', 'Total users'), _counts?['users'],
-                        Icons.people_outline),
+                        Icons.groups),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -2514,7 +2519,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           const SizedBox(height: 14),
           ElevatedButton.icon(
             onPressed: _busy ? null : _pickFiles,
-            icon: const Icon(Icons.upload_file_outlined),
+            icon: const Icon(Icons.file_upload),
             label: Text(_busy
                 ? tr('আপলোড হচ্ছে…', 'Uploading…')
                 : tr('ফাইল বেছে আপলোড', 'Pick file(s) to upload')),
@@ -2935,7 +2940,7 @@ class _AuthorFileStorageUploadScreenState
           const SizedBox(height: 8),
           ElevatedButton.icon(
             onPressed: _busy ? null : _pickFiles,
-            icon: const Icon(Icons.cloud_upload_outlined),
+            icon: const Icon(Icons.functions),
             label: Text(_busy
                 ? tr('আপলোড হচ্ছে…', 'Uploading…')
                 : tr('JSON ফাইল বেছে আপলোড',

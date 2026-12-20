@@ -1,6 +1,7 @@
 // Examelia local storage (offline, phone-er vitorei thake).
 // shared_preferences diye JSON hisebe question ar set save hoy.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -71,6 +72,7 @@ class Question {
     this.year = '',
     this.institution = '',
     this.answer = '',
+    this.explanation = '',
     this.sourceLabel = '',
   });
 
@@ -87,6 +89,7 @@ class Question {
   String year;
   String institution; // স্কুল/কলেজের নাম
   String answer; // উত্তর (বইয়ের উত্তরমালা থেকে বা নিজে দেওয়া); না থাকলে ফাঁকা
+  String explanation; // MCQ ব্যাখ্যা (Practice/উত্তর দেখায়; paper/PDF-তে কখনো নয়)
   String sourceLabel; // লেখক/প্রকাশনীর নাম (Supabase থেকে এলে); না থাকলে ফাঁকা
 
   Map<String, dynamic> toJson() {
@@ -104,6 +107,7 @@ class Question {
       'year': year,
       'institution': institution,
       'answer': answer,
+      'explanation': explanation,
       'sourceLabel': sourceLabel,
     };
   }
@@ -164,6 +168,7 @@ class Question {
       year: (j['year'] ?? '').toString(),
       institution: (j['institution'] ?? '').toString(),
       answer: (j['answer'] ?? '').toString(),
+      explanation: (j['explanation'] ?? '').toString(),
       sourceLabel: (j['sourceLabel'] ?? j['source_label'] ?? '').toString(),
     );
   }
@@ -285,22 +290,39 @@ class Store extends ChangeNotifier {
     _tombstoneIds = tombstones.map(remapQuestionId).toSet();
     _rebuildQuestions();
     notifyListeners();
-    // Cache ব্যর্থ হলেও (web localStorage quota) প্রশ্ন মেমরিতে থাকবে।
+    // Cache লেখা UI আটকাবে না: page-এর পর page merge এলেও
+    // পুরো cache বারবার encode না করে ২ সেকেন্ডে একবার,
+    // আলাদা isolate-এ encode হয়ে background-এ সেভ হয়।
     if (!persist) return;
-    // Web-এ localStorage ছোট: বড় cache encode করতেই সময়/মেমরি
-    // যেত, সেভও হতো না — ৬ হাজারের বেশি হলে encode-ই করা হয় না
-    // (প্রশ্ন মেমরিতে থাকে, বিষয়-pack আবার টানা যায়)।
     if (kIsWeb && remote.length > 6000) return;
+    _scheduleCachePersist();
+  }
+
+  Timer? _cachePersistTimer;
+
+  void _scheduleCachePersist() {
+    _cachePersistTimer?.cancel();
+    _cachePersistTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(_persistRemoteCache());
+    });
+  }
+
+  Future<void> _persistRemoteCache() async {
     try {
-      final String encoded = jsonEncode(<String, dynamic>{
-        'questions': remote.map((Question q) => q.toJson()).toList(),
-        'tombstones': tombstones.toList(),
-      });
+      final List<Map<String, dynamic>> rows =
+          _remoteQuestions.map((Question q) => q.toJson()).toList();
+      final List<String> tombs = _tombstoneIds.toList();
+      final String encoded = await compute(
+        _encodeRemoteCache,
+        <String, dynamic>{'questions': rows, 'tombstones': tombs},
+      );
       if (!kIsWeb || encoded.length < 3500000) {
         final SharedPreferences prefs = await SharedPreferences.getInstance();
         await prefs.setString(_remoteCacheKey, encoded);
       }
-    } catch (_) {}
+    } catch (_) {
+      // Cache ব্যর্থ হলেও (web quota) প্রশ্ন মেমরিতে থাকে।
+    }
   }
 
   List<Question> get remoteQuestions =>
@@ -728,3 +750,6 @@ int? correctOptionIndex(Question q) {
   }
   return null;
 }
+
+
+String _encodeRemoteCache(Map<String, dynamic> data) => jsonEncode(data);

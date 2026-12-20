@@ -26,9 +26,14 @@ Future<void> main() async {
 }
 
 Future<void> _boot() async {
-  try {
-    await Store.instance.load().timeout(const Duration(seconds: 20));
-  } catch (_) {}
+  // Cache আর session পাশাপাশি: Home/বই local data থেকে সঙ্গে
+  // সঙ্গে, প্রশ্ন background-এ sync হয় — network-এর অপেক্ষা নয়।
+  unawaited(AuthController.instance.loadCachedSignedIn());
+  unawaited(() async {
+    try {
+      await Store.instance.load().timeout(const Duration(seconds: 20));
+    } catch (_) {}
+  }());
   try {
     await AuthController.instance.init();
   } catch (_) {
@@ -138,7 +143,11 @@ class ExameliaApp extends StatelessWidget {
             builder: (BuildContext context, Widget? child) {
               switch (AuthController.instance.phase) {
                 case AuthPhase.loading:
-                  return const AuthLoadingScreen();
+                  // আগের login cache থাকলে Home সঙ্গে সঙ্গে (offline-ও);
+                  // না থাকলে loading।
+                  return AuthController.instance.cachedSignedIn
+                      ? const Shell()
+                      : const AuthLoadingScreen();
                 case AuthPhase.setupNeeded:
                   return const SetupNeededScreen();
                 case AuthPhase.signedOut:

@@ -184,6 +184,30 @@ class AuthController extends ChangeNotifier {
   /// set শেষ না হওয়া পর্যন্ত session থাকলেও Home-এ যাবে না।
   bool signupHold = false;
 
+  /// আগেরবার login করা থাকলে Home/বই cache থেকে সঙ্গে সঙ্গে
+  /// দেখাবে (network-এর অপেক্ষা নয়); session যাচাই background-এ।
+  bool cachedSignedIn = false;
+  static const String _cachedSignedInKey = 'examelia_cached_signed_in_v1';
+
+  Future<void> loadCachedSignedIn() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      cachedSignedIn = prefs.getBool(_cachedSignedInKey) ?? false;
+      if (cachedSignedIn) notifyListeners();
+    } catch (_) {}
+  }
+
+  void _rememberSignedIn(bool value) {
+    cachedSignedIn = value;
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setBool(_cachedSignedInKey, value);
+      } catch (_) {}
+    }());
+  }
+
   SupabaseClient get _db => Supabase.instance.client;
   User? get user => supabaseConfigured ? _db.auth.currentUser : null;
   bool get signedIn => phase == AuthPhase.signedIn;
@@ -343,6 +367,7 @@ class AuthController extends ChangeNotifier {
         return;
       }
       unawaited(_rememberSetupDone(u.id));
+      _rememberSignedIn(true);
       phase = AuthPhase.signedIn;
       notifyListeners();
       unawaited(_loadCachedRole(u.id));
@@ -801,6 +826,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    _rememberSignedIn(false);
     await _db.auth.signOut();
     profile = null;
     isAuthor = false;
@@ -1046,6 +1072,7 @@ class AuthController extends ChangeNotifier {
       year: (r['year'] ?? '').toString(),
       institution: (r['institution'] ?? '').toString(),
       answer: (r['answer'] ?? '').toString(),
+      explanation: (r['explanation'] ?? '').toString(),
       sourceLabel: (r['source_label'] ?? '').toString(),
     );
   }
@@ -1067,14 +1094,19 @@ class AuthController extends ChangeNotifier {
       'year': q.year,
       'institution': q.institution,
       'answer': q.answer,
+      // SQL না চালানো থাকলে খালি ব্যাখ্যায় import আটকাবে না।
+      if (q.explanation.isNotEmpty) 'explanation': q.explanation,
       'is_published': published,
       'is_deleted': deleted,
     };
   }
 
   static const String _syncCursorKey = 'examelia_sync_cursor_v1';
-  static const String _qCols =
-      'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,updated_at';
+  // explanation column SQL চালানোর আগ পর্যন্ত select-এ থাকলে
+  // error এলে column ছাড়া retry হয় (_fetchPage) — sync ভাঙে না।
+  static bool _explColMissing = false;
+  static String get _qCols =>
+      'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'},updated_at';
 
   /// এক page, retry + timeout সহ। শেষ error-টাই throw হয় (আসল কারণ)।
   Future<List<dynamic>> _fetchPage(Future<List<dynamic>> Function() run,
@@ -1085,6 +1117,10 @@ class AuthController extends ChangeNotifier {
         return await run().timeout(const Duration(seconds: 25));
       } catch (e) {
         lastErr = e;
+        if (!_explColMissing && e.toString().contains('explanation')) {
+          _explColMissing = true;
+          continue;
+        }
         if (attempt + 1 < attempts) {
           await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
         }
@@ -2184,6 +2220,7 @@ class AuthController extends ChangeNotifier {
       'year': v(<String>['year']),
       'institution': v(<String>['institution']),
       'answer': v(<String>['answer', 'ans_ocr']),
+      'explanation': v(<String>['explanation']),
       'is_published': false,
       'is_deleted': false,
       '_file': true,
