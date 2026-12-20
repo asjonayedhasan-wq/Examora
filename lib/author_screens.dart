@@ -1021,8 +1021,11 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     if (mounted) setState(() => _rowsLoading = false);
   }
 
+  final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
+
   void _changed(void Function() apply) {
     setState(apply);
+    _filterTick.value++;
     _loadRows(reset: true);
   }
 
@@ -1078,6 +1081,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: DropdownButtonFormField<String>(
+        key: ValueKey<String>('$label|$value'),
         initialValue: values.contains(value) ? value : '',
         isExpanded: true,
         decoration: InputDecoration(labelText: label),
@@ -1095,12 +1099,153 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     );
   }
 
+  Widget _hiddenFilterPanel() {
+    return Card(
+  color: Colors.white,
+  child: Padding(
+    padding: const EdgeInsets.all(12),
+    child: Column(
+      children: <Widget>[
+        _dropdown(
+          label: tr('ক্লাস', 'Class'),
+          value: _classNo?.toString() ?? '',
+          options: _options('class_no', 'class'),
+          labelOf: (String v) =>
+              classLabel(int.tryParse(v) ?? 1),
+          onChanged: (String v) => _changed(() {
+            _classNo = int.tryParse(v);
+            _division = '';
+            _subject = '';
+            _chapter = '';
+            _source = '';
+            _board = '';
+            _year = '';
+            _type = '';
+          }),
+        ),
+        _dropdown(
+          label: tr('বিভাগ / গ্রুপ', 'Division / group'),
+          value: _division,
+          options: _options('division', 'division'),
+          labelOf: divisionLabel,
+          onChanged: (String v) => _changed(() {
+            _division = v;
+            _subject = '';
+            _chapter = '';
+          }),
+        ),
+        _dropdown(
+          label: tr('বিষয়', 'Subject'),
+          value: _subject,
+          options: _options('subject', 'subject'),
+          labelOf: (String v) => v,
+          onChanged: (String v) => _changed(() {
+            _subject = v;
+            _chapter = '';
+          }),
+        ),
+        _dropdown(
+          label: tr('অধ্যায়', 'Chapter'),
+          value: _chapter,
+          options: _options('chapter', 'chapter'),
+          labelOf: (String v) => v,
+          onChanged: (String v) =>
+              _changed(() => _chapter = v),
+        ),
+        _dropdown(
+          label: tr('উৎস', 'Source'),
+          value: _source,
+          options: _options('source', 'source'),
+          labelOf: sourceLabelOf,
+          onChanged: (String v) =>
+              _changed(() => _source = v),
+        ),
+        _dropdown(
+          label: tr('বোর্ড', 'Board'),
+          value: _board,
+          options: _options('board', 'board'),
+          labelOf: boardTitle,
+          onChanged: (String v) =>
+              _changed(() => _board = v),
+        ),
+        _dropdown(
+          label: tr('সাল', 'Year'),
+          value: _year,
+          options: _options('year', 'year'),
+          labelOf: (String v) => v,
+          onChanged: (String v) =>
+              _changed(() => _year = v),
+        ),
+        _dropdown(
+          label: tr('ধরন', 'Type'),
+          value: _type,
+          options: _options('type', 'type'),
+          labelOf: typeLabel,
+          onChanged: (String v) =>
+              _changed(() => _type = v),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি',
+                'Hidden in this filter: ${numStr(_total)}'),
+            style: const TextStyle(
+                fontWeight: FontWeight.w900),
+          ),
+        ),
+      ],
+    ),
+    ),
+  );
+  }
+
+  void _openHiddenFilter() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext c) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(c).size.height * 0.88,
+          child: Column(
+            children: <Widget>[
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _filterTick,
+                    builder: (BuildContext context, int _, Widget? child) =>
+                        _hiddenFilterPanel(),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(c).pop(),
+                    child: Text(tr('প্রশ্ন দেখো', 'See questions')),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(leading: exameliaBackButton(context), 
         title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
         actions: <Widget>[
+          IconButton(
+            tooltip: 'Filter',
+            icon: const Icon(Icons.filter_list),
+            onPressed: _openHiddenFilter,
+          ),
           IconButton(
             tooltip: tr('Filter করা প্রশ্ন JSON download',
                 'Download filtered questions as JSON'),
@@ -1128,103 +1273,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                       style: TextStyle(color: kMuted, height: 1.4),
                     ),
                     const SizedBox(height: 12),
-                    Card(
-                      color: Colors.white,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          children: <Widget>[
-                            _dropdown(
-                              label: tr('ক্লাস', 'Class'),
-                              value: _classNo?.toString() ?? '',
-                              options: _options('class_no', 'class'),
-                              labelOf: (String v) =>
-                                  classLabel(int.tryParse(v) ?? 1),
-                              onChanged: (String v) => _changed(() {
-                                _classNo = int.tryParse(v);
-                                _division = '';
-                                _subject = '';
-                                _chapter = '';
-                                _source = '';
-                                _board = '';
-                                _year = '';
-                                _type = '';
-                              }),
-                            ),
-                            _dropdown(
-                              label: tr('বিভাগ / গ্রুপ', 'Division / group'),
-                              value: _division,
-                              options: _options('division', 'division'),
-                              labelOf: divisionLabel,
-                              onChanged: (String v) => _changed(() {
-                                _division = v;
-                                _subject = '';
-                                _chapter = '';
-                              }),
-                            ),
-                            _dropdown(
-                              label: tr('বিষয়', 'Subject'),
-                              value: _subject,
-                              options: _options('subject', 'subject'),
-                              labelOf: (String v) => v,
-                              onChanged: (String v) => _changed(() {
-                                _subject = v;
-                                _chapter = '';
-                              }),
-                            ),
-                            _dropdown(
-                              label: tr('অধ্যায়', 'Chapter'),
-                              value: _chapter,
-                              options: _options('chapter', 'chapter'),
-                              labelOf: (String v) => v,
-                              onChanged: (String v) =>
-                                  _changed(() => _chapter = v),
-                            ),
-                            _dropdown(
-                              label: tr('উৎস', 'Source'),
-                              value: _source,
-                              options: _options('source', 'source'),
-                              labelOf: sourceLabelOf,
-                              onChanged: (String v) =>
-                                  _changed(() => _source = v),
-                            ),
-                            _dropdown(
-                              label: tr('বোর্ড', 'Board'),
-                              value: _board,
-                              options: _options('board', 'board'),
-                              labelOf: boardTitle,
-                              onChanged: (String v) =>
-                                  _changed(() => _board = v),
-                            ),
-                            _dropdown(
-                              label: tr('সাল', 'Year'),
-                              value: _year,
-                              options: _options('year', 'year'),
-                              labelOf: (String v) => v,
-                              onChanged: (String v) =>
-                                  _changed(() => _year = v),
-                            ),
-                            _dropdown(
-                              label: tr('ধরন', 'Type'),
-                              value: _type,
-                              options: _options('type', 'type'),
-                              labelOf: typeLabel,
-                              onChanged: (String v) =>
-                                  _changed(() => _type = v),
-                            ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি',
-                                    'Hidden in this filter: ${numStr(_total)}'),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w900),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+
                     const SizedBox(height: 8),
                     if (_rowsLoading && _rows.isEmpty)
                       const Center(child: CircularProgressIndicator())
@@ -1477,9 +1526,49 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     if (mounted) setState(() => _rowsLoading = false);
   }
 
+  final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
+
   void _changed(void Function() apply) {
     setState(apply);
+    _filterTick.value++;
     _loadRows(reset: true);
+  }
+
+  /// Filter ওপরের icon থেকে sheet-এ আসে; প্রশ্নের page ঢাকে না।
+  void _openFilter() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext c) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(c).size.height * 0.88,
+          child: Column(
+            children: <Widget>[
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _filterTick,
+                    builder: (BuildContext context, int _, Widget? child) =>
+                        _filterPanel(),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(c).pop(),
+                    child: Text(tr('প্রশ্ন দেখো', 'See questions')),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _dropdown({
@@ -1493,6 +1582,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: DropdownButtonFormField<String>(
+        key: ValueKey<String>('$label|$value'),
         initialValue: values.contains(value) ? value : '',
         isExpanded: true,
         decoration: InputDecoration(labelText: label),
@@ -1628,6 +1718,11 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
       appBar: AppBar(leading: exameliaBackButton(context), 
         title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions')),
         actions: <Widget>[
+          IconButton(
+            tooltip: 'Filter',
+            icon: const Icon(Icons.filter_list),
+            onPressed: _openFilter,
+          ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _loadFacets),
         ],
       ),
@@ -1636,8 +1731,6 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
           : ListView(
               padding: const EdgeInsets.all(14),
               children: <Widget>[
-                _filterPanel(),
-                const SizedBox(height: 10),
                 TextField(
                   controller: _search,
                   decoration: InputDecoration(
@@ -1976,6 +2069,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         board: _board.text.trim(),
                         year: _year.text.trim(),
                         answer: _answer.text.trim(),
+                        explanation: widget.existing?.explanation ?? '',
+                        institution: widget.existing?.institution ?? '',
                         sourceLabel: _sourceLabel.text.trim(),
                       );
                       if (widget.uncertainRow != null && _published) {

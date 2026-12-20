@@ -246,6 +246,16 @@ class Store extends ChangeNotifier {
   final Map<String, int> ratings = <String, int>{}; // 0-5
 
   List<Question> questions = <Question>[];
+
+  /// প্রশ্ন/marks বদলালে বাড়ে — তালিকা screen শুধু তখনই rebuild হয়,
+  /// background sync-এর অন্য notify-তে নয়।
+  final ValueNotifier<int> dataVersion = ValueNotifier<int>(0);
+
+  /// Select বদলালে বাড়ে — শুধু select বক্স আর নিচের বার rebuild হয়,
+  /// পুরো প্রশ্নের তালিকা নয় (আগে এক tap-এ পুরো screen + সব প্রশ্ন
+  /// scan হতো, তাই select দেরিতে দেখাত, দ্বিতীয় tap-এ deselect হতো)।
+  final ValueNotifier<int> selectionVersion = ValueNotifier<int>(0);
+  void _bumpSelection() => selectionVersion.value++;
   List<QuestionSet> sets = <QuestionSet>[];
 
   /// নিজের যোগ করা প্রশ্ন (ফোনে সেভ থাকে) আর Supabase থেকে আসা
@@ -278,6 +288,7 @@ class Store extends ChangeNotifier {
         .map((String id) => byId[id]!)
         .toList();
     _byId = <String, Question>{for (final Question q in questions) q.id: q};
+    dataVersion.value++;
   }
 
   /// Supabase sync-এর পর নতুন তালিকা বসায় আর cache করে রাখে।
@@ -302,7 +313,7 @@ class Store extends ChangeNotifier {
 
   void _scheduleCachePersist() {
     _cachePersistTimer?.cancel();
-    _cachePersistTimer = Timer(const Duration(seconds: 2), () {
+    _cachePersistTimer = Timer(const Duration(seconds: 5), () {
       unawaited(_persistRemoteCache());
     });
   }
@@ -333,6 +344,25 @@ class Store extends ChangeNotifier {
   /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
   Future<void> mergeRemotePack(List<Question> pack, Set<String> tombstones,
       {bool persist = true}) async {
+    // Background sync-এ একই প্রশ্ন আবার এলে পুরো তালিকা rebuild +
+    // screen refilter হবে না — tap/keyboard আটকাবে না।
+    bool changed = tombstones.length != _tombstoneIds.length ||
+        !tombstones.containsAll(_tombstoneIds);
+    if (!changed) {
+      for (final Question q in pack) {
+        final Question? old = _byId[q.id];
+        if (old == null ||
+            old.stem != q.stem ||
+            old.answer != q.answer ||
+            old.explanation != q.explanation ||
+            old.chapter != q.chapter ||
+            old.options.length != q.options.length) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
     final Map<String, Question> byId = <String, Question>{
       for (final Question q in _remoteQuestions) q.id: q,
     };
@@ -377,6 +407,7 @@ class Store extends ChangeNotifier {
       ..addAll(ra.map(
           (String k, int v) => MapEntry<String, int>(remapQuestionId(k), v)));
     await _saveMarks();
+    dataVersion.value++;
     notifyListeners();
   }
 
@@ -540,22 +571,23 @@ class Store extends ChangeNotifier {
     } else {
       selectedIds.add(id);
     }
-    notifyListeners();
+    _bumpSelection();
   }
 
   void clearSelected() {
+    if (selectedIds.isEmpty) return;
     selectedIds.clear();
-    notifyListeners();
+    _bumpSelection();
   }
 
   void selectAll(Iterable<String> ids) {
     selectedIds.addAll(ids);
-    notifyListeners();
+    _bumpSelection();
   }
 
   void deselectAll(Iterable<String> ids) {
     selectedIds.removeAll(ids);
-    notifyListeners();
+    _bumpSelection();
   }
 
   Future<void> _saveSettings() async {
@@ -624,6 +656,7 @@ class Store extends ChangeNotifier {
     } else {
       reactions[id] = value;
     }
+    dataVersion.value++;
     notifyListeners();
     await _saveMarks();
   }
@@ -634,6 +667,7 @@ class Store extends ChangeNotifier {
     } else {
       priorities[id] = value;
     }
+    dataVersion.value++;
     notifyListeners();
     await _saveMarks();
   }
@@ -644,6 +678,7 @@ class Store extends ChangeNotifier {
     } else {
       ratings[id] = value.clamp(1, 5);
     }
+    dataVersion.value++;
     notifyListeners();
     await _saveMarks();
   }

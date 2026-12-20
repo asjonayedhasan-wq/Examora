@@ -352,7 +352,13 @@ class _PaperPdfScreen extends StatefulWidget {
 }
 
 class _PaperPdfScreenState extends State<_PaperPdfScreen> {
-  final List<GlobalKey> _pageKeys = <GlobalKey>[];
+  final GlobalKey _pageKey = GlobalKey();
+
+  /// এখন কোন পৃষ্ঠা render হচ্ছে — একে একে সব পৃষ্ঠা screen-এ
+  /// এনে ছবি তোলা হয়। আগে সব পৃষ্ঠা scroll-এর ভেতরে ছিল,
+  /// screen-এর বাইরের পৃষ্ঠা paint হতো না, তাই শুধু প্রথম
+  /// পৃষ্ঠাই PDF-এ save হতো।
+  int _capturePage = 0;
   bool _working = true;
   String? _error;
 
@@ -407,12 +413,18 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
 
   Future<void> _capture() async {
     try {
-      // সব পৃষ্ঠা render হওয়ার সময় দাও।
-      await Future<void>.delayed(const Duration(milliseconds: 350));
       final pw.Document doc = pw.Document(title: widget.title);
-      for (final GlobalKey key in _pageKeys) {
+      final int totalPages = _pages.length;
+      for (int pi = 0; pi < totalPages; pi++) {
+        if (!mounted) return;
+        setState(() => _capturePage = pi);
+        // এই পৃষ্ঠা paint হওয়া পর্যন্ত অপেক্ষা করো।
+        await WidgetsBinding.instance.endOfFrame;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        await WidgetsBinding.instance.endOfFrame;
         final RenderRepaintBoundary boundary =
-            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+            _pageKey.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
         final ui.Image image = await boundary.toImage(pixelRatio: 2.6);
         final ByteData? data =
             await image.toByteData(format: ui.ImageByteFormat.png);
@@ -549,7 +561,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         const Divider(color: Colors.black, thickness: 1.2),
         if (h['instructions']!.isNotEmpty && !widget.answerKeyOnly) ...<Widget>[
           Text(h['instructions']!,
-              style: black.copyWith(fontStyle: FontStyle.italic)),
+              style: black.copyWith(fontStyle: FontStyle.normal)),
           const SizedBox(height: 6),
         ],
         const SizedBox(height: 8),
@@ -617,10 +629,11 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   @override
   Widget build(BuildContext context) {
     final List<List<Question>> pages = _pages;
-    while (_pageKeys.length < pages.length) {
-      _pageKeys.add(GlobalKey());
-    }
+    final int pi = _capturePage.clamp(0, pages.length - 1);
     int serial = 0;
+    for (int i = 0; i < pi; i++) {
+      serial += pages[i].length;
+    }
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Stack(
@@ -628,16 +641,14 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           // পৃষ্ঠাগুলো আসল A4 অনুপাতে (794x1123) render হয়,
           // তারপর ছবি তুলে PDF-এ বসে। ছোট screen-এ scale হয়ে
           // দেখালেও ছবি পূর্ণ মাপেই ওঠে।
-          SingleChildScrollView(
-            child: Column(
-              children: List<Widget>.generate(pages.length, (int pi) {
+          Center(
+            child: Builder(builder: (BuildContext context) {
                 final List<Question> page = pages[pi];
                 final int startSerial = serial;
-                serial += page.length;
                 return FittedBox(
                   fit: BoxFit.scaleDown,
                   child: RepaintBoundary(
-                    key: _pageKeys[pi],
+                    key: _pageKey,
                     child: Container(
                       width: 794,
                       height: 1123,
@@ -702,8 +713,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                     ),
                   ),
                 );
-              }),
-            ),
+            }),
           ),
           if (_working || _error != null)
             Container(

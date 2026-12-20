@@ -2798,6 +2798,18 @@ class AuthController extends ChangeNotifier {
     return lines;
   }
 
+  /// পরিচালনা থেকে একটা সূত্র edit করে পুরো pack file storage-এ
+  /// আবার তোলে (upsert)। শুধু author policy-তে চলবে।
+  Future<void> authorSaveFormulaPack(
+      int classNo, String subject, Map<String, dynamic> pack) async {
+    await _db.storage.from(formulasBucket).uploadBinary(
+          formulaPackPath(classNo, subject),
+          Uint8List.fromList(utf8.encode(jsonEncode(pack))),
+          fileOptions: const FileOptions(
+              upsert: true, contentType: 'application/json'),
+        );
+  }
+
   /// Supabase storage ব্যবহার (database + file storage)।
   /// RPC না থাকলে null — UI তখন SQL setup-এর কথা বলবে,
   /// ভুয়া সংখ্যা দেখাবে না।

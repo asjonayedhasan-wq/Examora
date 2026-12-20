@@ -112,6 +112,7 @@ class MathText extends StatelessWidget {
     // fallback-এ SolaimanLipi। স্বাভাবিক ওজন, line height বেশি।
     final FontWeight w = base.fontWeight ?? FontWeight.normal;
     final effective = base.copyWith(
+      fontStyle: FontStyle.normal,
       fontSize: fontSize,
       fontFamily: 'LiberationSerif',
       fontFamilyFallback: const <String>[
@@ -244,14 +245,14 @@ class _Parser {
       : plainStyle = style.copyWith(fontSize: style.fontSize ?? 14),
         fontSize = style.fontSize ?? 14 {
     mathStyle = _mathStyle(plainStyle);
-    mathItalicStyle = mathStyle.copyWith(fontStyle: FontStyle.italic);
+    mathVarStyle = mathStyle.copyWith(fontStyle: FontStyle.normal);
   }
 
   final String s;
   final TextStyle plainStyle;
   final double fontSize;
   late final TextStyle mathStyle;
-  late final TextStyle mathItalicStyle;
+  late final TextStyle mathVarStyle;
   int i = 0;
 
   static TextStyle _mathStyle(TextStyle style) {
@@ -451,12 +452,12 @@ class _Parser {
     if (raw.length > 3 && !isFunction) {
       return _Item(TextSpan(text: raw, style: plainStyle), _Kind.text, raw);
     }
-    // Variables italic like a textbook; functions, units and acronyms upright.
+    // সব লেখা সোজা (upright) — akter: কোথাও বাঁকা লেখা নয়।
     final upright = isFunction ||
         _units.contains(word) ||
         (raw.length > 1 && raw == raw.toUpperCase());
     return _Item(
-      TextSpan(text: raw, style: upright ? mathStyle : mathItalicStyle),
+      TextSpan(text: raw, style: upright ? mathStyle : mathVarStyle),
       _Kind.operand,
       raw,
     );
