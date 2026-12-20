@@ -4209,9 +4209,26 @@ class _SavedTabState extends State<SavedTab> {
   }
 }
 
-class SetViewScreen extends StatelessWidget {
+class SetViewScreen extends StatefulWidget {
   const SetViewScreen({super.key, required this.set});
   final QuestionSet set;
+
+  @override
+  State<SetViewScreen> createState() => _SetViewScreenState();
+}
+
+class _SetViewScreenState extends State<SetViewScreen> {
+  QuestionSet get set => widget.set;
+
+  @override
+  void initState() {
+    super.initState();
+    // পুরনো saved set: memory-তে না থাকা প্রশ্ন id ধরে টেনে আনো,
+    // যাতে preview/PDF/print-এ সব পৃষ্ঠা/সব প্রশ্ন আসে।
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AuthController.instance.ensureQuestionsByIds(set.questionIds);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -4955,6 +4972,16 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                     2: tr('ফাঁকা', 'Wide'),
                                   },
                                   (int v) => _fmt.lineLevel = v),
+                              seg<String>(
+                                  tr('পৃষ্ঠার সাইজ', 'Page size'),
+                                  _fmt.pageSize,
+                                  <String, String>{
+                                    'A4': 'A4',
+                                    'A5': 'A5',
+                                    'Letter': 'Letter',
+                                    'Legal': 'Legal',
+                                  },
+                                  (String v) => _fmt.pageSize = v),
                               seg<int>(
                                   tr('কলাম', 'Columns'),
                                   _fmt.columns,
@@ -5276,7 +5303,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
           serial += page.length;
           return Center(
             child: Container(
-              constraints: const BoxConstraints(maxWidth: 794),
+              constraints: BoxConstraints(maxWidth: _fmt.previewWidth),
               margin: const EdgeInsets.only(bottom: 20),
               padding: EdgeInsets.fromLTRB(
                   _fmt.previewMargin, 36, _fmt.previewMargin, 30),

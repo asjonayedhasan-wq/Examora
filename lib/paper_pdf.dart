@@ -31,7 +31,8 @@ import 'store.dart';
 class PaperFormat {
   int fontLevel = 1; // 0 ছোট 1 মাঝারি 2 বড়
   int lineLevel = 1;
-  int columns = 1;
+  int columns = 2; // default ২ কলাম
+  String pageSize = 'A4'; // A4 (default) / A5 / Letter / Legal
   int optionsPerRow = 2;
   int marginLevel = 1;
   bool boldStem = false;
@@ -44,7 +45,18 @@ class PaperFormat {
   double get fontSize => <double>[13, 14.5, 16][fontLevel.clamp(0, 2)];
   double get lineHeight => <double>[1.35, 1.5, 1.7][lineLevel.clamp(0, 2)];
   double get previewMargin => <double>[34, 48, 64][marginLevel.clamp(0, 2)];
+  PdfPageFormat get pdfFormat => switch (pageSize) {
+        'A5' => PdfPageFormat.a5,
+        'Letter' => PdfPageFormat.letter,
+        'Legal' => PdfPageFormat.legal,
+        _ => PdfPageFormat.a4,
+      };
+  double get previewWidth => pdfFormat.width * 794 / PdfPageFormat.a4.width;
+  double get previewHeight =>
+      pdfFormat.height * 1123 / PdfPageFormat.a4.height;
   double get capacityFactor =>
+      (pdfFormat.width * pdfFormat.height) /
+          (PdfPageFormat.a4.width * PdfPageFormat.a4.height) *
       (columns == 2 ? 1.25 : 1.0) *
       <double>[1.18, 1.0, 0.82][fontLevel.clamp(0, 2)] *
       <double>[1.1, 1.0, 0.88][lineLevel.clamp(0, 2)];
@@ -58,7 +70,10 @@ class PaperFormat {
         final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
         f.fontLevel = (j['fontLevel'] as num?)?.toInt() ?? 1;
         f.lineLevel = (j['lineLevel'] as num?)?.toInt() ?? 1;
-        f.columns = (j['columns'] as num?)?.toInt() ?? 1;
+        f.columns = j['columnsV2'] == true
+            ? ((j['columns'] as num?)?.toInt() ?? 2)
+            : 2; // পুরনো সেভ থাকলেও এখন থেকে default ২ কলাম
+        f.pageSize = (j['pageSize'] as String?) ?? 'A4';
         f.optionsPerRow = (j['optionsPerRow'] as num?)?.toInt() ?? 2;
         f.marginLevel = (j['marginLevel'] as num?)?.toInt() ?? 1;
         f.boldStem = j['boldStem'] == true;
@@ -77,6 +92,8 @@ class PaperFormat {
         'fontLevel': fontLevel,
         'lineLevel': lineLevel,
         'columns': columns,
+        'columnsV2': true,
+        'pageSize': pageSize,
         'optionsPerRow': optionsPerRow,
         'marginLevel': marginLevel,
         'boldStem': boldStem,
@@ -144,38 +161,27 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        // Number line-এ শুধু number, board+year একদম ডানদিকে;
-        // প্রশ্নের লেখা পরের line থেকে পুরো width জুড়ে।
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              '${numStr(serial)}.',
-              style: TextStyle(
-                fontSize: f.fontSize,
-                color: Colors.black,
-                height: f.lineHeight,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const Spacer(),
-            if (f.boardTag && q.source == 'board' && q.board.isNotEmpty)
-              Flexible(
-                child: Text(
-                  q.year.isEmpty
-                      ? boardTitle(q.board)
-                      : '${boardTitle(q.board)} · ${q.year}',
-                  textAlign: TextAlign.right,
-                  style:
-                      const TextStyle(fontSize: 11, color: Colors.black54),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        SizedBox(
-          width: double.infinity,
-          child: MathText(
+        // প্রশ্ন number-এর একই line থেকে শুরু (১. প্রশ্ন...) — আলাদা
+        // ফাঁকা number line নেই, পৃষ্ঠা বাঁচে। Board+year ডানদিকে একই
+        // line-এ বসলে বসবে, জায়গা না হলে পরের line-এ ডানদিকে।
+        // CQ-তে উদ্দীপক number-এর পরেই, ক/খ/গ/ঘ প্রতিটা নতুন line-এ
+        // (formatCqStem MathText-এর ভেতরে করে)।
+        LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
+          final String tag = (f.boardTag &&
+                  q.source == 'board' &&
+                  q.board.isNotEmpty)
+              ? (q.year.isEmpty
+                  ? boardTitle(q.board)
+                  : '${boardTitle(q.board)} · ${q.year}')
+              : '';
+          final TextStyle tagStyle =
+              const TextStyle(fontSize: 11, color: Colors.black54);
+          final TextPainter tp = TextPainter(
+            text: TextSpan(text: tag, style: tagStyle),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          final bool tagFits = tag.isNotEmpty && tp.width <= c.maxWidth * 0.38;
+          final Widget stem = MathText(
             cleanPaperStem(q.stem),
             style: TextStyle(
               fontSize: f.fontSize,
@@ -183,8 +189,39 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
               height: f.lineHeight,
               fontWeight: f.boldStem ? FontWeight.w700 : FontWeight.w400,
             ),
-          ),
-        ),
+          );
+          final Widget row = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '${numStr(serial)}. ',
+                style: TextStyle(
+                  fontSize: f.fontSize,
+                  color: Colors.black,
+                  height: f.lineHeight,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Expanded(child: stem),
+              if (tagFits) ...<Widget>[
+                const SizedBox(width: 10),
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(tag,
+                      textAlign: TextAlign.right, style: tagStyle),
+                ),
+              ],
+            ],
+          );
+          if (tag.isEmpty || tagFits) return row;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              row,
+              Text(tag, textAlign: TextAlign.right, style: tagStyle),
+            ],
+          );
+        }),
         if (!answerOnly && q.options.isNotEmpty) ...<Widget>[
           const SizedBox(height: 6),
           Wrap(
@@ -432,12 +469,12 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         final Uint8List png = data!.buffer.asUint8List();
         doc.addPage(
           pw.Page(
-            pageFormat: PdfPageFormat.a4,
+            pageFormat: widget.format.pdfFormat,
             margin: pw.EdgeInsets.zero,
             build: (pw.Context context) => pw.Image(
               pw.MemoryImage(png),
-              width: PdfPageFormat.a4.width,
-              height: PdfPageFormat.a4.height,
+              width: widget.format.pdfFormat.width,
+              height: widget.format.pdfFormat.height,
               fit: pw.BoxFit.contain,
             ),
           ),
@@ -651,8 +688,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                   child: RepaintBoundary(
                     key: _pageKey,
                     child: Container(
-                      width: 794,
-                      height: 1123,
+                      key: ValueKey<int>(pi),
+                      width: widget.format.previewWidth,
+                      height: widget.format.previewHeight,
                       color: Colors.white,
                       padding: EdgeInsets.fromLTRB(
                           widget.format.previewMargin + 8,

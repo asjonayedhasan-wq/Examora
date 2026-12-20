@@ -1427,6 +1427,44 @@ class AuthController extends ChangeNotifier {
     return fetched;
   }
 
+  /// Saved set-এর প্রশ্ন memory/cache-এ না থাকলে id ধরে টেনে আনে।
+  /// আগে questionsOfSet শুধু loaded প্রশ্নই দিত, তাই পুরনো saved
+  /// set আবার download করলে শুধু প্রথম পৃষ্ঠার মতো অল্প প্রশ্ন আসত,
+  /// বাকিগুলো হারিয়ে যেত (lazy pack-এর কারণে memory-তে ছিল না)।
+  Future<void> ensureQuestionsByIds(List<String> ids) async {
+    final List<String> missing = ids
+        .map(remapQuestionId)
+        .toSet()
+        .where((String id) => Store.instance.questionById(id) == null)
+        .toList();
+    if (missing.isEmpty || user == null) return;
+    try {
+      final List<Question> collected = <Question>[];
+      for (int i = 0; i < missing.length; i += 200) {
+        final List<String> chunk = missing.sublist(
+            i, i + 200 > missing.length ? missing.length : i + 200);
+        final List<dynamic> rows = await _fetchPage(
+          () => _db
+              .from('questions')
+              .select(_qCols)
+              .eq('is_published', true)
+              .eq('is_deleted', false)
+              .inFilter('id', chunk),
+          attempts: 2,
+        );
+        collected.addAll(rows.map((dynamic r) =>
+            _questionFromRow(Map<String, dynamic>.from(r as Map))));
+      }
+      if (collected.isNotEmpty) {
+        await Store.instance
+            .mergeRemotePack(collected, await _tombstonesSafe());
+        notifyListeners();
+      }
+    } catch (_) {
+      // Offline হলে cache-এর প্রশ্ন দিয়েই চলবে।
+    }
+  }
+
   /// বিষয় খুললে background-এ pack টাটকা করে (UI আটকায় না)।
   /// Cache-এ প্রশ্ন থাকলে সঙ্গে সঙ্গে দেখায়, নতুনগুলো এলে মিশে যায়।
   /// ৩০ মিনিটের মধ্যে টানা থাকলে আবার টানে না।

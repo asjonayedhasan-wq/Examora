@@ -446,7 +446,13 @@ class _Parser {
     _absorbCombiningMarks();
     final raw = s.substring(start, i);
     final word = raw.toLowerCase();
-    final isFunction = _functions.contains(word);
+    // Glued function+argument (`cosA`, `sinθ` written without a space in
+    // the data) is still one maths operand, not an English word.
+    final gluedFunction = _functions.any((f) =>
+        word.startsWith(f) &&
+        word.length > f.length &&
+        word.length <= f.length + 2);
+    final isFunction = _functions.contains(word) || gluedFunction;
     // Long ordinary words (English in a Bengali sentence) are plain text,
     // not operands — so they never get pulled into a fraction.
     if (raw.length > 3 && !isFunction) {
@@ -701,16 +707,33 @@ class _Parser {
     }
     if (j >= s.length || !_isOperandStart(s[j], j)) return false;
 
-    // Numerator: the contiguous operand items immediately before the slash
-    // (skipping spaces). Operators/spaces stop it, so in `x⁴ + 4x²/y²` the
-    // numerator is only `4x²`, and in `sin A = 3/4` only `3`.
+    // Numerator: the operand items immediately before the slash, including
+    // space-separated products and function applications — `cos A / sin A`
+    // must take the whole `cos A` (before, only `A` was taken and `cos`
+    // stayed on the middle line, scrambling the fraction), likewise
+    // `2 sin A / cos A`. Operators and plain text stop it, so in
+    // `x⁴ + 4x²/y²` the numerator is only `4x²`, and in `sin A = 3/4`
+    // only `3`. A mixed number keeps its whole part outside: in `1 2/3`
+    // the numerator is only `2`.
     var end = items.length;
     while (end > 0 && items[end - 1].kind == _Kind.space) {
       end--;
     }
     var begin = end;
-    while (begin > 0 && items[begin - 1].kind == _Kind.operand) {
-      begin--;
+    while (begin > 0) {
+      if (items[begin - 1].kind == _Kind.operand) {
+        begin--;
+      } else if (items[begin - 1].kind == _Kind.space &&
+          begin >= 2 &&
+          items[begin - 2].kind == _Kind.operand &&
+          !(_isPlainNumber(items[begin - 2].raw) &&
+              _isPlainNumber(items[begin].raw))) {
+        // Space-separated product / function argument: `cos A`, `2 sin A`.
+        // (The number checks keep `1 2/3` a mixed number, not `(1 2)/3`.)
+        begin -= 2;
+      } else {
+        break;
+      }
     }
     if (begin == end) return false;
     final numeratorItems = items.sublist(begin, end);
@@ -733,18 +756,51 @@ class _Parser {
     }
     denominatorItems.add(first);
     denominatorItems.addAll(_attachedScripts());
-    if (_isPlainNumber(first.raw) &&
-        i < s.length &&
-        (_isLatin(s[i]) ||
-            s[i] == '√' ||
-            s[i] == '∛' ||
-            s[i] == '∜' ||
-            _greekAndSymbols.contains(s[i]))) {
-      final extra = _parsePrimary();
-      if (extra != null) {
-        denominatorItems.add(extra);
-        denominatorItems.addAll(_attachedScripts());
+    // A leading number pulls in one following letter/root (`a/2b`,
+    // `a/2√3`); a leading function pulls in its argument, so the whole
+    // `sin A` (also `sin²A`, `sin 30°`, `log x`) is the denominator —
+    // before, only `sin` was taken and the `A` was left dangling after
+    // the fraction. Chains work too: `a/2 sin A`.
+    var lastPulled = first;
+    while (_isPlainNumber(lastPulled.raw) ||
+        _functions.contains(lastPulled.raw.toLowerCase())) {
+      var k = i;
+      while (k < s.length && s[k] == ' ') {
+        k++;
       }
+      if (k >= s.length ||
+          !(_isLatin(s[k]) ||
+              _isDigit(s[k]) ||
+              s[k] == '(' ||
+              s[k] == '√' ||
+              s[k] == '∛' ||
+              s[k] == '∜' ||
+              _greekAndSymbols.contains(s[k]))) {
+        break;
+      }
+      // A bracket after a number stays outside (`1/27(6a + b)`), but a
+      // bracketed function argument belongs to the function (`sin(A+B)`).
+      if (s[k] == '(' && _isPlainNumber(lastPulled.raw)) break;
+      final savedI = i;
+      i = k;
+      final extra = _parsePrimary();
+      if (extra == null) {
+        i = savedI;
+        break;
+      }
+      if (k > savedI) {
+        denominatorItems.add(_Item(
+          const TextSpan(text: ' '),
+          _Kind.space,
+          s.substring(savedI, k),
+        ));
+      }
+      denominatorItems.add(extra);
+      denominatorItems.addAll(_attachedScripts());
+      lastPulled = extra;
+      // Only a function argument may chain further (its own argument is
+      // already taken); a plain letter after a number ends the pull.
+      if (!_functions.contains(extra.raw.toLowerCase())) break;
     }
 
     final numeratorRaw = numeratorItems.length == 1
@@ -824,8 +880,15 @@ class _Parser {
       }
     }
 
-    // Word / acronym pairs: MCQ/CQ, and/or, sin/cos stay plain, while
-    // short variable pairs (ab/cd, xy/zw) still become fractions.
+    // Word / acronym pairs: MCQ/CQ, and/or stay plain, while short
+    // variable pairs (ab/cd, xy/zw) and function pairs (cos/sin,
+    // cos A/sin A) still become fractions.
+    bool functionish(String w) => _functions.any((f) =>
+        w == f || (w.startsWith(f) && w.length <= f.length + 2));
+    if (functionish(numeratorRaw.trim().toLowerCase()) &&
+        functionish(denominatorWord.toLowerCase())) {
+      return false;
+    }
     if (_isAllLatin(numeratorRaw) && _isAllLatin(denominatorWord)) {
       final bothAcronyms = numeratorRaw.length >= 2 &&
           denominatorWord.length >= 2 &&
