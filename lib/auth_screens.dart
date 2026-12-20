@@ -19,7 +19,7 @@ Widget _logoHeader(String subtitle) {
           color: kAmber,
           borderRadius: BorderRadius.circular(18),
         ),
-        child: const Icon(Icons.check, color: Color(0xFF0A5C53), size: 36),
+        child: Icon(Icons.check, color: kPrimary, size: 36),
       ),
       const SizedBox(height: 12),
       Text.rich(
@@ -149,8 +149,7 @@ class AuthScreen extends StatefulWidget {
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen>
-    with WidgetsBindingObserver {
+class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   bool _isSignup = false;
   bool _busy = false;
   bool _showPassword = false;
@@ -202,8 +201,7 @@ class _AuthScreenState extends State<AuthScreen>
 
   void _msg(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _submit() async {
@@ -236,8 +234,7 @@ class _AuthScreenState extends State<AuthScreen>
       }
     } catch (e) {
       if (!mounted) return;
-      if (!_isSignup &&
-          e.toString().toLowerCase().contains('not confirmed')) {
+      if (!_isSignup && e.toString().toLowerCase().contains('not confirmed')) {
         _msg(tr('এই email-এর sign up শেষ হয়নি। আবার sign up করো।',
             'Sign up was not completed for this email. Please sign up again.'));
       } else {
@@ -373,10 +370,9 @@ class _AuthScreenState extends State<AuthScreen>
               ? null
               : () async {
                   try {
-                    await AuthController.instance
-                        .resendSignupCode(_email.text);
-                    _msg(tr('নতুন code পাঠানো হয়েছে',
-                        'A new code has been sent'));
+                    await AuthController.instance.resendSignupCode(_email.text);
+                    _msg(tr(
+                        'নতুন code পাঠানো হয়েছে', 'A new code has been sent'));
                   } catch (e) {
                     if (mounted) _showError(context, e);
                   }
@@ -418,10 +414,9 @@ class _AuthScreenState extends State<AuthScreen>
             labelText: tr('নতুন Password', 'New password'),
             prefixIcon: const Icon(Icons.lock_outline),
             suffixIcon: IconButton(
-              icon: Icon(
-                  _showPassword ? Icons.visibility_off : Icons.visibility),
-              onPressed: () =>
-                  setState(() => _showPassword = !_showPassword),
+              icon:
+                  Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+              onPressed: () => setState(() => _showPassword = !_showPassword),
             ),
           ),
         ),
@@ -465,8 +460,10 @@ class _AuthScreenState extends State<AuthScreen>
               ButtonSegment<bool>(value: true, label: Text('Sign up')),
             ],
             selected: <bool>{_isSignup},
-            onSelectionChanged: (Set<bool> v) =>
-                setState(() { _isSignup = v.first; if (!_isSignup) AuthController.instance.abandonSignupHold(); }),
+            onSelectionChanged: (Set<bool> v) => setState(() {
+              _isSignup = v.first;
+              if (!_isSignup) AuthController.instance.abandonSignupHold();
+            }),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -487,9 +484,8 @@ class _AuthScreenState extends State<AuthScreen>
                 labelText: 'Password',
                 prefixIcon: const Icon(Icons.lock_outline),
                 suffixIcon: IconButton(
-                  icon: Icon(_showPassword
-                      ? Icons.visibility_off
-                      : Icons.visibility),
+                  icon: Icon(
+                      _showPassword ? Icons.visibility_off : Icons.visibility),
                   onPressed: () =>
                       setState(() => _showPassword = !_showPassword),
                 ),
@@ -498,12 +494,13 @@ class _AuthScreenState extends State<AuthScreen>
           ] else ...<Widget>[
             const SizedBox(height: 8),
             Text(
-              tr('Gmail, Yahoo, Hotmail — যেকোনো email-এই হবে। '
-                  'পরবর্তী চাপলেই ওই email-এ verification code যাবে। '
-                  'Code দিলে username আর password set করে account তৈরি হবে।',
+              tr(
+                  'Gmail, Yahoo, Hotmail — যেকোনো email-এই হবে। '
+                      'পরবর্তী চাপলেই ওই email-এ verification code যাবে। '
+                      'Code দিলে username আর password set করে account তৈরি হবে।',
                   'Any email works — Gmail, Yahoo, Hotmail. '
-                  'Tap Next and a verification code will be sent to your '
-                  'email. Enter it, then set a username and password.'),
+                      'Tap Next and a verification code will be sent to your '
+                      'email. Enter it, then set a username and password.'),
               style: TextStyle(color: kMuted, fontSize: 12.5),
               textAlign: TextAlign.center,
             ),
@@ -511,9 +508,8 @@ class _AuthScreenState extends State<AuthScreen>
           const SizedBox(height: 16),
           ElevatedButton(
             onPressed: _busy ? null : _submit,
-            child: _busyOr(_isSignup
-                ? tr('পরবর্তী', 'Next')
-                : tr('Login করো', 'Log in')),
+            child: _busyOr(
+                _isSignup ? tr('পরবর্তী', 'Next') : tr('Login করো', 'Log in')),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
@@ -760,8 +756,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     }
                     if (_password.text.length < 6) {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(tr(
-                              'Password কমপক্ষে ৬ অক্ষরের দাও',
+                          content: Text(tr('Password কমপক্ষে ৬ অক্ষরের দাও',
                               'Password must be at least 6 characters'))));
                       return;
                     }
@@ -1087,8 +1082,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
                 CircleAvatar(
                   radius: 26,
                   backgroundColor: kAmber,
-                  child: const Icon(Icons.person,
-                      color: Color(0xFF0A5C53), size: 28),
+                  child: Icon(Icons.person, color: kPrimary, size: 28),
                 ),
                 const SizedBox(height: 10),
                 Text(

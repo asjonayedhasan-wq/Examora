@@ -72,24 +72,23 @@ final ValueNotifier<bool> authorEditMode = ValueNotifier<bool>(false);
 Widget authorEditToggleButton(BuildContext context) {
   return AnimatedBuilder(
     animation: AuthController.instance,
-    builder: (BuildContext context, Widget? child) =>
-        AuthController.instance.isAuthor
-            ? ValueListenableBuilder<bool>(
-                valueListenable: authorEditMode,
-                builder: (BuildContext context, bool on, Widget? child) =>
-                    IconButton(
-                  tooltip: on
-                      ? tr('Edit বন্ধ করো', 'Turn edit off')
-                      : tr('পরিচালনা: edit চালু করো',
-                          'Management: turn edit on'),
-                  icon: Icon(
-                    on ? Icons.edit : Icons.edit_outlined,
-                    color: on ? kAmber : null,
-                  ),
-                  onPressed: () => authorEditMode.value = !on,
-                ),
-              )
-            : const SizedBox.shrink(),
+    builder: (BuildContext context, Widget? child) => AuthController
+            .instance.isAuthor
+        ? ValueListenableBuilder<bool>(
+            valueListenable: authorEditMode,
+            builder: (BuildContext context, bool on, Widget? child) =>
+                IconButton(
+              tooltip: on
+                  ? tr('Edit বন্ধ করো', 'Turn edit off')
+                  : tr('পরিচালনা: edit চালু করো', 'Management: turn edit on'),
+              icon: Icon(
+                on ? Icons.edit : Icons.edit_outlined,
+                color: on ? kAmber : null,
+              ),
+              onPressed: () => authorEditMode.value = !on,
+            ),
+          )
+        : const SizedBox.shrink(),
   );
 }
 
@@ -116,8 +115,7 @@ Widget reloadNewQuestionsButton({
         visualDensity: VisualDensity.compact,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(99)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
       ),
     ),
   );
@@ -136,8 +134,8 @@ Widget themeModeTopButton() {
         _ => (Icons.light_mode, 'White', 'dark'),
       };
       return IconButton(
-        tooltip: tr('মোড: $label — tap করে বদলাও',
-            'Mode: $label — tap to change'),
+        tooltip:
+            tr('মোড: $label — tap করে বদলাও', 'Mode: $label — tap to change'),
         icon: Icon(icon),
         visualDensity: VisualDensity.compact,
         padding: EdgeInsets.zero,
@@ -156,10 +154,10 @@ Widget fontSizeTopButton() {
     builder: (BuildContext context, Widget? child) {
       final double cur = Store.instance.fontScale;
       final List<(double, String)> sizes = <(double, String)>[
-        (0.95, tr('ছোট', 'Small')),
-        (1.12, tr('স্বাভাবিক', 'Normal')),
-        (1.25, tr('বড়', 'Large')),
-        (1.35, tr('আরো বড়', 'Extra large')),
+        (1.15, tr('ছোট', 'Small')),
+        (1.35, tr('স্বাভাবিক', 'Normal')),
+        (1.51, tr('বড়', 'Large')),
+        (1.63, tr('আরো বড়', 'Extra large')),
       ];
       return PopupMenuButton<double>(
         tooltip: tr('Font ছোট/বড়', 'Font size'),
@@ -180,8 +178,7 @@ Widget fontSizeTopButton() {
                 const SizedBox(width: 10),
                 Text(label,
                     style: TextStyle(
-                        fontSize: 14 * v / 1.12,
-                        fontWeight: FontWeight.w700)),
+                        fontSize: 14 * v / 1.35, fontWeight: FontWeight.w700)),
               ]),
             ),
         ],
@@ -214,31 +211,31 @@ Future<void> showPackDownloading(
       return PopScope(
         canPop: false,
         child: AlertDialog(
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          const CircularProgressIndicator(),
-          const SizedBox(height: 16),
-          Text(tr('download হচ্ছে…', 'Downloading…'),
-              style: const TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Text(title, textAlign: TextAlign.center),
-          const SizedBox(height: 6),
-          ValueListenableBuilder<int>(
-            valueListenable: AuthController.instance.packDownloaded,
-            builder: (BuildContext c, int n, Widget? _) => Text(
-              n > 0
-                  ? tr('${numStr(n)}টি প্রশ্ন এসেছে',
-                      '$n questions downloaded')
-                  : tr('প্রথমবারই download হবে, পরে offline চলবে',
-                      'First time only, then it works offline'),
-              style: TextStyle(color: kMuted, fontSize: 12.5),
-              textAlign: TextAlign.center,
-            ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(tr('download হচ্ছে…', 'Downloading…'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(title, textAlign: TextAlign.center),
+              const SizedBox(height: 6),
+              ValueListenableBuilder<int>(
+                valueListenable: AuthController.instance.packDownloaded,
+                builder: (BuildContext c, int n, Widget? _) => Text(
+                  n > 0
+                      ? tr('${numStr(n)}টি প্রশ্ন এসেছে',
+                          '$n questions downloaded')
+                      : tr('প্রথমবারই download হবে, পরে offline চলবে',
+                          'First time only, then it works offline'),
+                  style: TextStyle(color: kMuted, fontSize: 12.5),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
           ),
-        ],
-        ),
         ),
       );
     },
@@ -327,110 +324,278 @@ class SectionTitle extends StatelessWidget {
 (IconData, Color) subjectIcon(String subject) {
   // ১ম / ২য় পত্র আর English Version — ছবি দেখেই কোন বই বোঝা যাবে।
   if (subject.contains('বাংলা ২য়') || subject.contains('Bangla 2nd'))
-    return (Icons.spellcheck, const Color(0xFFC2410C));
+    return (
+      Icons.spellcheck,
+      modeColor(const Color(0xFFA96A4B), const Color(0xFFE2B49B))
+    );
   if (subject.contains('বাংলা ১ম') || subject.contains('Bangla 1st'))
-    return (Icons.menu_book, const Color(0xFFB45309));
+    return (
+      Icons.menu_book,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
   if (subject.contains('English 2nd'))
-    return (Icons.abc, const Color(0xFF1D4ED8));
+    return (
+      Icons.abc,
+      modeColor(const Color(0xFF326B86), const Color(0xFF9FD2E4))
+    );
   if (subject.contains('English 1st'))
-    return (Icons.translate, const Color(0xFF2563EB));
+    return (
+      Icons.translate,
+      modeColor(const Color(0xFF326B86), const Color(0xFF9FD2E4))
+    );
   if (subject.contains('Higher Mathematics') || subject.contains('Higher Math'))
-    return (Icons.functions, const Color(0xFF0F766E));
-  if (subject.contains('Physics')) return (Icons.bolt, const Color(0xFF7C3AED));
+    return (
+      Icons.functions,
+      modeColor(const Color(0xFF14705D), const Color(0xFF7FE0CA))
+    );
+  if (subject.contains('Physics'))
+    return (
+      Icons.bolt,
+      modeColor(const Color(0xFF6E6390), const Color(0xFFC4B8E8))
+    );
   if (subject.contains('Chemistry'))
-    return (Icons.science, const Color(0xFFDB2777));
-  if (subject.contains('Biology')) return (Icons.eco, const Color(0xFF16A34A));
+    return (
+      Icons.science,
+      modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8))
+    );
+  if (subject.contains('Biology'))
+    return (
+      Icons.eco,
+      modeColor(const Color(0xFF527544), const Color(0xFFB9D9B4))
+    );
   if (subject.contains('Mathematics') || subject.contains('Math'))
-    return (Icons.calculate, const Color(0xFF0E7569));
+    return (
+      Icons.calculate,
+      modeColor(const Color(0xFF14705D), const Color(0xFF7FE0CA))
+    );
   if (subject.contains('ICT') ||
       subject.contains('Information and Communication'))
-    return (Icons.computer, const Color(0xFF4F46E5));
+    return (
+      Icons.computer,
+      modeColor(const Color(0xFF5B6B9A), const Color(0xFFB8C4E8))
+    );
   if (subject.contains('Bangla'))
-    return (Icons.menu_book, const Color(0xFFB45309));
+    return (
+      Icons.menu_book,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
   if (subject.contains('Accounting'))
-    return (Icons.receipt_long, const Color(0xFF9333EA));
+    return (
+      Icons.receipt_long,
+      modeColor(const Color(0xFF6E6390), const Color(0xFFC4B8E8))
+    );
   if (subject.contains('Finance'))
-    return (Icons.payments, const Color(0xFF059669));
+    return (
+      Icons.payments,
+      modeColor(const Color(0xFF2F7D68), const Color(0xFF8FE3CF))
+    );
   if (subject.contains('Economics'))
-    return (Icons.trending_up, const Color(0xFF65A30D));
+    return (
+      Icons.trending_up,
+      modeColor(const Color(0xFF5F7A45), const Color(0xFFC4DDB0))
+    );
   if (subject.contains('Geography'))
-    return (Icons.public, const Color(0xFF0284C7));
+    return (
+      Icons.public,
+      modeColor(const Color(0xFF326B86), const Color(0xFF9FD2E4))
+    );
   if (subject.contains('History'))
-    return (Icons.account_balance, const Color(0xFF92400E));
+    return (
+      Icons.account_balance,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
   if (subject.contains('Agriculture'))
-    return (Icons.agriculture, const Color(0xFF65A30D));
+    return (
+      Icons.agriculture,
+      modeColor(const Color(0xFF5F7A45), const Color(0xFFC4DDB0))
+    );
   if (subject.contains('উচ্চতর গণিত'))
-    return (Icons.functions, const Color(0xFF0F766E));
+    return (
+      Icons.functions,
+      modeColor(const Color(0xFF14705D), const Color(0xFF7FE0CA))
+    );
   if (subject.contains('পরিসংখ্যান'))
-    return (Icons.bar_chart, const Color(0xFF7C3AED));
+    return (
+      Icons.bar_chart,
+      modeColor(const Color(0xFF6E6390), const Color(0xFFC4B8E8))
+    );
   if (subject.contains('মনোবিজ্ঞান'))
-    return (Icons.psychology_alt, const Color(0xFFDB2777));
+    return (
+      Icons.psychology_alt,
+      modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8))
+    );
   if (subject.contains('বিপণন'))
-    return (Icons.campaign, const Color(0xFFEA580C));
+    return (
+      Icons.campaign,
+      modeColor(const Color(0xFFA96A4B), const Color(0xFFE2B49B))
+    );
   if (subject.contains('আরবি'))
-    return (Icons.language, const Color(0xFF0F766E));
+    return (
+      Icons.language,
+      modeColor(const Color(0xFF14705D), const Color(0xFF7FE0CA))
+    );
   if (subject.contains('পালি') || subject.contains('সংস্কৃত'))
-    return (Icons.temple_buddhist, const Color(0xFFB45309));
+    return (
+      Icons.temple_buddhist,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
   if (subject.contains('হিন্দু'))
-    return (Icons.temple_hindu, const Color(0xFFEA580C));
+    return (
+      Icons.temple_hindu,
+      modeColor(const Color(0xFFA96A4B), const Color(0xFFE2B49B))
+    );
   if (subject.contains('বৌদ্ধ'))
-    return (Icons.temple_buddhist, const Color(0xFFD97706));
+    return (
+      Icons.temple_buddhist,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
   if (subject.contains('খ্রিস্ট') || subject.contains('খ্রিষ্ট'))
-    return (Icons.church, const Color(0xFF2563EB));
+    return (
+      Icons.church,
+      modeColor(const Color(0xFF326B86), const Color(0xFF9FD2E4))
+    );
   if (subject.contains('গার্হস্থ্য'))
-    return (Icons.home, const Color(0xFFDB2777));
-  if (subject.contains('চারু')) return (Icons.palette, const Color(0xFFC026D3));
+    return (
+      Icons.home,
+      modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8))
+    );
+  if (subject.contains('চারু'))
+    return (
+      Icons.palette,
+      modeColor(const Color(0xFF7A5B8A), const Color(0xFFD8BFE3))
+    );
   if (subject.contains('শারীরিক'))
-    return (Icons.sports_soccer, const Color(0xFF16A34A));
+    return (
+      Icons.sports_soccer,
+      modeColor(const Color(0xFF527544), const Color(0xFFB9D9B4))
+    );
   if (subject.contains('ক্যারিয়ার') || subject.contains('কর্ম'))
-    return (Icons.work, const Color(0xFF475569));
+    return (
+      Icons.work,
+      modeColor(const Color(0xFF5A6B72), const Color(0xFFB9C8CC))
+    );
   if (subject.contains('সংগীত') || subject.contains('সঙ্গীত'))
-    return (Icons.music_note, const Color(0xFF9333EA));
+    return (
+      Icons.music_note,
+      modeColor(const Color(0xFF6E6390), const Color(0xFFC4B8E8))
+    );
   if (subject.contains('পরিবেশ'))
-    return (Icons.nature, const Color(0xFF65A30D));
+    return (
+      Icons.nature,
+      modeColor(const Color(0xFF5F7A45), const Color(0xFFC4DDB0))
+    );
   if (subject.contains('সাধারণ জ্ঞান'))
-    return (Icons.lightbulb, const Color(0xFFD97706));
+    return (
+      Icons.lightbulb,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
   if (subject.contains('গণিত'))
-    return (Icons.calculate, const Color(0xFF0E7569));
+    return (
+      Icons.calculate,
+      modeColor(const Color(0xFF14705D), const Color(0xFF7FE0CA))
+    );
   if (subject.contains('বাংলা'))
-    return (Icons.menu_book, const Color(0xFFB45309));
+    return (
+      Icons.menu_book,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
   if (subject.contains('English'))
-    return (Icons.translate, const Color(0xFF2563EB));
-  if (subject.contains('পদার্থ')) return (Icons.bolt, const Color(0xFF7C3AED));
+    return (
+      Icons.translate,
+      modeColor(const Color(0xFF326B86), const Color(0xFF9FD2E4))
+    );
+  if (subject.contains('পদার্থ'))
+    return (
+      Icons.bolt,
+      modeColor(const Color(0xFF6E6390), const Color(0xFFC4B8E8))
+    );
   if (subject.contains('রসায়ন'))
-    return (Icons.science, const Color(0xFFDB2777));
-  if (subject.contains('জীব')) return (Icons.eco, const Color(0xFF16A34A));
+    return (
+      Icons.science,
+      modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8))
+    );
+  if (subject.contains('জীব'))
+    return (
+      Icons.eco,
+      modeColor(const Color(0xFF527544), const Color(0xFFB9D9B4))
+    );
   if (subject.contains('বিজ্ঞান'))
-    return (Icons.biotech, const Color(0xFF0891B2));
+    return (
+      Icons.biotech,
+      modeColor(const Color(0xFF2E7D8C), const Color(0xFF9FD2E4))
+    );
   if (subject.contains('তথ্য'))
-    return (Icons.computer, const Color(0xFF4F46E5));
+    return (
+      Icons.computer,
+      modeColor(const Color(0xFF5B6B9A), const Color(0xFFB8C4E8))
+    );
   if (subject.contains('ধর্ম') || subject.contains('ইসলাম')) {
-    return (Icons.mosque, const Color(0xFF0F766E));
+    return (
+      Icons.mosque,
+      modeColor(const Color(0xFF14705D), const Color(0xFF7FE0CA))
+    );
   }
   if (subject.contains('ইতিহাস'))
-    return (Icons.account_balance, const Color(0xFF92400E));
-  if (subject.contains('ভূগোল')) return (Icons.public, const Color(0xFF0284C7));
+    return (
+      Icons.account_balance,
+      modeColor(const Color(0xFF8A6D2F), const Color(0xFFE3C98D))
+    );
+  if (subject.contains('ভূগোল'))
+    return (
+      Icons.public,
+      modeColor(const Color(0xFF326B86), const Color(0xFF9FD2E4))
+    );
   if (subject.contains('পৌরনীতি'))
-    return (Icons.gavel, const Color(0xFF475569));
+    return (
+      Icons.gavel,
+      modeColor(const Color(0xFF5A6B72), const Color(0xFFB9C8CC))
+    );
   if (subject.contains('অর্থনীতি'))
-    return (Icons.trending_up, const Color(0xFF65A30D));
+    return (
+      Icons.trending_up,
+      modeColor(const Color(0xFF5F7A45), const Color(0xFFC4DDB0))
+    );
   if (subject.contains('হিসাব'))
-    return (Icons.receipt_long, const Color(0xFF9333EA));
+    return (
+      Icons.receipt_long,
+      modeColor(const Color(0xFF6E6390), const Color(0xFFC4B8E8))
+    );
   if (subject.contains('ফিন্যান্স'))
-    return (Icons.payments, const Color(0xFF059669));
+    return (
+      Icons.payments,
+      modeColor(const Color(0xFF2F7D68), const Color(0xFF8FE3CF))
+    );
   if (subject.contains('ব্যবসায়') || subject.contains('উৎপাদন')) {
-    return (Icons.storefront, const Color(0xFFEA580C));
+    return (
+      Icons.storefront,
+      modeColor(const Color(0xFFA96A4B), const Color(0xFFE2B49B))
+    );
   }
   if (subject.contains('কৃষি'))
-    return (Icons.agriculture, const Color(0xFF65A30D));
+    return (
+      Icons.agriculture,
+      modeColor(const Color(0xFF5F7A45), const Color(0xFFC4DDB0))
+    );
   if (subject.contains('বাংলাদেশ'))
-    return (Icons.flag, const Color(0xFF15803D));
+    return (
+      Icons.flag,
+      modeColor(const Color(0xFF527544), const Color(0xFFB9D9B4))
+    );
   if (subject.contains('যুক্তিবিদ্যা'))
-    return (Icons.psychology, const Color(0xFF6D28D9));
-  if (subject.contains('সমাজ')) return (Icons.groups, const Color(0xFFC026D3));
-  return (Icons.auto_stories, const Color(0xFF0E7569));
+    return (
+      Icons.psychology,
+      modeColor(const Color(0xFF6E6390), const Color(0xFFC4B8E8))
+    );
+  if (subject.contains('সমাজ'))
+    return (
+      Icons.groups,
+      modeColor(const Color(0xFF7A5B8A), const Color(0xFFD8BFE3))
+    );
+  return (
+    Icons.auto_stories,
+    modeColor(const Color(0xFF14705D), const Color(0xFF7FE0CA))
+  );
 }
-
 
 /// ভেতরের প্রতিটা screen-এর বাঁয়ে দৃশ্যমান back button (web + mobile)।
 /// এক ধাপ করে আগের screen/function-এ ফেরে।
@@ -479,10 +644,8 @@ Widget subjectRow({
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
               fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-      subtitle: Text(subtitle,
-          style: TextStyle(color: kMuted, fontSize: 12.5)),
-      trailing: trailing ??
-          Icon(Icons.chevron_right, color: kMuted, size: 20),
+      subtitle: Text(subtitle, style: TextStyle(color: kMuted, fontSize: 12.5)),
+      trailing: trailing ?? Icon(Icons.chevron_right, color: kMuted, size: 20),
       onTap: onTap,
     ),
   );
@@ -502,12 +665,19 @@ Widget classTilesGrid({
   int? selected,
   Map<int, int>? counts,
 }) {
-  const List<List<Color>> gradients = <List<Color>>[
-    <Color>[Color(0xFFF59E0B), Color(0xFFF97316)],
-    <Color>[Color(0xFF14B8A6), Color(0xFF0D9488)],
-    <Color>[Color(0xFF8B5CF6), Color(0xFF7C3AED)],
-    <Color>[Color(0xFFEC4899), Color(0xFFDB2777)],
-  ];
+  final List<List<Color>> gradients = kDarkMode
+      ? const <List<Color>>[
+          <Color>[Color(0xFF17443D), Color(0xFF12332F)],
+          <Color>[Color(0xFF183746), Color(0xFF142B32)],
+          <Color>[Color(0xFF243A2C), Color(0xFF1B2E24)],
+          <Color>[Color(0xFF3B3320), Color(0xFF2E2819)],
+        ]
+      : const <List<Color>>[
+          <Color>[Color(0xFFDFF2EA), Color(0xFFCBE9DD)],
+          <Color>[Color(0xFFE2EFF6), Color(0xFFD2E6F0)],
+          <Color>[Color(0xFFE7F1DF), Color(0xFFDCEBD2)],
+          <Color>[Color(0xFFF3EAD3), Color(0xFFEBDFC2)],
+        ];
   String subtitle(int c) {
     if (c == 9) return tr('নবম-দশম', 'Class 9-10');
     if (c == 11) return tr('একাদশ-দ্বাদশ', 'Class 11-12');
@@ -537,14 +707,14 @@ Widget classTilesGrid({
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: adm
-                      ? const <Color>[Color(0xFF0F766E), Color(0xFF134E4A)]
+                      ? (kDarkMode
+                          ? const <Color>[Color(0xFF17443D), Color(0xFF0D2027)]
+                          : const <Color>[Color(0xFF2F9D86), Color(0xFF1F8271)])
                       : gradients[i % gradients.length],
                 ),
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: on
-                      ? Colors.white
-                      : (adm ? const Color(0xFFFBBF24) : Colors.transparent),
+                  color: on ? kPrimary : (adm ? kAmber : kBorder),
                   width: on ? 3 : 2,
                 ),
                 boxShadow: const <BoxShadow>[
@@ -569,7 +739,7 @@ Widget classTilesGrid({
                               style: TextStyle(
                                 fontSize: adm ? 19 : 27,
                                 fontWeight: FontWeight.w900,
-                                color: Colors.white,
+                                color: adm && !kDarkMode ? Colors.white : kInk,
                                 height: 1.1,
                               ),
                             ),
@@ -581,8 +751,11 @@ Widget classTilesGrid({
                               count > 0
                                   ? '${subtitle(c)} · ${numStr(count)}'
                                   : subtitle(c),
-                              style: const TextStyle(
-                                  fontSize: 12, color: Color(0xE6FFFFFF)),
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: adm && !kDarkMode
+                                      ? Colors.white
+                                      : kMuted),
                             ),
                           ),
                         ],
@@ -590,11 +763,11 @@ Widget classTilesGrid({
                     ),
                   ),
                   if (on)
-                    const Positioned(
+                    Positioned(
                       top: 6,
                       right: 6,
-                      child: Icon(Icons.check_circle,
-                          color: Colors.white, size: 20),
+                      child:
+                          Icon(Icons.check_circle, color: kPrimary, size: 20),
                     ),
                 ],
               ),
@@ -875,8 +1048,7 @@ class ShelfHome extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: accent.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                        color: accent.withValues(alpha: 0.22)),
+                    border: Border.all(color: accent.withValues(alpha: 0.22)),
                   ),
                   child: Icon(icon, color: accent, size: slim ? 28 : 33),
                 ),
@@ -927,7 +1099,7 @@ class ShelfHome extends StatelessWidget {
             sub: tr('Self Test · উত্তর দেখে শেখো',
                 'Self Test · learn with answers'),
             icon: Icons.timer_rounded,
-            accent: const Color(0xFF1D6F77),
+            accent: kPrimary,
             onTap: () => exameliaTab.value = 2,
           ),
           const SizedBox(height: 12),
@@ -935,7 +1107,7 @@ class ShelfHome extends StatelessWidget {
             title: tr('প্রশ্ন বানানো', 'Make questions'),
             sub: tr('সেট ও প্রশ্নপত্র তৈরি করো', 'Make sets & question papers'),
             icon: Icons.edit_note_rounded,
-            accent: const Color(0xFFB45309),
+            accent: kAmber,
             onTap: () => exameliaTab.value = 1,
           ),
           const SizedBox(height: 12),
@@ -943,7 +1115,7 @@ class ShelfHome extends StatelessWidget {
             title: tr('সূত্র', 'Formulas'),
             sub: tr('ডাউনলোড করে অফলাইন পড়ো', 'Download & read offline'),
             icon: Icons.functions_rounded,
-            accent: const Color(0xFF1D6F77),
+            accent: kPrimary,
             slim: true,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => const FormulaHomeScreen())),
@@ -1112,8 +1284,8 @@ class _HomeTabState extends State<HomeTab> {
                                     ? tr('স্বাগতম! 📚', 'Welcome! 📚')
                                     : tr('স্বাগতম, $name! 📚',
                                         'Welcome, $name! 📚'),
-                                style: const TextStyle(
-                                  color: Colors.white,
+                                style: TextStyle(
+                                  color: kOnPrimary,
                                   fontSize: 20,
                                   fontWeight: FontWeight.w900,
                                 ),
@@ -1123,7 +1295,7 @@ class _HomeTabState extends State<HomeTab> {
                                 tr('প্রশ্ন বেছে সেট বানাও, practice করো, পরীক্ষার জন্য তৈরি হও।',
                                     'Pick questions, make sets, practice, get exam-ready.'),
                                 style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.9),
+                                    color: kOnPrimary.withValues(alpha: 0.9),
                                     fontSize: 13,
                                     height: 1.4),
                               ),
@@ -1140,19 +1312,19 @@ class _HomeTabState extends State<HomeTab> {
                       padding: const EdgeInsets.all(12),
                       margin: const EdgeInsets.only(bottom: 12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFF3E0),
+                        color: kAmberSoft,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFFB74D)),
+                        border: Border.all(color: kAmber),
                       ),
                       child: Row(children: <Widget>[
-                        const Icon(Icons.cloud_off, color: Color(0xFFE65100)),
+                        Icon(Icons.cloud_off, color: kAmber),
                         const SizedBox(width: 8),
                         Expanded(
                             child: Text(
                                 AuthController.instance.lastSyncMessage ??
                                     tr('নতুন প্রশ্ন আসেনি। নিচে টেনে বা refresh বাটনে চাপ দাও।',
                                         'New questions did not load. Pull down or tap refresh.'),
-                                style: const TextStyle(fontSize: 13))),
+                                style: TextStyle(fontSize: 13, color: kInk))),
                         reloadNewQuestionsButton(
                           syncing: AuthController.instance.syncing,
                           onPressed: _refresh,
@@ -1183,7 +1355,7 @@ class _HomeTabState extends State<HomeTab> {
                           AuthController.instance.serverQuestionCount ??
                               store.questions.length,
                           tr('মোট প্রশ্ন', 'Questions'),
-                          const Color(0xFF0E7569),
+                          kPrimary,
                           () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
                                     builder: (_) => const SearchScreen()),
@@ -1195,7 +1367,7 @@ class _HomeTabState extends State<HomeTab> {
                           AuthController.instance.serverSubjectCount ??
                               subjectTotal,
                           tr('বিষয়', 'Subjects'),
-                          const Color(0xFFB45309),
+                          kAmber,
                           () => exameliaTab.value = 2),
                       const SizedBox(width: 8),
                       // আমার সেট → সেভ করা ট্যাব
@@ -1203,7 +1375,8 @@ class _HomeTabState extends State<HomeTab> {
                           Icons.folder_special_outlined,
                           store.sets.length,
                           tr('আমার সেট', 'My sets'),
-                          const Color(0xFFDB2777),
+                          modeColor(
+                              const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
                           () => exameliaTab.value = 3),
                       const SizedBox(width: 8),
                       // অধ্যায় → প্র্যাকটিস ট্যাব (বিষয়ের ভেতরে অধ্যায়ের তালিকা)
@@ -1212,7 +1385,7 @@ class _HomeTabState extends State<HomeTab> {
                           AuthController.instance.serverChapterCount ??
                               chapterTotal,
                           tr('অধ্যায়', 'Chapters'),
-                          const Color(0xFF2563EB),
+                          kSky,
                           () => exameliaTab.value = 2),
                     ],
                   ),
@@ -1563,15 +1736,16 @@ class ChapterShelfScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context),
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(subject),
         actions: <Widget>[
           AnimatedBuilder(
             animation: AuthController.instance,
             builder: (BuildContext context, Widget? child) =>
                 reloadNewQuestionsButton(
-              syncing: AuthController.instance
-                  .isDownloadingPack(classNo, subject),
+              syncing:
+                  AuthController.instance.isDownloadingPack(classNo, subject),
               onPressed: () async {
                 final int n = await AuthController.instance
                     .downloadPack(classNo, subject, division: division);
@@ -1676,7 +1850,8 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
     final String title =
         widget.chapter.isEmpty ? widget.subject : widget.chapter;
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(title),
         actions: <Widget>[
           IconButton(
@@ -1715,7 +1890,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                       q,
                                       TextStyle(
                                           color: kInk,
-                                          fontSize: 15,
+                                          fontSize: 16.5,
                                           height: 1.55)),
                                   if (q.options.isNotEmpty) ...<Widget>[
                                     const SizedBox(height: 8),
@@ -2076,7 +2251,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         label: Text(label),
         selected: on,
         selectedColor: kPrimary,
-        labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
+        labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
         backgroundColor: kSurface,
         side: BorderSide(color: kBorder),
         onSelected: (_) => refresh(() => setState(tap)),
@@ -2420,7 +2595,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             child: ElevatedButton(
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: kPrimary,
-                                foregroundColor: Colors.white,
+                                foregroundColor: kOnPrimary,
                                 minimumSize: const Size(0, 50),
                               ),
                               onPressed: () => Navigator.of(context).pop(),
@@ -2500,17 +2675,16 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
                             prefixIcon: Icon(Icons.search, color: kMuted),
                             suffixIcon: IconButton(
-                                    tooltip: 'Filter',
-                                    icon: Badge(
-                                      isLabelVisible: _activeFilterCount > 0,
-                                      label: Text('$_activeFilterCount'),
-                                      backgroundColor: kAmber,
-                                      textColor: kPrimary,
-                                      child: Icon(Icons.filter_list,
-                                          color: kPrimary),
-                                    ),
-                                    onPressed: _openFilter,
-                                  ),
+                              tooltip: 'Filter',
+                              icon: Badge(
+                                isLabelVisible: _activeFilterCount > 0,
+                                label: Text('$_activeFilterCount'),
+                                backgroundColor: kAmber,
+                                textColor: kPrimary,
+                                child: Icon(Icons.filter_list, color: kPrimary),
+                              ),
+                              onPressed: _openFilter,
+                            ),
                           ),
                           onChanged: (String v) => setState(() => _search = v),
                         ),
@@ -2546,30 +2720,30 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 valueListenable: Store.instance.selectionVersion,
                 builder: (BuildContext context, int _, Widget? child) =>
                     Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                child: Row(
-                  children: <Widget>[
-                    Checkbox(
-                      value: list.every((Question q) =>
-                          Store.instance.selectedIds.contains(q.id)),
-                      activeColor: kPrimary,
-                      onChanged: (bool? v) {
-                        if (v == true) {
-                          Store.instance
-                              .selectAll(list.map((Question q) => q.id));
-                        } else {
-                          Store.instance
-                              .deselectAll(list.map((Question q) => q.id));
-                        }
-                      },
-                    ),
-                    Expanded(
-                        child: Text(tr('সব সিলেক্ট করো (এই তালিকার)',
-                            'Select all (in this list)'))),
-                    Icon(Icons.checklist, color: kMuted, size: 19),
-                  ],
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Row(
+                    children: <Widget>[
+                      Checkbox(
+                        value: list.every((Question q) =>
+                            Store.instance.selectedIds.contains(q.id)),
+                        activeColor: kPrimary,
+                        onChanged: (bool? v) {
+                          if (v == true) {
+                            Store.instance
+                                .selectAll(list.map((Question q) => q.id));
+                          } else {
+                            Store.instance
+                                .deselectAll(list.map((Question q) => q.id));
+                          }
+                        },
+                      ),
+                      Expanded(
+                          child: Text(tr('সব সিলেক্ট করো (এই তালিকার)',
+                              'Select all (in this list)'))),
+                      Icon(Icons.checklist, color: kMuted, size: 19),
+                    ],
+                  ),
                 ),
-                    ),
               ),
             Expanded(
               child: list.isEmpty
@@ -2627,51 +2801,52 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ValueListenableBuilder<int>(
                 valueListenable: Store.instance.selectionVersion,
                 builder: (BuildContext context, int _, Widget? child) {
-                  final int selectedCount =
-                      Store.instance.selectedIds.length;
+                  final int selectedCount = Store.instance.selectedIds.length;
                   return Container(
-                margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: kPrimary,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        tr('${numStr(selectedCount)}টি সিলেক্ট করা',
-                            '${numStr(selectedCount)} selected'),
-                        style: TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w700),
-                      ),
+                    margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: kPrimary,
+                      borderRadius: BorderRadius.circular(16),
                     ),
-                    if (selectedCount > 0)
-                      IconButton(
-                        tooltip: tr('সিলেকশন মুছো', 'Clear selection'),
-                        icon: Icon(Icons.delete_outline, color: Colors.white),
-                        onPressed: () => Store.instance.clearSelected(),
-                      ),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: kAmber,
-                        foregroundColor: kPrimary,
-                        minimumSize: const Size(0, 44),
-                      ),
-                      onPressed: selectedCount == 0
-                          ? null
-                          : () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const SortScreen(),
-                                ),
-                              );
-                            },
-                      child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            tr('${numStr(selectedCount)}টি সিলেক্ট করা',
+                                '${numStr(selectedCount)} selected'),
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (selectedCount > 0)
+                          IconButton(
+                            tooltip: tr('সিলেকশন মুছো', 'Clear selection'),
+                            icon:
+                                Icon(Icons.delete_outline, color: Colors.white),
+                            onPressed: () => Store.instance.clearSelected(),
+                          ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: kAmber,
+                            foregroundColor: kPrimary,
+                            minimumSize: const Size(0, 44),
+                          ),
+                          onPressed: selectedCount == 0
+                              ? null
+                              : () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => const SortScreen(),
+                                    ),
+                                  );
+                                },
+                          child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
                   );
                 },
               ),
@@ -2680,7 +2855,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
         return Scaffold(
           // Keyboard উঠলে তালিকা resize/rebuild হবে না (search ওপরে)।
           resizeToAvoidBottomInset: false,
-          appBar: AppBar(leading: exameliaBackButton(context),
+          appBar: AppBar(
+            leading: exameliaBackButton(context),
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
@@ -2698,16 +2874,16 @@ class _QuestionScreenState extends State<QuestionScreen> {
               themeModeTopButton(),
               fontSizeTopButton(),
               IconButton(
-                  tooltip: 'Filter',
-                  icon: Badge(
-                    isLabelVisible: _activeFilterCount > 0,
-                    label: Text('$_activeFilterCount'),
-                    backgroundColor: kAmber,
-                    textColor: kPrimary,
-                    child: Icon(Icons.tune),
-                  ),
-                  onPressed: _openFilter,
+                tooltip: 'Filter',
+                icon: Badge(
+                  isLabelVisible: _activeFilterCount > 0,
+                  label: Text('$_activeFilterCount'),
+                  backgroundColor: kAmber,
+                  textColor: kPrimary,
+                  child: Icon(Icons.tune),
                 ),
+                onPressed: _openFilter,
+              ),
               IconButton(
                 tooltip: tr('প্র্যাকটিস', 'Practice'),
                 icon: Icon(Icons.play_circle_outline),
@@ -2811,289 +2987,280 @@ class _QuestionCardState extends State<QuestionCard> {
       // প্রশ্ন বানানো (selectable) mode-এ পুরো কার্ডে tap = select/deselect।
       // Practice mode-এ selectable false, তাই আগের মতোই।
       child: InkWell(
-        onTap: selectable
-            ? () => Store.instance.toggleSelected(q.id)
-            : null,
+        onTap: selectable ? () => Store.instance.toggleSelected(q.id) : null,
         child: Padding(
-        padding: const EdgeInsets.all(13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                if (selectable)
-                  // শুধু এই বক্সটাই select-এ বদলায়; কার্ড/তালিকা নয়।
-                  ValueListenableBuilder<int>(
-                    valueListenable: Store.instance.selectionVersion,
-                    builder: (BuildContext context, int _, Widget? child) {
-                      final bool selected =
-                          Store.instance.selectedIds.contains(q.id);
-                      return InkWell(
-                        onTap: () => Store.instance.toggleSelected(q.id),
-                        child: Container(
-                          width: 24,
-                          height: 24,
-                          margin: const EdgeInsets.only(right: 10, top: 1),
-                          decoration: BoxDecoration(
-                            color: selected ? kAmber : kSurface,
-                            borderRadius: BorderRadius.circular(7),
-                            border: Border.all(
-                              color: selected ? kAmber : kBorder,
-                              width: 2,
+          padding: const EdgeInsets.all(13),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (selectable)
+                    // শুধু এই বক্সটাই select-এ বদলায়; কার্ড/তালিকা নয়।
+                    ValueListenableBuilder<int>(
+                      valueListenable: Store.instance.selectionVersion,
+                      builder: (BuildContext context, int _, Widget? child) {
+                        final bool selected =
+                            Store.instance.selectedIds.contains(q.id);
+                        return InkWell(
+                          onTap: () => Store.instance.toggleSelected(q.id),
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            margin: const EdgeInsets.only(right: 10, top: 1),
+                            decoration: BoxDecoration(
+                              color: selected ? kAmber : kSurface,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: selected ? kAmber : kBorder,
+                                width: 2,
+                              ),
                             ),
+                            child: selected
+                                ? Icon(Icons.check, size: 16, color: kPrimary)
+                                : null,
                           ),
-                          child: selected
-                              ? Icon(Icons.check, size: 16, color: kPrimary)
-                              : null,
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
+                  Text(
+                    '${numStr(number)}.',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: kInk,
+                      height: 1.45,
+                    ),
                   ),
-                Text(
-                  '${numStr(number)}.',
+                  const Spacer(),
+                  if (questionSourceTag(q).isNotEmpty ||
+                      q.source == 'akkharpatra' ||
+                      q.source == 'mahbub')
+                    Flexible(
+                      child: Text(
+                        q.source == 'akkharpatra' || q.source == 'mahbub'
+                            ? (q.institution.isEmpty
+                                ? sourceLabelOf(q.source)
+                                : '${sourceLabelOf(q.source)} · ${q.institution}')
+                            : questionSourceTag(q),
+                        textAlign: TextAlign.right,
+                        style: TextStyle(fontSize: 12, color: kMuted),
+                      ),
+                    ),
+                  // Pencil শুধু author edit mode চালু থাকলে দেখায়
+                  // (top bar-এর pencil icon দিয়ে toggle)।
+                  if (AuthController.instance.isAuthor)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: authorEditMode,
+                      builder: (BuildContext context, bool on, Widget? child) =>
+                          on
+                              ? IconButton(
+                                  tooltip: tr(
+                                      'পরিচালনা: edit করো', 'Management: edit'),
+                                  icon: Icon(Icons.edit_outlined,
+                                      color: kPrimary),
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => AuthorQuestionFormScreen(
+                                        existing: q,
+                                        published: true,
+                                        confirmPublish: true,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                    ),
+                  if (selectable && !q.id.startsWith('book-'))
+                    PopupMenuButton<String>(
+                      icon: Icon(Icons.more_vert, color: kMuted),
+                      onSelected: (String v) async {
+                        if (v == 'edit') {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => QuestionFormScreen(existing: q),
+                            ),
+                          );
+                        } else if (v == 'delete') {
+                          final bool? ok = await showDialog<bool>(
+                            context: context,
+                            builder: (BuildContext c) => AlertDialog(
+                              title: Text(
+                                  tr('প্রশ্ন মুছবে?', 'Delete this question?')),
+                              content: Text(
+                                tr('এই প্রশ্নটা মুছে যাবে। সেভ করা সেট থেকেও বাদ যাবে।',
+                                    'This question will be deleted and removed from saved sets.'),
+                              ),
+                              actions: <Widget>[
+                                TextButton(
+                                  onPressed: () => Navigator.of(c).pop(false),
+                                  child: Text(tr('না', 'No')),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.of(c).pop(true),
+                                  child: Text(tr('হ্যাঁ, মুছো', 'Yes, delete')),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok == true) {
+                            await Store.instance.deleteQuestion(q.id);
+                          }
+                        }
+                      },
+                      itemBuilder: (BuildContext context) =>
+                          <PopupMenuEntry<String>>[
+                        PopupMenuItem<String>(
+                          value: 'edit',
+                          child: Text(tr('Edit করো', 'Edit')),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'delete',
+                          child: Text(tr('মুছে ফেলো', 'Delete')),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: MathText(
+                  stripCqMarks(q.stem),
                   style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w600,
                     color: kInk,
                     height: 1.45,
                   ),
                 ),
-                const Spacer(),
-                if (questionSourceTag(q).isNotEmpty ||
-                    q.source == 'akkharpatra' ||
-                    q.source == 'mahbub')
-                  Flexible(
-                    child: Text(
-                      q.source == 'akkharpatra' || q.source == 'mahbub'
-                          ? (q.institution.isEmpty
-                              ? sourceLabelOf(q.source)
-                              : '${sourceLabelOf(q.source)} · ${q.institution}')
-                          : questionSourceTag(q),
-                      textAlign: TextAlign.right,
-                      style: TextStyle(fontSize: 12, color: kMuted),
-                    ),
-                  ),
-                // Pencil শুধু author edit mode চালু থাকলে দেখায়
-                // (top bar-এর pencil icon দিয়ে toggle)।
-                if (AuthController.instance.isAuthor)
-                  ValueListenableBuilder<bool>(
-                    valueListenable: authorEditMode,
-                    builder: (BuildContext context, bool on, Widget? child) =>
-                        on
-                            ? IconButton(
-                                tooltip: tr('পরিচালনা: edit করো',
-                                    'Management: edit'),
-                                icon: Icon(Icons.edit_outlined,
-                                    color: kPrimary),
-                                onPressed: () =>
-                                    Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        AuthorQuestionFormScreen(
-                                      existing: q,
-                                      published: true,
-                                      confirmPublish: true,
-                                    ),
-                                  ),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                  ),
-                if (selectable && !q.id.startsWith('book-'))
-                  PopupMenuButton<String>(
-                    icon: Icon(Icons.more_vert, color: kMuted),
-                    onSelected: (String v) async {
-                      if (v == 'edit') {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => QuestionFormScreen(existing: q),
-                          ),
-                        );
-                      } else if (v == 'delete') {
-                        final bool? ok = await showDialog<bool>(
-                          context: context,
-                          builder: (BuildContext c) => AlertDialog(
-                            title: Text(
-                                tr('প্রশ্ন মুছবে?', 'Delete this question?')),
-                            content: Text(
-                              tr('এই প্রশ্নটা মুছে যাবে। সেভ করা সেট থেকেও বাদ যাবে।',
-                                  'This question will be deleted and removed from saved sets.'),
-                            ),
-                            actions: <Widget>[
-                              TextButton(
-                                onPressed: () => Navigator.of(c).pop(false),
-                                child: Text(tr('না', 'No')),
-                              ),
-                              TextButton(
-                                onPressed: () => Navigator.of(c).pop(true),
-                                child: Text(tr('হ্যাঁ, মুছো', 'Yes, delete')),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (ok == true) {
-                          await Store.instance.deleteQuestion(q.id);
-                        }
-                      }
-                    },
-                    itemBuilder: (BuildContext context) =>
-                        <PopupMenuEntry<String>>[
-                      PopupMenuItem<String>(
-                        value: 'edit',
-                        child: Text(tr('Edit করো', 'Edit')),
-                      ),
-                      PopupMenuItem<String>(
-                        value: 'delete',
-                        child: Text(tr('মুছে ফেলো', 'Delete')),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
-              width: double.infinity,
-              child: MathText(
-                stripCqMarks(q.stem),
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: kInk,
-                  height: 1.45,
-                ),
               ),
-            ),
-            if (q.options.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: List<Widget>.generate(q.options.length, (int i) {
-                  final String letter =
-                      i < letters.length ? letters[i] : numStr(i + 1);
-                  final int? correct = correctOptionIndex(q);
-                  final bool answered = _picked != null;
-                  final bool isCorrectOpt = answered && correct == i;
-                  final bool isWrongPick =
-                      _picked == i && correct != null && correct != i;
-                  final bool pickedUnknown = _picked == i && correct == null;
-                  final bool dark =
-                      Theme.of(context).brightness == Brightness.dark;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: selectable
-                        ? () => Store.instance.toggleSelected(q.id)
-                        : () {
-                            setState(() => _picked = i);
-                            // Practice করলেই progress বাড়বে (আলাদা mark নয়)।
-                            final int? c = correctOptionIndex(q);
-                            if (c != null) {
-                              Store.instance
-                                  .setReaction(q.id, i == c ? 'got' : 'wrong');
-                            }
-                          },
-                    child: Container(
-                      width: (MediaQuery.of(context).size.width - 110) / 2,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isCorrectOpt
-                            ? (dark
-                                ? const Color(0xFF14532D)
-                                : const Color(0xFFDCFCE7))
-                            : isWrongPick
-                                ? (dark
-                                    ? const Color(0xFF7F1D1D)
-                                    : const Color(0xFFFEE2E2))
-                                : pickedUnknown
-                                    ? kAmberSoft
-                                    : kSoft,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
+              if (q.options.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: List<Widget>.generate(q.options.length, (int i) {
+                    final String letter =
+                        i < letters.length ? letters[i] : numStr(i + 1);
+                    final int? correct = correctOptionIndex(q);
+                    final bool answered = _picked != null;
+                    final bool isCorrectOpt = answered && correct == i;
+                    final bool isWrongPick =
+                        _picked == i && correct != null && correct != i;
+                    final bool pickedUnknown = _picked == i && correct == null;
+                    final bool dark =
+                        Theme.of(context).brightness == Brightness.dark;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: selectable
+                          ? () => Store.instance.toggleSelected(q.id)
+                          : () {
+                              setState(() => _picked = i);
+                              // Practice করলেই progress বাড়বে (আলাদা mark নয়)।
+                              final int? c = correctOptionIndex(q);
+                              if (c != null) {
+                                Store.instance.setReaction(
+                                    q.id, i == c ? 'got' : 'wrong');
+                              }
+                            },
+                      child: Container(
+                        width: (MediaQuery.of(context).size.width - 110) / 2,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
                           color: isCorrectOpt
-                              ? const Color(0xFF16A34A)
+                              ? (dark ? kGoodBg : kGoodBg)
                               : isWrongPick
-                                  ? const Color(0xFFDC2626)
+                                  ? (dark ? kBadBg : kBadBg)
                                   : pickedUnknown
-                                      ? kAmber
-                                      : kBorder,
-                          width: isCorrectOpt || isWrongPick || pickedUnknown
-                              ? 2
-                              : 1,
-                        ),
-                      ),
-                      child: Row(children: <Widget>[
-                        Expanded(
-                          child: MathText(
-                            '$letter. ${q.options[i]}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: kInk,
-                              fontWeight: _picked == i
-                                  ? FontWeight.w800
-                                  : FontWeight.normal,
-                            ),
+                                      ? kAmberSoft
+                                      : kSoft,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isCorrectOpt
+                                ? kGood
+                                : isWrongPick
+                                    ? kBad
+                                    : pickedUnknown
+                                        ? kAmber
+                                        : kBorder,
+                            width: isCorrectOpt || isWrongPick || pickedUnknown
+                                ? 2
+                                : 1,
                           ),
                         ),
-                        if (isCorrectOpt)
-                          const Icon(Icons.check_circle,
-                              size: 18, color: Color(0xFF16A34A)),
-                        if (isWrongPick)
-                          const Icon(Icons.cancel,
-                              size: 18, color: Color(0xFFDC2626)),
-                      ]),
-                    ),
-                  );
-                }),
-              ),
-            ],
-            if (!selectable && _picked != null) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(
-                correctOptionIndex(q) == null
-                    ? tr('এই প্রশ্নের উত্তর জানা নেই — তোমার বাছাইটা রাখা হলো।',
-                        'Answer not known for this question — your pick is kept.')
-                    : _picked == correctOptionIndex(q)
-                        ? tr('✓ সঠিক উত্তর! উত্তর: ', '✓ Correct! Answer: ') +
-                            q.options[correctOptionIndex(q)!]
-                        : tr('✗ ভুল হয়েছে। সঠিক উত্তর: ',
-                                '✗ Wrong. Correct answer: ') +
-                            q.options[correctOptionIndex(q)!],
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: correctOptionIndex(q) == null
-                      ? kMuted
-                      : _picked == correctOptionIndex(q)
-                          ? const Color(0xFF16A34A)
-                          : const Color(0xFFDC2626),
-                ),
-              ),
-              if (q.explanation.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 8),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFF123B33)
-                        : const Color(0xFFE7F6F1),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: kPrimary),
-                  ),
-                  child: MathText(
-                      '${tr('ব্যাখ্যা', 'Explanation')}: ${q.explanation}',
-                      style: TextStyle(color: kInk, height: 1.45)),
+                        child: Row(children: <Widget>[
+                          Expanded(
+                            child: MathText(
+                              '$letter. ${q.options[i]}',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                color: kInk,
+                                fontWeight: _picked == i
+                                    ? FontWeight.w800
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ),
+                          if (isCorrectOpt)
+                            Icon(Icons.check_circle, size: 18, color: kGood),
+                          if (isWrongPick)
+                            Icon(Icons.cancel, size: 18, color: kBad),
+                        ]),
+                      ),
+                    );
+                  }),
                 ),
               ],
+              if (!selectable && _picked != null) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  correctOptionIndex(q) == null
+                      ? tr(
+                          'এই প্রশ্নের উত্তর জানা নেই — তোমার বাছাইটা রাখা হলো।',
+                          'Answer not known for this question — your pick is kept.')
+                      : _picked == correctOptionIndex(q)
+                          ? tr('✓ সঠিক উত্তর! উত্তর: ', '✓ Correct! Answer: ') +
+                              q.options[correctOptionIndex(q)!]
+                          : tr('✗ ভুল হয়েছে। সঠিক উত্তর: ',
+                                  '✗ Wrong. Correct answer: ') +
+                              q.options[correctOptionIndex(q)!],
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: correctOptionIndex(q) == null
+                        ? kMuted
+                        : _picked == correctOptionIndex(q)
+                            ? kGood
+                            : kBad,
+                  ),
+                ),
+                if (q.explanation.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? kSoft
+                          : kSoft,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: kPrimary),
+                    ),
+                    child: MathText(
+                        '${tr('ব্যাখ্যা', 'Explanation')}: ${q.explanation}',
+                        style: TextStyle(color: kInk, height: 1.45)),
+                  ),
+                ],
+              ],
+              if (q.answer.isNotEmpty)
+                AnswerToggle(answer: q.answer, explanation: q.explanation),
+              QuestionMarks(question: q),
             ],
-            if (q.answer.isNotEmpty)
-              AnswerToggle(answer: q.answer, explanation: q.explanation),
-            QuestionMarks(question: q),
-          ],
-        ),
+          ),
         ),
       ),
     );
@@ -3126,22 +3293,20 @@ class QuestionMarks extends StatelessWidget {
 
         return Row(
           children: <Widget>[
-            react('got', Icons.check_circle, tr('পেরেছি', 'Got it'),
-                const Color(0xFF16A34A)),
-            react('wrong', Icons.cancel, tr('ভুল হয়েছে', 'Wrong'),
-                const Color(0xFFDC2626)),
+            react('got', Icons.check_circle, tr('পেরেছি', 'Got it'), kGood),
+            react('wrong', Icons.cancel, tr('ভুল হয়েছে', 'Wrong'), kBad),
             react('doubt', Icons.help, tr('সন্দেহ আছে', 'Doubt'),
-                const Color(0xFFDB2777)),
+                modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8))),
             PopupMenuButton<String>(
               tooltip: tr('গুরুত্ব (priority)', 'Priority'),
               icon: Icon(Icons.flag,
                   size: 20,
                   color: priority == 'high'
-                      ? const Color(0xFFDC2626)
+                      ? kBad
                       : priority == 'medium'
                           ? kAmber
                           : priority == 'low'
-                              ? const Color(0xFF2563EB)
+                              ? kSky
                               : kMuted),
               onSelected: (String v) => store.setPriority(question.id, v),
               itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
@@ -3322,7 +3487,8 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
     final List<String> chapters =
         Store.instance.chaptersWithRemote(_subject, _classNo);
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(
           widget.existing == null
               ? tr('নতুন প্রশ্ন যোগ করো', 'Add a new question')
@@ -3370,7 +3536,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                   label: Text(divisionLabel(d)),
                   selected: on,
                   selectedColor: kPrimary,
-                  labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
+                  labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
                   backgroundColor: kSurface,
                   side: BorderSide(color: kBorder),
                   onSelected: (_) => setState(() {
@@ -3426,7 +3592,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                   label: Text(sourceLabelOf(s)),
                   selected: on,
                   selectedColor: kPrimary,
-                  labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
+                  labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
                   backgroundColor: kSurface,
                   side: BorderSide(color: kBorder),
                   onSelected: (_) => setState(() => _source = s),
@@ -3483,7 +3649,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                 label: Text(typeLabel(e.key)),
                 selected: on,
                 selectedColor: kPrimary,
-                labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
+                labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
                 backgroundColor: kSurface,
                 side: BorderSide(color: kBorder),
                 onSelected: (_) => setState(() => _type = e.key),
@@ -3770,7 +3936,8 @@ class _SortScreenState extends State<SortScreen> {
   }
 
   void _swap(int i) {
-    final List<Question> pool = _pool(type: _list[i].type, like: _list[i])..shuffle(Random());
+    final List<Question> pool = _pool(type: _list[i].type, like: _list[i])
+      ..shuffle(Random());
     if (pool.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('বদলির মতো একই ধরনের প্রশ্ন নেই',
@@ -3845,7 +4012,8 @@ class _SortScreenState extends State<SortScreen> {
     const List<String> labels = <String>['ক', 'খ', 'গ', 'ঘ'];
     final List<(String, List<Question>)> made = <(String, List<Question>)>[];
     for (int i = 0; i < count; i++) {
-      final Random rnd = Random(DateTime.now().microsecondsSinceEpoch + i * 7919);
+      final Random rnd =
+          Random(DateTime.now().microsecondsSinceEpoch + i * 7919);
       final Map<String, List<int>> order = <String, List<int>>{};
       final List<Question> qs = _list
           .map((Question q) => _shuffledCopy(q, rnd, order))
@@ -3997,7 +4165,8 @@ class _SortScreenState extends State<SortScreen> {
       // বারবার তৈরি হয়ে keyboard আটকে আটকে উঠবে না।
       // নামের ঘর ওপরে, keyboard-এ ঢাকা পড়ে না।
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(leading: exameliaBackButton(context),
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(tr('সেট সাজাও', 'Arrange set')),
         actions: <Widget>[
           IconButton(
@@ -4054,7 +4223,7 @@ class _SortScreenState extends State<SortScreen> {
                     selected: _preset == key,
                     selectedColor: kPrimary,
                     labelStyle: TextStyle(
-                        color: _preset == key ? Colors.white : kPrimary),
+                        color: _preset == key ? kOnPrimary : kPrimary),
                     backgroundColor: kSurface,
                     side: BorderSide(color: kBorder),
                     onSelected: (_) => _applyPreset(key),
@@ -4177,57 +4346,57 @@ class _SortScreenState extends State<SortScreen> {
             builder: (BuildContext context, bool hasName, Widget? child) =>
                 Column(
               children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _list.isEmpty || !hasName
-                        ? null
-                        : () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => PaperPreviewScreen(
-                                  title: _name.text.trim().isEmpty
-                                      ? tr('প্রশ্নপত্র', 'Question paper')
-                                      : _name.text.trim(),
-                                  questions: List<Question>.of(_list),
-                                ),
-                              ),
-                            );
-                          },
-                    icon: Icon(Icons.description_outlined),
-                    label: Text(
-                        tr('A4 প্রশ্নপত্র দেখুন', 'View A4 question paper')),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _list.isEmpty || !hasName
+                              ? null
+                              : () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => PaperPreviewScreen(
+                                        title: _name.text.trim().isEmpty
+                                            ? tr('প্রশ্নপত্র', 'Question paper')
+                                            : _name.text.trim(),
+                                        questions: List<Question>.of(_list),
+                                      ),
+                                    ),
+                                  );
+                                },
+                          icon: Icon(Icons.description_outlined),
+                          label: Text(tr(
+                              'A4 প্রশ্নপত্র দেখুন', 'View A4 question paper')),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _list.isEmpty || !hasName
+                              ? null
+                              : () => downloadPaper(
+                                    context,
+                                    title: _name.text.trim().isEmpty
+                                        ? tr('প্রশ্নপত্র', 'Question paper')
+                                        : _name.text.trim(),
+                                    questions: List<Question>.of(_list),
+                                  ),
+                          icon: Icon(Icons.download_outlined),
+                          label: Text(tr('PDF Download', 'Download PDF')),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _list.isEmpty || !hasName
-                        ? null
-                        : () => downloadPaper(
-                              context,
-                              title: _name.text.trim().isEmpty
-                                  ? tr('প্রশ্নপত্র', 'Question paper')
-                                  : _name.text.trim(),
-                              questions: List<Question>.of(_list),
-                            ),
-                    icon: Icon(Icons.download_outlined),
-                    label: Text(tr('PDF Download', 'Download PDF')),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: ElevatedButton(
+                    onPressed: !hasName ? null : _save,
+                    child: Text(tr('সেট সেভ করো', 'Save set')),
                   ),
                 ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: ElevatedButton(
-              onPressed: !hasName ? null : _save,
-              child: Text(tr('সেট সেভ করো', 'Save set')),
-            ),
-          ),
               ],
             ),
           ),
@@ -4319,7 +4488,7 @@ class _SavedTabState extends State<SavedTab> {
                   return Card(
                     child: ListTile(
                       leading: CircleAvatar(
-                        backgroundColor: Color(0xFFFFF1D6),
+                        backgroundColor: kAmberSoft,
                         child: Icon(Icons.folder_open, color: kPrimary),
                       ),
                       title: Text(
@@ -4418,7 +4587,8 @@ class _SetViewScreenState extends State<SetViewScreen> {
         final List<Question> list = Store.instance.questionsOfSet(set);
         final int missing = Store.instance.missingInSet(set);
         return Scaffold(
-          appBar: AppBar(leading: exameliaBackButton(context), 
+          appBar: AppBar(
+            leading: exameliaBackButton(context),
             title: Text(set.name),
             actions: <Widget>[
               IconButton(
@@ -4657,7 +4827,7 @@ class PracticeTab extends StatelessWidget {
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: const Color(0xFFFFF1D6),
+                          backgroundColor: kAmberSoft,
                           child: Icon(Icons.play_arrow, color: kPrimary),
                         ),
                         title: Text(
@@ -4818,7 +4988,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                   i + 1,
                                   q,
                                   TextStyle(
-                                    fontSize: 15,
+                                    fontSize: 16.5,
                                     fontWeight: FontWeight.w600,
                                     color: kInk,
                                     height: 1.45,
@@ -4859,9 +5029,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                           ),
                                           decoration: BoxDecoration(
                                             color: isCorrectOpt
-                                                ? const Color(0xFFDCFCE7)
+                                                ? kGoodBg
                                                 : isWrongPick
-                                                    ? const Color(0xFFFEE2E2)
+                                                    ? kBadBg
                                                     : on
                                                         ? kAmberSoft
                                                         : kSoft,
@@ -4870,9 +5040,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                             ),
                                             border: Border.all(
                                               color: isCorrectOpt
-                                                  ? const Color(0xFF16A34A)
+                                                  ? kGood
                                                   : isWrongPick
-                                                      ? const Color(0xFFDC2626)
+                                                      ? kBad
                                                       : on
                                                           ? kAmber
                                                           : kBorder,
@@ -4894,13 +5064,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                                 ),
                                               ),
                                               if (isCorrectOpt)
-                                                const Icon(Icons.check_circle,
-                                                    size: 17,
-                                                    color: Color(0xFF16A34A)),
+                                                Icon(Icons.check_circle,
+                                                    size: 17, color: kGood),
                                               if (isWrongPick)
-                                                const Icon(Icons.cancel,
-                                                    size: 17,
-                                                    color: Color(0xFFDC2626)),
+                                                Icon(Icons.cancel,
+                                                    size: 17, color: kBad),
                                             ],
                                           ),
                                         ),
@@ -4951,13 +5119,15 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                       fontWeight: FontWeight.w700,
                                       color: _answers[q.id] ==
                                               correctOptionIndex(q)
-                                          ? const Color(0xFF16A34A)
-                                          : const Color(0xFFDC2626),
+                                          ? kGood
+                                          : kBad,
                                     ),
                                   ),
                                 ),
                               if (q.answer.isNotEmpty)
-                                AnswerToggle(answer: q.answer, explanation: q.explanation),
+                                AnswerToggle(
+                                    answer: q.answer,
+                                    explanation: q.explanation),
                             ],
                           ),
                         ),
@@ -5195,8 +5365,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
                                 activeThumbColor: kPrimary,
-                                title: Text(tr('কলামের মাঝে দাগ',
-                                    'Line between columns')),
+                                title: Text(tr(
+                                    'কলামের মাঝে দাগ', 'Line between columns')),
                                 value: _fmt.columnLine,
                                 onChanged: (bool v) =>
                                     change(() => _fmt.columnLine = v),
@@ -5286,8 +5456,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     for (final String k in _header.keys.toList()) {
       final String? v = prefs.getString('examelia_header_$k');
       // বিষয়/শ্রেণি এই paper-এর প্রশ্ন থেকেই থাকবে।
-      if ((k == 'subject' || k == 'classLine') &&
-          widget.questions.isNotEmpty) {
+      if ((k == 'subject' || k == 'classLine') && widget.questions.isNotEmpty) {
         continue;
       }
       if (v != null && (v.isNotEmpty || k == 'footer')) {
@@ -5347,7 +5516,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
             ? tr('Footer লেখো (পৃষ্ঠার নিচে)', 'Write footer (page bottom)')
             : tr('এখানে লেখো', 'Write here'),
         filled: true,
-        fillColor: const Color(0xFFFFF8E1),
+        fillColor: kAmberSoft,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         border: OutlineInputBorder(
@@ -5379,8 +5548,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   }
 
   /// Preview আর PDF একই pagination; format বদলালে আবার হিসাব হয়।
-  List<List<Question>> get _pages =>
-      paperPaginate(widget.questions, _fmt);
+  List<List<Question>> get _pages => paperPaginate(widget.questions, _fmt);
 
   Future<void> _download(
       {bool printMode = false,
@@ -5402,7 +5570,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     final List<List<Question>> pages = _pages;
     int serial = 0;
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(widget.title),
         actions: <Widget>[
           IconButton(
@@ -5421,9 +5590,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
           IconButton(
             tooltip: tr('PDF Download', 'Download PDF'),
             icon: Icon(Icons.download_outlined),
-            onPressed: widget.questions.isEmpty
-                ? null
-                : () => _download(),
+            onPressed: widget.questions.isEmpty ? null : () => _download(),
           ),
         ],
       ),
@@ -5462,9 +5629,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
               children: <Widget>[
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: widget.questions.isEmpty
-                        ? null
-                        : () => _download(),
+                    onPressed:
+                        widget.questions.isEmpty ? null : () => _download(),
                     icon: Icon(Icons.download_outlined),
                     label: Text(tr('প্রশ্নপত্র PDF Download',
                         'Download question paper PDF')),
@@ -5521,7 +5687,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                              color: const Color(0xFFFFF8E1),
+                              color: kAmberSoft,
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(color: kPrimary)),
                           child: Text(
@@ -5641,7 +5807,8 @@ class AnswerKeyScreen extends StatelessWidget {
     final List<Question> withAnswers =
         questions.where((Question q) => q.answer.isNotEmpty).toList();
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(tr('$title · উত্তরমালা', '$title · Answer key')),
         actions: <Widget>[
           IconButton(
@@ -5679,7 +5846,10 @@ class AnswerKeyScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         questionStemBlock(
-                            n, q, TextStyle(color: kInk, height: 1.45)),
+                            n,
+                            q,
+                            TextStyle(
+                                color: kInk, fontSize: 16.5, height: 1.45)),
                         const SizedBox(height: 6),
                         MathText('${tr('উত্তর', 'Answer')}: ${q.answer}',
                             style: TextStyle(
@@ -5749,14 +5919,16 @@ class QuickActions extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 2),
       child: Row(
         children: <Widget>[
-          item(Icons.search, tr('প্রশ্ন খুঁজো', 'Search questions'),
-              const Color(0xFF2563EB), const SearchScreen()),
+          item(Icons.search, tr('প্রশ্ন খুঁজো', 'Search questions'), kSky,
+              const SearchScreen()),
           const SizedBox(width: 8),
-          item(Icons.auto_awesome, tr('Auto প্রশ্ন', 'Auto questions'),
-              const Color(0xFFDB2777), const AutoQuestionScreen()),
+          item(
+              Icons.auto_awesome,
+              tr('Auto প্রশ্ন', 'Auto questions'),
+              modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
+              const AutoQuestionScreen()),
           const SizedBox(width: 8),
-          item(Icons.timer, 'Self Test', const Color(0xFFEA580C),
-              const SelfTestSetupScreen()),
+          item(Icons.timer, 'Self Test', kAmber, const SelfTestSetupScreen()),
         ],
       ),
     );
@@ -5813,7 +5985,9 @@ class SettingsScreen extends StatelessWidget {
         }
 
         return Scaffold(
-          appBar: AppBar(leading: exameliaBackButton(context), title: const Text('Settings')),
+          appBar: AppBar(
+              leading: exameliaBackButton(context),
+              title: const Text('Settings')),
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
@@ -5862,9 +6036,9 @@ class SettingsScreen extends StatelessWidget {
                               Expanded(
                                 child: Slider(
                                   value: store.fontScale,
-                                  min: 0.85,
-                                  max: 1.35,
-                                  divisions: 10,
+                                  min: 1.05,
+                                  max: 1.65,
+                                  divisions: 12,
                                   activeColor: kPrimary,
                                   label: '${(store.fontScale * 100).round()}%',
                                   onChanged: (double v) =>
@@ -6048,7 +6222,8 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), title: const Text('Privacy')),
+      appBar: AppBar(
+          leading: exameliaBackButton(context), title: const Text('Privacy')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
@@ -6167,7 +6342,9 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
   Widget build(BuildContext context) {
     String val(String k) => _show[k]! ? _ctrls[k]!.text : '';
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), title: const Text('Header edit')),
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: const Text('Header edit')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -6331,21 +6508,21 @@ class _SearchScreenState extends State<SearchScreen> {
     for (final Question e in base) {
       if (out.length >= 200) break;
       final bool ok = () {
-      if (_classNo != null && !classVisibleIn(e.classNo, _classNo!)) {
-        return false;
-      }
-      if (_division.isNotEmpty &&
-          !subjectVisibleInDivision(
-              _classNo ?? e.classNo, e.subject, e.division, _division)) {
-        return false;
-      }
-      if (_subject.isNotEmpty && e.subject != _subject) return false;
-      if (_type.isNotEmpty && e.type != _type) return false;
-      if (q.isNotEmpty &&
-          !e.stem.toLowerCase().contains(q) &&
-          !e.options.any((String o) => o.toLowerCase().contains(q))) {
-        return false;
-      }
+        if (_classNo != null && !classVisibleIn(e.classNo, _classNo!)) {
+          return false;
+        }
+        if (_division.isNotEmpty &&
+            !subjectVisibleInDivision(
+                _classNo ?? e.classNo, e.subject, e.division, _division)) {
+          return false;
+        }
+        if (_subject.isNotEmpty && e.subject != _subject) return false;
+        if (_type.isNotEmpty && e.type != _type) return false;
+        if (q.isNotEmpty &&
+            !e.stem.toLowerCase().contains(q) &&
+            !e.options.any((String o) => o.toLowerCase().contains(q))) {
+          return false;
+        }
         return true;
       }();
       if (ok) out.add(e);
@@ -6384,7 +6561,7 @@ class _SearchScreenState extends State<SearchScreen> {
             label: Text(label),
             selected: on,
             selectedColor: kPrimary,
-            labelStyle: TextStyle(color: on ? Colors.white : kPrimary),
+            labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
             backgroundColor: kSurface,
             side: BorderSide(color: kBorder),
             onSelected: (_) => setState(tap),
@@ -6393,7 +6570,9 @@ class _SearchScreenState extends State<SearchScreen> {
 
         return Scaffold(
           resizeToAvoidBottomInset: false,
-          appBar: AppBar(leading: exameliaBackButton(context), title: Text(tr('প্রশ্ন খুঁজো', 'Search questions'))),
+          appBar: AppBar(
+              leading: exameliaBackButton(context),
+              title: Text(tr('প্রশ্ন খুঁজো', 'Search questions'))),
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
@@ -6532,48 +6711,48 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
                   ValueListenableBuilder<int>(
                     valueListenable: Store.instance.selectionVersion,
-                    builder:
-                        (BuildContext context, int _, Widget? child) {
+                    builder: (BuildContext context, int _, Widget? child) {
                       final int selectedCount =
                           Store.instance.selectedIds.length;
                       if (selectedCount == 0) {
                         return const SizedBox.shrink();
                       }
                       return Container(
-                      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: kPrimary,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              tr('${numStr(selectedCount)}টি সিলেক্ট করা',
-                                  '${numStr(selectedCount)} selected'),
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700),
+                        margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: kPrimary,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                tr('${numStr(selectedCount)}টি সিলেক্ট করা',
+                                    '${numStr(selectedCount)} selected'),
+                                style: TextStyle(
+                                    color: kOnPrimary,
+                                    fontWeight: FontWeight.w700),
+                              ),
                             ),
-                          ),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: kAmber,
-                              foregroundColor: const Color(0xFF3A2A00),
-                              minimumSize: const Size(0, 44),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: kAmber,
+                                foregroundColor: kOnPrimary,
+                                minimumSize: const Size(0, 44),
+                              ),
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                      builder: (_) => const SortScreen()),
+                                );
+                              },
+                              child:
+                                  Text(tr('সেট তৈরি করুন →', 'Create set →')),
                             ),
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                    builder: (_) => const SortScreen()),
-                              );
-                            },
-                            child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
                       );
                     },
                   ),
@@ -6705,8 +6884,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     }
 
     return Scaffold(
-      appBar:
-          AppBar(leading: exameliaBackButton(context), title: Text(tr('Auto প্রশ্ন বানাও', 'Make auto questions'))),
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text(tr('Auto প্রশ্ন বানাও', 'Make auto questions'))),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -6724,7 +6904,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                       selected: _classNo == c,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
-                          color: _classNo == c ? Colors.white : kPrimary),
+                          color: _classNo == c ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) => setState(() {
@@ -6744,12 +6924,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                     final bool on = _division == d;
                     return ChoiceChip(
                       avatar: Icon(divisionIcon(d),
-                          size: 17, color: on ? Colors.white : kPrimary),
+                          size: 17, color: on ? kOnPrimary : kPrimary),
                       label: Text(divisionLabel(d)),
                       selected: on,
                       selectedColor: kPrimary,
-                      labelStyle:
-                          TextStyle(color: on ? Colors.white : kPrimary),
+                      labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) => setState(() {
@@ -6967,7 +7146,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), title: const Text('Self Test')),
+      appBar: AppBar(
+          leading: exameliaBackButton(context), title: const Text('Self Test')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -6985,7 +7165,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       selected: _classNo == c,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
-                          color: _classNo == c ? Colors.white : kPrimary),
+                          color: _classNo == c ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) => setState(() => _classNo = c),
@@ -7001,12 +7181,11 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                     final bool on = _division == d;
                     return ChoiceChip(
                       avatar: Icon(divisionIcon(d),
-                          size: 17, color: on ? Colors.white : kPrimary),
+                          size: 17, color: on ? kOnPrimary : kPrimary),
                       label: Text(divisionLabel(d)),
                       selected: on,
                       selectedColor: kPrimary,
-                      labelStyle:
-                          TextStyle(color: on ? Colors.white : kPrimary),
+                      labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) {
@@ -7039,8 +7218,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                     label: Text(tr('সব ধরন', 'All types')),
                     selected: _type.isEmpty,
                     selectedColor: kPrimary,
-                    labelStyle: TextStyle(
-                        color: _type.isEmpty ? Colors.white : kPrimary),
+                    labelStyle:
+                        TextStyle(color: _type.isEmpty ? kOnPrimary : kPrimary),
                     backgroundColor: kSurface,
                     side: BorderSide(color: kBorder),
                     onSelected: (_) => setState(() => _type = ''),
@@ -7051,7 +7230,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       selected: _type == e.key,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
-                          color: _type == e.key ? Colors.white : kPrimary),
+                          color: _type == e.key ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) => setState(() => _type = e.key),
@@ -7092,7 +7271,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       selected: _negative == v,
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
-                          color: _negative == v ? Colors.white : kPrimary),
+                          color: _negative == v ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) => setState(() => _negative = v),
@@ -7305,7 +7484,8 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
     final List<String> letters = optionLetters();
     final (int right, int wrong, int known) = _score;
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), title: Text(widget.title)),
+      appBar: AppBar(
+          leading: exameliaBackButton(context), title: Text(widget.title)),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 980),
@@ -7319,7 +7499,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                   color: _submitted
                       ? kPrimary
                       : _secondsLeft < 60
-                          ? const Color(0xFFDC2626)
+                          ? kBad
                           : kPrimary,
                   borderRadius: BorderRadius.circular(16),
                 ),
@@ -7351,7 +7531,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: kAmber,
-                          foregroundColor: const Color(0xFF3A2A00),
+                          foregroundColor: kOnPrimary,
                           minimumSize: const Size(0, 40),
                         ),
                         onPressed: _submit,
@@ -7377,7 +7557,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                 i + 1,
                                 q,
                                 TextStyle(
-                                  fontSize: 15,
+                                  fontSize: 16.5,
                                   fontWeight: FontWeight.w600,
                                   color: kInk,
                                   height: 1.45,
@@ -7406,18 +7586,18 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                           horizontal: 10, vertical: 9),
                                       decoration: BoxDecoration(
                                         color: showCorrect
-                                            ? const Color(0xFFDCFCE7)
+                                            ? kGoodBg
                                             : showWrong
-                                                ? const Color(0xFFFEE2E2)
+                                                ? kBadBg
                                                 : on
                                                     ? kAmberSoft
                                                     : kSoft,
                                         borderRadius: BorderRadius.circular(10),
                                         border: Border.all(
                                           color: showCorrect
-                                              ? const Color(0xFF16A34A)
+                                              ? kGood
                                               : showWrong
-                                                  ? const Color(0xFFDC2626)
+                                                  ? kBad
                                                   : on
                                                       ? kAmber
                                                       : kBorder,
@@ -7434,13 +7614,11 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                             ),
                                           ),
                                           if (showCorrect)
-                                            const Icon(Icons.check_circle,
-                                                size: 17,
-                                                color: Color(0xFF16A34A)),
+                                            Icon(Icons.check_circle,
+                                                size: 17, color: kGood),
                                           if (showWrong)
-                                            const Icon(Icons.cancel,
-                                                size: 17,
-                                                color: Color(0xFFDC2626)),
+                                            Icon(Icons.cancel,
+                                                size: 17, color: kBad),
                                         ],
                                       ),
                                     ),
@@ -7558,7 +7736,7 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
       padding: const EdgeInsets.only(right: 4),
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xFF16A34A),
+          backgroundColor: kGood,
           foregroundColor: Colors.white,
           minimumSize: const Size(0, 34),
           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -7566,9 +7744,8 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
         ),
         onPressed: () => reloadPage(),
         icon: const Icon(Icons.system_update_alt, size: 16),
-        label: const Text('Update',
-            style: TextStyle(
-                color: Color(0xFFFFF59D), fontWeight: FontWeight.w900)),
+        label: Text('Update',
+            style: TextStyle(color: kOnPrimary, fontWeight: FontWeight.w900)),
       ),
     );
   }
@@ -7600,7 +7777,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   bool _loadingList = true;
 
   static const List<int> _classes = <int>[6, 7, 8, 9, 11, 13];
-  static const Color _accent = Color(0xFF1D6F77); // শান্ত study teal
+  static Color get _accent => kPrimary;
 
   String _key(int c, String sub) => 'formula_pack_${c}_$sub';
 
@@ -7744,8 +7921,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                   onPressed: () => _download(sub, openAfter: false),
                 ),
               Icon(cached ? Icons.offline_pin : Icons.download,
-                  size: 20,
-                  color: cached ? const Color(0xFF15803D) : kMuted),
+                  size: 20, color: cached ? kGood : kMuted),
             ]),
     );
   }
@@ -7756,7 +7932,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     final List<String> subjects = _visibleSubjects(_classNo);
     return Scaffold(
       backgroundColor: kBg,
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(tr('সূত্র', 'Formulas')),
         actions: <Widget>[
           managementButton(context),
@@ -7776,19 +7953,15 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
+                  gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    colors: <Color>[
-                      Color(0xFF3E9C96),
-                      Color(0xFF1D6F77),
-                      Color(0xFF154E5A)
-                    ],
+                    colors: <Color>[kPrimary, kPrimary2, kPrimary2],
                   ),
                   borderRadius: BorderRadius.circular(22),
-                  boxShadow: const <BoxShadow>[
+                  boxShadow: <BoxShadow>[
                     BoxShadow(
-                        color: Color(0x551D6F77),
+                        color: kPrimary.withValues(alpha: 0.33),
                         blurRadius: 16,
                         offset: Offset(0, 8)),
                   ],
@@ -7799,13 +7972,12 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                       width: 56,
                       height: 56,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.18),
+                        color: kOnPrimary.withValues(alpha: 0.18),
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.45)),
+                            color: kOnPrimary.withValues(alpha: 0.45)),
                       ),
-                      child: const Icon(Icons.functions,
-                          color: Colors.white, size: 34),
+                      child: Icon(Icons.functions, color: kOnPrimary, size: 34),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -7813,16 +7985,16 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(tr('সব সূত্র এক জায়গায়', 'All formulas'),
-                              style: const TextStyle(
-                                  color: Colors.white,
+                              style: TextStyle(
+                                  color: kOnPrimary,
                                   fontSize: 19,
                                   fontWeight: FontWeight.w900)),
                           const SizedBox(height: 3),
                           Text(
                               tr('একবার ডাউনলোড করলেই ফোনে থাকবে — পরে ইন্টারনেট ছাড়াই পড়া যাবে।',
                                   'Download once, read offline.'),
-                              style: const TextStyle(
-                                  color: Color(0xE6FFFFFF),
+                              style: TextStyle(
+                                  color: kOnPrimary.withValues(alpha: 0.9),
                                   fontSize: 12.5,
                                   height: 1.35)),
                         ],
@@ -7837,7 +8009,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 36),
                   child: Column(
                     children: <Widget>[
-                      const CircularProgressIndicator(color: _accent),
+                      CircularProgressIndicator(color: _accent),
                       const SizedBox(height: 12),
                       Text(
                           tr('কোন বিষয়ের সূত্র আপলোড হয়েছে দেখা হচ্ছে…',
@@ -7882,7 +8054,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                         selected: _classNo == c,
                         selectedColor: _accent,
                         labelStyle: TextStyle(
-                            color: _classNo == c ? Colors.white : kInk,
+                            color: _classNo == c ? kOnPrimary : kInk,
                             fontWeight: FontWeight.w800),
                         side: BorderSide(color: kBorder),
                         backgroundColor: kSurface,
@@ -7941,8 +8113,7 @@ List<_FormulaChapter> _parseFormulaChapters(String json) {
     final List<_FormulaChapter> out = <_FormulaChapter>[];
     for (final dynamic ch in decoded['chapters'] as List<dynamic>) {
       if (ch is! Map) continue;
-      final List<Map<dynamic, dynamic>> formulas =
-          asFormulas(ch['formulas']);
+      final List<Map<dynamic, dynamic>> formulas = asFormulas(ch['formulas']);
       if (formulas.isEmpty) continue;
       String name =
           '${ch['chapter'] ?? ch['name'] ?? ch['title'] ?? ''}'.trim();
@@ -7986,8 +8157,8 @@ class FormulaPackScreen extends StatelessWidget {
   final String subject;
   final String json;
 
-  Widget _chapterRow(BuildContext context, int index, _FormulaChapter ch,
-      Color color) {
+  Widget _chapterRow(
+      BuildContext context, int index, _FormulaChapter ch, Color color) {
     final Color deep = Color.lerp(color, Colors.black, 0.25)!;
     return InkWell(
       borderRadius: BorderRadius.circular(18),
@@ -8091,7 +8262,9 @@ class FormulaPackScreen extends StatelessWidget {
     final Color deep = Color.lerp(color, Colors.black, 0.25)!;
     return Scaffold(
       backgroundColor: kBg,
-      appBar: AppBar(leading: exameliaBackButton(context), title: Text('${className(classNo)} · $subject')),
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text('${className(classNo)} · $subject')),
       body: chapters.isEmpty
           ? Center(
               child: Column(
@@ -8135,8 +8308,7 @@ class FormulaPackScreen extends StatelessWidget {
                               const SizedBox(width: 14),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
                                     Text(subject,
                                         style: TextStyle(
@@ -8146,8 +8318,7 @@ class FormulaPackScreen extends StatelessWidget {
                                             height: 1.25)),
                                     const SizedBox(height: 3),
                                     Text(
-                                        tr(
-                                            '${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
+                                        tr('${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
                                             '${className(classNo)} · ${chapters.length} chapters · $total formulas'),
                                         style: TextStyle(
                                             color: deep,
@@ -8155,8 +8326,7 @@ class FormulaPackScreen extends StatelessWidget {
                                             fontWeight: FontWeight.w800)),
                                     const SizedBox(height: 3),
                                     Text(
-                                        tr(
-                                            'অধ্যায়ে চাপ দিলে শুধু ওই অধ্যায়ের সূত্র দেখাবে।',
+                                        tr('অধ্যায়ে চাপ দিলে শুধু ওই অধ্যায়ের সূত্র দেখাবে।',
                                             'Tap a chapter to see only its formulas.'),
                                         style: TextStyle(
                                             color: kMuted,
@@ -8176,8 +8346,8 @@ class FormulaPackScreen extends StatelessWidget {
                             for (int i = 0; i < chapters.length; i++)
                               SizedBox(
                                 width: rowWidth,
-                                child: _chapterRow(
-                                    context, i, chapters[i], color),
+                                child:
+                                    _chapterRow(context, i, chapters[i], color),
                               ),
                           ],
                         ),
@@ -8234,8 +8404,7 @@ class FormulaChapterScreen extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(18),
-                  border:
-                      Border.all(color: color.withValues(alpha: 0.25)),
+                  border: Border.all(color: color.withValues(alpha: 0.25)),
                 ),
                 child: Row(
                   children: <Widget>[
@@ -8246,8 +8415,7 @@ class FormulaChapterScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                              tr(
-                                  'অধ্যায় ${numStr(chapterIndex + 1)} · $chapter',
+                              tr('অধ্যায় ${numStr(chapterIndex + 1)} · $chapter',
                                   'Chapter ${chapterIndex + 1} · $chapter'),
                               style: TextStyle(
                                   color: kInk,
@@ -8256,8 +8424,7 @@ class FormulaChapterScreen extends StatelessWidget {
                                   height: 1.3)),
                           const SizedBox(height: 2),
                           Text(
-                              tr(
-                                  '${className(classNo)} · $subject · ${numStr(formulas.length)}টি সূত্র',
+                              tr('${className(classNo)} · $subject · ${numStr(formulas.length)}টি সূত্র',
                                   '${className(classNo)} · $subject · ${formulas.length} formulas'),
                               style: TextStyle(
                                   color: kMuted,
@@ -8302,19 +8469,20 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     required String subject,
     required String chapter,
     required int index}) {
-  const Color accent = Color(0xFF1D6F77);
+  final Color accent = kPrimary;
   final String title = '${f['title'] ?? ''}'.trim();
-  final List<dynamic> symbols =
-      (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
+  final List<dynamic> symbols = (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
   return Container(
     margin: const EdgeInsets.only(bottom: 14),
     decoration: BoxDecoration(
       color: kSurface,
       borderRadius: BorderRadius.circular(22),
       border: Border.all(color: kBorder),
-      boxShadow: const <BoxShadow>[
+      boxShadow: <BoxShadow>[
         BoxShadow(
-            color: Color(0x1F1D6F77), blurRadius: 14, offset: Offset(0, 6)),
+            color: kPrimary.withValues(alpha: 0.12),
+            blurRadius: 14,
+            offset: Offset(0, 6)),
         BoxShadow(
             color: Color(0x14000000), blurRadius: 5, offset: Offset(0, 2)),
       ],
@@ -8327,13 +8495,9 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
           // ওপরে রঙিন strip
           Container(
             height: 6,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: <Color>[
-                  Color(0xFF5FA8A0),
-                  Color(0xFF1D6F77),
-                  Color(0xFFF59E0B)
-                ],
+                colors: <Color>[kPrimary, kPrimary2, kAmber],
               ),
             ),
           ),
@@ -8353,7 +8517,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                     ),
                     child: Text(title,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                             color: accent,
                             fontSize: 16,
                             fontWeight: FontWeight.w900)),
@@ -8374,8 +8538,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                                     subject: subject,
                                     chapter: chapter,
                                     index: index),
-                                icon: const Icon(Icons.edit_outlined,
-                                    size: 17),
+                                icon: const Icon(Icons.edit_outlined, size: 17),
                                 label: Text(
                                     tr('পরিচালনা: edit', 'Management: edit')),
                               ),
@@ -8423,7 +8586,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                             children: <InlineSpan>[
                               TextSpan(
                                 text: '${sym['symbol'] ?? ''}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     color: accent,
                                     fontSize: 18,
                                     fontWeight: FontWeight.w900),
@@ -8450,7 +8613,6 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
   );
 }
 
-
 /// পরিচালনা থেকে সূত্র edit: নাম/সূত্র/পরিচয় বদলে confirm করলে
 /// পুরো pack file storage-এ আবার ওঠে, ফোনের cache-ও বদলে যায়।
 Future<void> _editFormula(
@@ -8465,8 +8627,7 @@ Future<void> _editFormula(
       TextEditingController(text: '${f['title'] ?? ''}');
   final TextEditingController formula =
       TextEditingController(text: '${f['formula'] ?? ''}');
-  final List<dynamic> symbols =
-      (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
+  final List<dynamic> symbols = (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
   final TextEditingController symbolText = TextEditingController(
     text: symbols
         .whereType<Map>()
@@ -8483,12 +8644,10 @@ Future<void> _editFormula(
           children: <Widget>[
             TextField(
                 controller: title,
-                decoration:
-                    InputDecoration(labelText: tr('নাম', 'Title'))),
+                decoration: InputDecoration(labelText: tr('নাম', 'Title'))),
             TextField(
                 controller: formula,
-                decoration:
-                    InputDecoration(labelText: tr('সূত্র', 'Formula'))),
+                decoration: InputDecoration(labelText: tr('সূত্র', 'Formula'))),
             TextField(
               controller: symbolText,
               maxLines: 6,
@@ -8518,7 +8677,8 @@ Future<void> _editFormula(
     final Map<String, dynamic> pack =
         Map<String, dynamic>.from(jsonDecode(raw) as Map);
     bool done = false;
-    for (final dynamic ch in (pack['chapters'] as List<dynamic>? ?? <dynamic>[])) {
+    for (final dynamic ch
+        in (pack['chapters'] as List<dynamic>? ?? <dynamic>[])) {
       if (ch is! Map || ch['chapter'] != chapter) continue;
       final List<dynamic> list = ch['formulas'] as List<dynamic>;
       if (index < 0 || index >= list.length) continue;
@@ -8541,8 +8701,7 @@ Future<void> _editFormula(
     }
     if (!done) throw StateError('সূত্র খুঁজে পাওয়া যায়নি');
     pack['version'] = ((pack['version'] as num?)?.toInt() ?? 1) + 1;
-    await AuthController.instance
-        .authorSaveFormulaPack(classNo, subject, pack);
+    await AuthController.instance.authorSaveFormulaPack(classNo, subject, pack);
     await prefs.setString(key, jsonEncode(pack));
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -8551,8 +8710,8 @@ Future<void> _editFormula(
     }
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(friendlyAuthError(e))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
     }
   }
 }

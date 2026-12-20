@@ -58,8 +58,7 @@ class ExameliaApp extends StatefulWidget {
   State<ExameliaApp> createState() => _ExameliaAppState();
 }
 
-class _ExameliaAppState extends State<ExameliaApp>
-    with WidgetsBindingObserver {
+class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
@@ -117,10 +116,10 @@ class _ExameliaAppState extends State<ExameliaApp>
             ),
             appBarTheme: AppBarTheme(
               backgroundColor: pal.appBar,
-              foregroundColor: Colors.white,
+              foregroundColor: pal.ink,
               elevation: 0,
-              titleTextStyle: const TextStyle(
-                color: Colors.white,
+              titleTextStyle: TextStyle(
+                color: pal.ink,
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
               ),
@@ -138,7 +137,7 @@ class _ExameliaAppState extends State<ExameliaApp>
               style: ElevatedButton.styleFrom(
                 backgroundColor: pal.primary,
                 foregroundColor: pal.brightness == Brightness.dark
-                    ? const Color(0xFF0B2B33)
+                    ? const Color(0xFF06231E)
                     : Colors.white,
                 minimumSize: const Size.fromHeight(50),
                 textStyle: const TextStyle(
@@ -313,16 +312,17 @@ class _ShellState extends State<Shell> {
         drawer: _tab != 0
             ? null
             : AnimatedBuilder(
-          animation: AuthController.instance,
-          builder: (BuildContext context, Widget? child) => buildAppDrawer(
-            context,
-            () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const AuthorDashboardScreen(),
+                animation: AuthController.instance,
+                builder: (BuildContext context, Widget? child) =>
+                    buildAppDrawer(
+                  context,
+                  () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AuthorDashboardScreen(),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
         appBar: AppBar(
           // Home ছাড়া অন্য tab/function-এ থাকলে বাঁয়ে back button:
           // এক ধাপ করে আগের tab/function, শেষে Home। Home-এ শুধু মেনু।
@@ -349,9 +349,9 @@ class _ShellState extends State<Shell> {
                   color: kAmber,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.check,
-                  color: Color(0xFF154E5A),
+                  color: kPrimary2,
                   size: 20,
                 ),
               ),
@@ -380,12 +380,12 @@ class _ShellState extends State<Shell> {
                   icon: Icon(
                     icons[i],
                     size: 18,
-                    color: _tab == i ? kAmber : Colors.white,
+                    color: _tab == i ? kPrimary : kMuted,
                   ),
                   label: Text(
                     labels[i],
                     style: TextStyle(
-                      color: _tab == i ? kAmber : Colors.white,
+                      color: _tab == i ? kPrimary : kMuted,
                       fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
                       fontSize: 15,
                     ),
@@ -495,7 +495,9 @@ Future<void> checkExameliaUpdate() async {
   try {
     final String? raw = await _updateChannel.invokeMethod<String>(
       'fetchUrl',
-      <String, String>{'url': '$_kUpdateJsonUrl?t=${now.millisecondsSinceEpoch}'},
+      <String, String>{
+        'url': '$_kUpdateJsonUrl?t=${now.millisecondsSinceEpoch}'
+      },
     );
     if (raw == null || raw.isEmpty) return;
     final dynamic j = jsonDecode(raw);
@@ -543,10 +545,10 @@ void _showUpdateRequiredDialog(
     builder: (BuildContext c) => PopScope(
       canPop: false,
       child: AlertDialog(
-        icon: const Icon(
+        icon: Icon(
           Icons.system_update_rounded,
           size: 36,
-          color: Color(0xFFF59E0B),
+          color: kAmber,
         ),
         title: Text(tr('আপডেট প্রয়োজন', 'Update required')),
         content: SingleChildScrollView(
@@ -656,8 +658,8 @@ Future<void> _downloadUpdate(
   while (true) {
     await Future<void>.delayed(const Duration(milliseconds: 700));
     try {
-      final Map<String, Object?>? r =
-          await _updateChannel.invokeMapMethod<String, Object?>('updateProgress');
+      final Map<String, Object?>? r = await _updateChannel
+          .invokeMapMethod<String, Object?>('updateProgress');
       if (r == null) break;
       pct = (r['pct'] as num?)?.toInt() ?? pct;
       final String st = '${r['state']}';
@@ -681,4 +683,3 @@ Future<void> _downloadUpdate(
   // (install শেষে নতুন app খুললে build মিলে popup আর আসবে না)।
   if (ctx.mounted) Navigator.of(ctx, rootNavigator: true).pop();
 }
-

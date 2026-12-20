@@ -48,7 +48,6 @@ Widget _managementColumn(Widget child, {double maxWidth = 760}) {
   );
 }
 
-
 /// পরিচালনার ভেতরের screen-গুলোতেও দৃশ্যমান back button (web + mobile)।
 Widget exameliaBackButton(BuildContext context) {
   return IconButton(
@@ -180,7 +179,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   '${notes.isEmpty ? '' : ' · ${notes.join(' · ')}'}',
                   style: TextStyle(
                     fontSize: 11,
-                    color: uploaded ? kMuted : const Color(0xFFB45309),
+                    color: uploaded ? kMuted : kAmber,
                   ),
                 ),
               ],
@@ -620,8 +619,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             ),
             if (_dashError != null) ...<Widget>[
               const SizedBox(height: 10),
-              Text(_dashError!,
-                  style: const TextStyle(color: Color(0xFFDC2626))),
+              Text(_dashError!, style: TextStyle(color: kBad)),
               TextButton.icon(
                 onPressed: _dashLoading ? null : _loadDashboard,
                 icon: const Icon(Icons.refresh),
@@ -765,7 +763,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         ));
 
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(tr('পরিচালনা', 'Management')),
         actions: <Widget>[
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -802,42 +801,43 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
                         tr('একসাথে অনেক প্রশ্ন database-এ',
                             'Many questions at once'),
-                        const Color(0xFF0E7569),
+                        kPrimary,
                         () => push(const AuthorBulkImportScreen())),
                     action(
                         Icons.functions,
                         tr('সূত্র / File storage', 'Formulas / file storage'),
                         tr('সূত্রের JSON bucket-এ আপলোড',
                             'Upload formula JSON'),
-                        const Color(0xFF7C3AED),
+                        modeColor(
+                            const Color(0xFF6E6390), const Color(0xFFC4B8E8)),
                         () => push(const AuthorFileStorageUploadScreen())),
                     action(
                         Icons.edit_note,
                         tr('নতুন প্রশ্ন যোগ', 'Add a question'),
-                        tr('একটা করে প্রশ্ন লিখে যোগ',
-                            'Write one question'),
-                        const Color(0xFFB45309),
+                        tr('একটা করে প্রশ্ন লিখে যোগ', 'Write one question'),
+                        kAmber,
                         () => push(const AuthorQuestionFormScreen())),
                     action(
                         Icons.manage_search,
                         tr('প্রশ্ন দেখো / বদলাও', 'View / edit questions'),
                         tr('Full filter দিয়ে খুঁজে বদলাও',
                             'Find with full filter'),
-                        const Color(0xFF2563EB),
+                        kSky,
                         () => push(const AuthorQuestionListScreen())),
                     action(
                         Icons.visibility_off,
                         tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden'),
-                        tr('ঠিক করে main bank-এ publish',
-                            'Fix and publish'),
-                        const Color(0xFFDB2777),
+                        tr('ঠিক করে main bank-এ publish', 'Fix and publish'),
+                        modeColor(
+                            const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
                         () => push(const AuthorHiddenScreen())),
                     action(
                         Icons.groups,
                         tr('User ও পরিচালক', 'Users & managers'),
                         tr('তালিকা, পরিচালক করা/সরানো',
                             'List and manager access'),
-                        const Color(0xFF475569),
+                        modeColor(
+                            const Color(0xFF5A6B72), const Color(0xFFB9C8CC)),
                         () => push(const AuthorUsersScreen())),
                   ],
                 ),
@@ -852,8 +852,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   children: <Widget>[
                     _tile(tr('Supabase-এ প্রশ্ন', 'Questions in Supabase'),
                         _counts?['questions'], Icons.quiz_outlined),
-                    _tile(tr('Publish করা', 'Published'),
-                        _counts?['published'], Icons.public),
+                    _tile(tr('Publish করা', 'Published'), _counts?['published'],
+                        Icons.public),
                     _tile(tr('খসড়া / লুকানো', 'Draft / hidden'),
                         _counts?['draft'], Icons.visibility_off),
                     _tile(tr('মোট User', 'Total users'), _counts?['users'],
@@ -1101,102 +1101,95 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
 
   Widget _hiddenFilterPanel() {
     return Card(
-  color: Colors.white,
-  child: Padding(
-    padding: const EdgeInsets.all(12),
-    child: Column(
-      children: <Widget>[
-        _dropdown(
-          label: tr('ক্লাস', 'Class'),
-          value: _classNo?.toString() ?? '',
-          options: _options('class_no', 'class'),
-          labelOf: (String v) =>
-              classLabel(int.tryParse(v) ?? 1),
-          onChanged: (String v) => _changed(() {
-            _classNo = int.tryParse(v);
-            _division = '';
-            _subject = '';
-            _chapter = '';
-            _source = '';
-            _board = '';
-            _year = '';
-            _type = '';
-          }),
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: <Widget>[
+            _dropdown(
+              label: tr('ক্লাস', 'Class'),
+              value: _classNo?.toString() ?? '',
+              options: _options('class_no', 'class'),
+              labelOf: (String v) => classLabel(int.tryParse(v) ?? 1),
+              onChanged: (String v) => _changed(() {
+                _classNo = int.tryParse(v);
+                _division = '';
+                _subject = '';
+                _chapter = '';
+                _source = '';
+                _board = '';
+                _year = '';
+                _type = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিভাগ / গ্রুপ', 'Division / group'),
+              value: _division,
+              options: _options('division', 'division'),
+              labelOf: divisionLabel,
+              onChanged: (String v) => _changed(() {
+                _division = v;
+                _subject = '';
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিষয়', 'Subject'),
+              value: _subject,
+              options: _options('subject', 'subject'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() {
+                _subject = v;
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('অধ্যায়', 'Chapter'),
+              value: _chapter,
+              options: _options('chapter', 'chapter'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _chapter = v),
+            ),
+            _dropdown(
+              label: tr('উৎস', 'Source'),
+              value: _source,
+              options: _options('source', 'source'),
+              labelOf: sourceLabelOf,
+              onChanged: (String v) => _changed(() => _source = v),
+            ),
+            _dropdown(
+              label: tr('বোর্ড', 'Board'),
+              value: _board,
+              options: _options('board', 'board'),
+              labelOf: boardTitle,
+              onChanged: (String v) => _changed(() => _board = v),
+            ),
+            _dropdown(
+              label: tr('সাল', 'Year'),
+              value: _year,
+              options: _options('year', 'year'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _year = v),
+            ),
+            _dropdown(
+              label: tr('ধরন', 'Type'),
+              value: _type,
+              options: _options('type', 'type'),
+              labelOf: typeLabel,
+              onChanged: (String v) => _changed(() => _type = v),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি',
+                    'Hidden in this filter: ${numStr(_total)}'),
+                style: const TextStyle(fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
         ),
-        _dropdown(
-          label: tr('বিভাগ / গ্রুপ', 'Division / group'),
-          value: _division,
-          options: _options('division', 'division'),
-          labelOf: divisionLabel,
-          onChanged: (String v) => _changed(() {
-            _division = v;
-            _subject = '';
-            _chapter = '';
-          }),
-        ),
-        _dropdown(
-          label: tr('বিষয়', 'Subject'),
-          value: _subject,
-          options: _options('subject', 'subject'),
-          labelOf: (String v) => v,
-          onChanged: (String v) => _changed(() {
-            _subject = v;
-            _chapter = '';
-          }),
-        ),
-        _dropdown(
-          label: tr('অধ্যায়', 'Chapter'),
-          value: _chapter,
-          options: _options('chapter', 'chapter'),
-          labelOf: (String v) => v,
-          onChanged: (String v) =>
-              _changed(() => _chapter = v),
-        ),
-        _dropdown(
-          label: tr('উৎস', 'Source'),
-          value: _source,
-          options: _options('source', 'source'),
-          labelOf: sourceLabelOf,
-          onChanged: (String v) =>
-              _changed(() => _source = v),
-        ),
-        _dropdown(
-          label: tr('বোর্ড', 'Board'),
-          value: _board,
-          options: _options('board', 'board'),
-          labelOf: boardTitle,
-          onChanged: (String v) =>
-              _changed(() => _board = v),
-        ),
-        _dropdown(
-          label: tr('সাল', 'Year'),
-          value: _year,
-          options: _options('year', 'year'),
-          labelOf: (String v) => v,
-          onChanged: (String v) =>
-              _changed(() => _year = v),
-        ),
-        _dropdown(
-          label: tr('ধরন', 'Type'),
-          value: _type,
-          options: _options('type', 'type'),
-          labelOf: typeLabel,
-          onChanged: (String v) =>
-              _changed(() => _type = v),
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি',
-                'Hidden in this filter: ${numStr(_total)}'),
-            style: const TextStyle(
-                fontWeight: FontWeight.w900),
-          ),
-        ),
-      ],
-    ),
-    ),
-  );
+      ),
+    );
   }
 
   void _openHiddenFilter() {
@@ -1238,7 +1231,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
         actions: <Widget>[
           IconButton(
@@ -1273,7 +1267,6 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                       style: TextStyle(color: kMuted, height: 1.4),
                     ),
                     const SizedBox(height: 12),
-
                     const SizedBox(height: 8),
                     if (_rowsLoading && _rows.isEmpty)
                       const Center(child: CircularProgressIndicator())
@@ -1304,8 +1297,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                                       .questionFromRowPublic(r),
                                   published: true,
                                   confirmPublish: true,
-                                  uncertainRow:
-                                      r['_file'] == true ? r : null,
+                                  uncertainRow: r['_file'] == true ? r : null,
                                 ),
                               ));
                               _loadFacets();
@@ -1715,7 +1707,8 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
         title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions')),
         actions: <Widget>[
           IconButton(
@@ -1914,7 +1907,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
           title: Text(widget.existing == null
               ? tr('নতুন প্রশ্ন (Supabase)', 'New question (Supabase)')
               : tr('প্রশ্ন বদলাও (Supabase)', 'Edit question (Supabase)'))),
@@ -2074,11 +2068,12 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         sourceLabel: _sourceLabel.text.trim(),
                       );
                       if (widget.uncertainRow != null && _published) {
-                        await AuthController.instance.authorPublishUncertain(
-                            q, original: widget.uncertainRow);
+                        await AuthController.instance.authorPublishUncertain(q,
+                            original: widget.uncertainRow);
                       } else if (widget.uncertainRow != null) {
                         await AuthController.instance.authorSaveUncertainDraft(
-                            q, original: widget.uncertainRow);
+                            q,
+                            original: widget.uncertainRow);
                       } else {
                         await AuthController.instance
                             .authorUpsertQuestion(q, _published);
@@ -2093,7 +2088,12 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                       if (mounted) setState(() => _busy = false);
                     }
                   },
-            child: Text(widget.uncertainRow == null ? tr('Supabase-এ সেভ করো', 'Save to Supabase') : (_published ? tr('Publish করো (main bank)', 'Publish (main bank)') : tr('Draft save (file storage)', 'Draft save (file storage)'))),
+            child: Text(widget.uncertainRow == null
+                ? tr('Supabase-এ সেভ করো', 'Save to Supabase')
+                : (_published
+                    ? tr('Publish করো (main bank)', 'Publish (main bank)')
+                    : tr('Draft save (file storage)',
+                        'Draft save (file storage)'))),
           ),
         ],
       ),
@@ -2201,11 +2201,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
             'No JSON array found (is this a questions JSON file?)'));
       }
-      final bool allUncertain =
-          label.toLowerCase().contains('uncertain');
+      final bool allUncertain = label.toLowerCase().contains('uncertain');
       final List<Question> questions = <Question>[];
-      final List<Map<String, dynamic>> uncertain =
-          <Map<String, dynamic>>[];
+      final List<Map<String, dynamic>> uncertain = <Map<String, dynamic>>[];
       for (final dynamic e in list) {
         if (e is! Map) continue;
         final Map<String, dynamic> raw = Map<String, dynamic>.from(e);
@@ -2217,8 +2215,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         }
       }
       if (questions.isEmpty && uncertain.isEmpty) {
-        throw FormatException(tr('কোনো প্রশ্ন পাওয়া যায়নি',
-            'No questions found'));
+        throw FormatException(
+            tr('কোনো প্রশ্ন পাওয়া যায়নি', 'No questions found'));
       }
       final int total =
           grandTotal > 0 ? grandTotal : questions.length + uncertain.length;
@@ -2318,11 +2316,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     int skipped = 0;
     int bytesRead = 0;
     final List<Question> batch = <Question>[];
-    final List<Map<String, dynamic>> uncertainBatch =
-        <Map<String, dynamic>>[];
+    final List<Map<String, dynamic>> uncertainBatch = <Map<String, dynamic>>[];
     int uncertainUploaded = 0;
-    final bool allUncertain =
-        file.name.toLowerCase().contains('uncertain');
+    final bool allUncertain = file.name.toLowerCase().contains('uncertain');
     final List<Question> failedHere = <Question>[];
     Object? lastError;
     DateTime lastShow = DateTime.fromMillisecondsSinceEpoch(0);
@@ -2385,8 +2381,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             skipped++;
             continue;
           }
-          final Map<String, dynamic> raw =
-              Map<String, dynamic>.from(decoded);
+          final Map<String, dynamic> raw = Map<String, dynamic>.from(decoded);
           if (allUncertain || AuthController.isUncertainRaw(raw)) {
             // অনিশ্চিত: database নয়, file storage (auto)।
             uncertainBatch.add(raw);
@@ -2415,7 +2410,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     bytesRead = size;
     showProgress(force: true);
 
-    final int count = uploaded + uncertainUploaded + failedHere.length + skipped;
+    final int count =
+        uploaded + uncertainUploaded + failedHere.length + skipped;
     if (failedHere.isNotEmpty) {
       _failedTotal += failedHere.length;
       if (_failedQuestions.length < 5000) {
@@ -2590,7 +2586,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), title: const Text('Bulk import (JSON)')),
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: const Text('Bulk import (JSON)')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2908,8 +2906,8 @@ class _AuthorFileStorageUploadScreenState
     try {
       final dynamic decoded =
           jsonDecode(text.replaceFirst('\uFEFF', '').trim());
-      final List<String> lines = await AuthController.instance
-          .authorUploadFileStorageJson(
+      final List<String> lines =
+          await AuthController.instance.authorUploadFileStorageJson(
         decoded,
         origin: name,
         merge: _merge,
@@ -2955,24 +2953,22 @@ class _AuthorFileStorageUploadScreenState
         try {
           if (!file.name.toLowerCase().endsWith('.json')) {
             if (mounted) {
-              setState(() => _results.insert(
-                  0, '${file.name}: ✗ শুধু .json ফাইল দাও'));
+              setState(() =>
+                  _results.insert(0, '${file.name}: ✗ শুধু .json ফাইল দাও'));
             }
             continue;
           }
           final Uint8List bytes = await file.readAsBytes();
           if (bytes.isEmpty) {
             if (mounted) {
-              setState(() => _results.insert(
-                  0, '${file.name}: ✗ ফাইল খালি'));
+              setState(() => _results.insert(0, '${file.name}: ✗ ফাইল খালি'));
             }
             continue;
           }
           await _uploadText(file.name, utf8.decode(bytes));
         } catch (e) {
           if (mounted) {
-            setState(
-                () => _results.insert(0, '${file.name}: ✗ $e'));
+            setState(() => _results.insert(0, '${file.name}: ✗ $e'));
           }
         }
       }
@@ -2997,9 +2993,10 @@ class _AuthorFileStorageUploadScreenState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), 
-          title: Text(tr('সূত্র / File storage আপলোড',
-              'Formulas / file storage upload'))),
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text(tr(
+              'সূত্র / File storage আপলোড', 'Formulas / file storage upload'))),
       body: _managementColumn(ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -3029,8 +3026,7 @@ class _AuthorFileStorageUploadScreenState
                 'বন্ধ থাকলে ওই subject-এর pack পুরোপুরি বদলে যাবে',
                 'Off = replace that subject pack completely')),
             value: _merge,
-            onChanged:
-                _busy ? null : (bool v) => setState(() => _merge = v),
+            onChanged: _busy ? null : (bool v) => setState(() => _merge = v),
           ),
           const SizedBox(height: 8),
           ElevatedButton.icon(
@@ -3038,13 +3034,11 @@ class _AuthorFileStorageUploadScreenState
             icon: const Icon(Icons.functions),
             label: Text(_busy
                 ? tr('আপলোড হচ্ছে…', 'Uploading…')
-                : tr('JSON ফাইল বেছে আপলোড',
-                    'Pick JSON file(s) to upload')),
+                : tr('JSON ফাইল বেছে আপলোড', 'Pick JSON file(s) to upload')),
           ),
           if (_progress.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
-            Text(_progress,
-                style: TextStyle(color: kMuted, fontSize: 13)),
+            Text(_progress, style: TextStyle(color: kMuted, fontSize: 13)),
           ],
           const SizedBox(height: 18),
           TextField(
@@ -3057,16 +3051,14 @@ class _AuthorFileStorageUploadScreenState
           const SizedBox(height: 12),
           OutlinedButton(
             onPressed: _busy ? null : _uploadPaste,
-            child: Text(tr('Paste করা JSON আপলোড করো',
-                'Upload pasted JSON')),
+            child: Text(tr('Paste করা JSON আপলোড করো', 'Upload pasted JSON')),
           ),
           if (_results.isNotEmpty) ...<Widget>[
             const SizedBox(height: 18),
             for (final String line in _results)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text(line,
-                    style: const TextStyle(height: 1.4)),
+                child: Text(line, style: const TextStyle(height: 1.4)),
               ),
           ],
         ],
@@ -3108,7 +3100,9 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
   Widget build(BuildContext context) {
     final String myId = AuthController.instance.profile?.id ?? '';
     return Scaffold(
-      appBar: AppBar(leading: exameliaBackButton(context), title: Text(tr('User তালিকা', 'User list'))),
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text(tr('User তালিকা', 'User list'))),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView.builder(

@@ -34,47 +34,47 @@ class AppPalette {
 }
 
 const AppPalette kWhitePalette = AppPalette(
-  primary: Color(0xFF1D6F77),
-  primary2: Color(0xFF154E5A),
-  appBar: Color(0xFF1D6F77),
-  amber: Color(0xFF5FA8A0),
-  bg: Color(0xFFF4F8F8),
+  primary: Color(0xFF2F9D86),
+  primary2: Color(0xFF1F8271),
+  appBar: Color(0xFFF4F8F5),
+  amber: Color(0xFF8A6D2F),
+  bg: Color(0xFFF4F8F5),
   surface: Color(0xFFFFFFFF),
-  ink: Color(0xFF1B2A33),
-  muted: Color(0xFF5F737E),
-  border: Color(0xFFD7E3E6),
-  soft: Color(0xFFE3EEF0),
-  amberSoft: Color(0xFFE0EFEC),
+  ink: Color(0xFF17322E),
+  muted: Color(0xFF678079),
+  border: Color(0xFFD7E5DE),
+  soft: Color(0xFFEEF6F2),
+  amberSoft: Color(0xFFF3EAD3),
   brightness: Brightness.light,
 );
 
 const AppPalette kDarkPalette = AppPalette(
-  primary: Color(0xFF6FC3BD),
-  primary2: Color(0xFFA8DCD6),
-  appBar: Color(0xFF123A42),
-  amber: Color(0xFF8FC9C2),
-  bg: Color(0xFF101E24),
-  surface: Color(0xFF1A2B33),
-  ink: Color(0xFFEDF4F4),
-  muted: Color(0xFFA7BCC2),
-  border: Color(0xFF2C424B),
-  soft: Color(0xFF22363F),
-  amberSoft: Color(0xFF1E3838),
+  primary: Color(0xFF6FD3BE),
+  primary2: Color(0xFF4FB7A5),
+  appBar: Color(0xFF08181D),
+  amber: Color(0xFFE3C98D),
+  bg: Color(0xFF08181D),
+  surface: Color(0xFF102228),
+  ink: Color(0xFFEAF4F1),
+  muted: Color(0xFFA7C0BB),
+  border: Color(0xFF23414A),
+  soft: Color(0xFF142B32),
+  amberSoft: Color(0xFF3B3320),
   brightness: Brightness.dark,
 );
 
 const AppPalette kAmoledPalette = AppPalette(
-  primary: Color(0xFF6FC3BD),
-  primary2: Color(0xFFA8DCD6),
+  primary: Color(0xFF6FD3BE),
+  primary2: Color(0xFF4FB7A5),
   appBar: Color(0xFF000000),
-  amber: Color(0xFF8FC9C2),
+  amber: Color(0xFFE3C98D),
   bg: Color(0xFF000000),
-  surface: Color(0xFF0B0B0B),
-  ink: Color(0xFFFFFFFF),
-  muted: Color(0xFFA3A3A3),
-  border: Color(0xFF2A2A2A),
-  soft: Color(0xFF161616),
-  amberSoft: Color(0xFF2A2008),
+  surface: Color(0xFF102228),
+  ink: Color(0xFFEAF4F1),
+  muted: Color(0xFFA7C0BB),
+  border: Color(0xFF1D343B),
+  soft: Color(0xFF0D2027),
+  amberSoft: Color(0xFF3B3320),
   brightness: Brightness.dark,
 );
 
@@ -97,3 +97,14 @@ Color get kMuted => currentPalette.muted;
 Color get kBorder => currentPalette.border;
 Color get kSoft => currentPalette.soft;
 Color get kAmberSoft => currentPalette.amberSoft;
+
+bool get kDarkMode => currentPalette.brightness == Brightness.dark;
+Color modeColor(Color light, Color dark) => kDarkMode ? dark : light;
+Color get kOnPrimary => kDarkMode ? const Color(0xFF06231E) : Colors.white;
+Color get kSky => modeColor(const Color(0xFF326B86), const Color(0xFF9FD2E4));
+Color get kSage => modeColor(const Color(0xFF527544), const Color(0xFFB9D9B4));
+Color get kGood => modeColor(const Color(0xFF21633A), const Color(0xFFA9ECC5));
+Color get kGoodBg =>
+    modeColor(const Color(0xFFE5F5E9), const Color(0xFF123B2D));
+Color get kBad => modeColor(const Color(0xFF8F3B32), const Color(0xFFF3B7B0));
+Color get kBadBg => modeColor(const Color(0xFFFBE9E7), const Color(0xFF3A2428));

@@ -43,8 +43,7 @@ List<String>? knownChapters(String subject, int classNo) {
 /// English Version tile-এ শুধু English Version প্রশ্ন; বাংলা
 /// tile-এ English Version প্রশ্ন নয় (filter-এ আলাদা করে
 /// চালু করলে QuestionScreen-এ দেখা যাবে)।
-bool questionMatchesSubject(
-    Question q, int wantClassNo, String wantSubject) {
+bool questionMatchesSubject(Question q, int wantClassNo, String wantSubject) {
   final bool evQ =
       questionIsEnglishVersion(q.subject, q.sourceLabel, q.division);
   final String? banglaOfEv = banglaSubjectForEnglishVersion(wantSubject);
@@ -89,7 +88,8 @@ class Question {
   String year;
   String institution; // স্কুল/কলেজের নাম
   String answer; // উত্তর (বইয়ের উত্তরমালা থেকে বা নিজে দেওয়া); না থাকলে ফাঁকা
-  String explanation; // MCQ ব্যাখ্যা (Practice/উত্তর দেখায়; paper/PDF-তে কখনো নয়)
+  String
+      explanation; // MCQ ব্যাখ্যা (Practice/উত্তর দেখায়; paper/PDF-তে কখনো নয়)
   String sourceLabel; // লেখক/প্রকাশনীর নাম (Supabase থেকে এলে); না থাকলে ফাঁকা
 
   Map<String, dynamic> toJson() {
@@ -214,13 +214,13 @@ class QuestionSet {
           .toSet()
           .toList(),
       createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
-      optionOrder: ((j['optionOrder'] as Map<String, dynamic>?) ??
-              <String, dynamic>{})
-          .map((String k, dynamic v) => MapEntry<String, List<int>>(
-              remapQuestionId(k),
-              ((v as List<dynamic>?) ?? <dynamic>[])
-                  .map((dynamic e) => (e as num).toInt())
-                  .toList())),
+      optionOrder:
+          ((j['optionOrder'] as Map<String, dynamic>?) ?? <String, dynamic>{})
+              .map((String k, dynamic v) => MapEntry<String, List<int>>(
+                  remapQuestionId(k),
+                  ((v as List<dynamic>?) ?? <dynamic>[])
+                      .map((dynamic e) => (e as num).toInt())
+                      .toList())),
     );
   }
 }
@@ -250,7 +250,7 @@ class Store extends ChangeNotifier {
   /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়,
   /// ভাষা 'bn' (বাংলা) / 'en' (English)।
   String themeName = 'white';
-  double fontScale = 1.12; // default বড়, পড়তে আরাম
+  double fontScale = 1.35; // আগের Extra Large-ই এখন Normal ও default
   String language = 'bn'; // নতুন user/first open: বাংলা default
 
   /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
@@ -522,18 +522,29 @@ class Store extends ChangeNotifier {
   Future<void> load() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? setRaw = prefs.getString(_settingsKey);
+    bool fontMigrated = false;
     if (setRaw != null && setRaw.isNotEmpty) {
       try {
         final Map<String, dynamic> j =
             jsonDecode(setRaw) as Map<String, dynamic>;
         themeName = (j['theme'] ?? 'white').toString();
-        fontScale =
-            ((j['fontScale'] as num?)?.toDouble() ?? 1.12).clamp(0.85, 1.35);
+        // আগের Extra Large (1.35) এখন Normal/default; পুরোনো saved
+        // মাপ একবারই একই অনুপাতে বড় করে নেওয়া হয়।
+        final double savedFont = (j['fontScale'] as num?)?.toDouble() ?? 1.12;
+        final int fontVersion = (j['fontScaleVersion'] as num?)?.toInt() ?? 1;
+        fontScale = (fontVersion >= 3
+                ? savedFont
+                : fontVersion == 2
+                    ? savedFont * 1.35 / 1.25
+                    : savedFont * 1.35 / 1.12)
+            .clamp(1.05, 1.65);
+        fontMigrated = fontVersion < 3;
         language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
         watermarkEnabled = j['watermark'] != false;
       } catch (_) {}
     }
     currentPalette = paletteFor(themeName);
+    if (fontMigrated) await _saveSettings();
     final String? marksRaw = prefs.getString(_marksKey);
     if (marksRaw != null && marksRaw.isNotEmpty) {
       try {
@@ -574,15 +585,12 @@ class Store extends ChangeNotifier {
         try {
           final Map<String, dynamic> j =
               jsonDecode(remoteRaw) as Map<String, dynamic>;
-          _remoteQuestions =
-              ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
-                  .map((dynamic e) =>
-                      Question.fromJson(e as Map<String, dynamic>))
-                  .toList();
-          _tombstoneIds =
-              ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
-                  .map((dynamic e) => remapQuestionId(e.toString()))
-                  .toSet();
+          _remoteQuestions = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
+              .toList();
+          _tombstoneIds = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic e) => remapQuestionId(e.toString()))
+              .toSet();
         } catch (_) {}
       }
     }
@@ -743,6 +751,7 @@ class Store extends ChangeNotifier {
       jsonEncode(<String, dynamic>{
         'theme': themeName,
         'fontScale': fontScale,
+        'fontScaleVersion': 3,
         'language': language,
         'watermark': watermarkEnabled,
       }),
@@ -779,7 +788,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> setFontScale(double scale) async {
-    fontScale = scale.clamp(0.85, 1.35);
+    fontScale = scale.clamp(1.05, 1.65);
     notifyListeners();
     await _saveSettings();
   }
@@ -917,8 +926,8 @@ class Store extends ChangeNotifier {
       name: language == 'en' ? '${set.name} (copy)' : '${set.name} (কপি)',
       questionIds: List<String>.of(set.questionIds),
       createdAt: DateTime.now().millisecondsSinceEpoch,
-      optionOrder: set.optionOrder.map(
-          (String k, List<int> v) => MapEntry<String, List<int>>(k, List<int>.of(v))),
+      optionOrder: set.optionOrder.map((String k, List<int> v) =>
+          MapEntry<String, List<int>>(k, List<int>.of(v))),
     );
     await addSet(copy);
     return copy;
@@ -968,19 +977,16 @@ int? correctOptionIndex(Question q) {
   return null;
 }
 
-
 String _encodeRemoteCache(Map<String, dynamic> data) => jsonEncode(data);
 
 /// Cache decode isolate-এ (main thread/UI আটকায় না)।
 (List<Question>, Set<String>) _decodeRemoteCache(String raw) {
   final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
-  final List<Question> qs =
-      ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
-          .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
-          .toList();
-  final Set<String> tombs =
-      ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
-          .map((dynamic e) => remapQuestionId(e.toString()))
-          .toSet();
+  final List<Question> qs = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+      .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
+      .toList();
+  final Set<String> tombs = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+      .map((dynamic e) => remapQuestionId(e.toString()))
+      .toSet();
   return (qs, tombs);
 }
