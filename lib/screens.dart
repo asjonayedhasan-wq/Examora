@@ -1852,71 +1852,6 @@ class _QuestionScreenState extends State<QuestionScreen> {
       ? tr('মাদ্রাসা বোর্ড (আলিম)', 'Madrasa Board (Alim)')
       : boardTitle(b);
 
-  Widget _selectedChips() {
-    final List<Widget> chips = <Widget>[];
-    void add(String label, VoidCallback clear) {
-      chips.add(InputChip(
-        label: Text(label),
-        deleteIcon: Icon(Icons.close, size: 16),
-        onDeleted: () => setState(clear),
-        backgroundColor: kAmberSoft,
-        side: BorderSide(color: kAmber),
-        labelStyle: TextStyle(color: kPrimary, fontWeight: FontWeight.w700),
-      ));
-    }
-
-    if (_chapter.isNotEmpty) add(_chapter, () => _chapter = '');
-    if (_classNo > 8 && _sources.length != _sourceOptions().length) {
-      for (final String src in _sources) {
-        add(sourceLabelOf(src), () => _sources.remove(src));
-      }
-    }
-    for (final String b in _boardsSel) {
-      add(_boardName(b), () => _boardsSel.remove(b));
-    }
-    if (_year.isNotEmpty) add(_year, () => _year = '');
-    if (_type.isNotEmpty) add(typeLabel(_type), () => _type = '');
-    if (_reaction.isNotEmpty) {
-      add(
-          _reaction == 'got'
-              ? tr('✓ পেরেছি', '✓ Got it')
-              : _reaction == 'wrong'
-                  ? tr('✗ ভুল', '✗ Wrong')
-                  : tr('? সন্দেহ', '? Doubt'),
-          () => _reaction = '');
-    }
-    if (_priority.isNotEmpty) {
-      add(
-          _priority == 'high'
-              ? tr('বেশি গুরুত্ব', 'High priority')
-              : _priority == 'medium'
-                  ? tr('মাঝারি গুরুত্ব', 'Medium priority')
-                  : tr('কম গুরুত্ব', 'Low priority'),
-          () => _priority = '');
-    }
-    if (_minRating > 0) add('$_minRating★+', () => _minRating = 0);
-    if (chips.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            ...chips,
-            TextButton.icon(
-              onPressed: () => setState(_clearFilters),
-              icon: Icon(Icons.clear_all, size: 18),
-              label: Text(tr('সব মুছুন', 'Clear all')),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _filterPanel(StateSetter refresh) {
     final List<String> subs =
         Store.instance.subjectsWithRemote(_classNo, _division);
@@ -2417,7 +2352,6 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 ],
               ),
             ),
-            _selectedChips(),
             if (widget.makeMode && list.isNotEmpty)
               ValueListenableBuilder<int>(
                 valueListenable: Store.instance.selectionVersion,
