@@ -180,6 +180,7 @@ class QuestionSet {
     required this.name,
     required this.questionIds,
     required this.createdAt,
+    this.optionOrder = const <String, List<int>>{},
   });
 
   final String id;
@@ -187,12 +188,17 @@ class QuestionSet {
   List<String> questionIds;
   final int createdAt; // millisecondsSinceEpoch
 
+  /// Set ক/খ/গ/ঘ-র অপশন ক্রম: questionId -> মূল অপশনের index ক্রম।
+  /// সেভ থাকে বলে পরে খুললেও ছাপানো paper-এর সঙ্গে উত্তরমালা মেলে।
+  final Map<String, List<int>> optionOrder;
+
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'id': id,
       'name': name,
       'questionIds': questionIds,
       'createdAt': createdAt,
+      if (optionOrder.isNotEmpty) 'optionOrder': optionOrder,
     };
   }
 
@@ -208,6 +214,13 @@ class QuestionSet {
           .toSet()
           .toList(),
       createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+      optionOrder: ((j['optionOrder'] as Map<String, dynamic>?) ??
+              <String, dynamic>{})
+          .map((String k, dynamic v) => MapEntry<String, List<int>>(
+              remapQuestionId(k),
+              ((v as List<dynamic>?) ?? <dynamic>[])
+                  .map((dynamic e) => (e as num).toInt())
+                  .toList())),
     );
   }
 }
@@ -371,11 +384,19 @@ class Store extends ChangeNotifier {
     // পুরো cache বারবার encode না করে ২ সেকেন্ডে একবার,
     // আলাদা isolate-এ encode হয়ে background-এ সেভ হয়।
     if (!persist) return;
-    if (kIsWeb && remote.length > 6000) return;
     _scheduleCachePersist();
   }
 
   Timer? _cachePersistTimer;
+
+  /// Cache সেভ ব্যর্থ হলে true — UI সতর্কতা দেখাতে পারে।
+  final ValueNotifier<bool> cacheSaveFailed = ValueNotifier<bool>(false);
+
+  /// App বন্ধ/background-এ যাওয়ার আগে cache এখনই লিখে ফেলো।
+  Future<void> flushRemoteCache() async {
+    _cachePersistTimer?.cancel();
+    await _persistRemoteCache();
+  }
 
   void _scheduleCachePersist() {
     _cachePersistTimer?.cancel();
@@ -393,12 +414,12 @@ class Store extends ChangeNotifier {
         _encodeRemoteCache,
         <String, dynamic>{'questions': rows, 'tombstones': tombs},
       );
-      if (!kIsWeb || encoded.length < 3500000) {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_remoteCacheKey, encoded);
-      }
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final bool ok = await prefs.setString(_remoteCacheKey, encoded);
+      cacheSaveFailed.value = !ok;
     } catch (_) {
-      // Cache ব্যর্থ হলেও (web quota) প্রশ্ন মেমরিতে থাকে।
+      // Cache ব্যর্থ হলে (web quota) নীরবে নয় — flag দিয়ে জানানো হয়।
+      cacheSaveFailed.value = true;
     }
   }
 
@@ -453,7 +474,24 @@ class Store extends ChangeNotifier {
 
   /// Account sync থেকে আসা set/marks বসায় (local-এও সেভ থাকে, offline চলবে)।
   Future<void> applySyncedSets(List<QuestionSet> synced) async {
-    sets = synced;
+    // Account sync-এ optionOrder থাকে না — local-এরটা id ধরে বাঁচিয়ে রাখো,
+    // নাহলে Set ক/খ-র অপশন ক্রম হারিয়ে উত্তরমালা মিলবে না।
+    final Map<String, QuestionSet> local = <String, QuestionSet>{
+      for (final QuestionSet s in sets) s.id: s
+    };
+    sets = synced
+        .map((QuestionSet s) => s.optionOrder.isNotEmpty ||
+                local[s.id] == null ||
+                local[s.id]!.optionOrder.isEmpty
+            ? s
+            : QuestionSet(
+                id: s.id,
+                name: s.name,
+                questionIds: s.questionIds,
+                createdAt: s.createdAt,
+                optionOrder: local[s.id]!.optionOrder,
+              ))
+        .toList();
     await _saveSets();
     notifyListeners();
   }
@@ -626,10 +664,40 @@ class Store extends ChangeNotifier {
     final List<Question> result = <Question>[];
     for (final String id in set.questionIds) {
       final Question? q = questionById(id);
-      if (q != null) result.add(q);
+      if (q == null) continue;
+      final List<int>? order = set.optionOrder[id];
+      if (order == null ||
+          order.length != q.options.length ||
+          order.any((int i) => i < 0 || i >= q.options.length)) {
+        result.add(q);
+        continue;
+      }
+      final int? correct = correctOptionIndex(q);
+      const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+      result.add(Question(
+        id: q.id,
+        classNo: q.classNo,
+        division: q.division,
+        subject: q.subject,
+        chapter: q.chapter,
+        source: q.source,
+        type: q.type,
+        stem: q.stem,
+        options: order.map((int i) => q.options[i]).toList(),
+        board: q.board,
+        year: q.year,
+        institution: q.institution,
+        answer: correct == null ? q.answer : letters[order.indexOf(correct)],
+        explanation: q.explanation,
+        sourceLabel: q.sourceLabel,
+      ));
     }
     return result;
   }
+
+  /// সেটের কয়টা প্রশ্ন এখন পাওয়া যাচ্ছে না (missing)।
+  int missingInSet(QuestionSet set) =>
+      set.questionIds.where((String id) => questionById(id) == null).length;
 
   Future<void> addSet(QuestionSet set) async {
     sets.insert(0, set);
@@ -771,6 +839,13 @@ class Store extends ChangeNotifier {
     final List<String>? hit = _subjectsCache[cacheKey];
     if (hit != null) return List<String>.of(hit);
     final List<String> result = List<String>.of(subjectsFor(classNo, division));
+    // সাধারণ বিষয় (বাংলা/English/ICT/গণিত) যেকোনো বিভাগ থেকেই
+    // দেখা যাবে — fresh phone-এ বিজ্ঞান বাছলেও যেন হারিয়ে না যায়।
+    if (classNo > 8 && division != 'সাধারণ') {
+      for (final String s in subjectsFor(classNo, 'সাধারণ')) {
+        if (!result.contains(s)) result.add(s);
+      }
+    }
     // পুরো প্রশ্ন scan নয়: index-এর subject entry (কয়েকশো) দেখা হয়।
     _subjectDivisions.forEach((String key, Set<String> divs) {
       final int bar = key.indexOf('|');
@@ -782,7 +857,8 @@ class Store extends ChangeNotifier {
       if (classNo <= 2) return;
       if (classNo > 8 &&
           !divs.any((String d) =>
-              subjectVisibleInDivision(classNo, subject, d, division))) {
+              subjectVisibleInDivision(classNo, subject, d, division) ||
+              subjectVisibleInDivision(classNo, subject, d, 'সাধারণ'))) {
         return;
       }
       result.add(subject);
@@ -841,6 +917,8 @@ class Store extends ChangeNotifier {
       name: language == 'en' ? '${set.name} (copy)' : '${set.name} (কপি)',
       questionIds: List<String>.of(set.questionIds),
       createdAt: DateTime.now().millisecondsSinceEpoch,
+      optionOrder: set.optionOrder.map(
+          (String k, List<int> v) => MapEntry<String, List<int>>(k, List<int>.of(v))),
     );
     await addSet(copy);
     return copy;
@@ -851,7 +929,14 @@ class Store extends ChangeNotifier {
 /// বইয়ের উত্তর অপশনের লেখার সঙ্গে মিললে বা ক/খ/গ/ঘ দিয়ে শুরু হলে ধরা হয়।
 int? correctOptionIndex(Question q) {
   if (q.options.isEmpty || q.answer.trim().isEmpty) return null;
-  final String ans = q.answer.trim();
+  // 'Answer: খ', 'উত্তর: b', 'Ans-গ' জাতীয় prefix বাদ দিয়ে পড়ো।
+  String ans = q.answer.trim();
+  ans = ans
+      .replaceFirst(
+          RegExp(r'^(answer|ans|উত্তর|সঠিক উত্তর)\s*[:：\-–]?\s*',
+              caseSensitive: false),
+          '')
+      .trim();
   const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
   // উত্তরের শুরুতে অপশনের অক্ষর: 'গ', 'গ.', 'গ)', 'গ;' (পূর্ণ সমাধানেও এমনই থাকে)।
   for (int i = 0; i < letters.length && i < q.options.length; i++) {
@@ -860,6 +945,18 @@ int? correctOptionIndex(Question q) {
         ans.startsWith('${letters[i]}.') ||
         ans.startsWith('${letters[i]};') ||
         ans.startsWith('${letters[i]}:')) {
+      return i;
+    }
+  }
+  // English অক্ষর: 'b', 'B)', 'c.', 'd:' — অপশনের ক্রমেই।
+  const List<String> enLetters = <String>['a', 'b', 'c', 'd', 'e'];
+  final String low = ans.toLowerCase();
+  for (int i = 0; i < enLetters.length && i < q.options.length; i++) {
+    if (low == enLetters[i] ||
+        low.startsWith('${enLetters[i]})') ||
+        low.startsWith('${enLetters[i]}.') ||
+        low.startsWith('${enLetters[i]}:') ||
+        low.startsWith('${enLetters[i]};')) {
       return i;
     }
   }

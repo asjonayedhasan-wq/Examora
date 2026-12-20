@@ -175,12 +175,13 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
         // CQ-তে উদ্দীপক number-এর পরেই, ক/খ/গ/ঘ প্রতিটা নতুন line-এ
         // (formatCqStem MathText-এর ভেতরে করে)।
         LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
+          // Admission-এ board ঘরে বিশ্ববিদ্যালয়: "বোর্ড" যোগ হবে না।
           final String tag = (f.boardTag &&
-                  q.source == 'board' &&
-                  q.board.isNotEmpty)
+                  q.board.isNotEmpty &&
+                  (q.classNo == 13 || q.source == 'board'))
               ? (q.year.isEmpty
-                  ? boardTitle(q.board)
-                  : '${boardTitle(q.board)} · ${q.year}')
+                  ? (q.classNo == 13 ? q.board : boardTitle(q.board))
+                  : '${q.classNo == 13 ? q.board : boardTitle(q.board)} · ${q.year}')
               : '';
           final TextStyle tagStyle =
               const TextStyle(fontSize: 11, color: Colors.black54);
@@ -317,7 +318,48 @@ Widget paperPageBody({
   );
 }
 
-Future<Map<String, String>> _loadHeader() async {
+/// Preview আর PDF একই pagination — একই capacity, একই cost।
+List<List<Question>> paperPaginate(
+    List<Question> questions, PaperFormat format,
+    {bool withAnswers = false}) {
+  final List<List<Question>> pages = <List<Question>>[];
+  List<Question> cur = <Question>[];
+  int used = 0;
+  final int capacity = (2050 * format.capacityFactor).round();
+  for (final Question q in questions) {
+    final int cost = paperQuestionCost(q, withAnswer: withAnswers);
+    if (cur.isNotEmpty && used + cost > capacity) {
+      pages.add(cur);
+      cur = <Question>[];
+      used = 0;
+    }
+    cur.add(q);
+    used += cost;
+  }
+  if (cur.isNotEmpty || pages.isEmpty) pages.add(cur);
+  return pages;
+}
+
+/// Header-এর বিষয়/শ্রেণি/পূর্ণমান প্রশ্ন থেকেই — ভুল default নয়।
+Map<String, String> paperHeaderDefaults(List<Question> questions) {
+  if (questions.isEmpty) return <String, String>{};
+  final Question q = questions.first;
+  final bool sameSubject =
+      questions.every((Question e) => e.subject == q.subject);
+  int marks = 0;
+  for (final Question e in questions) {
+    marks += e.type == 'cq' ? 10 : e.type == 'short' ? 2 : 1;
+  }
+  return <String, String>{
+    if (sameSubject)
+      'subject': '${tr('বিষয়', 'Subject')}: ${q.subject}',
+    'classLine': '${tr('শ্রেণি', 'Class')}: ${classLabel(q.classNo)}',
+    'marks': '${tr('পূর্ণমান', 'Full marks')}: ${numStr(marks)}',
+  };
+}
+
+Future<Map<String, String>> _loadHeader(
+    [List<Question> questions = const <Question>[]]) async {
   final Map<String, String> header = <String, String>{
     'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
     'exam': tr('মডেল টেস্ট', 'Model Test'),
@@ -330,11 +372,18 @@ Future<Map<String, String>> _loadHeader() async {
         'Instructions: Answer all questions.'),
     'footer': '',
   };
+  header.addAll(paperHeaderDefaults(questions));
   final SharedPreferences prefs = await SharedPreferences.getInstance();
   for (final String k in header.keys.toList()) {
     final String? v = prefs.getString('examelia_header_$k');
     final bool? show = prefs.getBool('examelia_header_show_$k');
-    if (v != null && (v.isNotEmpty || k == 'footer')) header[k] = v;
+    // বিষয়/শ্রেণি সবসময় এই paper-এর প্রশ্ন থেকে (পুরনো সেভ করা
+    // ভুল default যেন অন্য বিষয়ের paper-এ না ছাপে)।
+    if ((k == 'subject' || k == 'classLine') && questions.isNotEmpty) {
+      // header-এ default বসানোই আছে
+    } else if (v != null && (v.isNotEmpty || k == 'footer')) {
+      header[k] = v;
+    }
     // A4 preview-তে লুকানো লাইন PDF-এও আসবে না।
     if (show == false) header[k] = '';
     if (show == null && (k == 'date' || k == 'instructions')) {
@@ -362,7 +411,7 @@ Future<void> downloadPaperPdf(
   bool omr = false,
   String setLabel = '',
 }) async {
-  final Map<String, String> header = await _loadHeader();
+  final Map<String, String> header = await _loadHeader(questions);
   final PaperFormat format = await PaperFormat.load();
   if (!context.mounted) return;
   await Navigator.of(context).push(
@@ -437,30 +486,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       }
       return omrPages.isEmpty ? <List<Question>>[<Question>[]] : omrPages;
     }
-    final List<List<Question>> pages = <List<Question>>[];
-    List<Question> cur = <Question>[];
-    int used = 0;
-    final int capacity =
-        widget.omr ? 1 : (2050 * widget.format.capacityFactor).round();
-    for (final Question q in _list) {
-      int cost = q.stem.length + 60;
-      for (final String o in q.options) {
-        cost += o.length + 12;
-      }
-      if ((widget.includeAnswers || widget.answerKeyOnly) &&
-          q.answer.isNotEmpty) {
-        cost += q.answer.length + 20;
-      }
-      if (cur.isNotEmpty && used + cost > capacity) {
-        pages.add(cur);
-        cur = <Question>[];
-        used = 0;
-      }
-      cur.add(q);
-      used += cost;
-    }
-    if (cur.isNotEmpty || pages.isEmpty) pages.add(cur);
-    return pages;
+    return paperPaginate(_list, widget.format,
+        withAnswers: widget.includeAnswers || widget.answerKeyOnly);
   }
 
   @override
@@ -628,6 +655,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   }
 
   Widget _omrWidget(List<Question> page, int startSerial) {
+    // Mixed paper-এ OMR নম্বর = প্রশ্নপত্রের আসল নম্বর (MCQ-র ক্রম নয়)।
+    final List<int> numbers = page
+        .map((Question q) => widget.questions.indexOf(q) + 1)
+        .toList();
     final List<String> letters = optionLetters();
     Widget bubble(String t) => Container(
           width: 30,
@@ -670,7 +701,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
               child: Row(children: <Widget>[
                 SizedBox(
                     width: 38,
-                    child: Text('${numStr(startSerial + i + 1)}.',
+                    child: Text('${numStr(numbers[i])}.',
                         style: const TextStyle(fontWeight: FontWeight.w700))),
                 for (int j = 0; j < opts; j++) ...<Widget>[
                   bubble(j < letters.length ? letters[j] : '${j + 1}'),

@@ -2,8 +2,11 @@
 // সবার login লাগে (Supabase); প্রথম login-এর পর cache করা প্রশ্ন offline চলবে।
 
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_screens.dart';
@@ -46,8 +49,42 @@ Future<void> _boot() async {
   }
 }
 
-class ExameliaApp extends StatelessWidget {
+final GlobalKey<NavigatorState> exameliaNavKey = GlobalKey<NavigatorState>();
+
+class ExameliaApp extends StatefulWidget {
   const ExameliaApp({super.key});
+
+  @override
+  State<ExameliaApp> createState() => _ExameliaAppState();
+}
+
+class _ExameliaAppState extends State<ExameliaApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(checkExameliaUpdate());
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(checkExameliaUpdate());
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(Store.instance.flushRemoteCache());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +93,7 @@ class ExameliaApp extends StatelessWidget {
       builder: (BuildContext context, Widget? child) {
         final AppPalette pal = currentPalette;
         return MaterialApp(
+          navigatorKey: exameliaNavKey,
           title: 'Examelia',
           debugShowCheckedModeBanner: false,
           theme: ThemeData(
@@ -422,3 +460,219 @@ class _ShellState extends State<Shell> {
     );
   }
 }
+
+// ---- Mobile in-app update (MyChat-এর মতো) ----
+// Build-এর সময় workflow EXAMELIA_BUILD=<run_number> বসায়; একই
+// build-এর APK + update.json Firebase Hosting-এ ওঠে
+// (examelia.web.app/apk/ + /update.json)। নতুন build থাকলে
+// notification + "আপডেট প্রয়োজন" popup; এক tap-এ app-এর ভেতরেই
+// APK download হয়ে Android installer খোলে। Web-এ আগের Update
+// বাটনই থাকে, এখানে কিছু হয় না।
+const int kExameliaBuild = int.fromEnvironment('EXAMELIA_BUILD');
+const String _kUpdateJsonUrl = 'https://examelia.web.app/update.json';
+const String _kApkArm64Url =
+    'https://examelia.web.app/apk/app-arm64-v8a-release.apk';
+const String _kApkArm32Url =
+    'https://examelia.web.app/apk/app-armeabi-v7a-release.apk';
+const MethodChannel _updateChannel = MethodChannel('examelia/app');
+
+bool _updateDialogOpen = false;
+bool _updateChecking = false;
+DateTime _lastUpdateCheck = DateTime.fromMillisecondsSinceEpoch(0);
+Timer? _updateTimer;
+
+Future<void> checkExameliaUpdate() async {
+  if (kIsWeb || kExameliaBuild <= 0 || _updateChecking) return;
+  _updateTimer ??= Timer.periodic(
+    const Duration(minutes: 5),
+    (_) => unawaited(checkExameliaUpdate()),
+  );
+  final DateTime now = DateTime.now();
+  if (now.difference(_lastUpdateCheck).inSeconds < 30) return;
+  _lastUpdateCheck = now;
+  _updateChecking = true;
+  try {
+    final String? raw = await _updateChannel.invokeMethod<String>(
+      'fetchUrl',
+      <String, String>{'url': '$_kUpdateJsonUrl?t=${now.millisecondsSinceEpoch}'},
+    );
+    if (raw == null || raw.isEmpty) return;
+    final dynamic j = jsonDecode(raw);
+    if (j is! Map) return;
+    final int build = int.tryParse('${j['build']}') ?? 0;
+    if (build <= kExameliaBuild) return;
+    final String version = '${j['version'] ?? ''}';
+    final String notes = '${j['notes'] ?? ''}'.trim();
+    // একই build-এর notification শুধু একবার।
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if ((prefs.getInt('upd_notified_build') ?? 0) < build) {
+        await _updateChannel.invokeMethod<void>(
+          'showUpdateNotification',
+          <String, String>{
+            'title': tr('Examelia-এর নতুন ভার্সন এসেছে!',
+                'New Examelia version available!'),
+            'body': notes.isEmpty
+                ? tr('আপডেট করতে ট্যাপ করো।', 'Tap to update.')
+                : notes,
+          },
+        );
+        await prefs.setInt('upd_notified_build', build);
+      }
+    } catch (_) {}
+    _showUpdateRequiredDialog(build, version, notes);
+  } catch (_) {
+    // Internet না থাকলে চুপচাপ; পরের check-এ আবার হবে।
+  } finally {
+    _updateChecking = false;
+  }
+}
+
+void _showUpdateRequiredDialog(int build, String version, String notes) {
+  final BuildContext? ctx = exameliaNavKey.currentContext;
+  if (ctx == null || !ctx.mounted || _updateDialogOpen) return;
+  _updateDialogOpen = true;
+  showDialog<void>(
+    context: ctx,
+    barrierDismissible: false,
+    builder: (BuildContext c) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        icon: const Icon(
+          Icons.system_update_rounded,
+          size: 36,
+          color: Color(0xFFF59E0B),
+        ),
+        title: Text(tr('আপডেট প্রয়োজন', 'Update required')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                tr(
+                  'Examelia-এর নতুন ভার্সন এসেছে। নিচের বাটনে একবার চাপলেই নতুন ভার্সন app-এর ভেতরে download হবে, তারপর install করে নাও।',
+                  'A new version of Examelia is available. Tap the button below once to download it inside the app, then install.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '${tr('বর্তমান build', 'Current build')}: $kExameliaBuild\n'
+                '${tr('নতুন', 'New')}: ${version.isEmpty ? '' : '$version '}(build $build)',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              if (notes.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 12),
+                Text(
+                  tr('নতুন কী আছে', "What's new"),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(notes),
+              ],
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          FilledButton(
+            onPressed: () => unawaited(_downloadUpdate(c)),
+            child: Text(tr('এখনই আপডেট করো', 'Update now')),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(() => _updateDialogOpen = false);
+}
+
+Future<void> _downloadUpdate(BuildContext ctx) async {
+  String url = _kApkArm64Url;
+  try {
+    final Map<String, Object?>? m =
+        await _updateChannel.invokeMapMethod<String, Object?>('deviceSupport');
+    final List<Object?> abis =
+        (m?['abis'] as List<Object?>?) ?? const <Object?>[];
+    if (abis.isNotEmpty &&
+        !abis.contains('arm64-v8a') &&
+        abis.contains('armeabi-v7a')) {
+      url = _kApkArm32Url;
+    }
+  } catch (_) {}
+  if (!ctx.mounted) return;
+  int pct = -1;
+  String failed = '';
+  StateSetter? setDlg;
+  unawaited(showDialog<void>(
+    context: ctx,
+    barrierDismissible: false,
+    builder: (BuildContext c) => StatefulBuilder(
+      builder: (BuildContext c, StateSetter setSt) {
+        setDlg = setSt;
+        return PopScope(
+          canPop: failed.isNotEmpty,
+          child: AlertDialog(
+            title: Text(tr('আপডেট download হচ্ছে', 'Downloading update')),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                LinearProgressIndicator(value: pct < 0 ? null : pct / 100),
+                const SizedBox(height: 12),
+                Text(
+                  failed.isNotEmpty
+                      ? failed
+                      : pct < 0
+                          ? tr('শুরু হচ্ছে…', 'Starting…')
+                          : '$pct%',
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              if (failed.isNotEmpty)
+                TextButton(
+                  onPressed: () => Navigator.pop(c),
+                  child: Text(tr('বন্ধ করো', 'Close')),
+                ),
+            ],
+          ),
+        );
+      },
+    ),
+  ));
+  try {
+    await _updateChannel.invokeMethod<void>(
+      'downloadAndInstallApk',
+      <String, String>{'url': url},
+    );
+  } catch (_) {
+    failed = tr('Download শুরু হয়নি (UDL0)', 'Download did not start (UDL0)');
+    setDlg?.call(() {});
+    return;
+  }
+  while (true) {
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    try {
+      final Map<String, Object?>? r =
+          await _updateChannel.invokeMapMethod<String, Object?>('updateProgress');
+      if (r == null) break;
+      pct = (r['pct'] as num?)?.toInt() ?? pct;
+      final String st = '${r['state']}';
+      if (st == 'installing' || st == 'done') break;
+      if (st == 'error') {
+        failed = tr(
+          'Download/install হয়নি (${r['code']})। আবার "এখনই আপডেট করো" চাপো।',
+          'Download/install failed (${r['code']}). Tap "Update now" again.',
+        );
+        setDlg?.call(() {});
+        return;
+      }
+      setDlg?.call(() {});
+    } catch (_) {
+      failed = tr('Download হয়নি (UDL1)', 'Download failed (UDL1)');
+      setDlg?.call(() {});
+      return;
+    }
+  }
+  // Installer খুলেছে; progress dialog বন্ধ, required popup থাকে
+  // (install শেষে নতুন app খুললে build মিলে popup আর আসবে না)।
+  if (ctx.mounted) Navigator.of(ctx, rootNavigator: true).pop();
+}
+

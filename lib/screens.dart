@@ -196,14 +196,24 @@ Widget fontSizeTopButton() {
 Future<void> showPackDownloading(
     BuildContext context, Future<int> job, String title) async {
   bool done = false;
+  BuildContext? dialogCtx;
   unawaited(job.whenComplete(() {
     done = true;
-    if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
+    // শুধু dialog-টাই এখনো উপরে থাকলে pop — Back চেপে dialog
+    // সরিয়ে থাকলে ভুল screen pop হবে না।
+    final BuildContext? dc = dialogCtx;
+    if (dc != null && dc.mounted && (ModalRoute.of(dc)?.isCurrent ?? false)) {
+      Navigator.of(dc).pop();
+    }
   }));
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (BuildContext c) => AlertDialog(
+    builder: (BuildContext c) {
+      dialogCtx = c;
+      return PopScope(
+        canPop: false,
+        child: AlertDialog(
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -228,8 +238,10 @@ Future<void> showPackDownloading(
             ),
           ),
         ],
-      ),
-    ),
+        ),
+        ),
+      );
+    },
   );
   if (!done) {
     try {
@@ -249,6 +261,16 @@ Future<void> downloadPaper(
   bool omr = false,
   String setLabel = '',
 }) async {
+  if (answerKeyOnly) {
+    final int missing =
+        questions.where((Question q) => q.answer.isEmpty).length;
+    if (missing > 0 && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'সতর্কতা: ${numStr(missing)}টি প্রশ্নের উত্তর নেই — উত্তরমালায় সেগুলো থাকবে না',
+              'Warning: $missing questions have no answer — they will be missing from the answer key'))));
+    }
+  }
   try {
     await downloadPaperPdf(
       context,
@@ -1488,6 +1510,13 @@ class ChapterShelfScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Store.instance,
+      builder: (BuildContext context, Widget? _) => _buildShelf(context),
+    );
+  }
+
+  Widget _buildShelf(BuildContext context) {
     final List<String> chapters =
         Store.instance.chaptersWithRemote(subject, classNo);
     // এক pass-এ অধ্যায়ের count (আগে প্রতি অধ্যায়ে পুরো তালিকা scan)।
@@ -1565,6 +1594,22 @@ class ChapterShelfScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: <Widget>[
+              ValueListenableBuilder<bool>(
+                valueListenable: Store.instance.cacheSaveFailed,
+                builder: (BuildContext c, bool failed, Widget? _) => failed
+                    ? Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                            color: kAmberSoft,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: kAmber)),
+                        child: Text(tr(
+                            'সতর্কতা: offline cache সেভ হয়নি — ইন্টারনেট ছাড়া প্রশ্ন নাও থাকতে পারে।',
+                            'Warning: offline cache could not be saved — questions may not be available offline.')),
+                      )
+                    : const SizedBox.shrink(),
+              ),
               SectionTitle(tr('অধ্যায় বেছে নাও', 'Choose a chapter')),
               Card(
                 child: ListTile(
@@ -1990,9 +2035,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _minRating = 0;
   }
 
-  String _boardName(String b) => b == 'আলিম'
-      ? tr('মাদ্রাসা বোর্ড (আলিম)', 'Madrasa Board (Alim)')
-      : boardTitle(b);
+  String _boardName(String b) => _classNo == 13
+      ? b
+      : b == 'আলিম'
+          ? tr('মাদ্রাসা বোর্ড (আলিম)', 'Madrasa Board (Alim)')
+          : boardTitle(b);
 
   Widget _filterPanel(StateSetter refresh) {
     final List<String> subs =
@@ -2697,6 +2744,16 @@ class _QuestionScreenState extends State<QuestionScreen> {
 /// প্রশ্নের format (printed paper-এর মতো): number line-এ শুধু
 /// number বামে, board name + year একদম ডানদিকে; প্রশ্নের লেখা
 /// পরের line থেকে পুরো width জুড়ে। CQ marks bracket থাকে না।
+/// প্রশ্নের পাশের উৎস-লেবেল: বোর্ড প্রশ্নে "ঢাকা বোর্ড · 2025",
+/// Admission (classNo 13)-এ board ঘরে বিশ্ববিদ্যালয়ের নাম থাকে,
+/// তাই "বোর্ড" যোগ না করে শুধু বিশ্ববিদ্যালয় + সাল।
+String questionSourceTag(Question q) {
+  if (q.board.isEmpty) return '';
+  if (q.classNo != 13 && q.source != 'board') return '';
+  final String name = q.classNo == 13 ? q.board : boardTitle(q.board);
+  return q.year.isEmpty ? name : '$name · ${q.year}';
+}
+
 Widget questionStemBlock(int number, Question q, TextStyle style) {
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2709,12 +2766,10 @@ Widget questionStemBlock(int number, Question q, TextStyle style) {
             style: style.copyWith(fontWeight: FontWeight.w800),
           ),
           const Spacer(),
-          if (q.source == 'board' && q.board.isNotEmpty)
+          if (questionSourceTag(q).isNotEmpty)
             Flexible(
               child: Text(
-                q.year.isEmpty
-                    ? boardTitle(q.board)
-                    : '${boardTitle(q.board)} · ${q.year}',
+                questionSourceTag(q),
                 textAlign: TextAlign.right,
                 style: TextStyle(fontSize: 12, color: kMuted),
               ),
@@ -2805,7 +2860,7 @@ class _QuestionCardState extends State<QuestionCard> {
                   ),
                 ),
                 const Spacer(),
-                if ((q.source == 'board' && q.board.isNotEmpty) ||
+                if (questionSourceTag(q).isNotEmpty ||
                     q.source == 'akkharpatra' ||
                     q.source == 'mahbub')
                   Flexible(
@@ -2814,9 +2869,7 @@ class _QuestionCardState extends State<QuestionCard> {
                           ? (q.institution.isEmpty
                               ? sourceLabelOf(q.source)
                               : '${sourceLabelOf(q.source)} · ${q.institution}')
-                          : (q.year.isEmpty
-                              ? boardTitle(q.board)
-                              : '${boardTitle(q.board)} · ${q.year}'),
+                          : questionSourceTag(q),
                       textAlign: TextAlign.right,
                       style: TextStyle(fontSize: 12, color: kMuted),
                     ),
@@ -2925,11 +2978,21 @@ class _QuestionCardState extends State<QuestionCard> {
                   final bool isWrongPick =
                       _picked == i && correct != null && correct != i;
                   final bool pickedUnknown = _picked == i && correct == null;
+                  final bool dark =
+                      Theme.of(context).brightness == Brightness.dark;
                   return InkWell(
                     borderRadius: BorderRadius.circular(10),
                     onTap: selectable
                         ? () => Store.instance.toggleSelected(q.id)
-                        : () => setState(() => _picked = i),
+                        : () {
+                            setState(() => _picked = i);
+                            // Practice করলেই progress বাড়বে (আলাদা mark নয়)।
+                            final int? c = correctOptionIndex(q);
+                            if (c != null) {
+                              Store.instance
+                                  .setReaction(q.id, i == c ? 'got' : 'wrong');
+                            }
+                          },
                     child: Container(
                       width: (MediaQuery.of(context).size.width - 110) / 2,
                       padding: const EdgeInsets.symmetric(
@@ -2938,9 +3001,13 @@ class _QuestionCardState extends State<QuestionCard> {
                       ),
                       decoration: BoxDecoration(
                         color: isCorrectOpt
-                            ? const Color(0xFFDCFCE7)
+                            ? (dark
+                                ? const Color(0xFF14532D)
+                                : const Color(0xFFDCFCE7))
                             : isWrongPick
-                                ? const Color(0xFFFEE2E2)
+                                ? (dark
+                                    ? const Color(0xFF7F1D1D)
+                                    : const Color(0xFFFEE2E2))
                                 : pickedUnknown
                                     ? kAmberSoft
                                     : kSoft,
@@ -3010,7 +3077,9 @@ class _QuestionCardState extends State<QuestionCard> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE7F6F1),
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF123B33)
+                        : const Color(0xFFE7F6F1),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: kPrimary),
                   ),
@@ -3551,20 +3620,27 @@ class _SortScreenState extends State<SortScreen> {
     }
   }
 
-  List<Question> _pool({String type = ''}) {
+  List<Question> _pool({String type = '', Question? like}) {
+    // তালিকা খালি থাকলে পুরো bank থেকে যেকোনো class/subject নয়।
+    if (_list.isEmpty) return <Question>[];
     final Set<String> have = _list.map((Question q) => q.id).toSet();
-    final Iterable<Question> base = _list.isEmpty
-        ? Store.instance.questions
-        : Store.instance
-            .questionsForSubject(_list.first.classNo, _list.first.subject);
+    final Iterable<Question> base = Store.instance
+        .questionsForSubject(_list.first.classNo, _list.first.subject);
     return base.where((Question q) {
       if (have.contains(q.id)) return false;
-      if (_list.isNotEmpty &&
-          (!classVisibleIn(q.classNo, _list.first.classNo) ||
-              q.subject != _list.first.subject)) {
+      if (!classVisibleIn(q.classNo, _list.first.classNo) ||
+          q.subject != _list.first.subject) {
         return false;
       }
       if (type.isNotEmpty && q.type != type) return false;
+      // Swap: একই অধ্যায়/source/board-এর প্রশ্নই বদলি হবে।
+      if (like != null) {
+        if (like.chapter.isNotEmpty && q.chapter != like.chapter) {
+          return false;
+        }
+        if (q.source != like.source) return false;
+        if (like.board.isNotEmpty && q.board != like.board) return false;
+      }
       return true;
     }).toList();
   }
@@ -3694,7 +3770,7 @@ class _SortScreenState extends State<SortScreen> {
   }
 
   void _swap(int i) {
-    final List<Question> pool = _pool(type: _list[i].type)..shuffle(Random());
+    final List<Question> pool = _pool(type: _list[i].type, like: _list[i])..shuffle(Random());
     if (pool.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('বদলির মতো একই ধরনের প্রশ্ন নেই',
@@ -3708,11 +3784,13 @@ class _SortScreenState extends State<SortScreen> {
     });
   }
 
-  Question _shuffledCopy(Question q, Random rnd) {
+  Question _shuffledCopy(Question q, Random rnd,
+      [Map<String, List<int>>? record]) {
     final int? correct = correctOptionIndex(q);
     if (q.options.length < 2 || correct == null) return q;
     final List<int> order = List<int>.generate(q.options.length, (int i) => i)
       ..shuffle(rnd);
+    record?[q.id] = List<int>.of(order);
     final List<String> opts = order.map((int i) => q.options[i]).toList();
     final int newCorrect = order.indexOf(correct);
     const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
@@ -3767,9 +3845,10 @@ class _SortScreenState extends State<SortScreen> {
     const List<String> labels = <String>['ক', 'খ', 'গ', 'ঘ'];
     final List<(String, List<Question>)> made = <(String, List<Question>)>[];
     for (int i = 0; i < count; i++) {
-      final Random rnd = Random(1000 + i * 77 + _list.length);
+      final Random rnd = Random(DateTime.now().microsecondsSinceEpoch + i * 7919);
+      final Map<String, List<int>> order = <String, List<int>>{};
       final List<Question> qs = _list
-          .map((Question q) => _shuffledCopy(q, rnd))
+          .map((Question q) => _shuffledCopy(q, rnd, order))
           .toList()
         ..shuffle(rnd);
       made.add((labels[i], qs));
@@ -3778,6 +3857,7 @@ class _SortScreenState extends State<SortScreen> {
         name: '$_title · ${tr('সেট', 'Set')} ${labels[i]}',
         questionIds: qs.map((Question q) => q.id).toList(),
         createdAt: DateTime.now().millisecondsSinceEpoch,
+        optionOrder: order,
       ));
     }
     if (!mounted) return;
@@ -4053,9 +4133,8 @@ class _SortScreenState extends State<SortScreen> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: kInk),
                           ),
-                          subtitle: q.source == 'board' && q.board.isNotEmpty
-                              ? Text(
-                                  '${boardTitle(q.board)}${q.year.isEmpty ? '' : ' · ${q.year}'}')
+                          subtitle: questionSourceTag(q).isNotEmpty
+                              ? Text(questionSourceTag(q))
                               : null,
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -4337,6 +4416,7 @@ class _SetViewScreenState extends State<SetViewScreen> {
       animation: Store.instance,
       builder: (BuildContext context, Widget? child) {
         final List<Question> list = Store.instance.questionsOfSet(set);
+        final int missing = Store.instance.missingInSet(set);
         return Scaffold(
           appBar: AppBar(leading: exameliaBackButton(context), 
             title: Text(set.name),
@@ -4381,6 +4461,19 @@ class _SetViewScreenState extends State<SetViewScreen> {
           ),
           body: Column(
             children: <Widget>[
+              if (missing > 0)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                      color: kAmberSoft,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: kAmber)),
+                  child: Text(tr(
+                      'সতর্কতা: এই সেটের ${numStr(set.questionIds.length)}টির মধ্যে ${numStr(missing)}টি প্রশ্ন এখন পাওয়া যাচ্ছে না — ছাপালে সেগুলো থাকবে না। ইন্টারনেট চালু করে আবার খুলো।',
+                      'Warning: $missing of ${set.questionIds.length} questions in this set are unavailable — they will not print. Reopen with internet on.')),
+                ),
               Expanded(
                 child: list.isEmpty
                     ? Center(
@@ -4975,6 +5068,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   @override
   void initState() {
     super.initState();
+    _header.addAll(paperHeaderDefaults(widget.questions));
     _loadHeader();
     PaperFormat.load().then((PaperFormat f) {
       if (mounted) setState(() => _fmt = f);
@@ -5191,6 +5285,11 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     bool changed = false;
     for (final String k in _header.keys.toList()) {
       final String? v = prefs.getString('examelia_header_$k');
+      // বিষয়/শ্রেণি এই paper-এর প্রশ্ন থেকেই থাকবে।
+      if ((k == 'subject' || k == 'classLine') &&
+          widget.questions.isNotEmpty) {
+        continue;
+      }
       if (v != null && (v.isNotEmpty || k == 'footer')) {
         _header[k] = v;
         changed = true;
@@ -5279,26 +5378,23 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     return row;
   }
 
-  /// A4 পৃষ্ঠায় যতটুকু আটে ততটুকু — লেখার দৈর্ঘ্য ধরে পৃষ্ঠা ভাগ।
-  late final List<List<Question>> _pages = _computePages();
-  List<List<Question>> _computePages() {
-    final List<List<Question>> pages = <List<Question>>[];
-    List<Question> cur = <Question>[];
-    int used = 0;
-    // এক A4 পৃষ্ঠার আনুমানিক ধারণক্ষমতা (অক্ষর) — ফরম্যাট অনুযায়ী বদলায়
-    final int capacity = (2400 * _fmt.capacityFactor).round();
-    for (final Question q in widget.questions) {
-      final int cost = paperQuestionCost(q);
-      if (cur.isNotEmpty && used + cost > capacity) {
-        pages.add(cur);
-        cur = <Question>[];
-        used = 0;
-      }
-      cur.add(q);
-      used += cost;
-    }
-    if (cur.isNotEmpty) pages.add(cur);
-    return pages.isEmpty ? <List<Question>>[<Question>[]] : pages;
+  /// Preview আর PDF একই pagination; format বদলালে আবার হিসাব হয়।
+  List<List<Question>> get _pages =>
+      paperPaginate(widget.questions, _fmt);
+
+  Future<void> _download(
+      {bool printMode = false,
+      bool omr = false,
+      bool answerKeyOnly = false}) async {
+    if (_editingHeader) await _toggleHeaderEdit();
+    if (!mounted) return;
+    await downloadPaper(context,
+        title: widget.title,
+        questions: widget.questions,
+        includeAnswers: false,
+        printMode: printMode,
+        omr: omr,
+        answerKeyOnly: answerKeyOnly);
   }
 
   @override
@@ -5327,12 +5423,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
             icon: Icon(Icons.download_outlined),
             onPressed: widget.questions.isEmpty
                 ? null
-                : () => downloadPaper(
-                      context,
-                      title: widget.title,
-                      questions: widget.questions,
-                      includeAnswers: false,
-                    ),
+                : () => _download(),
           ),
         ],
       ),
@@ -5347,11 +5438,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                   child: OutlinedButton.icon(
                     onPressed: widget.questions.isEmpty
                         ? null
-                        : () => downloadPaper(context,
-                            title: widget.title,
-                            questions: widget.questions,
-                            includeAnswers: false,
-                            printMode: true),
+                        : () => _download(printMode: true),
                     icon: const Icon(Icons.print_outlined),
                     label: Text(tr('Print করো', 'Print')),
                   ),
@@ -5363,10 +5450,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                             .where((Question q) => q.options.isNotEmpty)
                             .isEmpty
                         ? null
-                        : () => downloadPaper(context,
-                            title: widget.title,
-                            questions: widget.questions,
-                            omr: true),
+                        : () => _download(omr: true),
                     icon: const Icon(Icons.radio_button_checked),
                     label: Text(tr('OMR উত্তরপত্র', 'OMR sheet')),
                   ),
@@ -5380,12 +5464,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                   child: ElevatedButton.icon(
                     onPressed: widget.questions.isEmpty
                         ? null
-                        : () => downloadPaper(
-                              context,
-                              title: widget.title,
-                              questions: widget.questions,
-                              includeAnswers: false,
-                            ),
+                        : () => _download(),
                     icon: Icon(Icons.download_outlined),
                     label: Text(tr('প্রশ্নপত্র PDF Download',
                         'Download question paper PDF')),
@@ -5396,12 +5475,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                   child: OutlinedButton.icon(
                     onPressed: widget.questions.isEmpty
                         ? null
-                        : () => downloadPaper(
-                              context,
-                              title: widget.title,
-                              questions: widget.questions,
-                              answerKeyOnly: true,
-                            ),
+                        : () => _download(answerKeyOnly: true),
                     icon: Icon(Icons.fact_check_outlined),
                     label: Text(tr('উত্তরমালা PDF', 'Answer key PDF')),
                   ),
@@ -7619,7 +7693,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       if (json == null || json.isEmpty) throw Exception('empty');
       jsonDecode(json); // ভাঙা file cache হবে না
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setString(key, json);
+      final bool saved = await prefs.setString(key, json);
+      if (!saved) throw Exception('cache save failed');
       await _loadCached();
       if (openAfter && mounted) _open(subject, json);
     } catch (_) {
@@ -8142,7 +8217,7 @@ class FormulaChapterScreen extends StatelessWidget {
         leading: exameliaBackButton(context),
         title: Text(chapter),
         actions: <Widget>[
-          managementButton(context),
+          authorEditToggleButton(context),
           themeModeTopButton(),
           fontSizeTopButton(),
         ],
@@ -8285,19 +8360,28 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                   ),
                   const SizedBox(height: 14),
                 ],
-                if (AuthController.instance.isAuthor)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: () => _editFormula(context, f,
-                          classNo: classNo,
-                          subject: subject,
-                          chapter: chapter,
-                          index: index),
-                      icon: const Icon(Icons.edit_outlined, size: 17),
-                      label: Text(tr('পরিচালনা: edit', 'Management: edit')),
-                    ),
-                  ),
+                // Edit pencil শুধু top bar-এর pencil toggle চালু
+                // থাকলে (Practice/Make-এর মতোই); default লুকানো।
+                ValueListenableBuilder<bool>(
+                  valueListenable: authorEditMode,
+                  builder: (BuildContext context, bool on, Widget? child) =>
+                      on && AuthController.instance.isAuthor
+                          ? Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                onPressed: () => _editFormula(context, f,
+                                    classNo: classNo,
+                                    subject: subject,
+                                    chapter: chapter,
+                                    index: index),
+                                icon: const Icon(Icons.edit_outlined,
+                                    size: 17),
+                                label: Text(
+                                    tr('পরিচালনা: edit', 'Management: edit')),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                ),
                 // সূত্র: হালকা রঙের বাক্সে, অনেক বড়, মাঝখানে —
                 // দূর থেকেও পড়া যাবে।
                 Container(
