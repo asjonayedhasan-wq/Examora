@@ -274,13 +274,21 @@ class _ShellState extends State<Shell> {
           ),
         ),
         appBar: AppBar(
-          leading: Builder(
-            builder: (BuildContext context) => IconButton(
-              tooltip: tr('মেনু', 'Menu'),
-              icon: const Icon(Icons.menu),
-              onPressed: () => Scaffold.of(context).openDrawer(),
-            ),
-          ),
+          // Home ছাড়া অন্য tab/function-এ থাকলে বাঁয়ে back button:
+          // এক ধাপ করে আগের tab/function, শেষে Home। Home-এ শুধু মেনু।
+          leading: _tab != 0
+              ? IconButton(
+                  tooltip: tr('পেছনে', 'Back'),
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: _handleBack,
+                )
+              : Builder(
+                  builder: (BuildContext context) => IconButton(
+                    tooltip: tr('মেনু', 'Menu'),
+                    icon: const Icon(Icons.menu),
+                    onPressed: () => Scaffold.of(context).openDrawer(),
+                  ),
+                ),
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -312,6 +320,14 @@ class _ShellState extends State<Shell> {
             ],
           ),
           actions: <Widget>[
+            if (_tab != 0)
+              Builder(
+                builder: (BuildContext context) => IconButton(
+                  tooltip: tr('মেনু', 'Menu'),
+                  icon: const Icon(Icons.menu),
+                  onPressed: () => Scaffold.of(context).openDrawer(),
+                ),
+              ),
             if (wide)
               ...List<Widget>.generate(
                 labels.length,

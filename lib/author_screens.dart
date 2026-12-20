@@ -48,6 +48,18 @@ Widget _managementColumn(Widget child, {double maxWidth = 760}) {
   );
 }
 
+
+/// পরিচালনার ভেতরের screen-গুলোতেও দৃশ্যমান back button (web + mobile)।
+Widget exameliaBackButton(BuildContext context) {
+  return IconButton(
+    tooltip: tr('পেছনে', 'Back'),
+    icon: const Icon(Icons.arrow_back),
+    onPressed: () {
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    },
+  );
+}
+
 class AuthorDashboardScreen extends StatefulWidget {
   const AuthorDashboardScreen({super.key});
   @override
@@ -748,7 +760,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         ));
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: exameliaBackButton(context), 
         title: Text(tr('পরিচালনা', 'Management')),
         actions: <Widget>[
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -1081,7 +1093,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: exameliaBackButton(context), 
         title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
         actions: <Widget>[
           IconButton(
@@ -1608,7 +1620,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: exameliaBackButton(context), 
         title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions')),
         actions: <Widget>[
           IconButton(icon: const Icon(Icons.refresh), onPressed: _loadFacets),
@@ -1804,7 +1816,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: exameliaBackButton(context), 
           title: Text(widget.existing == null
               ? tr('নতুন প্রশ্ন (Supabase)', 'New question (Supabase)')
               : tr('প্রশ্ন বদলাও (Supabase)', 'Edit question (Supabase)'))),
@@ -2478,7 +2490,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Bulk import (JSON)')),
+      appBar: AppBar(leading: exameliaBackButton(context), title: const Text('Bulk import (JSON)')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2885,7 +2897,7 @@ class _AuthorFileStorageUploadScreenState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(leading: exameliaBackButton(context), 
           title: Text(tr('সূত্র / File storage আপলোড',
               'Formulas / file storage upload'))),
       body: _managementColumn(ListView(
@@ -2996,7 +3008,7 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
   Widget build(BuildContext context) {
     final String myId = AuthController.instance.profile?.id ?? '';
     return Scaffold(
-      appBar: AppBar(title: Text(tr('User তালিকা', 'User list'))),
+      appBar: AppBar(leading: exameliaBackButton(context), title: Text(tr('User তালিকা', 'User list'))),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView.builder(
