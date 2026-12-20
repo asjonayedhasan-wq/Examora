@@ -462,18 +462,19 @@ class _ShellState extends State<Shell> {
 }
 
 // ---- Mobile in-app update (MyChat-এর মতো) ----
-// Build-এর সময় workflow EXAMELIA_BUILD=<run_number> বসায়; একই
-// build-এর APK + update.json Firebase Hosting-এ ওঠে
-// (examelia.web.app/apk/ + /update.json)। নতুন build থাকলে
+// Build-এর সময় workflow EXAMELIA_BUILD=<run_number> বসায়;
+// update.json Firebase Hosting-এ ওঠে (examelia.web.app/update.json),
+// APK ওঠে Supabase public storage-এ (Firebase Spark plan-এ
+// executable/APK hosting নিষেধ)। নতুন build থাকলে
 // notification + "আপডেট প্রয়োজন" popup; এক tap-এ app-এর ভেতরেই
 // APK download হয়ে Android installer খোলে। Web-এ আগের Update
 // বাটনই থাকে, এখানে কিছু হয় না।
 const int kExameliaBuild = int.fromEnvironment('EXAMELIA_BUILD');
 const String _kUpdateJsonUrl = 'https://examelia.web.app/update.json';
 const String _kApkArm64Url =
-    'https://examelia.web.app/apk/app-arm64-v8a-release.apk';
+    'https://dahivqabuhqnbxzjxzmp.supabase.co/storage/v1/object/public/examelia-apk/app-arm64-v8a-release.apk';
 const String _kApkArm32Url =
-    'https://examelia.web.app/apk/app-armeabi-v7a-release.apk';
+    'https://dahivqabuhqnbxzjxzmp.supabase.co/storage/v1/object/public/examelia-apk/app-armeabi-v7a-release.apk';
 const MethodChannel _updateChannel = MethodChannel('examelia/app');
 
 bool _updateDialogOpen = false;
@@ -503,6 +504,9 @@ Future<void> checkExameliaUpdate() async {
     if (build <= kExameliaBuild) return;
     final String version = '${j['version'] ?? ''}';
     final String notes = '${j['notes'] ?? ''}'.trim();
+    // update.json-এ APK link থাকলে সেটাই; না থাকলে উপরের default।
+    final String apkArm64 = '${j['apkArm64'] ?? ''}'.trim();
+    final String apkArm32 = '${j['apkArm32'] ?? ''}'.trim();
     // একই build-এর notification শুধু একবার।
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -520,7 +524,7 @@ Future<void> checkExameliaUpdate() async {
         await prefs.setInt('upd_notified_build', build);
       }
     } catch (_) {}
-    _showUpdateRequiredDialog(build, version, notes);
+    _showUpdateRequiredDialog(build, version, notes, apkArm64, apkArm32);
   } catch (_) {
     // Internet না থাকলে চুপচাপ; পরের check-এ আবার হবে।
   } finally {
@@ -528,7 +532,8 @@ Future<void> checkExameliaUpdate() async {
   }
 }
 
-void _showUpdateRequiredDialog(int build, String version, String notes) {
+void _showUpdateRequiredDialog(
+    int build, String version, String notes, String apkArm64, String apkArm32) {
   final BuildContext? ctx = exameliaNavKey.currentContext;
   if (ctx == null || !ctx.mounted || _updateDialogOpen) return;
   _updateDialogOpen = true;
@@ -575,7 +580,7 @@ void _showUpdateRequiredDialog(int build, String version, String notes) {
         ),
         actions: <Widget>[
           FilledButton(
-            onPressed: () => unawaited(_downloadUpdate(c)),
+            onPressed: () => unawaited(_downloadUpdate(c, apkArm64, apkArm32)),
             child: Text(tr('এখনই আপডেট করো', 'Update now')),
           ),
         ],
@@ -584,8 +589,9 @@ void _showUpdateRequiredDialog(int build, String version, String notes) {
   ).whenComplete(() => _updateDialogOpen = false);
 }
 
-Future<void> _downloadUpdate(BuildContext ctx) async {
-  String url = _kApkArm64Url;
+Future<void> _downloadUpdate(
+    BuildContext ctx, String apkArm64, String apkArm32) async {
+  String url = apkArm64.isNotEmpty ? apkArm64 : _kApkArm64Url;
   try {
     final Map<String, Object?>? m =
         await _updateChannel.invokeMapMethod<String, Object?>('deviceSupport');
@@ -594,7 +600,7 @@ Future<void> _downloadUpdate(BuildContext ctx) async {
     if (abis.isNotEmpty &&
         !abis.contains('arm64-v8a') &&
         abis.contains('armeabi-v7a')) {
-      url = _kApkArm32Url;
+      url = apkArm32.isNotEmpty ? apkArm32 : _kApkArm32Url;
     }
   } catch (_) {}
   if (!ctx.mounted) return;
