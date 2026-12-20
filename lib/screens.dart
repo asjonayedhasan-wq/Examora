@@ -4988,8 +4988,19 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                   <int, String>{
                                     1: tr('১ কলাম', '1 column'),
                                     2: tr('২ কলাম', '2 columns'),
+                                    3: tr('৩ কলাম', '3 columns'),
+                                    4: tr('৪ কলাম', '4 columns'),
                                   },
                                   (int v) => _fmt.columns = v),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                activeThumbColor: kPrimary,
+                                title: Text(tr('কলামের মাঝে দাগ',
+                                    'Line between columns')),
+                                value: _fmt.columnLine,
+                                onChanged: (bool v) =>
+                                    change(() => _fmt.columnLine = v),
+                              ),
                               seg<int>(
                                   tr('অপশন সাজানো (এক সারিতে)',
                                       'Options per row'),

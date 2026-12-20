@@ -31,7 +31,8 @@ import 'store.dart';
 class PaperFormat {
   int fontLevel = 1; // 0 ছোট 1 মাঝারি 2 বড়
   int lineLevel = 1;
-  int columns = 2; // default ২ কলাম
+  int columns = 2; // default ২ কলাম (১/২/৩/৪ বাছাই করা যায়)
+  bool columnLine = true; // কলামের মাঝখানে খাড়া দাগ (Word-এর মতো on/off)
   String pageSize = 'A4'; // A4 (default) / A5 / Letter / Legal
   int optionsPerRow = 2;
   int marginLevel = 1;
@@ -57,7 +58,7 @@ class PaperFormat {
   double get capacityFactor =>
       (pdfFormat.width * pdfFormat.height) /
           (PdfPageFormat.a4.width * PdfPageFormat.a4.height) *
-      (columns == 2 ? 1.25 : 1.0) *
+      <double>[1.0, 1.25, 1.4, 1.5][columns.clamp(1, 4) - 1] *
       <double>[1.18, 1.0, 0.82][fontLevel.clamp(0, 2)] *
       <double>[1.1, 1.0, 0.88][lineLevel.clamp(0, 2)];
 
@@ -70,9 +71,11 @@ class PaperFormat {
         final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
         f.fontLevel = (j['fontLevel'] as num?)?.toInt() ?? 1;
         f.lineLevel = (j['lineLevel'] as num?)?.toInt() ?? 1;
-        f.columns = j['columnsV2'] == true
-            ? ((j['columns'] as num?)?.toInt() ?? 2)
-            : 2; // পুরনো সেভ থাকলেও এখন থেকে default ২ কলাম
+        f.columns = (j['columnsV2'] == true
+                ? ((j['columns'] as num?)?.toInt() ?? 2)
+                : 2)
+            .clamp(1, 4); // পুরনো সেভ থাকলেও default ২ কলাম
+        f.columnLine = j['columnLine'] != false;
         f.pageSize = (j['pageSize'] as String?) ?? 'A4';
         f.optionsPerRow = (j['optionsPerRow'] as num?)?.toInt() ?? 2;
         f.marginLevel = (j['marginLevel'] as num?)?.toInt() ?? 1;
@@ -93,6 +96,7 @@ class PaperFormat {
         'lineLevel': lineLevel,
         'columns': columns,
         'columnsV2': true,
+        'columnLine': columnLine,
         'pageSize': pageSize,
         'optionsPerRow': optionsPerRow,
         'marginLevel': marginLevel,
@@ -153,9 +157,13 @@ String cleanPaperStem(String stem) {
 Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final List<String> letters = optionLetters();
-  final double optW = f.columns == 2
-      ? 150
-      : (f.optionsPerRow >= 4 ? 150 : (f.optionsPerRow == 2 ? 300 : 620));
+  final double optW = f.columns >= 3
+      ? 105
+      : f.columns == 2
+          ? 150
+          : (f.optionsPerRow >= 4
+              ? 150
+              : (f.optionsPerRow == 2 ? 300 : 620));
   return Padding(
     padding: const EdgeInsets.only(bottom: 14),
     child: Column(
@@ -257,7 +265,9 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
   );
 }
 
-/// এক পৃষ্ঠার প্রশ্নগুলো ১/২ কলামে সাজায়।
+/// এক পৃষ্ঠার প্রশ্নগুলো ১/২/৩/৪ কলামে সাজায় (Word-এর মতো)।
+/// columnLine চালু থাকলে কলামের মাঝখানে খাড়া দাগ আসে।
+/// Preview, PDF, print — সব একই widget, তাই সব জায়গায় একই রকম।
 Widget paperPageBody({
   required List<Question> page,
   required List<int> numbers,
@@ -273,27 +283,37 @@ Widget paperPageBody({
         showAnswer: showAnswer,
         answerOnly: answerOnly,
       );
-  if (f.columns != 2 || page.length < 2) {
+  final int cols = f.columns.clamp(1, 4);
+  if (cols == 1 || page.length < 2) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: List<Widget>.generate(page.length, one),
     );
   }
-  final int half = (page.length + 1) ~/ 2;
-  return Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: <Widget>[
-      Expanded(
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: List<Widget>.generate(half, one))),
-      const SizedBox(width: 22),
-      Expanded(
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: List<Widget>.generate(
-                  page.length - half, (int i) => one(half + i)))),
-    ],
+  final int perCol = (page.length + cols - 1) ~/ cols;
+  final List<Widget> children = <Widget>[];
+  for (int c = 0; c < cols; c++) {
+    final int start = c * perCol;
+    if (start >= page.length) break;
+    final int end =
+        (start + perCol > page.length) ? page.length : start + perCol;
+    if (c > 0) {
+      children.add(f.columnLine
+          ? const VerticalDivider(
+              width: 22, thickness: 1, color: Color(0xFF9E9E9E))
+          : const SizedBox(width: 22));
+    }
+    children.add(Expanded(
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children:
+                List<Widget>.generate(end - start, (int i) => one(start + i)))));
+  }
+  return IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
   );
 }
 
