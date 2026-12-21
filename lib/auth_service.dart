@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -136,6 +137,19 @@ bool get supabaseConfigured =>
 
 String get _redirectTo =>
     kIsWeb ? Uri.base.origin : 'examelia://login-callback';
+
+/// REGRESSION GUARD — MyChat-এর হুবহু পদ্ধতি, বদলাবে না:
+/// মোবাইলে browser OAuth/deep-link নয়, native Google Sign-In
+/// (account picker) → ID token → Supabase signInWithIdToken।
+/// Browser পথে Gmail select হলেও deep link/fragment হারিয়ে
+/// login হতো না বারবার। Web-এ শুধু OAuth redirect।
+/// এই Web Client ID Examelia Supabase → Authentication →
+/// Providers → Google → Authorized Client IDs-এ থাকতে হবে,
+/// আর একই Google Cloud project-এ Android OAuth client
+/// (package com.examelia.examelia + signing SHA-1) থাকতে হবে।
+const String kGoogleWebClientId =
+    '37709995230-9aq0904ba2rk3on5c3aneh4ph6rme2il.apps.googleusercontent.com';
+const bool kUseNativeGoogleSignInOnMobile = true;
 
 enum AuthPhase { loading, setupNeeded, signedOut, needsProfileSetup, signedIn }
 
@@ -596,42 +610,34 @@ class AuthController extends ChangeNotifier {
   Future<void> signInWithGoogle() async {
     await init();
     signupHold = false;
-    final DateTime now = DateTime.now();
-    if (_googleLaunchedAt != null &&
-        now.difference(_googleLaunchedAt!) < const Duration(seconds: 3)) {
-      throw StateError('google-already-open');
-    }
-    _googleLaunchedAt = now;
     lastAuthError = null;
-    final bool launched = await _db.auth.signInWithOAuth(
-      OAuthProvider.google,
-      redirectTo: _redirectTo,
-      authScreenLaunchMode: LaunchMode.externalApplication,
-      // MyChat-এর মতো প্রতিবার account বেছে নেওয়ার সুযোগ
-      queryParams: const <String, String>{'prompt': 'select_account'},
+    if (kIsWeb) {
+      await _db.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: _redirectTo,
+        queryParams: const <String, String>{'prompt': 'select_account'},
+      );
+      return;
+    }
+    // MyChat-এর হুবহু: native account picker, browser/deep-link নয়।
+    final GoogleSignIn gs = GoogleSignIn(
+      serverClientId: kGoogleWebClientId,
+      scopes: const <String>['email', 'profile'],
     );
-    if (!launched) {
-      _googleLaunchedAt = null;
-      throw StateError('google-launch-failed');
+    await gs.signOut(); // প্রতিবার account বেছে নেওয়ার সুযোগ
+    final GoogleSignInAccount? acc = await gs.signIn();
+    if (acc == null) throw StateError('google-cancelled');
+    final GoogleSignInAuthentication auth = await acc.authentication;
+    final String? idToken = auth.idToken;
+    if (idToken == null) {
+      throw const AuthException('Google ID token পাওয়া যায়নি');
     }
-    // Browser থেকে ফেরার session event কোনো কারণে miss হলে
-    // polling দিয়ে ধরা হবে — account বেছে নেওয়ার পর
-    // login না হয়ে আটকে থাকবে না।
-    unawaited(_pollGoogleSession());
-  }
-
-  Future<void> _pollGoogleSession() async {
-    for (int i = 0; i < 60; i++) {
-      await Future<void>.delayed(const Duration(seconds: 2));
-      if (phase == AuthPhase.signedIn || phase == AuthPhase.needsProfileSetup) {
-        return;
-      }
-      final Session? session = _db.auth.currentSession;
-      if (session != null) {
-        await _onSession(session);
-        return;
-      }
-    }
+    final AuthResponse r = await _db.auth.signInWithIdToken(
+      provider: OAuthProvider.google,
+      idToken: idToken,
+      accessToken: auth.accessToken,
+    );
+    await _onSession(r.session ?? _db.auth.currentSession);
   }
 
   /// App-এ ফিরে এলে (browser থেকে) session থাকলে login সম্পূর্ণ করে।
