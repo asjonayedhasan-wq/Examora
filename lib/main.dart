@@ -210,6 +210,7 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _tab = 0;
+  final Set<int> _visitedTabs = <int>{0};
 
   // ব্যাক বাটন: আগের tab/function-এ ধাপে ধাপে ফেরা।
   // ভেতরের screen (Navigator.push) আগের মতোই এক ধাপ করে pop হয়;
@@ -244,7 +245,10 @@ class _ShellState extends State<Shell> {
       if (_tabHistory.length > 30) _tabHistory.removeAt(0);
     }
     _lastHomeBackAt = null;
-    setState(() => _tab = i);
+    setState(() {
+      _tab = i;
+      _visitedTabs.add(i);
+    });
     if (exameliaTab.value != i) {
       _syncingTab = true;
       exameliaTab.value = i;
@@ -414,13 +418,24 @@ class _ShellState extends State<Shell> {
             ),
           ],
         ),
+        // Lazy tab: খোলা হয়নি এমন tab build হবে না (আগে চারটাই
+        // একসাথে build হয়ে Home খুলতে দেরি/hang করত)।
         body: IndexedStack(
           index: _tab,
-          children: const <Widget>[
-            HomeTab(),
-            SetTab(),
-            PracticeTab(),
-            SavedTab(),
+          children: <Widget>[
+            const HomeTab(),
+            if (_visitedTabs.contains(1))
+              const SetTab()
+            else
+              const SizedBox.shrink(),
+            if (_visitedTabs.contains(2))
+              const PracticeTab()
+            else
+              const SizedBox.shrink(),
+            if (_visitedTabs.contains(3))
+              const SavedTab()
+            else
+              const SizedBox.shrink(),
           ],
         ),
         bottomNavigationBar: wide

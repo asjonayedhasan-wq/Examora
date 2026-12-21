@@ -2924,9 +2924,20 @@ class _QuestionScreenState extends State<QuestionScreen> {
 /// Admission (classNo 13)-এ board ঘরে বিশ্ববিদ্যালয়ের নাম থাকে,
 /// তাই "বোর্ড" যোগ না করে শুধু বিশ্ববিদ্যালয় + সাল।
 String questionSourceTag(Question q) {
-  if (q.board.isEmpty) return '';
-  if (q.classNo != 13 && q.source != 'board') return '';
-  final String name = q.classNo == 13 ? q.board : boardTitle(q.board);
+  // Auto-সহ সব প্রশ্নেই source থাকবে: Board হলে board+year,
+  // School/College হলে প্রতিষ্ঠান, Textbook/Extra হলে source+label।
+  final String detail = q.classNo == 13
+      ? q.board
+      : q.source == 'board' && q.board.isNotEmpty
+          ? boardTitle(q.board)
+          : q.institution.isNotEmpty
+              ? q.institution
+              : q.sourceLabel;
+  final String name = q.classNo == 13 || q.source == 'board'
+      ? (detail.isEmpty ? sourceLabelOf(q.source) : detail)
+      : detail.isEmpty
+          ? sourceLabelOf(q.source)
+          : '${sourceLabelOf(q.source)} · $detail';
   return q.year.isEmpty ? name : '$name · ${q.year}';
 }
 
@@ -2955,7 +2966,7 @@ Widget questionStemBlock(int number, Question q, TextStyle style) {
       const SizedBox(height: 4),
       SizedBox(
         width: double.infinity,
-        child: MathText(stripCqMarks(q.stem), style: style),
+        child: MathText(stripEmbeddedBoardTag(stripCqMarks(q.stem), q.classNo), style: style),
       ),
     ],
   );
@@ -3034,16 +3045,10 @@ class _QuestionCardState extends State<QuestionCard> {
                     ),
                   ),
                   const Spacer(),
-                  if (questionSourceTag(q).isNotEmpty ||
-                      q.source == 'akkharpatra' ||
-                      q.source == 'mahbub')
+                  if (questionSourceTag(q).isNotEmpty)
                     Flexible(
                       child: Text(
-                        q.source == 'akkharpatra' || q.source == 'mahbub'
-                            ? (q.institution.isEmpty
-                                ? sourceLabelOf(q.source)
-                                : '${sourceLabelOf(q.source)} · ${q.institution}')
-                            : questionSourceTag(q),
+                        questionSourceTag(q),
                         textAlign: TextAlign.right,
                         style: TextStyle(fontSize: 12, color: kMuted),
                       ),
@@ -3127,7 +3132,7 @@ class _QuestionCardState extends State<QuestionCard> {
               SizedBox(
                 width: double.infinity,
                 child: MathText(
-                  stripCqMarks(q.stem),
+                  stripEmbeddedBoardTag(stripCqMarks(q.stem), q.classNo),
                   style: TextStyle(
                     fontSize: 16.5,
                     fontWeight: FontWeight.w600,
@@ -3851,7 +3856,24 @@ class _SortScreenState extends State<SortScreen> {
       ),
     );
     if (ok != true) return;
-    final List<Question> pool = _pool()..shuffle(Random());
+    await Future<void>.delayed(Duration.zero);
+    // পুরো pool shuffle নয়: reservoir-এ শুধু দরকারি কয়টা।
+    final Random rnd = Random();
+    final List<Question> pool = <Question>[];
+    int seenCount = 0;
+    for (final Question q in _pool()) {
+      seenCount++;
+      if (pool.length < count) {
+        pool.add(q);
+      } else {
+        final int j = rnd.nextInt(seenCount);
+        if (j < count) pool[j] = q;
+      }
+      if (seenCount % 700 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted) return;
+      }
+    }
     if (pool.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -3860,7 +3882,7 @@ class _SortScreenState extends State<SortScreen> {
       }
       return;
     }
-    _addQuestions(pool.take(count).toList());
+    _addQuestions(pool);
   }
 
   Future<void> _moreAdd() async {
@@ -3936,8 +3958,16 @@ class _SortScreenState extends State<SortScreen> {
   }
 
   void _swap(int i) {
-    final List<Question> pool = _pool(type: _list[i].type, like: _list[i])
-      ..shuffle(Random());
+    // পুরো pool shuffle নয়: এক pass-এ এলোমেলো একটা।
+    final Random rnd = Random();
+    Question? pick;
+    int seenCount = 0;
+    for (final Question q in _pool(type: _list[i].type, like: _list[i])) {
+      seenCount++;
+      if (rnd.nextInt(seenCount) == 0) pick = q;
+    }
+    final List<Question> pool =
+        pick == null ? <Question>[] : <Question>[pick];
     if (pool.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('বদলির মতো একই ধরনের প্রশ্ন নেই',
@@ -4484,7 +4514,7 @@ class _SavedTabState extends State<SavedTab> {
                 itemCount: sets.length,
                 itemBuilder: (BuildContext context, int i) {
                   final QuestionSet set = sets[i];
-                  final int count = Store.instance.questionsOfSet(set).length;
+                  final int count = Store.instance.questionCountOfSet(set);
                   return Card(
                     child: ListTile(
                       leading: CircleAvatar(
@@ -4823,7 +4853,7 @@ class PracticeTab extends StatelessWidget {
                       ),
                     ),
                   ...sets.map((QuestionSet set) {
-                    final int count = Store.instance.questionsOfSet(set).length;
+                    final int count = Store.instance.questionCountOfSet(set);
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -6458,6 +6488,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String _type = '';
   int _visibleCount = 30;
   Timer? _searchTimer;
+  Timer? _localSearchTimer;
   List<Question>? _cachedResults;
   String _cachedResultsSig = '';
   List<String>? _cachedSubjects;
@@ -6467,6 +6498,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void dispose() {
     _searchTimer?.cancel();
+    _localSearchTimer?.cancel();
     super.dispose();
   }
 
@@ -6588,9 +6620,16 @@ class _SearchScreenState extends State<SearchScreen> {
                         prefixIcon: Icon(Icons.search, color: kMuted),
                       ),
                       onChanged: (String v) {
-                        setState(() {
-                          _query = v;
-                          _visibleCount = 30;
+                        // প্রতি অক্ষরে পুরো bank scan নয়: লেখা
+                        // থামলে ৩০০ms পর একবার খুঁজবে।
+                        _localSearchTimer?.cancel();
+                        _localSearchTimer =
+                            Timer(const Duration(milliseconds: 300), () {
+                          if (!mounted) return;
+                          setState(() {
+                            _query = v;
+                            _visibleCount = 30;
+                          });
                         });
                         _scheduleServerSearch(v);
                       },
@@ -6784,33 +6823,59 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     'short': 5,
   };
   List<Question> _generated = <Question>[];
+  bool _generating = false;
+  int _showCount = 30;
   final TextEditingController _name = TextEditingController();
 
-  List<Question> get _pool {
-    return Store.instance
-        .questionsForSubject(_classNo, _subject)
-        .where((Question e) {
-      if (_classNo > 8 &&
-          !subjectVisibleInDivision(
-              _classNo, e.subject, e.division, _division)) {
-        return false;
-      }
-      if (e.subject != _subject) return false;
-      if (_chapter.isNotEmpty && e.chapter != _chapter) return false;
-      return true;
-    }).toList();
-  }
-
-  void _generate() {
+  // পুরো subject shuffle/list copy নয়: এক pass-এ reservoir sampling,
+  // মাঝে মাঝে UI-কে frame ছেড়ে দেওয়া হয়, তাই app hang করে না।
+  Future<void> _generate() async {
+    if (_generating) return;
+    setState(() => _generating = true);
+    await Future<void>.delayed(Duration.zero);
     final Random rnd = Random();
-    final List<Question> pool = _pool;
-    final List<Question> out = <Question>[];
-    for (final MapEntry<String, int> e in _counts.entries) {
-      final List<Question> ofType =
-          pool.where((Question q) => q.type == e.key).toList()..shuffle(rnd);
-      out.addAll(ofType.take(e.value));
+    final Map<String, List<Question>> picked = <String, List<Question>>{
+      for (final String t in _counts.keys) t: <Question>[],
+    };
+    final Map<String, int> seen = <String, int>{};
+    final Map<String, bool> divisionOk = <String, bool>{};
+    final List<Question> pool =
+        Store.instance.questionsForSubject(_classNo, _subject);
+    int i = 0;
+    for (final Question q in pool) {
+      if (++i % 700 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted) return;
+      }
+      final int want = _counts[q.type] ?? 0;
+      if (want <= 0 || q.subject != _subject) continue;
+      if (_chapter.isNotEmpty && q.chapter != _chapter) continue;
+      if (_classNo > 8) {
+        final bool ok = divisionOk.putIfAbsent(
+            q.division,
+            () => subjectVisibleInDivision(
+                _classNo, q.subject, q.division, _division));
+        if (!ok) continue;
+      }
+      final int n = (seen[q.type] ?? 0) + 1;
+      seen[q.type] = n;
+      final List<Question> bucket = picked[q.type]!;
+      if (bucket.length < want) {
+        bucket.add(q);
+      } else {
+        final int j = rnd.nextInt(n);
+        if (j < want) bucket[j] = q;
+      }
     }
-    setState(() => _generated = out);
+    final List<Question> out = <Question>[
+      for (final String t in _counts.keys) ...picked[t]!,
+    ];
+    if (!mounted) return;
+    setState(() {
+      _generated = out;
+      _showCount = 30;
+      _generating = false;
+    });
     if (out.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
@@ -6978,19 +7043,35 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
               stepper('short', tr('সংক্ষিপ্ত', 'Short'), Icons.short_text),
               const SizedBox(height: 10),
               ElevatedButton.icon(
-                onPressed: _generate,
-                icon: const Icon(Icons.auto_awesome),
-                label: Text(tr('প্রশ্ন বানাও', 'Make questions')),
+                onPressed: _generating ? null : _generate,
+                icon: _generating
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.auto_awesome),
+                label: Text(_generating
+                    ? tr('বানানো হচ্ছে…', 'Making…')
+                    : tr('প্রশ্ন বানাও', 'Make questions')),
               ),
               if (_generated.isNotEmpty) ...<Widget>[
                 SectionTitle(tr(
                     'বানানো প্রশ্ন (${numStr(_generated.length)}টি)',
                     'Generated questions (${numStr(_generated.length)})')),
+                // সব card একবারে নয় (hang-এর বড় কারণ): ৩০টা করে।
                 ...List<Widget>.generate(
-                  _generated.length,
+                  min(_showCount, _generated.length),
                   (int i) =>
                       QuestionCard(question: _generated[i], number: i + 1),
                 ),
+                if (_showCount < _generated.length)
+                  OutlinedButton(
+                    onPressed: () =>
+                        setState(() => _showCount += 30),
+                    child: Text(tr(
+                        'আরো দেখাও (${numStr(_generated.length - _showCount)}টি বাকি)',
+                        'Show more (${_generated.length - _showCount} left)')),
+                  ),
                 TextField(
                   controller: _name,
                   onChanged: (_) => setState(() {}),
@@ -7092,8 +7173,24 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     }).toList();
   }
 
-  void _start() {
-    final List<Question> pool = _pool..shuffle(Random());
+  Future<void> _start() async {
+    await Future<void>.delayed(Duration.zero);
+    final Random rnd = Random();
+    final List<Question> pool = <Question>[];
+    int seenCount = 0;
+    for (final Question q in _pool) {
+      seenCount++;
+      if (pool.length < _count) {
+        pool.add(q);
+      } else if (_count > 0) {
+        final int j = rnd.nextInt(seenCount);
+        if (j < _count) pool[j] = q;
+      }
+      if (seenCount % 700 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted) return;
+      }
+    }
     if (pool.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
@@ -7104,7 +7201,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
       MaterialPageRoute<void>(
         builder: (_) => SelfTestScreen(
           title: '$_subject · Self Test',
-          questions: pool.take(_count).toList(),
+          questions: pool,
           minutes: _minutes,
           negative: _negative,
         ),
@@ -8363,7 +8460,7 @@ class FormulaPackScreen extends StatelessWidget {
 
 /// একটা অধ্যায়ের সূত্র — শুধু এই অধ্যায়েরগুলোই। Back দিলে
 /// অধ্যায়ের তালিকায় ফেরত যাবে।
-class FormulaChapterScreen extends StatelessWidget {
+class FormulaChapterScreen extends StatefulWidget {
   const FormulaChapterScreen({
     super.key,
     required this.classNo,
@@ -8377,9 +8474,19 @@ class FormulaChapterScreen extends StatelessWidget {
   final String chapter;
   final int chapterIndex;
   final List<Map<dynamic, dynamic>> formulas;
+  @override
+  State<FormulaChapterScreen> createState() => _FormulaChapterScreenState();
+}
 
+class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
+  int _showCount = 30;
   @override
   Widget build(BuildContext context) {
+    final int classNo = widget.classNo;
+    final String subject = widget.subject;
+    final String chapter = widget.chapter;
+    final int chapterIndex = widget.chapterIndex;
+    final List<Map<dynamic, dynamic>> formulas = widget.formulas;
     final Color color = subjectIcon(subject).$2;
     return Scaffold(
       backgroundColor: kBg,
@@ -8448,12 +8555,20 @@ class FormulaChapterScreen extends StatelessWidget {
                           fontWeight: FontWeight.w800)),
                 )
               else
-                for (int fi = 0; fi < formulas.length; fi++)
+                // সব formula card একবারে নয়: ৩০টা করে।
+                for (int fi = 0; fi < min(_showCount, formulas.length); fi++)
                   _formulaCard(context, formulas[fi],
                       classNo: classNo,
                       subject: subject,
                       chapter: chapter,
                       index: fi),
+                if (_showCount < formulas.length)
+                  OutlinedButton(
+                    onPressed: () => setState(() => _showCount += 30),
+                    child: Text(tr(
+                        'আরো সূত্র দেখাও (${numStr(formulas.length - _showCount)}টি বাকি)',
+                        'Show more formulas (${formulas.length - _showCount} left)')),
+                  ),
             ],
           ),
         ),

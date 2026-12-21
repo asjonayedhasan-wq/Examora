@@ -147,8 +147,32 @@ String stripCqMarks(String stem) {
       .replaceAll(RegExp(r'\s*\[নম্বর[^\]]*\]'), '');
 }
 
-String cleanPaperStem(String stem) {
-  String s = stripCqMarks(stem.replaceAll('�', ''));
+/// SSC/HSC stem-এর ভেতরে থাকা বাড়তি board tag বাদ:
+/// [রা. বো. ১৯], [ঢাকা বোর্ড ২০১৯], [Rajshahi Board 2019]।
+/// Board+year label আলাদা ডানদিকে থাকেই। Math interval [0, 1]
+/// বা অর্থপূর্ণ অন্য bracket এতে মুছবে না।
+String stripEmbeddedBoardTag(String stem, int classNo) {
+  if (classNo < 9 || classNo > 12) return stem;
+  String out = stem.replaceAll(
+    RegExp(
+      r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  out = out.replaceAll(
+    RegExp(
+      r'\s*[-—–]\s*[^\n]{0,32}?(?:বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*$',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  return out.replaceAll(RegExp(r'[ \t]{2,}'), ' ').trim();
+}
+
+String cleanPaperStem(String stem, {int classNo = 0}) {
+  String s = stripEmbeddedBoardTag(
+      stripCqMarks(stem.replaceAll('�', '')), classNo);
   final RegExp ans = RegExp(r'\s*(নমুনা\s*)?উত্তর\s*[:ঃ].*$', dotAll: true);
   s = s.replaceAll(ans, '');
   return s.trim();
@@ -176,12 +200,20 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
         // (formatCqStem MathText-এর ভেতরে করে)।
         LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
           // Admission-এ board ঘরে বিশ্ববিদ্যালয়: "বোর্ড" যোগ হবে না।
-          final String tag = (f.boardTag &&
-                  q.board.isNotEmpty &&
-                  (q.classNo == 13 || q.source == 'board'))
-              ? (q.year.isEmpty
-                  ? (q.classNo == 13 ? q.board : boardTitle(q.board))
-                  : '${q.classNo == 13 ? q.board : boardTitle(q.board)} · ${q.year}')
+          final String detail = q.classNo == 13
+              ? q.board
+              : q.source == 'board' && q.board.isNotEmpty
+                  ? boardTitle(q.board)
+                  : q.institution.isNotEmpty
+                      ? q.institution
+                      : q.sourceLabel;
+          final String sourceName = q.classNo == 13 || q.source == 'board'
+              ? detail
+              : detail.isEmpty
+                  ? sourceLabelOf(q.source)
+                  : '${sourceLabelOf(q.source)} · $detail';
+          final String tag = f.boardTag && sourceName.isNotEmpty
+              ? (q.year.isEmpty ? sourceName : '$sourceName · ${q.year}')
               : '';
           final TextStyle tagStyle =
               const TextStyle(fontSize: 11, color: Colors.black54);
@@ -191,7 +223,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
           )..layout();
           final bool tagFits = tag.isNotEmpty && tp.width <= c.maxWidth * 0.38;
           final Widget stem = MathText(
-            cleanPaperStem(q.stem),
+            cleanPaperStem(q.stem, classNo: q.classNo),
             style: TextStyle(
               fontSize: f.fontSize,
               color: Colors.black,

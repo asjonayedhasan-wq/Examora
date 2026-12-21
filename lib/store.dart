@@ -250,7 +250,7 @@ class Store extends ChangeNotifier {
   /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়,
   /// ভাষা 'bn' (বাংলা) / 'en' (English)।
   String themeName = 'white';
-  double fontScale = 1.35; // আগের Extra Large-ই এখন Normal ও default
+  double fontScale = 1.15; // default Small; বড় scale আগের মতোই আছে
   String language = 'bn'; // নতুন user/first open: বাংলা default
 
   /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
@@ -538,7 +538,12 @@ class Store extends ChangeNotifier {
                     ? savedFont * 1.35 / 1.25
                     : savedFont * 1.35 / 1.12)
             .clamp(1.05, 1.65);
-        fontMigrated = fontVersion < 3;
+        // v4: আগের default Normal (1.35) একবার Small (1.15) হবে;
+        // নিজে বাছা অন্য মাপ বদলাবে না।
+        if (fontVersion < 4 && (fontScale - 1.35).abs() < 0.03) {
+          fontScale = 1.15;
+        }
+        fontMigrated = fontVersion < 4;
         language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
         watermarkEnabled = j['watermark'] != false;
       } catch (_) {}
@@ -668,6 +673,9 @@ class Store extends ChangeNotifier {
 
   Question? questionById(String id) => _byId[remapQuestionId(id)];
 
+  int questionCountOfSet(QuestionSet set) =>
+      set.questionIds.where(_byId.containsKey).length;
+
   List<Question> questionsOfSet(QuestionSet set) {
     final List<Question> result = <Question>[];
     for (final String id in set.questionIds) {
@@ -751,7 +759,7 @@ class Store extends ChangeNotifier {
       jsonEncode(<String, dynamic>{
         'theme': themeName,
         'fontScale': fontScale,
-        'fontScaleVersion': 3,
+        'fontScaleVersion': 4,
         'language': language,
         'watermark': watermarkEnabled,
       }),
