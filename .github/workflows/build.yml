@@ -823,6 +823,34 @@ jobs:
           EXAMELIA_SUPABASE_ANON_KEY: ${{ secrets.EXAMELIA_SUPABASE_ANON_KEY }}
         run: flutter build web --release --dart-define=EXAMELIA_BUILD=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
 
+      # নতুন web build যেন পুরনো service worker/cache-এ আটকে না থাকে:
+      # SW install হলেই skipWaiting + clients.claim, index.html-এ
+      # build নম্বর stamp (akter, 2026-12-21)।
+      - name: Web cache bust (service worker skipWaiting)
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 - <<'PYEOF'
+          import os, pathlib
+          build = os.environ.get('RUN_NUMBER', '0')
+          sw = pathlib.Path('build/web/flutter_service_worker.js')
+          if sw.exists():
+              text = sw.read_text(encoding='utf-8')
+              if 'examelia-skip-waiting' not in text:
+                  text += ("\n// examelia-skip-waiting build " + build + "\n"
+                           "self.addEventListener('install', (e) => { self.skipWaiting(); });\n"
+                           "self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });\n")
+                  sw.write_text(text, encoding='utf-8')
+          idx = pathlib.Path('build/web/index.html')
+          if idx.exists():
+              text = idx.read_text(encoding='utf-8')
+              if 'examelia-build' not in text:
+                  text = text.replace('</head>',
+                      '<meta name="examelia-build" content="' + build + '"></head>', 1)
+                  idx.write_text(text, encoding='utf-8')
+          print('web build stamp', build)
+          PYEOF
+
 
       # Firebase Spark plan-e APK/executable hosting nishiddho, tai
       # APK Supabase public storage-e othe (free), update.json
