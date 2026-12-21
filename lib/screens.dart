@@ -6668,7 +6668,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
                         child: TextField(
                           controller: _ctrls[e.key],
                           decoration: InputDecoration(labelText: e.value),
-                          onChanged: (_) => setState(() {}),
+                          // নাম লিখলে পুরো screen/card rebuild নয় (hang)।
                         ),
                       ),
                       Switch(
@@ -7045,7 +7045,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   };
   List<Question> _generated = <Question>[];
   bool _generating = false;
-  int _showCount = 30;
+  int _showCount = 15;
+  String _subsKey = '';
+  List<String> _subsCache = <String>[];
+  String _chapsKey = '';
+  List<String> _chapsCache = <String>[];
   final TextEditingController _name = TextEditingController();
 
   // পুরো subject shuffle/list copy নয়: এক pass-এ reservoir sampling,
@@ -7064,8 +7068,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         Store.instance.questionsForSubject(_classNo, _subject);
     int i = 0;
     for (final Question q in pool) {
-      if (++i % 700 == 0) {
-        await Future<void>.delayed(Duration.zero);
+      if (++i % 120 == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
         if (!mounted) return;
       }
       final int want = _counts[q.type] ?? 0;
@@ -7094,7 +7098,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     if (!mounted) return;
     setState(() {
       _generated = out;
-      _showCount = 30;
+      _showCount = 15;
       _generating = false;
     });
     if (out.isEmpty) {
@@ -7156,11 +7160,19 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subs =
-        Store.instance.subjectsWithRemote(_classNo, _division);
+    final String subsKey = '$_classNo|$_division|${Store.instance.questions.length}';
+    if (_subsKey != subsKey) {
+      _subsKey = subsKey;
+      _subsCache = Store.instance.subjectsWithRemote(_classNo, _division);
+    }
+    final List<String> subs = _subsCache;
     if (!subs.contains(_subject)) _subject = subs.first;
-    final List<String> chapters =
-        Store.instance.chaptersWithRemote(_subject, _classNo);
+    final String chapsKey = '$_classNo|$_subject|${Store.instance.questions.length}';
+    if (_chapsKey != chapsKey) {
+      _chapsKey = chapsKey;
+      _chapsCache = Store.instance.chaptersWithRemote(_subject, _classNo);
+    }
+    final List<String> chapters = _chapsCache;
     Widget stepper(String type, String label, IconData icon) {
       return Card(
         child: ListTile(
@@ -7199,10 +7211,17 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-                16, 16, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
-            children: <Widget>[
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            cacheExtent: 250,
+            slivers: <Widget>[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
               SectionTitle(tr('ক্লাস ও বিভাগ', 'Class and division')),
               Wrap(
                 spacing: 6,
@@ -7299,26 +7318,46 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                     ? tr('বানানো হচ্ছে…', 'Making…')
                     : tr('প্রশ্ন বানাও', 'Make questions')),
               ),
-              if (_generated.isNotEmpty) ...<Widget>[
+              if (_generated.isNotEmpty)
                 SectionTitle(tr(
                     'বানানো প্রশ্ন (${numStr(_generated.length)}টি)',
                     'Generated questions (${numStr(_generated.length)})')),
-                // সব card একবারে নয় (hang-এর বড় কারণ): ৩০টা করে।
-                ...List<Widget>.generate(
-                  min(_showCount, _generated.length),
-                  (int i) =>
-                      QuestionCard(question: _generated[i], number: i + 1),
+                    ],
+                  ),
                 ),
-                if (_showCount < _generated.length)
+              ),
+              // Lazy sliver: screen-এ যতটা দেখা যায় তত card-ই
+              // build হয় — সব card একবারে নয় (ANR-এর কারণ ছিল)।
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverList.builder(
+                  itemCount: min(_showCount, _generated.length),
+                  itemBuilder: (BuildContext context, int i) =>
+                      RepaintBoundary(
+                    key: ValueKey<String>('auto-${_generated[i].id}'),
+                    child:
+                        QuestionCard(question: _generated[i], number: i + 1),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                    16, 8, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                if (_generated.isNotEmpty && _showCount < _generated.length)
                   OutlinedButton(
-                    onPressed: () => setState(() => _showCount += 30),
+                    onPressed: () => setState(() => _showCount += 15),
                     child: Text(tr(
                         'আরো দেখাও (${numStr(_generated.length - _showCount)}টি বাকি)',
                         'Show more (${_generated.length - _showCount} left)')),
                   ),
+                if (_generated.isNotEmpty) ...<Widget>[
                 TextField(
                   controller: _name,
-                  onChanged: (_) => setState(() {}),
+                  // নাম লিখলে rebuild নয়
                   decoration: InputDecoration(
                     labelText: tr('সেটের নাম *', 'Set name *'),
                     hintText:
@@ -7334,9 +7373,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                   children: <Widget>[
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _name.text.trim().isEmpty
-                            ? null
-                            : () {
+                        onPressed: () {
                                 Navigator.of(context).push(
                                   MaterialPageRoute<void>(
                                     builder: (_) => PaperPreviewScreen(
@@ -7377,7 +7414,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                   icon: const Icon(Icons.save),
                   label: Text(tr('সেট সেভ করো', 'Save set')),
                 ),
-              ],
+                ],
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),

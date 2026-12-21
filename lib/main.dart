@@ -31,7 +31,11 @@ Future<void> main() async {
 Future<void> _boot() async {
   // Cache আর session পাশাপাশি: Home/বই local data থেকে সঙ্গে
   // সঙ্গে, প্রশ্ন background-এ sync হয় — network-এর অপেক্ষা নয়।
-  unawaited(AuthController.instance.loadCachedSignedIn());
+  try {
+    await AuthController.instance
+        .loadCachedSignedIn()
+        .timeout(const Duration(seconds: 3));
+  } catch (_) {}
   unawaited(() async {
     try {
       await Store.instance.load().timeout(const Duration(seconds: 20));

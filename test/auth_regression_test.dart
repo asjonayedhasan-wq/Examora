@@ -20,7 +20,8 @@ void main() {
 
   test('session persists across updates with fixed storage key', () {
     expect(src, contains("kPersistSessionKey = 'supabase.auth.token'"));
-    expect(src, contains('persistSessionKey: kPersistSessionKey'));
+    expect(src, contains('localStorage: ExameliaSessionStorage()'));
+    expect(src, contains('if (!explicitClear) return;'));
     // Boot-এ refreshSession timeout দিয়ে signedOut করা যাবে না;
     // stored session recover করতেই হবে।
     expect(src, contains('recoverSession(stored)'));
@@ -49,13 +50,23 @@ void main() {
     expect(src, contains('unawaited(_persistSessionNow(state.session))'));
     // Recover fail (weak internet) হলে login page নয়, retry হয়।
     expect(src, contains('_scheduleRecoverRetry'));
-    expect(src, contains('AuthRetryableFetchException'));
+    expect(src, contains('SharedPreferencesAsync'));
+    expect(src, contains('candidates.take(1)'));
     // পুরনো session নতুনটাকে overwrite করতে পারে না।
-    expect(src, contains('existingExp > newExp'));
+    expect(src, contains('_expiresOf(existing.first)'));
     // একই account আগে এই ফোনে ঢুকে থাকলে setup gate আবার নয়।
     expect(src, contains('_cachedUid == uid'));
     // App-এ ফিরে এলে session recover চেষ্টা হয়।
     final String main = File('lib/main.dart').readAsStringSync();
     expect(main, contains('AuthController.instance.checkSession()'));
   });
+}
+
+void sessionStorageGuard() {
+  final String src = File('lib/auth_service.dart').readAsStringSync();
+  assert(src.contains('ExameliaSessionStorage'));
+  assert(src.contains('if (!explicitClear) return;'));
+  assert(src.contains('SharedPreferencesAsync'));
+  final String screens = File('lib/screens.dart').readAsStringSync();
+  assert(screens.contains('SliverList.builder'));
 }

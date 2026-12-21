@@ -189,6 +189,50 @@ class UserProfile {
   String username;
 }
 
+
+/// Session storage যা package নিজে মুছতে পারে না।
+/// supabase_flutter-এর SupabaseAuth signedOut event পেলেই
+/// removePersistedSession() ডাকে — token refresh-এর সাময়িক
+/// fail/race-এও। আগের SharedPreferencesLocalStorage সেটা মেনে
+/// session মুছে ফেলত, পরেরবার login চাইত। এখানে শুধু user
+/// নিজে sign out করলেই (explicitClear) মোছা হয়। Session দুই
+/// আলাদা store-এ থাকে: legacy SharedPreferences + DataStore
+/// (SharedPreferencesAsync) — একটা হারালেও অন্যটা থেকে ফিরবে।
+class ExameliaSessionStorage extends LocalStorage {
+  static bool explicitClear = false;
+  static const String backupKey = 'examelia_session_backup_v1';
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<bool> hasAccessToken() async => (await accessToken()) != null;
+
+  @override
+  Future<String?> accessToken() async {
+    final List<String> all = await AuthController.readStoredSessions();
+    return all.isEmpty ? null : all.first;
+  }
+
+  @override
+  Future<void> removePersistedSession() async {
+    if (!explicitClear) return;
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AuthController.kPersistSessionKey);
+    await prefs.remove(backupKey);
+    try {
+      final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
+      await asyncPrefs.remove(AuthController.kPersistSessionKey);
+      await asyncPrefs.remove(backupKey);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> persistSession(String persistSessionString) async {
+    await AuthController.writeStoredSession(persistSessionString);
+  }
+}
+
 class AuthController extends ChangeNotifier {
   AuthController._();
   static final AuthController instance = AuthController._();
@@ -224,6 +268,74 @@ class AuthController extends ChangeNotifier {
   /// মুছে ফেললেও (refresh race/kill) এখান থেকে session ফিরবে।
   /// শুধু user নিজে sign out করলেই backup মোছে।
   static const String _sessionBackupKey = 'examelia_session_backup_v1';
+
+  static int? _expiresOf(String json) {
+    try {
+      final dynamic m = jsonDecode(json);
+      if (m is Map && m['expires_at'] is num) {
+        return (m['expires_at'] as num).toInt();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static String? _refreshOf(String json) {
+    try {
+      final dynamic m = jsonDecode(json);
+      if (m is Map) return m['refresh_token']?.toString();
+    } catch (_) {}
+    return null;
+  }
+
+  /// দুই store থেকেই session পড়া, নতুনটা আগে, একই refresh
+  /// token-এর duplicate বাদ (পুরনো token আবার ব্যবহারে
+  /// Supabase পুরো session family বাতিল করে দিতে পারে)।
+  static Future<List<String>> readStoredSessions() async {
+    final List<String> out = <String>[];
+    void add(String? v) {
+      if (v == null || v.isEmpty) return;
+      final String? r = _refreshOf(v);
+      if (out.any((String e) => e == v || (r != null && _refreshOf(e) == r))) {
+        return;
+      }
+      out.add(v);
+    }
+
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      add(prefs.getString(kPersistSessionKey));
+      add(prefs.getString(_sessionBackupKey));
+    } catch (_) {}
+    try {
+      final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
+      add(await asyncPrefs.getString(kPersistSessionKey));
+      add(await asyncPrefs.getString(_sessionBackupKey));
+    } catch (_) {}
+    out.sort((String a, String b) =>
+        (_expiresOf(b) ?? 0).compareTo(_expiresOf(a) ?? 0));
+    return out;
+  }
+
+  static Future<void> writeStoredSession(String encoded) async {
+    final int? newExp = _expiresOf(encoded);
+    final List<String> existing = await readStoredSessions();
+    if (existing.isNotEmpty &&
+        newExp != null &&
+        (_expiresOf(existing.first) ?? 0) > newExp) {
+      return;
+    }
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(kPersistSessionKey, encoded);
+      await prefs.setString(_sessionBackupKey, encoded);
+    } catch (_) {}
+    try {
+      final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
+      await asyncPrefs.setString(kPersistSessionKey, encoded);
+      await asyncPrefs.setString(_sessionBackupKey, encoded);
+    } catch (_) {}
+  }
   static const String _cachedUidKey = 'examelia_cached_uid_v1';
   String? _cachedUid;
   bool _hasStoredSession = false;
@@ -247,31 +359,29 @@ class AuthController extends ChangeNotifier {
   /// পুরনো session দিয়ে নতুন session overwrite হবে না।
   Future<void> _persistSessionNow(Session? session) async {
     if (session == null) return;
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final int? existingExp =
-          _sessionExpiresAt(prefs.getString(kPersistSessionKey));
-      final int? newExp = session.expiresAt;
-      if (existingExp != null && newExp != null && existingExp > newExp) {
-        return;
-      }
-      final String encoded = jsonEncode(session.toJson());
-      await prefs.setString(kPersistSessionKey, encoded);
-      await prefs.setString(_sessionBackupKey, encoded);
-      _hasStoredSession = true;
-    } catch (_) {}
+    await writeStoredSession(jsonEncode(session.toJson()));
+    _hasStoredSession = true;
   }
 
   Future<void> _clearStoredSession() async {
     _hasStoredSession = false;
     _recoverRetryTimer?.cancel();
     _recoverRetryTimer = null;
+    ExameliaSessionStorage.explicitClear = true;
     try {
+      await ExameliaSessionStorage().removePersistedSession();
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_sessionBackupKey);
       await prefs.remove(_cachedUidKey);
+      await prefs.remove(_cachedSignedInKey);
+      try {
+        final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
+        await asyncPrefs.remove(_cachedUidKey);
+        await asyncPrefs.remove(_cachedSignedInKey);
+      } catch (_) {}
     } catch (_) {}
+    ExameliaSessionStorage.explicitClear = false;
     _cachedUid = null;
+    cachedSignedIn = false;
   }
 
   /// MyChat-এর মতো signupHold: email code যাচাই + username/password
@@ -286,12 +396,18 @@ class AuthController extends ChangeNotifier {
   Future<void> loadCachedSignedIn() async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       cachedSignedIn = prefs.getBool(_cachedSignedInKey) ?? false;
       _cachedUid = prefs.getString(_cachedUidKey);
-      _hasStoredSession = prefs.containsKey(kPersistSessionKey) ||
-          prefs.containsKey(_sessionBackupKey);
-      if (cachedSignedIn) notifyListeners();
     } catch (_) {}
+    try {
+      final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
+      cachedSignedIn =
+          cachedSignedIn || (await asyncPrefs.getBool(_cachedSignedInKey) ?? false);
+      _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
+    } catch (_) {}
+    _hasStoredSession = (await readStoredSessions()).isNotEmpty;
+    if (cachedSignedIn || _hasStoredSession) notifyListeners();
   }
 
   Future<void> _rememberSignedIn(bool value, {String? uid}) async {
@@ -300,8 +416,14 @@ class AuthController extends ChangeNotifier {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_cachedSignedInKey, value);
+      try {
+        await SharedPreferencesAsync().setBool(_cachedSignedInKey, value);
+      } catch (_) {}
       if (value && uid != null) {
         await prefs.setString(_cachedUidKey, uid);
+        try {
+          await SharedPreferencesAsync().setString(_cachedUidKey, uid);
+        } catch (_) {}
       } else if (!value) {
         await prefs.remove(_cachedUidKey);
         _cachedUid = null;
@@ -365,8 +487,7 @@ class AuthController extends ChangeNotifier {
               detectSessionInUri: true,
               // Session storage key নির্দিষ্ট: update-এর পরেও
               // একই জায়গা থেকে login ফিরবে।
-              localStorage: SharedPreferencesLocalStorage(
-                  persistSessionKey: kPersistSessionKey),
+              localStorage: ExameliaSessionStorage(),
             ));
         _supabaseReady = true;
       } catch (e) {
@@ -425,9 +546,19 @@ class AuthController extends ChangeNotifier {
     });
     Store.instance.addListener(_schedulePush);
     if (_db.auth.currentSession == null) {
-      // Update-এর পর প্রথম খোলায় stored refresh token দিয়ে
-      // session ফেরানোর চেষ্টা আগে, তারপরই signedOut সিদ্ধান্ত।
-      await _recoverSession();
+      // Package নিজেই initialize-এর পর unawaited recoverSession()
+      // চালায়। একই refresh token দিয়ে আমরাও একসঙ্গে recover
+      // করলে token rotation/reuse-এ session বাতিল হতে পারে —
+      // তাই আগে package-এর recovery শেষ হওয়ার অপেক্ষা, তারপর
+      // দরকার হলে একবারই নিজের recover।
+      for (int i = 0; i < 24 && _db.auth.currentSession == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if (_db.auth.currentSession == null) {
+        await _recoverSession();
+      } else {
+        await _onSession(_db.auth.currentSession);
+      }
     } else {
       await _onSession(_db.auth.currentSession);
     }
@@ -482,6 +613,14 @@ class AuthController extends ChangeNotifier {
   Future<void> _handleSession(Session? session) async {
     try {
       if (session == null) {
+        if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
+          // Explicit sign out ছাড়া login page নয়: cached Home-এ
+          // থেকে background-এ recover চলবে।
+          phase = AuthPhase.signedIn;
+          notifyListeners();
+          _scheduleRecoverRetry();
+          return;
+        }
         profile = null;
         isAuthor = false;
         if (_userSignedOut) await _rememberSignedIn(false);
@@ -573,7 +712,11 @@ class AuthController extends ChangeNotifier {
             UserAttributes(data: <String, dynamic>{'account_setup': true})));
         return true;
       }
-    } catch (_) {}
+    } catch (_) {
+      // Query fail মানেই setup বাকি নয় — এই ফোনে আগে login
+      // হয়ে থাকলে Home-এই যাবে, বারবার setup/login নয়।
+      if (cachedSignedIn) return true;
+    }
     return false;
   }
 
@@ -757,22 +900,10 @@ class AuthController extends ChangeNotifier {
     if (_recovering || _userSignedOut) return;
     _recovering = true;
     try {
-      final List<String> candidates = <String>[];
-      try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        final String? main = prefs.getString(kPersistSessionKey);
-        final String? backup = prefs.getString(_sessionBackupKey);
-        if (main != null && main.isNotEmpty) candidates.add(main);
-        if (backup != null && backup.isNotEmpty && backup != main) {
-          candidates.add(backup);
-        }
-      } catch (_) {}
+      final List<String> candidates = await readStoredSessions();
       _hasStoredSession = candidates.isNotEmpty;
-      // নতুন session আগে (expires_at বড় যেটা)।
-      candidates.sort((String a, String b) =>
-          (_sessionExpiresAt(b) ?? 0).compareTo(_sessionExpiresAt(a) ?? 0));
       Object? lastError;
-      for (final String stored in candidates) {
+      for (final String stored in candidates.take(1)) {
         try {
           final AuthResponse r = await _db.auth
               .recoverSession(stored)
@@ -801,17 +932,9 @@ class AuthController extends ChangeNotifier {
       // Stored session আছে কিন্তু recover এখন হলো না (weak/no
       // internet বা সাময়িক server সমস্যা): login page নয়।
       _recoverFailures++;
-      final bool tokenTrulyInvalid = lastError is AuthException &&
-          lastError is! AuthRetryableFetchException;
-      if (tokenTrulyInvalid && _recoverFailures >= 3) {
-        // Refresh token সত্যিই বাতিল (revoke/অন্য জায়গায় বদল):
-        // তখনই শুধু আবার login, backup-ও পরিষ্কার।
-        _recoverFailures = 0;
-        await _clearStoredSession();
-        await _rememberSignedIn(false);
-        await _onSession(null);
-        return;
-      }
+      // Token সত্যিই বাতিল হলেও নিজে থেকে login page নয় —
+      // akter-এর নিয়ম: explicit sign out ছাড়া session শেষ নয়।
+      // Cached Home চলবে, background-এ retry হবে।
       if (phase == AuthPhase.loading || phase == AuthPhase.signedOut) {
         phase = AuthPhase.signedIn;
         notifyListeners();
@@ -1104,7 +1227,12 @@ class AuthController extends ChangeNotifier {
     _userSignedOut = true;
     await _clearStoredSession();
     await _rememberSignedIn(false);
-    await _db.auth.signOut();
+    ExameliaSessionStorage.explicitClear = true;
+    try {
+      await _db.auth.signOut();
+    } finally {
+      ExameliaSessionStorage.explicitClear = false;
+    }
     profile = null;
     isAuthor = false;
     phase = AuthPhase.signedOut;
