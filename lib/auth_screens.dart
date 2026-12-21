@@ -1093,6 +1093,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
 /// Drawer-এর ভিতরের অংশ (main.dart থেকে ব্যবহার হয়)।
 Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
   final AuthController auth = AuthController.instance;
+  auth.ensureAuthorRoleRefresh();
   final UserProfile? p = auth.profile;
   void go(Widget screen) {
     Navigator.of(context).pop();
@@ -1197,6 +1198,14 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
                 : Text(auth.lastSyncMessage!,
                     style: const TextStyle(fontSize: 11.5)),
             onTap: () => auth.syncAll(),
+          ),
+          // কোন build চলছে চোখে দেখা যাবে — web-এ পুরনো build
+          // আটকে আছে কিনা বোঝার জন্য (akter, ২০২৬-১২-২১)।
+          const ListTile(
+            leading: Icon(Icons.info_outline),
+            title: Text(
+                'Build ${const int.fromEnvironment('EXAMELIA_BUILD')}'),
+            subtitle: Text('Examelia'),
           ),
           ListTile(
             leading: const Icon(Icons.logout),

@@ -239,6 +239,21 @@ class Store extends ChangeNotifier {
   static const String _settingsKey = 'examelia_settings_v1';
   static const String _marksKey = 'examelia_marks_v1';
   static const String _remoteCacheKey = 'examelia_remote_cache_v1';
+
+  /// Download করা বিষয়ের pack আলাদা key-তে (বিষয়প্রতি): পুরো
+  /// bank-এর এক cache-এ cap/8MB halving-এ আগের download করা
+  /// বিষয় বাদ পড়ে exit/re-enter-এ হারিয়ে যেত (akter,
+  /// ২০২৬-১২-২১)। এখন download করা বিষয় offline-এ থেকেই যাবে,
+  /// আবার download লাগবে না।
+  static const String _packIndexKey = 'examelia_pack_cache_index_v2';
+  static String _packCacheKey(String subjectKey) =>
+      'examelia_pack_cache_v2_$subjectKey';
+  final Set<String> _downloadedSubjects = <String>{};
+  /// পুরো বিষয় download শেষ হওয়া বিষয় (অর্ধেক/chapter-only নয়)।
+  final Set<String> _completeSubjects = <String>{};
+  static const String _packCompleteKey = 'examelia_pack_complete_v1';
+  static String subjectCacheKey(int classNo, String subject) =>
+      '$classNo|$subject';
   static const String _selfTestKey = 'examelia_selftest_history_v1';
 
   /// Examelia watermark: default ON, শুধু Settings থেকে বদলানো যায়।
@@ -269,6 +284,24 @@ class Store extends ChangeNotifier {
   /// scan হতো, তাই select দেরিতে দেখাত, দ্বিতীয় tap-এ deselect হতো)।
   final ValueNotifier<int> selectionVersion = ValueNotifier<int>(0);
   void _bumpSelection() => selectionVersion.value++;
+
+  /// প্রতি প্রশ্নের নিজস্ব select notifier: একটা প্রশ্ন select করলে
+  /// শুধু ওই কার্ডের বক্সটাই rebuild হয় — তালিকার সব কার্ডের বক্স নয়
+  /// (১৩–১৫টা select-এর পর প্রতিটা tap-এ সব বক্স rebuild হয়ে
+  /// স্লো লাগত, akter ২০২৬-১২-২১)।
+  final Map<String, ValueNotifier<bool>> _selectionNotifiers =
+      <String, ValueNotifier<bool>>{};
+  ValueNotifier<bool> selectionNotifier(String id) =>
+      _selectionNotifiers.putIfAbsent(
+          id, () => ValueNotifier<bool>(selectedIds.contains(id)));
+  void _syncSelectionNotifier(String id) {
+    final ValueNotifier<bool>? n = _selectionNotifiers[id];
+    if (n != null) n.value = selectedIds.contains(id);
+  }
+
+  /// Marks (reaction/priority/star) বদলালে বাড়ে — কার্ডের marks সারি
+  /// শুধু তখনই rebuild হয়, Store-এর যেকোনো notify-তে নয়।
+  final ValueNotifier<int> marksVersion = ValueNotifier<int>(0);
   List<QuestionSet> sets = <QuestionSet>[];
 
   /// নিজের যোগ করা প্রশ্ন (ফোনে সেভ থাকে) আর Supabase থেকে আসা
@@ -321,6 +354,29 @@ class Store extends ChangeNotifier {
 
   bool hasSubjectQuestions(int classNo, String subject) =>
       questionsForSubject(classNo, subject).isNotEmpty;
+
+  /// পুরো বিষয়টা download হয়ে offline cache-এ আছে কিনা।
+  /// থাকলে chapter খুলতে আর download নয়, exit/reopen/update-এর
+  /// পরেও থাকবে।
+  bool isSubjectDownloaded(int classNo, String subject) {
+    classNo = normalizeClassNo(classNo);
+    final Set<String> names = <String>{subject};
+    final String? bangla = banglaSubjectForEnglishVersion(subject);
+    if (bangla != null) names.add(bangla);
+    final String? ev = englishVersionName(subject);
+    if (ev != null) names.add(ev);
+    for (final int c in visibleClassNos(classNo)) {
+      for (final String n in names) {
+        if (_completeSubjects.contains(subjectCacheKey(c, n))) return true;
+      }
+      if (c == 13 && classNo == 11) {
+        for (final String n in admissionSubjectsForHsc(subject)) {
+          if (_completeSubjects.contains(subjectCacheKey(c, n))) return true;
+        }
+      }
+    }
+    return false;
+  }
 
   /// নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
   /// একই id হলে Supabase-এরটাই জেতে; tombstone থাকলে প্রশ্নটা সরে যায়।
@@ -418,10 +474,15 @@ class Store extends ChangeNotifier {
       // পুরো bank (১.৬ লাখ+) একটা SharedPreferences string-এ রাখলে
       // OOM হয়। Cache cap: শেষ ২৫ হাজারই persist, বাকি বিষয়
       // খুললে pack আবার আসে। In-memory তালিকা অক্ষত থাকে।
-      List<Question> toCache = _remoteQuestions.length > kMaxCachedQuestions
-          ? _remoteQuestions
-              .sublist(_remoteQuestions.length - kMaxCachedQuestions)
-          : _remoteQuestions;
+      // Download করা বিষয় আলাদা pack cache-এ থাকে — এই সাধারণ
+      // cache-এর cap-এ সেগুলো বাদ/দ্বিগুণ হবে না।
+      final List<Question> rest = _remoteQuestions
+          .where((Question q) => !_downloadedSubjects
+              .contains(subjectCacheKey(q.classNo, q.subject)))
+          .toList();
+      List<Question> toCache = rest.length > kMaxCachedQuestions
+          ? rest.sublist(rest.length - kMaxCachedQuestions)
+          : rest;
       final List<String> tombs = _tombstoneIds.toList();
       String encoded = await compute(
         _encodeRemoteCache,
@@ -462,7 +523,7 @@ class Store extends ChangeNotifier {
 
   /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
   Future<void> mergeRemotePack(List<Question> pack, Set<String> tombstones,
-      {bool persist = true}) async {
+      {bool persist = true, bool subjectPack = false, bool packComplete = false}) async {
     // Background sync-এ একই প্রশ্ন আবার এলে পুরো তালিকা rebuild +
     // screen refilter হবে না — tap/keyboard আটকাবে না।
     bool changed = tombstones.length != _tombstoneIds.length ||
@@ -490,7 +551,14 @@ class Store extends ChangeNotifier {
         }
       }
     }
-    if (!changed) return;
+    if (!changed) {
+      // প্রশ্ন একই থাকলেও download করা বিষয় pack cache-এ
+      // নিশ্চিতভাবে লিখে রাখো (আগেরবার cap-এ বাদ পড়ে থাকতে পারে)।
+      if (subjectPack) {
+        await _persistSubjectPacks(pack, markComplete: packComplete);
+      }
+      return;
+    }
     final Map<String, Question> byId = <String, Question>{
       for (final Question q in _remoteQuestions) q.id: q,
     };
@@ -500,6 +568,53 @@ class Store extends ChangeNotifier {
     await applyRemoteQuestions(
         byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
         persist: persist);
+    if (subjectPack ||
+        pack.any((Question q) => _completeSubjects
+            .contains(subjectCacheKey(q.classNo, q.subject)))) {
+      await _persistSubjectPacks(pack, markComplete: packComplete);
+    }
+  }
+
+  /// Download করা বিষয়ের সব প্রশ্ন (memory-র পুরো বিষয় তালিকা)
+  /// বিষয়প্রতি আলাদা key-তে সঙ্গে সঙ্গে লেখা — debounce নয়,
+  /// তাই download শেষে app বন্ধ করলেও offline cache থাকবে।
+  Future<void> _persistSubjectPacks(List<Question> pack,
+      {bool markComplete = false}) async {
+    try {
+      final Set<String> keys = <String>{
+        for (final Question q in pack) subjectCacheKey(q.classNo, q.subject),
+      };
+      if (keys.isEmpty) return;
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      for (final String key in keys) {
+        final List<Question> all = _remoteQuestions
+            .where((Question q) =>
+                subjectCacheKey(q.classNo, q.subject) == key &&
+                !_tombstoneIds.contains(q.id))
+            .toList();
+        if (all.isEmpty) continue;
+        final String encoded = await compute(
+          _encodeRemoteCache,
+          <String, dynamic>{
+            'questions': all.map((Question q) => q.toJson()).toList(),
+            'tombstones': <String>[],
+          },
+        );
+        final bool ok = await prefs.setString(_packCacheKey(key), encoded);
+        if (ok) {
+          _downloadedSubjects.add(key);
+          if (markComplete) _completeSubjects.add(key);
+        } else {
+          cacheSaveFailed.value = true;
+        }
+      }
+      await prefs.setString(
+          _packIndexKey, jsonEncode(_downloadedSubjects.toList()));
+      await prefs.setString(
+          _packCompleteKey, jsonEncode(_completeSubjects.toList()));
+    } catch (_) {
+      cacheSaveFailed.value = true;
+    }
   }
 
   /// লুকানো/মোছা প্রশ্ন cache থেকে সরায় (পুরো sync ছাড়াই)।
@@ -658,6 +773,39 @@ class Store extends ChangeNotifier {
         } catch (_) {}
       }
     }
+    // Download করা বিষয়ের pack cache: exit/re-enter-এর পরেও
+    // offline-এ প্রশ্ন থাকবে, আবার download নয়।
+    try {
+      final String? idxRaw = prefs.getString(_packIndexKey);
+      if (idxRaw != null && idxRaw.isNotEmpty) {
+        final List<dynamic> keys = jsonDecode(idxRaw) as List<dynamic>;
+        final Map<String, Question> byId = <String, Question>{
+          for (final Question q in _remoteQuestions) q.id: q,
+        };
+        for (final dynamic k in keys) {
+          final String key = k.toString();
+          final String? raw = prefs.getString(_packCacheKey(key));
+          if (raw == null || raw.isEmpty) continue;
+          try {
+            final (List<Question>, Set<String>) decoded =
+                await compute(_decodeRemoteCache, raw);
+            for (final Question q in decoded.$1) {
+              if (!_tombstoneIds.contains(q.id)) byId[q.id] = q;
+            }
+            if (decoded.$1.isNotEmpty) _downloadedSubjects.add(key);
+          } catch (_) {}
+        }
+        _remoteQuestions = byId.values.toList();
+      }
+      final String? compRaw = prefs.getString(_packCompleteKey);
+      if (compRaw != null && compRaw.isNotEmpty) {
+        for (final dynamic k in jsonDecode(compRaw) as List<dynamic>) {
+          if (_downloadedSubjects.contains(k.toString())) {
+            _completeSubjects.add(k.toString());
+          }
+        }
+      }
+    } catch (_) {}
     final String? sRaw = prefs.getString(_setsKey);
     if (sRaw != null && sRaw.isNotEmpty) {
       try {
@@ -669,6 +817,16 @@ class Store extends ChangeNotifier {
         sets = <QuestionSet>[];
       }
     }
+    // অর্ধেক সিলেক্ট করে app বন্ধ হলেও সিলেকশন (ক্রমসহ) ফিরবে।
+    try {
+      final List<String>? selRaw =
+          prefs.getStringList('examelia_selected_ids_v1');
+      if (selRaw != null) {
+        selectedIds
+          ..clear()
+          ..addAll(selRaw.map(remapQuestionId));
+      }
+    } catch (_) {}
     final String? stRaw = prefs.getString(_selfTestKey);
     if (stRaw != null && stRaw.isNotEmpty) {
       try {
@@ -738,18 +896,45 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// নিজের যোগ করা (local) প্রশ্ন কিনা — bank-এর প্রশ্ন সাধারণ
+  /// user edit/delete করতে পারবে না (আগে menu দেখাত, কিন্তু
+  /// remote প্রশ্ন মুছত না — মিথ্যা প্রতিশ্রুতি ছিল)।
+  bool isLocalQuestion(String id) =>
+      _localQuestions.any((Question e) => e.id == id) &&
+      !_remoteQuestions.any((Question e) => e.id == id);
+
   Future<void> deleteQuestion(String id) async {
     _localQuestions.removeWhere((Question e) => e.id == id);
-    selectedIds.remove(id);
+    if (selectedIds.remove(id)) {
+      _syncSelectionNotifier(id);
+      _bumpSelection();
+      _persistSelection();
+    }
+    // সেভ করা সেট থেকেও সত্যিই বাদ যাবে (dialog-এর কথা মতো)।
+    bool setsChanged = false;
+    sets = sets.map((QuestionSet set) {
+      if (!set.questionIds.contains(id)) return set;
+      setsChanged = true;
+      return QuestionSet(
+        id: set.id,
+        name: set.name,
+        questionIds:
+            set.questionIds.where((String e) => e != id).toList(),
+        createdAt: set.createdAt,
+        optionOrder: Map<String, List<int>>.of(set.optionOrder)
+          ..remove(id),
+      );
+    }).toList();
     _rebuildQuestions();
     await _saveQuestions();
+    if (setsChanged) _persistSetsInBackground();
     notifyListeners();
   }
 
   Question? questionById(String id) => _byId[remapQuestionId(id)];
 
   int questionCountOfSet(QuestionSet set) =>
-      set.questionIds.where(_byId.containsKey).length;
+      set.questionIds.where((String id) => questionById(id) != null).length;
 
   List<Question> questionsOfSet(QuestionSet set) {
     final List<Question> result = <Question>[];
@@ -759,6 +944,7 @@ class Store extends ChangeNotifier {
       final List<int>? order = set.optionOrder[id];
       if (order == null ||
           order.length != q.options.length ||
+          order.toSet().length != order.length ||
           order.any((int i) => i < 0 || i >= q.options.length)) {
         result.add(q);
         continue;
@@ -790,12 +976,23 @@ class Store extends ChangeNotifier {
   int missingInSet(QuestionSet set) =>
       set.questionIds.where((String id) => questionById(id) == null).length;
 
-  Future<void> addSet(QuestionSet set) async {
+  /// সেট সেভ: disk-এ লেখা সফল হলেই true। আগে background-এ
+  /// লিখে আগেই "সেভ হয়েছে" বলা হতো — app kill/prefs fail হলে
+  /// সেট হারাত। এখন UI সত্যি জেনেই success দেখায়; fail হলে
+  /// background-এ আবার চেষ্টা চলতে থাকে।
+  Future<bool> addSet(QuestionSet set) async {
     // একই id আবার এলে duplicate নয়, নতুনটাই থাকবে।
     sets.removeWhere((QuestionSet e) => e.id == set.id);
     sets.insert(0, set);
     notifyListeners();
-    _persistSetsInBackground();
+    bool ok = false;
+    try {
+      ok = await _saveSets().timeout(const Duration(seconds: 8));
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) _persistSetsInBackground();
+    return ok;
   }
 
   final Set<String> deletedSetIds = <String>{};
@@ -821,29 +1018,96 @@ class Store extends ChangeNotifier {
     await _saveDeletedSetIds();
   }
 
+  void _persistSelection() {
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setStringList(
+            'examelia_selected_ids_v1', selectedIds.toList());
+      } catch (_) {}
+    }());
+  }
+
   void toggleSelected(String id) {
     if (selectedIds.contains(id)) {
       selectedIds.remove(id);
     } else {
       selectedIds.add(id);
     }
+    _syncSelectionNotifier(id);
     _bumpSelection();
+    _persistSelection();
+  }
+
+  /// একটা সিলেকশন বাদ (Sort remove/swap থেকে): notifier sync +
+  /// count rebuild + persist — আগে সরাসরি set বদলানোয় আগের
+  /// screen-এর checkbox/count পুরনো থাকত।
+  void deselect(String id) {
+    if (!selectedIds.remove(id)) return;
+    _syncSelectionNotifier(id);
+    _bumpSelection();
+    _persistSelection();
+  }
+
+  /// সিলেকশনের ক্রম বসাও (Sort-এ সাজানো ক্রম): Back গিয়ে আবার
+  /// ঢুকলেও একই ক্রম থাকবে, app restart-এর পরেও।
+  void setSelectedOrder(List<String> ids) {
+    final List<String> keep =
+        ids.where(selectedIds.contains).toList();
+    final List<String> rest =
+        selectedIds.where((String id) => !keep.contains(id)).toList();
+    selectedIds
+      ..clear()
+      ..addAll(keep)
+      ..addAll(rest);
+    _persistSelection();
+  }
+
+  /// যেসব id-র প্রশ্ন এখন আর নেই, সিলেকশন থেকে ফেলে দাও —
+  /// count আর আসল তালিকা মিলবে।
+  void pruneSelected() {
+    final List<String> gone = selectedIds
+        .where((String id) => questionById(id) == null)
+        .toList();
+    if (gone.isEmpty) return;
+    // প্রশ্ন এখনো load-ই হয়নি হলে সিলেকশন মুছবে না।
+    if (questions.isEmpty) return;
+    for (final String id in gone) {
+      selectedIds.remove(id);
+      _syncSelectionNotifier(id);
+    }
+    _bumpSelection();
+    _persistSelection();
   }
 
   void clearSelected() {
     if (selectedIds.isEmpty) return;
+    final List<String> old = selectedIds.toList();
     selectedIds.clear();
+    for (final String id in old) {
+      _syncSelectionNotifier(id);
+    }
     _bumpSelection();
+    _persistSelection();
   }
 
   void selectAll(Iterable<String> ids) {
     selectedIds.addAll(ids);
+    for (final String id in ids) {
+      _syncSelectionNotifier(id);
+    }
     _bumpSelection();
+    _persistSelection();
   }
 
   void deselectAll(Iterable<String> ids) {
     selectedIds.removeAll(ids);
+    for (final String id in ids) {
+      _syncSelectionNotifier(id);
+    }
     _bumpSelection();
+    _persistSelection();
   }
 
   Future<void> _saveSettings() async {
@@ -914,6 +1178,7 @@ class Store extends ChangeNotifier {
       reactions[id] = value;
     }
     dataVersion.value++;
+    marksVersion.value++;
     notifyListeners();
     await _saveMarks();
   }
@@ -926,6 +1191,7 @@ class Store extends ChangeNotifier {
       reactions[id] = value;
     }
     dataVersion.value++;
+    marksVersion.value++;
     notifyListeners();
     await _saveMarks();
   }
@@ -933,6 +1199,7 @@ class Store extends ChangeNotifier {
   Future<void> setReactionsBatch(Map<String, String> values) async {
     reactions.addAll(values);
     dataVersion.value++;
+    marksVersion.value++;
     notifyListeners();
     await _saveMarks();
   }
@@ -944,6 +1211,7 @@ class Store extends ChangeNotifier {
       priorities[id] = value;
     }
     dataVersion.value++;
+    marksVersion.value++;
     notifyListeners();
     await _saveMarks();
   }
@@ -955,6 +1223,7 @@ class Store extends ChangeNotifier {
       ratings[id] = value.clamp(1, 5);
     }
     dataVersion.value++;
+    marksVersion.value++;
     notifyListeners();
     await _saveMarks();
   }

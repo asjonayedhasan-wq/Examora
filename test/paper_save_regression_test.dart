@@ -34,7 +34,8 @@ void main() {
   test('pagination keeps every question, first page holds fewer', () {
     final List<Question> qs =
         List<Question>.generate(60, _mcq);
-    final List<List<Question>> pages = paperPaginate(qs, PaperFormat());
+    final List<List<Question>> pages =
+        paperPaginate(qs, PaperFormat(), headerHeight: 130);
     expect(pages.expand((List<Question> p) => p).length, 60);
     expect(pages.length, greaterThan(1));
     if (pages.length > 2) {

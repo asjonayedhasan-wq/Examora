@@ -38,7 +38,7 @@ void main() {
   });
 
   test('meaning below passage, word meaning after, then questions', () {
-    final int passageAt = screens.indexOf("block('Passage', passageText)");
+    final int passageAt = screens.indexOf("block('Passage', passageText");
     final int meaningAt = screens.indexOf('বাংলা অর্থ', passageAt);
     final int wordsAt = screens.indexOf('Word Meaning', meaningAt);
     expect(passageAt, greaterThan(-1));
@@ -55,6 +55,14 @@ void main() {
     expect(auth, contains("'sourceLabel'"));
     expect(auth, contains("'school'"));
     expect(auth, contains("'chapter': str"));
+  });
+
+  test('fullscreen reading mode: PDF-like page, zoom, meaning hidden', () {
+    expect(screens, contains('PassageFullscreenReadingScreen'));
+    expect(screens, contains('Reading mode-এ পড়ো'));
+    expect(screens, contains('InteractiveViewer'));
+    expect(screens, contains('bool _showMeaning = false'));
+    expect(screens, contains('TextAlign.justify'));
   });
 
   test('SSC marks distribution kept', () {

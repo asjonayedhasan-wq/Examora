@@ -22,8 +22,16 @@ Future<void> main() async {
   ErrorWidget.builder = (FlutterErrorDetails details) => const Material(
         child: Center(child: Text('একটু সমস্যা হয়েছে, app আবার খোলো।')),
       );
-  // আগে screen, পরে loading: Store/Auth-এর কোনোটা আটকে গেলে বা
-  // error হলেও সাদা screen হবে না, loading screen দেখাবে।
+  // আগে login করা থাকলে প্রথম frame-এই Home: cached login flag
+  // screen আঁকার আগেই পড়া হয়, তাই long loading বা login
+  // interface-এর ঝলক (flash) আসবে না (akter, ২০২৬-১২-২১)।
+  // এটা শুধু local prefs পড়া, network নয় — দ্রুত শেষ হয়;
+  // কোনো কারণে আটকালে timeout-এ screen তবু আসবে।
+  try {
+    await AuthController.instance
+        .loadCachedSignedInFast()
+        .timeout(const Duration(milliseconds: 1500));
+  } catch (_) {}
   runApp(const ExameliaApp());
   unawaited(_boot());
 }
@@ -31,11 +39,15 @@ Future<void> main() async {
 Future<void> _boot() async {
   // Cache আর session পাশাপাশি: Home/বই local data থেকে সঙ্গে
   // সঙ্গে, প্রশ্ন background-এ sync হয় — network-এর অপেক্ষা নয়।
-  try {
-    await AuthController.instance
-        .loadCachedSignedIn()
-        .timeout(const Duration(seconds: 3));
-  } catch (_) {}
+  // পুরো cached তথ্য (role/async store) background-এ; session
+  // init তার জন্য অপেক্ষা করবে না — দুটো পাশাপাশি চলবে।
+  unawaited(() async {
+    try {
+      await AuthController.instance
+          .loadCachedSignedIn()
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {}
+  }());
   unawaited(() async {
     try {
       await Store.instance.load().timeout(const Duration(seconds: 20));

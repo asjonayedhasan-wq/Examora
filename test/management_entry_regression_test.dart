@@ -24,6 +24,15 @@ void main() {
 
   test('isAuthor still comes from server rpc, never hardcoded', () {
     expect(auth, contains(".rpc<dynamic>('is_author')"));
-    expect(auth, contains('isAuthor = author == true;'));
+    expect(auth, contains('serverAuthor = author == true;'));
+  });
+
+  test('web cached Home loads role cache and retries role check', () {
+    expect(auth, contains('await _loadCachedRole(_cachedUid!);'));
+    expect(auth, contains('void ensureAuthorRoleRefresh()'));
+    expect(auth, contains(".from('authors')"));
+    expect(authScreens, contains('auth.ensureAuthorRoleRefresh();'));
+    expect(screens,
+        contains('AuthController.instance.ensureAuthorRoleRefresh();'));
   });
 }

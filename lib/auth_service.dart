@@ -240,11 +240,18 @@ class AuthController extends ChangeNotifier {
   AuthPhase phase = AuthPhase.loading;
   UserProfile? profile;
   bool isAuthor = false;
+  Future<void>? _roleRefreshJob;
+  DateTime? _lastRoleAttemptAt;
+  String _roleAttemptUid = '';
   bool syncing = false;
   String? lastSyncMessage;
   String? lastSyncError;
   DateTime? lastQuestionSyncAt;
   int? serverQuestionCount;
+  /// সত্যিই নতুন প্রশ্ন আছে কিনা (server count > শেষ দেখা count)।
+  /// না থাকলে Home-এ কোনো pill/icon/text-ই নয় (akter)।
+  bool hasNewQuestions = false;
+  static const String _seenCountKey = 'examelia_seen_question_count_v1';
   int? serverSubjectCount;
   int? serverChapterCount;
   Future<bool>? _refreshJob;
@@ -393,6 +400,25 @@ class AuthController extends ChangeNotifier {
   bool cachedSignedIn = false;
   static const String _cachedSignedInKey = 'examelia_cached_signed_in_v1';
 
+  /// প্রথম frame-এর আগের দ্রুত check: শুধু local prefs (network
+  /// নয়, reload নয়)। আগে login করা থাকলে phase সঙ্গে সঙ্গে
+  /// signedIn — Home সরাসরি আসবে, long loading বা login
+  /// interface-এর ঝলক আসবে না (akter, ২০২৬-১২-২১)।
+  Future<void> loadCachedSignedInFast() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      cachedSignedIn = prefs.getBool(_cachedSignedInKey) ?? false;
+      _cachedUid = prefs.getString(_cachedUidKey);
+      final String? s1 = prefs.getString(kPersistSessionKey);
+      final String? s2 = prefs.getString(_sessionBackupKey);
+      _hasStoredSession =
+          (s1 != null && s1.isNotEmpty) || (s2 != null && s2.isNotEmpty);
+    } catch (_) {}
+    if (!signupHold && (cachedSignedIn || _hasStoredSession)) {
+      phase = AuthPhase.signedIn;
+    }
+  }
+
   Future<void> loadCachedSignedIn() async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -407,6 +433,18 @@ class AuthController extends ChangeNotifier {
       _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
     } catch (_) {}
     _hasStoredSession = (await readStoredSessions()).isNotEmpty;
+    if (!signupHold &&
+        phase == AuthPhase.loading &&
+        (cachedSignedIn || _hasStoredSession)) {
+      phase = AuthPhase.signedIn;
+    }
+    // Cached Home session/RPC-এর আগেই আসে (বিশেষ করে web-এ):
+    // একই cached user-এর আগের server-verified role-ও সঙ্গে সঙ্গে
+    // load না হলে hamburger-এ পরিচালনা থাকবে না। Server পরে
+    // আবার যাচাই করে; সাধারণ user-এর cache false-ই থাকে।
+    if (cachedSignedIn && _cachedUid != null) {
+      await _loadCachedRole(_cachedUid!);
+    }
     if (cachedSignedIn || _hasStoredSession) notifyListeners();
   }
 
@@ -502,8 +540,21 @@ class AuthController extends ChangeNotifier {
       }
     }
     if (!_supabaseReady) {
-      // সত্যিই চালু হয়নি: পরের চেষ্টায় আবার init চলতে পারবে।
+      // Weak/no internet-এ Supabase চালু না হলেও আগের login
+      // থাকলে login page কখনোই নয় (akter, ২০২৬-১২-২১):
+      // cached Home + cache-এর প্রশ্ন চলবে, background-এ আবার
+      // init চেষ্টা হবে। শুধু কখনো login না করা থাকলেই login page।
       _initJob = null;
+      await loadCachedSignedIn();
+      if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
+        phase = AuthPhase.signedIn;
+        notifyListeners();
+        _recoverRetryTimer?.cancel();
+        _recoverRetryTimer = Timer(const Duration(seconds: 30), () {
+          if (!_userSignedOut && !_supabaseReady) unawaited(init());
+        });
+        return;
+      }
       phase = AuthPhase.signedOut;
       notifyListeners();
       if (lastErr != null) throw lastErr;
@@ -652,14 +703,16 @@ class AuthController extends ChangeNotifier {
       }
       unawaited(_rememberSetupDone(u.id));
       await _rememberSignedIn(true, uid: u.id);
+      await _loadCachedRole(u.id);
       phase = AuthPhase.signedIn;
       notifyListeners();
-      unawaited(_loadCachedRole(u.id));
       unawaited(_afterLogin());
     } catch (_) {
       // Session handling-এর ভুলে app আটকাবে না, spinner-ও নয়।
       if (phase == AuthPhase.loading) {
-        phase = session == null ? AuthPhase.signedOut : AuthPhase.signedIn;
+        phase = (session != null || cachedSignedIn || _hasStoredSession)
+            ? AuthPhase.signedIn
+            : AuthPhase.signedOut;
         notifyListeners();
       }
     }
@@ -725,6 +778,10 @@ class AuthController extends ChangeNotifier {
 
   Future<void> _afterLogin() async {
     final String uid = user?.id ?? '';
+    // Role refresh কখনো sync-dedupe-এ আটকাবে না: web session
+    // recover-এর প্রথম RPC fail/false হলে পরের session event-এই
+    // আবার যাচাই হতে হবে, নইলে পরিচালনা সারাক্ষণ লুকিয়ে থাকে।
+    await refreshProfileAndRole();
     final DateTime now = DateTime.now();
     if (uid.isNotEmpty &&
         uid == _lastAfterLoginUid &&
@@ -734,50 +791,104 @@ class AuthController extends ChangeNotifier {
     }
     _lastAfterLoginUid = uid;
     _lastAfterLoginAt = now;
-    await refreshProfileAndRole();
     await syncAll();
   }
 
   String _roleCacheKey(String uid) => 'examelia_is_author_$uid';
 
   Future<void> _loadCachedRole(String uid) async {
+    bool? cached;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final bool? cached = prefs.getBool(_roleCacheKey(uid));
-      if (cached != null && user?.id == uid && isAuthor != cached) {
-        isAuthor = cached;
-        notifyListeners();
-      }
+      await prefs.reload();
+      cached = prefs.getBool(_roleCacheKey(uid));
+    } catch (_) {}
+    if (cached == null) {
+      try {
+        cached = await SharedPreferencesAsync().getBool(_roleCacheKey(uid));
+      } catch (_) {}
+    }
+    final bool sameUser = user?.id == uid || _cachedUid == uid;
+    if (cached != null && sameUser && isAuthor != cached) {
+      isAuthor = cached;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _saveCachedRole(String uid, bool value) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_roleCacheKey(uid), value);
+    } catch (_) {}
+    try {
+      await SharedPreferencesAsync().setBool(_roleCacheKey(uid), value);
     } catch (_) {}
   }
 
-  Future<void> refreshProfileAndRole() async {
+  /// Hamburger/Home খুললেই role আবার যাচাই (throttled/coalesced):
+  /// boot-এর RPC fail হলে drawer খোলার মুহূর্তেই পরিচালনা ফিরবে।
+  void ensureAuthorRoleRefresh() {
+    final String uid = user?.id ?? '';
+    if (uid.isEmpty || _roleRefreshJob != null) return;
+    final DateTime? last = _lastRoleAttemptAt;
+    if (_roleAttemptUid == uid &&
+        last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 15)) {
+      return;
+    }
+    unawaited(refreshProfileAndRole());
+  }
+
+  Future<void> refreshProfileAndRole() {
+    final Future<void>? running = _roleRefreshJob;
+    if (running != null) return running;
+    final Future<void> job = _refreshProfileAndRoleInner();
+    _roleRefreshJob = job;
+    return job.whenComplete(() {
+      if (identical(_roleRefreshJob, job)) _roleRefreshJob = null;
+    });
+  }
+
+  Future<void> _refreshProfileAndRoleInner() async {
     final User? u = user;
     if (u == null) return;
     final String uid = u.id;
-    // Role আগে ও আলাদাভাবে: profile query ধীর/fail হলেও
-    // পরিচালনা option হারাবে না। Server-ই শেষ কথা; cache শুধু
-    // একই user-এর আগের server-উত্তর, network fail হলে থাকে।
+    _roleAttemptUid = uid;
+    _lastRoleAttemptAt = DateTime.now();
     await _loadCachedRole(uid);
-    for (int attempt = 0; attempt < 3; attempt++) {
+    bool? serverAuthor;
+    for (int attempt = 0; attempt < 3 && serverAuthor == null; attempt++) {
       try {
         final dynamic author = await _db
             .rpc<dynamic>('is_author')
             .timeout(const Duration(seconds: 15));
         if (user?.id != uid) return;
-        isAuthor = author == true;
-        notifyListeners();
-        try {
-          final SharedPreferences prefs = await SharedPreferences.getInstance();
-          await prefs.setBool(_roleCacheKey(uid), isAuthor);
-        } catch (_) {}
-        break;
+        serverAuthor = author == true;
       } catch (_) {
         if (attempt < 2) {
           await Future<void>.delayed(
               Duration(milliseconds: 700 * (attempt + 1)));
         }
       }
+    }
+    // RPC false/fail হলে authors table-এ নিজের row দিয়েও যাচাই:
+    // web session timing-এ এক পথ false দিলেও author হারাবে না।
+    if (serverAuthor != true) {
+      try {
+        final Map<String, dynamic>? row = await _db
+            .from('authors')
+            .select('user_id')
+            .eq('user_id', uid)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 15));
+        if (user?.id != uid) return;
+        if (row != null) serverAuthor = true;
+      } catch (_) {}
+    }
+    if (serverAuthor != null && user?.id == uid) {
+      isAuthor = serverAuthor;
+      notifyListeners();
+      await _saveCachedRole(uid, isAuthor);
     }
     try {
       final Map<String, dynamic>? row = await _db
@@ -996,12 +1107,27 @@ class AuthController extends ChangeNotifier {
   /// stored/backup session থেকে recover (user নিজে sign out করে
   /// থাকলে নয়)। Weak internet-এ session হারাবে না।
   Future<void> checkSession() async {
-    if (!_supabaseReady || signupHold || _userSignedOut) return;
+    if (signupHold || _userSignedOut) return;
+    if (!_supabaseReady) {
+      // Weak internet-এ app-এ ফিরলেও login page নয়।
+      if (cachedSignedIn || _hasStoredSession) {
+        if (phase == AuthPhase.signedOut || phase == AuthPhase.loading) {
+          phase = AuthPhase.signedIn;
+          notifyListeners();
+        }
+        unawaited(init());
+      }
+      return;
+    }
     final Session? session = _db.auth.currentSession;
     if (session != null) {
       _googleLaunchedAt = null;
       if (phase == AuthPhase.signedOut || phase == AuthPhase.loading) {
         await _onSession(session);
+      } else {
+        // Signed-in অবস্থায় ফিরলেও role আবার যাচাই: boot-এ
+        // isAuthor false আটকে থাকলে পরিচালনা আর ফিরত না।
+        ensureAuthorRoleRefresh();
       }
     } else if (_hasStoredSession || cachedSignedIn) {
       await _recoverSession();
@@ -1318,6 +1444,42 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// শুধু count মিলিয়ে দেখে নতুন প্রশ্ন আছে কিনা — প্রশ্ন টানে না।
+  /// Internet না থাকলে চুপচাপ কিছুই দেখায় না, banner নয়।
+  Future<void> checkNewQuestions() async {
+    try {
+      final int total = await _exactCountRetry('questions',
+          equals: const <String, Object>{
+            'is_published': true,
+            'is_deleted': false,
+          });
+      serverQuestionCount = total;
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final int? seen = prefs.getInt(_seenCountKey);
+      if (seen == null) {
+        // প্রথমবার: এখনকার count-ই ভিত্তি, pill নয়।
+        await prefs.setInt(_seenCountKey, total);
+        hasNewQuestions = false;
+      } else {
+        hasNewQuestions = total > seen;
+      }
+      notifyListeners();
+    } catch (_) {
+      // Offline/server ব্যস্ত: কোনো banner/pill নয়।
+    }
+    unawaited(_loadHomeStats());
+  }
+
+  Future<void> _markQuestionsSeen() async {
+    hasNewQuestions = false;
+    final int? total = serverQuestionCount;
+    if (total != null) {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_seenCountKey, total);
+    }
+    notifyListeners();
+  }
+
   /// Home refresh / app start / import-এর পর: Supabase থেকে প্রশ্ন আবার টানে।
   /// Fail হলে lastSyncError-এ কারণ থাকে (Home-এ দেখায়), cache অক্ষত থাকে।
   Future<bool> refreshQuestions({bool force = false}) {
@@ -1353,7 +1515,7 @@ class AuthController extends ChangeNotifier {
     }
     if (user == null) {
       // Session এখনো তৈরি হয়নি/offline: cache-এর প্রশ্ন থাকলে
-      // সেটাই চলবে, 'প্রশ্ন আসেনি' error নয়।
+      // সেটাই চলবে, error banner নয়।
       if (Store.instance.questions.isNotEmpty) {
         lastSyncError = null;
         return true;
@@ -1364,6 +1526,7 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
     try {
       final bool complete = await syncQuestions();
+      if (complete) await _markQuestionsSeen();
       lastQuestionSyncAt = DateTime.now();
       lastSyncError = null;
       lastSyncMessage = complete
@@ -1400,13 +1563,11 @@ class AuthController extends ChangeNotifier {
             : 'সেভ করা প্রশ্ন দেখাচ্ছে; নতুন প্রশ্ন পরের refresh-এ আসবে।';
         return true;
       }
-      lastSyncError = 'sync-failed';
-      final String detail = e.toString();
-      final bool busy = detail.contains('57014') ||
-          detail.toLowerCase().contains('statement timeout');
-      lastSyncMessage = busy
-          ? 'সার্ভার ব্যস্ত। একটু পরে refresh চাপো।'
-          : 'প্রশ্ন আসেনি। Refresh চাপো।';
+      // ওই banner/text আর নেই
+      // (akter, ২০২৬-১২-২১) — pull-down refresh-ই থাকবে,
+      // cached Home/প্রশ্ন যেমন আছে তেমনই দেখাবে।
+      lastSyncError = null;
+      lastSyncMessage = null;
       return false;
     } finally {
       syncing = false;
@@ -1747,6 +1908,9 @@ class AuthController extends ChangeNotifier {
   /// (সাধারণ বিষয় যাতে বাদ না পড়ে; দেখানোর filter client-এই)।
   /// Download চলছে কিনা + কত প্রশ্ন এসেছে (UI spinner-এর জন্য)।
   final ValueNotifier<int> packDownloaded = ValueNotifier<int>(0);
+  /// (এসেছে, মোট) — download popup-এ percent দেখানোর জন্য।
+  final ValueNotifier<(int, int)> packProgress =
+      ValueNotifier<(int, int)>((0, 0));
   bool isDownloadingPack(int classNo, String subject) =>
       _packJobs.keys.any((String k) =>
           k.startsWith('${normalizeClassNo(classNo)}|') &&
@@ -1759,6 +1923,7 @@ class AuthController extends ChangeNotifier {
     final Future<int>? running = _packJobs[key];
     if (running != null) return running;
     packDownloaded.value = 0;
+    packProgress.value = (0, 0);
     final Future<int> job =
         _downloadPack(classNo, subject, division: division, chapter: chapter);
     _packJobs[key] = job;
@@ -1794,7 +1959,22 @@ class AuthController extends ChangeNotifier {
       }.toList();
     }
     const int page = 1000;
-    const int maxPages = 30;
+    const int maxPages = 60; // পুরো বিষয়ের সব প্রশ্ন (৩০ হাজারে আটকাবে না)
+    // মোট কয়টা আসবে আগে জেনে percent দেখানো হয়।
+    int packTotal = 0;
+    try {
+      dynamic cq = _db
+          .from('questions')
+          .count(CountOption.exact)
+          .eq('is_published', true)
+          .eq('is_deleted', false)
+          .inFilter('class_no', classNos)
+          .inFilter('subject', subjects);
+      if (divisions != null) cq = cq.inFilter('division', divisions);
+      if (chapter.isNotEmpty) cq = cq.eq('chapter', chapter);
+      packTotal = await (cq as Future<int>).timeout(const Duration(seconds: 10));
+      packProgress.value = (0, packTotal);
+    } catch (_) {}
     bool truncated = false;
     int fetched = 0;
     String lastId = '';
@@ -1827,17 +2007,22 @@ class AuthController extends ChangeNotifier {
       lastId = (rows.last as Map)['id'].toString();
       collected.addAll(pack);
       packDownloaded.value = fetched;
+      packProgress.value = (fetched, packTotal);
       if (!hadCached && p == 0 && pack.isNotEmpty) {
-        await Store.instance.mergeRemotePack(pack, tombs, persist: false);
+        await Store.instance.mergeRemotePack(pack, tombs,
+            persist: false, subjectPack: true);
         notifyListeners();
       }
       if (rows.length < page) break;
       if (p == maxPages - 1) truncated = true;
     }
     if (collected.isNotEmpty) {
-      await Store.instance.mergeRemotePack(collected, tombs);
+      await Store.instance.mergeRemotePack(collected, tombs,
+          subjectPack: true,
+          packComplete: chapter.isEmpty && !truncated);
       notifyListeners();
     }
+    packProgress.value = (fetched, packTotal > 0 ? packTotal : fetched);
     // Chapter-only/truncated/খালি pack পুরো subject-কে fresh
     // mark করবে না।
     if (chapter.isNotEmpty || truncated || fetched == 0) return fetched;
@@ -1897,6 +2082,12 @@ class AuthController extends ChangeNotifier {
   /// ৩০ মিনিটের মধ্যে টানা থাকলে আবার টানে না।
   void maybeRefreshPack(int classNo, String subject, {String division = ''}) {
     if (user == null || subject.isEmpty) return;
+    // Download করা বিষয় আবার টানা নয় — শুধু সত্যি নতুন প্রশ্ন
+    // থাকলেই background-এ টাটকা হয়।
+    if (Store.instance.isSubjectDownloaded(classNo, subject) &&
+        !hasNewQuestions) {
+      return;
+    }
     unawaited(() async {
       try {
         final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -3963,9 +4154,12 @@ String friendlyAuthError(Object e) {
 /// (storageSlugForSubject), বাংলা নামে InvalidKey হয় বলে।
 Future<String?> downloadFormulaPack(int classNo, String subject) async {
   if (!supabaseConfigured) return null;
+  // Timeout ছাড়া মোবাইলে download আটকে spinner চিরকাল ঘুরত
+  // (akter, ২০২৬-১২-২১: সূত্র আসছেই না, শুধু loading)।
   final List<int> bytes = await Supabase.instance.client.storage
       .from('examelia-formulas')
-      .download(formulaPackPath(classNo, subject));
+      .download(formulaPackPath(classNo, subject))
+      .timeout(const Duration(seconds: 25));
   return utf8.decode(bytes);
 }
 
@@ -3975,7 +4169,8 @@ Future<String?> downloadPassagePack(int classNo, String subject) async {
   if (!supabaseConfigured) return null;
   final List<int> bytes = await Supabase.instance.client.storage
       .from('examelia-formulas')
-      .download(passagePackPath(classNo, subject));
+      .download(passagePackPath(classNo, subject))
+      .timeout(const Duration(seconds: 25));
   return utf8.decode(bytes);
 }
 
@@ -3986,9 +4181,12 @@ Future<String?> downloadPassagePack(int classNo, String subject) async {
 Future<Set<String>?> uploadedFormulaPackNames(int classNo) async {
   if (!supabaseConfigured) return null;
   try {
+    // একটা class-এর list আটকালে পুরো সূত্র screen loading-এ
+    // আটকে থাকত — timeout হলে null, আগের জানা তালিকা/Retry।
     final List<FileObject> files = await Supabase.instance.client.storage
         .from('examelia-formulas')
-        .list(path: '$classNo');
+        .list(path: '$classNo')
+        .timeout(const Duration(seconds: 8));
     return files
         .map((FileObject f) => f.name)
         .where((String n) => n.endsWith('.json'))

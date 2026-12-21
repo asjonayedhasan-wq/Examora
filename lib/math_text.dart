@@ -210,13 +210,34 @@ String formatCqStem(String text) {
 /// [style]'s font size is treated as final (already text-scaled): the
 /// fraction/root/script widgets inside the spans are sized from it and do
 /// not apply [MediaQuery] text scaling again.
+/// Parse cache: একই লেখা+style আবার এলে parse না করে আগের spans-ই
+/// ফেরত — scroll/select/stepper rebuild-এ প্রতিটা কার্ডের stem+option
+/// আবার parse হওয়াই স্লো হওয়ার বড় কারণ ছিল (akter, ২০২৬-১২-২১)।
+/// সীমিত আকার (LRU-ধাঁচে পুরনো বাদ), তাই memory বাড়ে না।
+final Map<String, List<InlineSpan>> _mathSpanCache =
+    <String, List<InlineSpan>>{};
+const int _mathSpanCacheMax = 400;
+
 List<InlineSpan> mathSpans(String text, TextStyle style) {
+  final String key = '${style.fontSize}|${style.color?.toARGB32()}|'
+      '${style.fontWeight?.value}|${style.fontFamily}|${style.height}|$text';
+  final List<InlineSpan>? hit = _mathSpanCache.remove(key);
+  if (hit != null) {
+    _mathSpanCache[key] = hit; // সবচেয়ে নতুন হিসেবে রাখা
+    return hit;
+  }
+  List<InlineSpan> spans;
   try {
-    return _Parser(text, style).parse();
+    spans = _Parser(text, style).parse();
   } catch (_) {
     // Never throw on weird input — plain text is always acceptable.
-    return [TextSpan(text: text, style: style)];
+    spans = [TextSpan(text: text, style: style)];
   }
+  if (_mathSpanCache.length >= _mathSpanCacheMax) {
+    _mathSpanCache.remove(_mathSpanCache.keys.first);
+  }
+  _mathSpanCache[key] = spans;
+  return spans;
 }
 
 // ---------------------------------------------------------------------------
