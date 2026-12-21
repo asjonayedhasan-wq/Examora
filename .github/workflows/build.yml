@@ -474,6 +474,13 @@ jobs:
             echo "::error::KEYSTORE_BASE64 secret nai — debug signing hole update-e login/session hariye jabe, build bondho"; exit 1
           fi
 
+      - name: Signing SHA-1 dekhao (Google Android OAuth client-er jonno)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          keytool -list -v -keystore android/app/upload-keystore.p12 -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E "SHA1:|SHA-1" || true
+
       - name: Hind Siliguri font na thakle download (OFL)
         run: |
           mkdir -p assets/fonts
