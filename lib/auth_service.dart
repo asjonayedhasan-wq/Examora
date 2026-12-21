@@ -371,7 +371,8 @@ class AuthController extends ChangeNotifier {
 
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
+      // reload নয়: legacy prefs ফাইলে বড় question cache থাকতে
+      // পারে, reload মানে পুরো ফাইল আবার পড়া — boot ধীর হয়।
       add(prefs.getString(kPersistSessionKey));
       add(prefs.getString(_sessionBackupKey));
     } catch (_) {}
@@ -461,31 +462,92 @@ class AuthController extends ChangeNotifier {
   bool cachedSignedIn = false;
   static const String _cachedSignedInKey = 'examelia_cached_signed_in_v1';
 
-  /// প্রথম frame-এর আগের দ্রুত check: শুধু local prefs (network
-  /// নয়, reload নয়)। আগে login করা থাকলে phase সঙ্গে সঙ্গে
-  /// signedIn — Home সরাসরি আসবে, long loading বা login
-  /// interface-এর ঝলক আসবে না (akter, ২০২৬-১২-২১)।
-  Future<void> loadCachedSignedInFast() async {
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      cachedSignedIn = prefs.getBool(_cachedSignedInKey) ?? false;
-      _cachedUid = prefs.getString(_cachedUidKey);
-      final String? s1 = prefs.getString(kPersistSessionKey);
-      final String? s2 = prefs.getString(_sessionBackupKey);
-      _hasStoredSession =
-          (s1 != null && s1.isNotEmpty) || (s2 != null && s2.isNotEmpty);
-    } catch (_) {}
-    if (!signupHold && (cachedSignedIn || _hasStoredSession)) {
+  /// Local login প্রমাণ (cached flag / stored session) পড়া শেষ
+  /// হয়েছে কিনা। শেষ না হওয়া পর্যন্ত "login নেই" সিদ্ধান্ত নেওয়া
+  /// যাবে না — আগের bug: প্রমাণ পড়া ধীর হলে (বড় prefs ফাইল /
+  /// ধীর server) watchdog আগেই login interface দেখিয়ে দিত,
+  /// তারপর session এলে Home-এ যেত (akter, ২০২৬-১২-২১ রাত)।
+  bool localAuthChecked = false;
+
+  /// আগে login করার local প্রমাণ আছে কিনা।
+  bool get hasLocalLoginEvidence => cachedSignedIn || _hasStoredSession;
+
+  /// প্রমাণ পেলেই (phase loading থাকলে) সঙ্গে সঙ্গে Home; দেরিতে
+  /// প্রমাণ এলেও notify করে UI বদলাতে হবে — আগের code phase
+  /// বদলালেও notify করত না, তাই loading screen আটকে থাকত।
+  void _applyLocalEvidence() {
+    if (signupHold || _userSignedOut) return;
+    if (hasLocalLoginEvidence && phase == AuthPhase.loading) {
       phase = AuthPhase.signedIn;
+      notifyListeners();
+    }
+  }
+
+  /// প্রথম frame-এর আগের দ্রুত check: শুধু local store (network
+  /// নয়, reload নয়)। দুই store পাশাপাশি পড়া হয় — যেটা আগে
+  /// প্রমাণ দেয় সেটাই যথেষ্ট; legacy prefs ফাইলে বড় question
+  /// cache থাকলে সেটা পড়তে দেরি হলেও ছোট DataStore
+  /// (SharedPreferencesAsync) থেকে প্রমাণ আগে আসবে। প্রমাণ
+  /// থাকলে phase সঙ্গে সঙ্গে signedIn — Home সরাসরি, অপেক্ষা
+  /// screen বা login interface-এর ঝলক নয়। দুই store-ই পড়া
+  /// শেষে প্রমাণ না থাকলে তবেই সত্যিই logout ধরে login page।
+  Future<void> loadCachedSignedInFast() async {
+    bool anyReadOk = false;
+    Future<void> fromLegacy() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        anyReadOk = true;
+        cachedSignedIn =
+            cachedSignedIn || (prefs.getBool(_cachedSignedInKey) ?? false);
+        _cachedUid ??= prefs.getString(_cachedUidKey);
+        final String? s1 = prefs.getString(kPersistSessionKey);
+        final String? s2 = prefs.getString(_sessionBackupKey);
+        _hasStoredSession = _hasStoredSession ||
+            (s1 != null && s1.isNotEmpty) ||
+            (s2 != null && s2.isNotEmpty);
+        _applyLocalEvidence();
+      } catch (_) {}
+    }
+
+    Future<void> fromAsync() async {
+      try {
+        final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
+        final bool? flag = await asyncPrefs.getBool(_cachedSignedInKey);
+        anyReadOk = true;
+        cachedSignedIn = cachedSignedIn || (flag ?? false);
+        _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
+        final String? s1 = await asyncPrefs.getString(kPersistSessionKey);
+        final String? s2 = await asyncPrefs.getString(_sessionBackupKey);
+        _hasStoredSession = _hasStoredSession ||
+            (s1 != null && s1.isNotEmpty) ||
+            (s2 != null && s2.isNotEmpty);
+        _applyLocalEvidence();
+      } catch (_) {}
+    }
+
+    await Future.wait<void>(<Future<void>>[fromLegacy(), fromAsync()]);
+    localAuthChecked = true;
+    if (!signupHold && !_userSignedOut && phase == AuthPhase.loading) {
+      if (hasLocalLoginEvidence) {
+        phase = AuthPhase.signedIn;
+        notifyListeners();
+      } else if (anyReadOk) {
+        // দুই store পড়া শেষ, প্রমাণ নেই = সত্যিই logout করা।
+        // অপেক্ষা screen ধরে না রেখে সরাসরি login page।
+        phase = AuthPhase.signedOut;
+        notifyListeners();
+      }
     }
   }
 
   Future<void> loadCachedSignedIn() async {
+    // reload নয় (বড় prefs ফাইল আবার পড়লে boot ধীর হয়);
+    // প্রমাণ একবার পেলে এই boot-এ আর কমবে না (monotonic)।
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
-      cachedSignedIn = prefs.getBool(_cachedSignedInKey) ?? false;
-      _cachedUid = prefs.getString(_cachedUidKey);
+      cachedSignedIn =
+          cachedSignedIn || (prefs.getBool(_cachedSignedInKey) ?? false);
+      _cachedUid ??= prefs.getString(_cachedUidKey);
     } catch (_) {}
     try {
       final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
@@ -493,12 +555,10 @@ class AuthController extends ChangeNotifier {
           cachedSignedIn || (await asyncPrefs.getBool(_cachedSignedInKey) ?? false);
       _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
     } catch (_) {}
-    _hasStoredSession = (await readStoredSessions()).isNotEmpty;
-    if (!signupHold &&
-        phase == AuthPhase.loading &&
-        (cachedSignedIn || _hasStoredSession)) {
-      phase = AuthPhase.signedIn;
-    }
+    _hasStoredSession =
+        _hasStoredSession || (await readStoredSessions()).isNotEmpty;
+    localAuthChecked = true;
+    _applyLocalEvidence();
     // Cached Home session/RPC-এর আগেই আসে (বিশেষ করে web-এ):
     // একই cached user-এর আগের server-verified role-ও সঙ্গে সঙ্গে
     // load না হলে hamburger-এ পরিচালনা থাকবে না। Server পরে
@@ -548,16 +608,29 @@ class AuthController extends ChangeNotifier {
     return job.timeout(const Duration(seconds: 20), onTimeout: () {});
   }
 
-  /// Loading আটকে গেলে login page-এ যাওয়ার fallback।
+  /// Loading আটকে গেলে fallback সিদ্ধান্ত। Local প্রমাণ পড়া
+  /// শেষ না হলে কখনোই signedOut নয় — প্রমাণ না জানা অবস্থায়
+  /// login interface দেখানোই ছিল flash-এর কারণ। প্রমাণ পড়া
+  /// আবার চালিয়ে watchdog পিছিয়ে দেওয়া হয়; প্রমাণ এলেই
+  /// _applyLocalEvidence Home-এ নিয়ে যাবে, server যত ধীরই হোক।
   void forceShowLogin() {
     if (phase != AuthPhase.loading) return;
     bool hasSession = false;
     try {
       hasSession = _supabaseReady && _db.auth.currentSession != null;
     } catch (_) {}
-    phase = (hasSession || cachedSignedIn || _hasStoredSession)
-        ? AuthPhase.signedIn
-        : AuthPhase.signedOut;
+    if (hasSession || hasLocalLoginEvidence) {
+      phase = AuthPhase.signedIn;
+      notifyListeners();
+      return;
+    }
+    if (!localAuthChecked) {
+      unawaited(loadCachedSignedInFast());
+      _bootWatchdog?.cancel();
+      _bootWatchdog = Timer(const Duration(seconds: 2), forceShowLogin);
+      return;
+    }
+    phase = AuthPhase.signedOut;
     notifyListeners();
   }
 
@@ -689,17 +762,10 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  /// Boot-এ error হলেও session থাকলে login screen দেখাবে না।
+  /// Boot-এ error হলেও session থাকলে login screen দেখাবে না;
+  /// local প্রমাণ পড়া শেষ না হলেও signedOut সিদ্ধান্ত নয়।
   void markBootFailed() {
-    if (phase != AuthPhase.loading) return;
-    bool hasSession = false;
-    try {
-      hasSession = _supabaseReady && _db.auth.currentSession != null;
-    } catch (_) {}
-    phase = (hasSession || cachedSignedIn || _hasStoredSession)
-        ? AuthPhase.signedIn
-        : AuthPhase.signedOut;
-    notifyListeners();
+    forceShowLogin();
   }
 
   Future<void> _onSession(Session? session) async {
@@ -726,6 +792,12 @@ class AuthController extends ChangeNotifier {
   Future<void> _handleSession(Session? session) async {
     try {
       if (session == null) {
+        // Local প্রমাণ পড়া শেষ হওয়ার আগেই ফাঁকা session event
+        // এলে (initialSession) আগে প্রমাণ পড়ে নাও — নইলে
+        // login থাকলেও login interface ঝলক দেবে।
+        if (!_userSignedOut && !localAuthChecked) {
+          await loadCachedSignedInFast();
+        }
         if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
           // Explicit sign out ছাড়া login page নয়: cached Home-এ
           // থেকে background-এ recover চলবে।
@@ -749,6 +821,13 @@ class AuthController extends ChangeNotifier {
         notifyListeners();
         return;
       }
+      // Session হাতে পেলেই local প্রমাণ লিখে রাখো (setup-এর
+      // network যাচাইয়ের আগেই): পরেরবার app খুললে প্রথম
+      // frame-এই Home, server ধীর হলেও login flash নয়।
+      cachedSignedIn = true;
+      _cachedUid = u.id;
+      localAuthChecked = true;
+      unawaited(_rememberSignedIn(true, uid: u.id));
       final Map<String, dynamic> meta = u.userMetadata ?? <String, dynamic>{};
       profile = UserProfile(
         id: u.id,
@@ -1074,7 +1153,8 @@ class AuthController extends ChangeNotifier {
     _recovering = true;
     try {
       final List<String> candidates = await readStoredSessions();
-      _hasStoredSession = candidates.isNotEmpty;
+      _hasStoredSession = _hasStoredSession || candidates.isNotEmpty;
+      localAuthChecked = true;
       Object? lastError;
       for (final String stored in candidates.take(1)) {
         try {
@@ -2156,6 +2236,45 @@ class AuthController extends ChangeNotifier {
     });
   }
 
+  /// আংশিক download-এর resume cursor (বিষয়প্রতি শেষ id + কত এসেছে)।
+  /// Server timeout-এ download ভাঙলে পরেরবার শুরু থেকে নয়,
+  /// যেখানে থেমেছিল সেখান থেকে বাকিটা আসে।
+  static const String _packCursorKey = 'examelia_pack_cursor_v1';
+  final Map<String, int> _packFailAt = <String, int>{};
+
+  /// এই বিষয়ের download একটু আগেই fail করেছে কিনা — তাহলে
+  /// অধ্যায়ে tap করলেই আবার blocking popup নয়, cache-এর প্রশ্ন
+  /// খুলবে আর বাকিটা background-এ আসবে।
+  bool packRecentlyFailed(int classNo, String subject) {
+    final int at =
+        _packFailAt['${normalizeClassNo(classNo)}|$subject'] ?? 0;
+    return DateTime.now().millisecondsSinceEpoch - at <
+        const Duration(minutes: 2).inMilliseconds;
+  }
+
+  Future<Map<String, dynamic>> _packCursors(SharedPreferences prefs) async {
+    try {
+      final String? raw = prefs.getString(_packCursorKey);
+      if (raw != null && raw.isNotEmpty) {
+        return jsonDecode(raw) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return <String, dynamic>{};
+  }
+
+  Future<void> _savePackCursor(SharedPreferences prefs, String key,
+      String lastId, int fetchedTotal) async {
+    try {
+      final Map<String, dynamic> cursors = await _packCursors(prefs);
+      if (lastId.isEmpty) {
+        cursors.remove(key);
+      } else {
+        cursors[key] = <String, dynamic>{'id': lastId, 'n': fetchedTotal};
+      }
+      await prefs.setString(_packCursorKey, jsonEncode(cursors));
+    } catch (_) {}
+  }
+
   Future<int> _downloadPack(int classNo, String subject,
       {String division = '', String chapter = ''}) async {
     await Store.instance.load();
@@ -2180,9 +2299,33 @@ class AuthController extends ChangeNotifier {
         ],
       }.toList();
     }
-    const int page = 1000;
-    const int maxPages = 60; // পুরো বিষয়ের সব প্রশ্ন (৩০ হাজারে আটকাবে না)
-    // মোট কয়টা আসবে আগে জেনে percent দেখানো হয়।
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String cursorKey = '$classNo|$division|$subject';
+    // আংশিক download থাকলে সেখান থেকে resume (পুরো বিষয়ের
+    // download-এই; chapter-only download-এ cursor নয়)।
+    // আগে প্রতি page memory-তে জমিয়ে শেষে একবার merge হতো:
+    // server timeout-এ এক page fail হলেই জমানো সব প্রশ্ন ফেলে
+    // দেওয়া হতো, percent দেখিয়েও ভেতরে ফাঁকা থাকত, আবার
+    // শুরু থেকে download চাইত (akter, উচ্চতর গণিত)।
+    String lastId = '';
+    int alreadyFetched = 0;
+    if (chapter.isEmpty &&
+        !Store.instance.isSubjectDownloaded(classNo, subject)) {
+      final Map<String, dynamic> cursors = await _packCursors(prefs);
+      final dynamic saved = cursors[cursorKey];
+      if (saved is Map) {
+        lastId = (saved['id'] ?? '').toString();
+        alreadyFetched = (saved['n'] as num?)?.toInt() ?? 0;
+        // Cache-এ প্রশ্নই না থাকলে cursor বিশ্বাস নয়: শুরু থেকে।
+        if (lastId.isNotEmpty &&
+            !Store.instance.hasSubjectQuestions(classNo, subject)) {
+          lastId = '';
+          alreadyFetched = 0;
+        }
+      }
+    }
+    // মোট কয়টা আসবে আগে জেনে percent দেখানো হয়। Count query
+    // ভারী হলে বেশিক্ষণ আটকে থাকা নয় — percent ছাড়াই চলবে।
     int packTotal = 0;
     try {
       dynamic cq = _db
@@ -2194,62 +2337,125 @@ class AuthController extends ChangeNotifier {
           .inFilter('subject', subjects);
       if (divisions != null) cq = cq.inFilter('division', divisions);
       if (chapter.isNotEmpty) cq = cq.eq('chapter', chapter);
-      packTotal = await (cq as Future<int>).timeout(const Duration(seconds: 10));
-      packProgress.value = (0, packTotal);
+      packTotal = await (cq as Future<int>).timeout(const Duration(seconds: 6));
+      packProgress.value = (alreadyFetched, packTotal);
     } catch (_) {}
-    bool truncated = false;
-    int fetched = 0;
-    String lastId = '';
-    // Page জমিয়ে শেষে একবার merge (প্রতি page-এ rebuild নয়)।
-    // Cache ফাঁকা থাকলেই প্রথম page সঙ্গে সঙ্গে merge হয়,
-    // যাতে খালি বিষয়ে ঢুকলে প্রশ্ন তাড়াতাড়ি দেখা যায়।
-    final bool hadCached = Store.instance.hasSubjectQuestions(classNo, subject);
-    final List<Question> collected = <Question>[];
     final Set<String> tombs = await _tombstonesSafe();
-    for (int p = 0; p < maxPages; p++) {
-      final List<dynamic> rows = await _fetchPage(() {
-        dynamic q = _db
-            .from('questions')
-            .select(_qCols)
-            .eq('is_published', true)
-            .eq('is_deleted', false)
-            .inFilter('class_no', classNos)
-            .inFilter('subject', subjects);
-        if (divisions != null) q = q.inFilter('division', divisions);
-        if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
-        if (lastId.isNotEmpty) q = q.gt('id', lastId);
-        return q.order('id').limit(page);
-      }, attempts: 2);
-      if (rows.isEmpty) break;
+    // ছোট page: বড় page-এ server statement timeout (57014)
+    // হয়। Fail হলে page আরও ছোট করে একই জায়গা থেকে retry।
+    int pageSize = 400;
+    int fetched = 0;
+    bool complete = false;
+    bool failed = false;
+    final List<Question> collected = <Question>[];
+    int sincePersist = 0;
+
+    // যা এসেছে তা merge + disk-এ save: মাঝপথে ভাঙলেও ভেতরে
+    // ঢুকলে সেই প্রশ্নগুলো দেখাবে, exit/re-enter-এও থাকবে।
+    // Complete marker শুধু সত্যিই শেষ হলেই।
+    Future<void> flushCollected({required bool markComplete}) async {
+      final List<Question> batch = List<Question>.of(collected);
+      collected.clear();
+      sincePersist = 0;
+      if (markComplete) {
+        // Complete marker বিষয়ের সব নাম-variant-এর key-তেই
+        // বসবে (বাংলা/EV/Admission/পুরনো বানান): আগের flush-এ
+        // merge হওয়া প্রশ্নের key বাদ পড়লে download শেষ হলেও
+        // আবার download চাইত। প্রতি key থেকে একটা করে যোগ।
+        final Set<String> seenKeys = <String>{
+          for (final Question q in batch)
+            Store.subjectCacheKey(q.classNo, q.subject),
+        };
+        for (final Question q
+            in Store.instance.questionsForSubject(classNo, subject)) {
+          if (seenKeys.add(Store.subjectCacheKey(q.classNo, q.subject))) {
+            batch.add(q);
+          }
+        }
+      }
+      if (batch.isNotEmpty) {
+        await Store.instance.mergeRemotePack(batch, tombs,
+            subjectPack: true, packComplete: markComplete);
+        notifyListeners();
+      }
+      if (chapter.isEmpty) {
+        await _savePackCursor(prefs, cursorKey,
+            markComplete ? '' : lastId, alreadyFetched + fetched);
+      }
+    }
+
+    while (true) {
+      final int want = pageSize;
+      List<dynamic> rows;
+      try {
+        rows = await _fetchPage(() {
+          dynamic q = _db
+              .from('questions')
+              .select(_qCols)
+              .eq('is_published', true)
+              .eq('is_deleted', false)
+              .inFilter('class_no', classNos)
+              .inFilter('subject', subjects);
+          if (divisions != null) q = q.inFilter('division', divisions);
+          if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
+          if (lastId.isNotEmpty) q = q.gt('id', lastId);
+          return q.order('id').limit(want);
+        }, attempts: 2);
+      } catch (e) {
+        if (pageSize > 50) {
+          // Server ধীর/timeout: ছোট page-এ একই cursor থেকে আবার।
+          pageSize = pageSize ~/ 2 < 50 ? 50 : pageSize ~/ 2;
+          await Future<void>.delayed(const Duration(seconds: 1));
+          continue;
+        }
+        failed = true;
+        break;
+      }
+      if (rows.isEmpty) {
+        complete = true;
+        break;
+      }
       final List<Question> pack = rows
           .map((dynamic r) =>
               _questionFromRow(Map<String, dynamic>.from(r as Map)))
           .toList();
       fetched += pack.length;
+      sincePersist += pack.length;
       lastId = (rows.last as Map)['id'].toString();
       collected.addAll(pack);
-      packDownloaded.value = fetched;
-      packProgress.value = (fetched, packTotal);
-      if (!hadCached && p == 0 && pack.isNotEmpty) {
-        await Store.instance.mergeRemotePack(pack, tombs,
-            persist: false, subjectPack: true);
-        notifyListeners();
+      packDownloaded.value = alreadyFetched + fetched;
+      packProgress.value = (alreadyFetched + fetched, packTotal);
+      final bool lastPage = rows.length < want;
+      // প্রতি ~১৬০০ প্রশ্নে disk-এ save (প্রতি page-এ পুরো
+      // cache আবার লিখলে ফোন আটকে যাবে); শেষ page-এও save।
+      if (sincePersist >= 1600 || lastPage) {
+        await flushCollected(markComplete: false);
       }
-      if (rows.length < page) break;
-      if (p == maxPages - 1) truncated = true;
+      if (lastPage) {
+        complete = true;
+        break;
+      }
+      if (alreadyFetched + fetched > 120000) break;
     }
-    if (collected.isNotEmpty) {
-      await Store.instance.mergeRemotePack(collected, tombs,
-          subjectPack: true,
-          packComplete: chapter.isEmpty && !truncated);
-      notifyListeners();
+    if (failed) {
+      // আংশিক হলেও যা এসেছে save থাকে; throw নয় — ভেতরে
+      // ঢুকলে সেই প্রশ্ন দেখাবে, বাকিটা পরেরবার resume হবে।
+      await flushCollected(markComplete: false);
+      _packFailAt['$classNo|$subject'] =
+          DateTime.now().millisecondsSinceEpoch;
+      packProgress.value = (alreadyFetched + fetched, packTotal);
+      return fetched;
     }
-    packProgress.value = (fetched, packTotal > 0 ? packTotal : fetched);
-    // Chapter-only/truncated/খালি pack পুরো subject-কে fresh
+    final bool markComplete = chapter.isEmpty && complete;
+    await flushCollected(markComplete: markComplete);
+    packProgress.value = (
+      alreadyFetched + fetched,
+      packTotal > 0 ? packTotal : alreadyFetched + fetched
+    );
+    // Chapter-only/অসম্পূর্ণ/খালি pack পুরো subject-কে fresh
     // mark করবে না।
-    if (chapter.isNotEmpty || truncated || fetched == 0) return fetched;
+    if (!markComplete || alreadyFetched + fetched == 0) return fetched;
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
       final Map<String, dynamic> stamps = <String, dynamic>{};
       final String? raw = prefs.getString(_packStampKey);
       if (raw != null && raw.isNotEmpty) {
@@ -2325,7 +2531,10 @@ class AuthController extends ChangeNotifier {
           // আগে ২ মিনিট পরপরই chapter খুললেই পুরো বিষয় আবার
           // download+merge হতো, app আটকে যেত। নতুন প্রশ্ন
           // cursor sync-এ এমনিতেই আসে।
-          if (Store.instance.hasSubjectQuestions(classNo, subject) &&
+          // আংশিক download (complete marker নেই) stamp-এর
+          // কারণে আটকাবে না — বাকিটা resume হতেই হবে।
+          if (Store.instance.isSubjectDownloaded(classNo, subject) &&
+              Store.instance.hasSubjectQuestions(classNo, subject) &&
               DateTime.now().millisecondsSinceEpoch - at <
                   const Duration(hours: 6).inMilliseconds) {
             return;
@@ -2382,10 +2591,17 @@ class AuthController extends ChangeNotifier {
         // English Version tile-এর pack আলাদা টানা নয়: বাংলা
         // বইয়ের pack-এই EV প্রশ্ন আসে (দ্বিগুণ download নয়)।
         if (isEnglishVersionSubject(sub)) continue;
+        // পুরো download থাকলেই বাদ; আংশিক থাকলে resume হবে
+        // (আগে কিছু প্রশ্ন থাকলেই বাদ পড়ত, অর্ধেক download
+        // কখনো শেষ হতো না)।
+        if (Store.instance.isSubjectDownloaded(classNo, sub)) continue;
         final bool has = Store.instance.hasSubjectQuestions(classNo, sub);
-        if (has) continue;
         final int at = (stamps['$classNo|$sub'] as num?)?.toInt() ?? 0;
-        if (now - at < const Duration(hours: 6).inMilliseconds) continue;
+        if (has &&
+            now - at < const Duration(hours: 6).inMilliseconds &&
+            !packRecentlyFailed(classNo, sub)) {
+          continue;
+        }
         todo.add(sub);
       }
       for (int i = 0; i < todo.length; i += 3) {

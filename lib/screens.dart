@@ -1682,7 +1682,7 @@ class SetTab extends StatelessWidget {
 
 /// বিষয় = বইয়ের তাক: থাকে থাকে নিচে নিচে বই সাজানো।
 /// বইতে ট্যাপ করলে অধ্যায়গুলো পাশাপাশি থাকে আসে।
-class SubjectScreen extends StatelessWidget {
+class SubjectScreen extends StatefulWidget {
   const SubjectScreen({
     super.key,
     required this.classNo,
@@ -1696,6 +1696,20 @@ class SubjectScreen extends StatelessWidget {
   final bool readMode;
 
   @override
+  State<SubjectScreen> createState() => _SubjectScreenState();
+}
+
+class _SubjectScreenState extends State<SubjectScreen> {
+  // বাংলা Version / English Version আলাদা menu (akter,
+  // ২০২৬-১২-২২): default বাংলা, দুই version মিশবে না।
+  bool _englishVersion = false;
+
+  int get classNo => widget.classNo;
+  String get division => widget.division;
+  bool get makeMode => widget.makeMode;
+  bool get readMode => widget.readMode;
+
+  @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: Listenable.merge(
@@ -1705,8 +1719,9 @@ class SubjectScreen extends StatelessWidget {
   }
 
   Widget _buildShelves(BuildContext context) {
-    final List<String> subjects =
-        Store.instance.subjectsWithRemote(classNo, division);
+    final List<String> subjects = subjectsForVersion(
+        Store.instance.subjectsWithRemote(classNo, division),
+        englishVersion: _englishVersion);
     final String title = division.isEmpty
         ? classLabel(classNo)
         : '${classLabel(classNo)} · ${divisionLabel(division)}';
@@ -1770,7 +1785,14 @@ class SubjectScreen extends StatelessWidget {
       // বিষয় পুরো download না থাকলে click-এই সব প্রশ্ন percent
       // popup-সহ নামে (Practice/প্রশ্ন বানানো দুটোতেই); download
       // থাকলে সঙ্গে সঙ্গে offline খোলে, আবার download নয়।
-      if (!Store.instance.isSubjectDownloaded(classNo, sub)) {
+      if (!Store.instance.isSubjectDownloaded(classNo, sub) &&
+          AuthController.instance.packRecentlyFailed(classNo, sub)) {
+        // একটু আগেই download ভেঙেছে: আবার popup আটকে নয়,
+        // cache-এর প্রশ্ন খুলবে, বাকিটা background-এ resume হবে।
+        unawaited(AuthController.instance
+            .downloadPack(classNo, sub, division: division)
+            .catchError((Object _) => 0));
+      } else if (!Store.instance.isSubjectDownloaded(classNo, sub)) {
         try {
           await showPackDownloading(
             context,
@@ -1837,6 +1859,11 @@ class SubjectScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
             children: <Widget>[
+              VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => setState(() => _englishVersion = v),
+              ),
+              const SizedBox(height: 6),
               SectionTitle(readMode
                   ? tr('বিষয় বেছে পড়ো', 'Pick a subject to read')
                   : makeMode
@@ -1951,7 +1978,14 @@ class ChapterShelfScreen extends StatelessWidget {
     void openChapter(String chapter) async {
       // অধ্যায়ে cache-এর প্রশ্ন না থাকলে download হচ্ছে দেখিয়ে
       // শুধু ওই অধ্যায়ের প্রশ্ন টেনে তারপর খোলে।
-      if (!Store.instance.isSubjectDownloaded(classNo, subject)) {
+      if (!Store.instance.isSubjectDownloaded(classNo, subject) &&
+          AuthController.instance.packRecentlyFailed(classNo, subject)) {
+        // Subject-এর মতোই অবস্থা: popup নয়, cache খুলবে,
+        // বাকি download background-এ resume হবে।
+        unawaited(AuthController.instance
+            .downloadPack(classNo, subject, division: division)
+            .catchError((Object _) => 0));
+      } else if (!Store.instance.isSubjectDownloaded(classNo, subject)) {
         try {
           await showPackDownloading(
             context,
@@ -2255,6 +2289,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
   late int _classNo;
   late String _division;
   late String _subject;
+  // বাংলা/English Version menu (akter, ২০২৬-১২-২২): যে বই দিয়ে
+  // ঢুকেছে সেই version-ই প্রথমে, filter-এ বদলানো যাবে।
+  bool _englishVersion = false;
   String _chapter = '';
   final Set<String> _sources = <String>{};
   String _type = ''; // '' = সব ধরন
@@ -2294,6 +2331,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _classNo = widget.classNo;
     _division = widget.division;
     _subject = widget.subject;
+    _englishVersion =
+        subjectInVersion(_subject, englishVersion: true) &&
+            !subjectInVersion(_subject, englishVersion: false);
     _chapter = widget.chapter;
     _sources.addAll(_defaultSources());
     AuthController.instance
@@ -2425,13 +2465,34 @@ class _QuestionScreenState extends State<QuestionScreen> {
     }).toList();
   }
 
+  List<String> get _versionSubjects => subjectsForVersion(
+      Store.instance.subjectsWithRemote(_classNo, _division),
+      englishVersion: _englishVersion);
+
+  void _setVersion(bool englishVersion) {
+    setState(() {
+      _englishVersion = englishVersion;
+      final String? counterpart =
+          versionCounterpart(_subject, englishVersion: englishVersion);
+      final List<String> subs = _versionSubjects;
+      _subject = (counterpart != null && subs.contains(counterpart))
+          ? counterpart
+          : (subs.isEmpty ? _subject : subs.first);
+      _chapter = '';
+      _sources
+        ..clear()
+        ..addAll(_defaultSources());
+    });
+    AuthController.instance
+        .maybeRefreshPack(_classNo, _subject, division: _division);
+  }
+
   void _setClass(int c) {
     setState(() {
       _classNo = c;
       if (c <= 8) _division = '';
       if (c > 8 && _division.isEmpty) _division = divisions.first;
-      final List<String> subs =
-          Store.instance.subjectsWithRemote(_classNo, _division);
+      final List<String> subs = _versionSubjects;
       if (!subs.contains(_subject)) _subject = subs.first;
       _sources
         ..clear()
@@ -2447,8 +2508,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   void _setDivision(String d) {
     setState(() {
       _division = d;
-      final List<String> subs =
-          Store.instance.subjectsWithRemote(_classNo, _division);
+      final List<String> subs = _versionSubjects;
       if (!subs.contains(_subject)) _subject = subs.first;
       _chapter = '';
       _sources
@@ -2495,8 +2555,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           : boardTitle(b);
 
   Widget _filterPanel(StateSetter refresh) {
-    final List<String> subs =
-        Store.instance.subjectsWithRemote(_classNo, _division);
+    final List<String> subs = _versionSubjects;
     final List<String> chapters =
         Store.instance.chaptersWithRemote(_subject, _classNo);
     // একবার scan করে বোর্ড/সাল/অধ্যায়ের সংখ্যা।
@@ -2676,6 +2735,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
             ),
           ],
           SectionTitle(tr('বিষয়', 'Subject')),
+          VersionMenu(
+            englishVersion: _englishVersion,
+            onChanged: (bool v) {
+              _setVersion(v);
+              refresh(() {});
+            },
+          ),
+          const SizedBox(height: 10),
           DropdownButtonFormField<String>(
             isExpanded: true,
             key: ValueKey<String>('subject-$_subject'),
@@ -3696,6 +3763,8 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
   late int _classNo;
   late String _division;
   late String _subject;
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   late String _chapter;
   late String _source;
   late String _type;
@@ -3713,9 +3782,13 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
     _classNo = e?.classNo ?? widget.classNo;
     _division = e?.division ?? widget.division;
     if (_classNo > 8 && _division.isEmpty) _division = divisions.first;
-    final List<String> subs =
-        Store.instance.subjectsWithRemote(_classNo, _division);
     _subject = e?.subject ?? widget.subject;
+    _englishVersion =
+        subjectInVersion(_subject, englishVersion: true) &&
+            !subjectInVersion(_subject, englishVersion: false);
+    final List<String> subs = subjectsForVersion(
+        Store.instance.subjectsWithRemote(_classNo, _division),
+        englishVersion: _englishVersion);
     if (subs.isNotEmpty && !subs.contains(_subject)) {
       _subject = subs.first;
     }
@@ -3811,8 +3884,9 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subs =
-        Store.instance.subjectsWithRemote(_classNo, _division);
+    final List<String> subs = subjectsForVersion(
+        Store.instance.subjectsWithRemote(_classNo, _division),
+        englishVersion: _englishVersion);
     final List<String> chapters =
         Store.instance.chaptersWithRemote(_subject, _classNo);
     return Scaffold(
@@ -3846,8 +3920,9 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                 if (_classNo > 8 && _division.isEmpty) {
                   _division = divisions.first;
                 }
-                final List<String> s =
-                    Store.instance.subjectsWithRemote(_classNo, _division);
+                final List<String> s = subjectsForVersion(
+                    Store.instance.subjectsWithRemote(_classNo, _division),
+                    englishVersion: _englishVersion);
                 if (s.isNotEmpty && !s.contains(_subject)) _subject = s.first;
                 if (!sourcesForClass(_classNo).contains(_source)) {
                   _source = sourcesForClass(_classNo).first;
@@ -3870,8 +3945,9 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
                   side: BorderSide(color: kBorder),
                   onSelected: (_) => setState(() {
                     _division = d;
-                    final List<String> s =
-                        Store.instance.subjectsWithRemote(_classNo, _division);
+                    final List<String> s = subjectsForVersion(
+                        Store.instance.subjectsWithRemote(_classNo, _division),
+                        englishVersion: _englishVersion);
                     if (s.isNotEmpty && !s.contains(_subject)) _subject = s.first;
                   }),
                 );
@@ -3879,6 +3955,16 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             ),
           ],
           SectionTitle(tr('বিষয়', 'Subject')),
+          VersionMenu(
+            englishVersion: _englishVersion,
+            onChanged: (bool v) => setState(() {
+              _englishVersion = v;
+              _subject =
+                  versionCounterpart(_subject, englishVersion: v) ??
+                      _subject;
+            }),
+          ),
+          const SizedBox(height: 10),
           DropdownButtonFormField<String>(
             isExpanded: true,
             key: ValueKey<String>('subject-$_subject'),
@@ -7143,6 +7229,8 @@ class _SearchScreenState extends State<SearchScreen> {
   int? _classNo;
   String _division = '';
   String _subject = '';
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   String _type = '';
   int _visibleCount = 30;
   Timer? _searchTimer;
@@ -7221,7 +7309,8 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   List<String> get _subjectOptions {
-    final String sig = '$_classNo|${Store.instance.dataVersion.value}';
+    final String sig =
+        '$_classNo|$_englishVersion|${Store.instance.dataVersion.value}';
     if (_cachedSubjects != null && sig == _cachedSubjectsSig) {
       return _cachedSubjects!;
     }
@@ -7234,7 +7323,8 @@ class _SearchScreenState extends State<SearchScreen> {
         s.add(key.substring(bar + 1));
       }
     }
-    final List<String> result = s.toList()..sort();
+    final List<String> result = subjectsForVersion(s.toList()..sort(),
+        englishVersion: _englishVersion);
     _cachedSubjects = result;
     _cachedSubjectsSig = sig;
     return result;
@@ -7333,6 +7423,17 @@ class _SearchScreenState extends State<SearchScreen> {
                                   () => _type = e.key)),
                         ],
                       ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: VersionMenu(
+                      englishVersion: _englishVersion,
+                      onChanged: (bool v) => setState(() {
+                        _englishVersion = v;
+                        _subject = '';
+                        _visibleCount = 30;
+                      }),
                     ),
                   ),
                   Padding(
@@ -7540,6 +7641,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   int _classNo = 9;
   String _division = divisions.first;
   String _subject = 'গণিত';
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   String _chapter = '';
   Set<String> _sources = <String>{''};
   final Map<String, int> _counts = <String, int>{
@@ -7794,10 +7897,13 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final String subsKey = '$_classNo|$_division|${Store.instance.questions.length}';
+    final String subsKey =
+        '$_classNo|$_division|$_englishVersion|${Store.instance.questions.length}';
     if (_subsKey != subsKey) {
       _subsKey = subsKey;
-      _subsCache = Store.instance.subjectsWithRemote(_classNo, _division);
+      _subsCache = subjectsForVersion(
+          Store.instance.subjectsWithRemote(_classNo, _division),
+          englishVersion: _englishVersion);
     }
     final List<String> subs = _subsCache;
     if (subs.isNotEmpty && !subs.contains(_subject)) {
@@ -7922,6 +8028,18 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 ),
               ],
               SectionTitle(tr('বিষয় ও অধ্যায়', 'Subject and chapter')),
+              VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => setState(() {
+                  _englishVersion = v;
+                  _subject =
+                      versionCounterpart(_subject, englishVersion: v) ??
+                          _subject;
+                  _chapter = '';
+                  _clearGenerated();
+                }),
+              ),
+              const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 isExpanded: true,
                 key: ValueKey<String>('auto-subject-$_subject'),
@@ -8183,6 +8301,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   int _classNo = 9;
   String _division = divisions.first;
   String _subject = 'গণিত';
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   String _type = '';
   int _count = 10;
   int _minutes = 15;
@@ -8246,8 +8366,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subs =
-        Store.instance.subjectsWithRemote(_classNo, _division);
+    final List<String> subs = subjectsForVersion(
+        Store.instance.subjectsWithRemote(_classNo, _division),
+        englishVersion: _englishVersion);
     if (!subs.contains(_subject)) _subject = subs.first;
     Widget stepper(String label, IconData icon, int value, String unit,
         void Function(int) set) {
@@ -8330,6 +8451,16 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                 ),
               ],
               SectionTitle(tr('বিষয় ও ধরন', 'Subject and type')),
+              VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => setState(() {
+                  _englishVersion = v;
+                  _subject =
+                      versionCounterpart(_subject, englishVersion: v) ??
+                          _subject;
+                }),
+              ),
+              const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 isExpanded: true,
                 key: ValueKey<String>('self-subject-$_subject'),
@@ -10009,6 +10140,8 @@ class FormulaHomeScreen extends StatefulWidget {
 
 class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   int _classNo = 11;
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   final Set<String> _cached = <String>{};
   final Set<String> _busy = <String>{};
 
@@ -10032,7 +10165,10 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     ]) {
       out.addAll(subjectsFor(classNo, d));
     }
-    return out.toList();
+    // Version অনুযায়ী: English Version-এ English নামের বই,
+    // বাংলা Version-এ বাংলা বই — মিশবে না।
+    return subjectsForVersion(out.toList(),
+        englishVersion: _englishVersion);
   }
 
   bool _isUploaded(int classNo, String subject) {
@@ -10275,6 +10411,14 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 14),
+              VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => setState(() {
+                  _englishVersion = v;
+                  _pickVisibleClass();
+                }),
               ),
               const SizedBox(height: 14),
               if (_loadingList && subjects.isEmpty)

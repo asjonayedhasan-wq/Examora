@@ -108,3 +108,67 @@ Color get kGoodBg =>
     modeColor(const Color(0xFFE5F5E9), const Color(0xFF123B2D));
 Color get kBad => modeColor(const Color(0xFF8F3B32), const Color(0xFFF3B7B0));
 Color get kBadBg => modeColor(const Color(0xFFFBE9E7), const Color(0xFF3A2428));
+
+/// বাংলা Version / English Version menu (akter, ২০২৬-১২-২২):
+/// বিষয় তালিকার ওপরে দুটো menu, default বাংলা Version।
+/// English Version-এ চাপ দিলে শুধু English Version বই দেখাবে —
+/// দুই version-এর বই এক তালিকায় মিশবে না। সব জায়গায় একই widget।
+class VersionMenu extends StatelessWidget {
+  const VersionMenu({
+    super.key,
+    required this.englishVersion,
+    required this.onChanged,
+  });
+
+  /// false = বাংলা Version (default), true = English Version।
+  final bool englishVersion;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tab(String label, bool value) {
+      final bool on = englishVersion == value;
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: on ? null : () => onChanged(value),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              decoration: BoxDecoration(
+                color: on ? kPrimary : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: on ? kOnPrimary : kInk,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: kSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kBorder),
+      ),
+      child: Row(
+        children: <Widget>[
+          tab('বাংলা Version', false),
+          const SizedBox(width: 4),
+          tab('English Version', true),
+        ],
+      ),
+    );
+  }
+}

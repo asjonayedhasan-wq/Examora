@@ -36,7 +36,7 @@ void main() {
     expect(store, contains('isSubjectDownloaded'));
     expect(store, contains('examelia_pack_complete_v1'));
     expect(auth, contains('packProgress'));
-    expect(auth, contains('packComplete: chapter.isEmpty && !truncated'));
+    expect(auth, contains('final bool markComplete = chapter.isEmpty && complete;'));
     expect(screens, contains('LinearProgressIndicator'));
     expect(screens, contains('isSubjectDownloaded(classNo, sub)'));
     expect(screens, contains('বিষয়টা download করা নেই'));

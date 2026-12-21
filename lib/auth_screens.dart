@@ -120,30 +120,13 @@ class SetupNeededScreen extends StatelessWidget {
   }
 }
 
-class AuthLoadingScreen extends StatefulWidget {
+/// Boot-এর সংক্ষিপ্ত অপেক্ষা screen: শুধু local login প্রমাণ
+/// পড়া শেষ না হওয়া পর্যন্ত। আগে login করা থাকলে এটা আসবেই
+/// না (প্রথম frame-এই Home); login page-এ যাওয়ার বাটনও নেই —
+/// ওই বাটনসহ screen-টাই akter বাদ দিতে বলেছে (২০২৬-১২-২১)।
+/// সত্যিই logout থাকলে সরাসরি login page আসে।
+class AuthLoadingScreen extends StatelessWidget {
   const AuthLoadingScreen({super.key});
-  @override
-  State<AuthLoadingScreen> createState() => _AuthLoadingScreenState();
-}
-
-class _AuthLoadingScreenState extends State<AuthLoadingScreen> {
-  bool _showFallback = false;
-  Timer? _timer;
-  @override
-  void initState() {
-    super.initState();
-    // Spinner forever নয়: ৪ সেকেন্ড পর login page-এ যাওয়ার
-    // button, ৬ সেকেন্ডে AuthController নিজেই fallback নেয়।
-    _timer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _showFallback = true);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -155,13 +138,6 @@ class _AuthLoadingScreenState extends State<AuthLoadingScreen> {
           _logoHeader(tr('একটু অপেক্ষা করো…', 'Please wait…')),
           const SizedBox(height: 24),
           CircularProgressIndicator(color: kPrimary),
-          if (_showFallback) ...<Widget>[
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: AuthController.instance.forceShowLogin,
-              child: Text(tr('Login page-এ যাও', 'Go to login page')),
-            ),
-          ],
         ],
       ),
     );

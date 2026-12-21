@@ -237,6 +237,69 @@ String? banglaSubjectForEnglishVersion(String subject) {
 bool isEnglishVersionSubject(String subject) =>
     banglaSubjectForEnglishVersion(subject) != null;
 
+/// বাংলা Version / English Version আলাদা menu (akter, ২০২৬-১২-২২):
+/// দুই version-এর বই এক তালিকায় মিশবে না। ওপরে দুটো menu —
+/// default বাংলা Version, English Version-এ চাপ দিলে শুধু
+/// English Version বই। নিয়ম:
+/// - English নামের বই (Chemistry 1st Paper, Higher Math 1st
+///   Paper-এর মতো অজানা English নামও) শুধু English Version-এ।
+/// - বাংলা নামের বই যার English Version নাম আছে (রসায়ন ১ম পত্র)
+///   শুধু বাংলা Version-এ; English Version menu-তে তার English
+///   নামটাই আসবে।
+/// - বাংলা/English পত্রের বই দুই version-এই একই বই, তাই দুই
+///   menu-তেই থাকবে (বাংলা ১ম/২য় পত্র, English 1st/2nd Paper)।
+bool subjectInVersion(String subject, {required bool englishVersion}) {
+  final String t = subject.trim();
+  if (t.isEmpty) return false;
+  if (isEnglishVersionSubject(t)) return englishVersion;
+  final bool common = t == 'বাংলা' ||
+      t.startsWith('বাংলা ') ||
+      t == 'ইংরেজি' ||
+      t.startsWith('ইংরেজি ') ||
+      t == 'English' ||
+      t.startsWith('English ') ||
+      t == 'ICT';
+  if (common) return true;
+  if (englishVersionName(t) != null) return !englishVersion;
+  // বাংলা হরফের অজানা বিষয় বাংলা Version-এর; English হরফের
+  // অজানা বিষয় English Version-এর।
+  final bool banglaScript = RegExp(r'[\u0980-\u09FF]').hasMatch(t);
+  return banglaScript ? !englishVersion : englishVersion;
+}
+
+/// এক version-এর বিষয় তালিকা। English Version-এ বাংলা বইয়ের
+/// English নামটাই আসবে (তালিকায় আগে থেকে না থাকলেও), যাতে
+/// কোনো বই হারিয়ে না যায়; বাংলা Version-এ English বই বাদ।
+List<String> subjectsForVersion(List<String> subjects,
+    {required bool englishVersion}) {
+  final List<String> out = <String>[];
+  for (final String sub in subjects) {
+    final String? candidate;
+    if (!englishVersion) {
+      candidate =
+          subjectInVersion(sub, englishVersion: false) ? sub : null;
+    } else if (subjectInVersion(sub, englishVersion: true)) {
+      candidate = sub;
+    } else {
+      candidate = englishVersionName(sub);
+    }
+    if (candidate != null && !out.contains(candidate)) out.add(candidate);
+  }
+  return out;
+}
+
+/// Version বদলালে একই বইয়ের অন্য version-এর নাম; না থাকলে null
+/// (বাংলা/English পত্রের মতো common বইয়ে নাম একই থাকে)।
+String? versionCounterpart(String subject, {required bool englishVersion}) {
+  if (subjectInVersion(subject, englishVersion: englishVersion) &&
+      subjectInVersion(subject, englishVersion: !englishVersion)) {
+    return subject;
+  }
+  return englishVersion
+      ? englishVersionName(subject)
+      : banglaSubjectForEnglishVersion(subject);
+}
+
 /// প্রশ্নটা English Version কিনা (উপরের নিয়মে)।
 bool questionIsEnglishVersion(
     String subject, String sourceLabel, String division) {

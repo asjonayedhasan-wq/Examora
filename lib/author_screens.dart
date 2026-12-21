@@ -923,6 +923,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   int? _classNo;
   String _division = '';
   String _subject = '';
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   String _chapter = '';
   String _source = '';
   String _board = '';
@@ -994,7 +996,18 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
       (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
 
   /// এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
+  /// বিষয় শুধু বাছা version-এর (বাংলা/English মিশবে না)।
   List<(String, int)> _options(String field, String except) {
+    if (field == 'subject') {
+      return _optionsRaw(field, except)
+          .where(((String, int) e) => subjectInVersion(e.$1,
+              englishVersion: _englishVersion))
+          .toList();
+    }
+    return _optionsRaw(field, except);
+  }
+
+  List<(String, int)> _optionsRaw(String field, String except) {
     final Map<String, int> m = <String, int>{};
     for (final Map<String, dynamic> f in _facets) {
       if (!_matches(f, except: except)) continue;
@@ -1155,6 +1168,17 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                 _subject = '';
                 _chapter = '';
               }),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => _changed(() {
+                  _englishVersion = v;
+                  _subject = '';
+                  _chapter = '';
+                }),
+              ),
             ),
             _dropdown(
               label: tr('বিষয়', 'Subject'),
@@ -1359,6 +1383,8 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   int? _classNo;
   String _division = '';
   String _subject = '';
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   String _chapter = '';
   String _source = '';
   String _board = '';
@@ -1506,8 +1532,17 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     return values.map((String v) => (v, 0)).toList();
   }
 
-  List<(String, int)> _options(String field, String except) =>
-      _facets.isNotEmpty ? _facetOptions(field, except) : _staticOptions(field);
+  List<(String, int)> _options(String field, String except) {
+    final List<(String, int)> all = _facets.isNotEmpty
+        ? _facetOptions(field, except)
+        : _staticOptions(field);
+    // বিষয় শুধু বাছা version-এর (বাংলা/English মিশবে না)।
+    if (field != 'subject') return all;
+    return all
+        .where(((String, int) e) =>
+            subjectInVersion(e.$1, englishVersion: _englishVersion))
+        .toList();
+  }
 
   Future<void> _loadRows({bool reset = false}) async {
     if (reset) {
@@ -1666,6 +1701,17 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                 _subject = '';
                 _chapter = '';
               }),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => _changed(() {
+                  _englishVersion = v;
+                  _subject = '';
+                  _chapter = '';
+                }),
+              ),
             ),
             _dropdown(
               label: tr('বিষয়', 'Subject'),
