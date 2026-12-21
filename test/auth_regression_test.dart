@@ -19,14 +19,19 @@ void main() {
   });
 
   test('session persists across updates with fixed storage key', () {
-    expect(src, contains("persistSessionKey: 'supabase.auth.token'"));
+    expect(src, contains("kPersistSessionKey = 'supabase.auth.token'"));
+    expect(src, contains('persistSessionKey: kPersistSessionKey'));
+    // Boot-এ refreshSession timeout দিয়ে signedOut করা যাবে না;
+    // stored session recover করতেই হবে।
+    expect(src, contains('recoverSession(stored)'));
+    expect(src, contains('_persistSessionNow'));
+    expect(src, isNot(contains('.refreshSession()\n          .timeout')));
     expect(src, contains('AuthFlowType.implicit'));
   });
 
   test('startup spinner can never hang forever', () {
     expect(src, contains('Timer(const Duration(seconds: 6), forceShowLogin)'));
     expect(src, contains('void forceShowLogin()'));
-    expect(src, contains('.timeout(const Duration(seconds: 8))'));
   });
 
   test('google web client id is set', () {

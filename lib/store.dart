@@ -405,10 +405,19 @@ class Store extends ChangeNotifier {
     });
   }
 
+  static const int kMaxCachedQuestions = 25000;
   Future<void> _persistRemoteCache() async {
     try {
+      // পুরো bank (১.৬ লাখ+) একটা SharedPreferences string-এ রাখলে
+      // OOM হয়। Cache cap: শেষ ২৫ হাজারই persist, বাকি বিষয়
+      // খুললে pack আবার আসে। In-memory তালিকা অক্ষত থাকে।
+      final List<Question> toCache = _remoteQuestions.length >
+              kMaxCachedQuestions
+          ? _remoteQuestions
+              .sublist(_remoteQuestions.length - kMaxCachedQuestions)
+          : _remoteQuestions;
       final List<Map<String, dynamic>> rows =
-          _remoteQuestions.map((Question q) => q.toJson()).toList();
+          toCache.map((Question q) => q.toJson()).toList();
       final List<String> tombs = _tombstoneIds.toList();
       final String encoded = await compute(
         _encodeRemoteCache,
@@ -578,7 +587,11 @@ class Store extends ChangeNotifier {
       }
     }
     final String? remoteRaw = prefs.getString(_remoteCacheKey);
-    if (remoteRaw != null && remoteRaw.isNotEmpty) {
+    if (remoteRaw != null && remoteRaw.length > 25 * 1024 * 1024) {
+      // পুরনো giant cache decode করলে OOM — ফেলে দাও, বিষয়
+      // খুললে pack download হবে।
+      await prefs.remove(_remoteCacheKey);
+    } else if (remoteRaw != null && remoteRaw.isNotEmpty) {
       // ৭৫ হাজার প্রশ্নের cache decode main thread-এ নয়:
       // আলাদা isolate-এ, তাই app খোলা/chapter tap আটকায় না।
       try {

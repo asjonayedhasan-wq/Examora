@@ -805,8 +805,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         () => push(const AuthorBulkImportScreen())),
                     action(
                         Icons.functions,
-                        tr('সূত্র / File storage', 'Formulas / file storage'),
-                        tr('সূত্রের JSON bucket-এ আপলোড',
+                        tr('সূত্র / Passage / File storage', 'Formulas / Passage / file storage'),
+                        tr('সূত্র/Passage JSON bucket-এ আপলোড',
                             'Upload formula JSON'),
                         modeColor(
                             const Color(0xFF6E6390), const Color(0xFFC4B8E8)),
@@ -2996,7 +2996,7 @@ class _AuthorFileStorageUploadScreenState
       appBar: AppBar(
           leading: exameliaBackButton(context),
           title: Text(tr(
-              'সূত্র / File storage আপলোড', 'Formulas / file storage upload'))),
+              'সূত্র / Passage / File storage আপলোড', 'Formulas / Passage / file storage upload'))),
       body: _managementColumn(ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -3007,6 +3007,10 @@ class _AuthorFileStorageUploadScreenState
                     '• সূত্রের JSON (একসাথে সব class-এর এক ফাইল হলেও '
                     'চলবে): নিজে নিজে class+subject অনুযায়ী ভাগ '
                     'হয়ে সূত্রের bucket-এ pack হিসেবে উঠবে।\n'
+                    '• Passage JSON (type: passages, Class 6–HSC English 1st): '
+                    'chapter/lesson/passage/অর্থ/word meaning/প্রশ্নসহ '
+                    'file storage-এ pack উঠবে; merge OFF দিলে আগের pack '
+                    'পুরোপুরি বদলে যাবে।\n'
                     '• অনিশ্চিত/ভুল প্রশ্নের JSON: অনিশ্চিত bucket-এ '
                     'যাবে, ভুল/লুকানো তালিকায় দেখাবে।\n'
                     '• নিশ্চিত প্রশ্ন এখানে নয় — সেগুলো প্রশ্ন '
@@ -3020,8 +3024,8 @@ class _AuthorFileStorageUploadScreenState
           const SizedBox(height: 12),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(tr('আগের সূত্রের সাথে মিলিয়ে যোগ করো',
-                'Merge with existing formulas')),
+            title: Text(tr('আগের pack-এর সাথে মিলিয়ে যোগ করো',
+                'Merge with existing pack')),
             subtitle: Text(tr(
                 'বন্ধ থাকলে ওই subject-এর pack পুরোপুরি বদলে যাবে',
                 'Off = replace that subject pack completely')),
