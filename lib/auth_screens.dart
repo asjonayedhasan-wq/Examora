@@ -1153,16 +1153,6 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
             title: const Text('Offline download'),
             onTap: () => go(const OfflinePacksScreen()),
           ),
-          if (auth.isAuthor)
-            ListTile(
-              leading: Icon(Icons.admin_panel_settings, color: kPrimary),
-              title: Text(tr('পরিচালনা', 'Management'),
-                  style: TextStyle(fontWeight: FontWeight.w800)),
-              onTap: () {
-                Navigator.of(context).pop();
-                openAuthor();
-              },
-            ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.privacy_tip_outlined),

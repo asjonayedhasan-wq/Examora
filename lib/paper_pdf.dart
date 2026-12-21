@@ -8,6 +8,7 @@
 // গণিতের stacked ভগ্নাংশও app-এর মতোই দেখাবে।
 // Web-এ ফাইল download হয়, mobile-এ share/save sheet আসে।
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -53,11 +54,10 @@ class PaperFormat {
         _ => PdfPageFormat.a4,
       };
   double get previewWidth => pdfFormat.width * 794 / PdfPageFormat.a4.width;
-  double get previewHeight =>
-      pdfFormat.height * 1123 / PdfPageFormat.a4.height;
+  double get previewHeight => pdfFormat.height * 1123 / PdfPageFormat.a4.height;
   double get capacityFactor =>
       (pdfFormat.width * pdfFormat.height) /
-          (PdfPageFormat.a4.width * PdfPageFormat.a4.height) *
+      (PdfPageFormat.a4.width * PdfPageFormat.a4.height) *
       <double>[1.0, 1.25, 1.4, 1.5][columns.clamp(1, 4) - 1] *
       <double>[1.18, 1.0, 0.82][fontLevel.clamp(0, 2)] *
       <double>[1.1, 1.0, 0.88][lineLevel.clamp(0, 2)];
@@ -108,6 +108,22 @@ class PaperFormat {
   }
 }
 
+/// Word-এর fit-page-এর মতো: পুরো A4 পেজটা (794x1123 অনুপাত)
+/// screen-এর ভেতরে zoom-out করে বসে, কোনো অংশ কাটা পড়ে না।
+double paperPreviewScale({
+  required double viewportWidth,
+  required double viewportHeight,
+  required PaperFormat format,
+  double zoom = 1,
+}) {
+  if (viewportWidth <= 0 || viewportHeight <= 0) return zoom;
+  final double fit = math.min(
+    (viewportWidth - 24) / format.previewWidth,
+    (viewportHeight - 24) / format.previewHeight,
+  );
+  return fit.clamp(0.05, 2.0) * zoom;
+}
+
 /// কাগজের মাঝখানে হালকা Examelia watermark।
 Widget paperWatermark(String text) {
   return Center(
@@ -142,8 +158,7 @@ int paperQuestionCost(Question q, {bool withAnswer = false}) {
 /// Math interval [0, 1] থাকবে (comma আছে বলে মিলবে না)।
 String stripCqMarks(String stem) {
   return stem
-      .replaceAll(
-          RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\]'), '')
+      .replaceAll(RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\]'), '')
       .replaceAll(RegExp(r'\s*\[নম্বর[^\]]*\]'), '');
 }
 
@@ -171,8 +186,8 @@ String stripEmbeddedBoardTag(String stem, int classNo) {
 }
 
 String cleanPaperStem(String stem, {int classNo = 0}) {
-  String s = stripEmbeddedBoardTag(
-      stripCqMarks(stem.replaceAll('�', '')), classNo);
+  String s =
+      stripEmbeddedBoardTag(stripCqMarks(stem.replaceAll('�', '')), classNo);
   final RegExp ans = RegExp(r'\s*(নমুনা\s*)?উত্তর\s*[:ঃ].*$', dotAll: true);
   s = s.replaceAll(ans, '');
   return s.trim();
@@ -185,9 +200,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
       ? 105
       : f.columns == 2
           ? 150
-          : (f.optionsPerRow >= 4
-              ? 150
-              : (f.optionsPerRow == 2 ? 300 : 620));
+          : (f.optionsPerRow >= 4 ? 150 : (f.optionsPerRow == 2 ? 300 : 620));
   return Padding(
     padding: const EdgeInsets.only(bottom: 14),
     child: Column(
@@ -248,8 +261,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                 const SizedBox(width: 10),
                 Padding(
                   padding: const EdgeInsets.only(top: 3),
-                  child: Text(tag,
-                      textAlign: TextAlign.right, style: tagStyle),
+                  child: Text(tag, textAlign: TextAlign.right, style: tagStyle),
                 ),
               ],
             ],
@@ -323,44 +335,62 @@ Widget paperPageBody({
       children: List<Widget>.generate(page.length, one),
     );
   }
-  final int perCol = (page.length + cols - 1) ~/ cols;
-  final List<Widget> children = <Widget>[];
-  for (int c = 0; c < cols; c++) {
-    final int start = c * perCol;
-    if (start >= page.length) break;
-    final int end =
-        (start + perCol > page.length) ? page.length : start + perCol;
-    if (c > 0) {
-      children.add(f.columnLine
-          ? const VerticalDivider(
-              width: 22, thickness: 1, color: Color(0xFF9E9E9E))
-          : const SizedBox(width: 22));
+  // কলাম প্রশ্ন-সংখ্যা দিয়ে নয়, মোট দৈর্ঘ্য (cost) দিয়ে ভাগ:
+  // নাহলে এক কলাম উপচে পড়ে, অন্য কলাম ফাঁকা থাকে।
+  final List<int> costs =
+      page.map((Question q) => paperQuestionCost(q)).toList();
+  final int totalCost = costs.fold(0, (int a, int b) => a + b);
+  final int target = (totalCost / cols).ceil();
+  final List<(int, int)> ranges = <(int, int)>[];
+  int rangeStart = 0;
+  int acc = 0;
+  for (int i = 0; i < page.length; i++) {
+    if (ranges.length < cols - 1 && i > rangeStart && acc + costs[i] > target) {
+      ranges.add((rangeStart, i));
+      rangeStart = i;
+      acc = 0;
     }
-    children.add(Expanded(
-        child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children:
-                List<Widget>.generate(end - start, (int i) => one(start + i)))));
+    acc += costs[i];
   }
-  return IntrinsicHeight(
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: children,
-    ),
+  ranges.add((rangeStart, page.length));
+  final List<Widget> children = <Widget>[];
+  for (int c = 0; c < ranges.length; c++) {
+    final int start = ranges[c].$1;
+    final int end = ranges[c].$2;
+    children.add(Expanded(
+        child: Container(
+      padding: EdgeInsets.only(left: c == 0 ? 0 : 11, right: 11),
+      decoration: f.columnLine && c < ranges.length - 1
+          ? const BoxDecoration(
+              border:
+                  Border(right: BorderSide(color: Color(0xFF9E9E9E), width: 1)))
+          : null,
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children:
+              List<Widget>.generate(end - start, (int i) => one(start + i))),
+    )));
+  }
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: children,
   );
 }
 
 /// Preview আর PDF একই pagination — একই capacity, একই cost।
-List<List<Question>> paperPaginate(
-    List<Question> questions, PaperFormat format,
+List<List<Question>> paperPaginate(List<Question> questions, PaperFormat format,
     {bool withAnswers = false}) {
   final List<List<Question>> pages = <List<Question>>[];
   List<Question> cur = <Question>[];
   int used = 0;
-  final int capacity = (2050 * format.capacityFactor).round();
+  // Header শুধু প্রথম পৃষ্ঠায় জায়গা নেয়, তাই প্রথম পৃষ্ঠার
+  // capacity কম; নাহলে নিচের প্রশ্ন/footer কেটে যেত।
+  final int capacity = (1850 * format.capacityFactor).round();
+  final int firstCapacity = (capacity * 0.8).round();
   for (final Question q in questions) {
     final int cost = paperQuestionCost(q, withAnswer: withAnswers);
-    if (cur.isNotEmpty && used + cost > capacity) {
+    final int cap = pages.isEmpty ? firstCapacity : capacity;
+    if (cur.isNotEmpty && used + cost > cap) {
       pages.add(cur);
       cur = <Question>[];
       used = 0;
@@ -380,11 +410,14 @@ Map<String, String> paperHeaderDefaults(List<Question> questions) {
       questions.every((Question e) => e.subject == q.subject);
   int marks = 0;
   for (final Question e in questions) {
-    marks += e.type == 'cq' ? 10 : e.type == 'short' ? 2 : 1;
+    marks += e.type == 'cq'
+        ? 10
+        : e.type == 'short'
+            ? 2
+            : 1;
   }
   return <String, String>{
-    if (sameSubject)
-      'subject': '${tr('বিষয়', 'Subject')}: ${q.subject}',
+    if (sameSubject) 'subject': '${tr('বিষয়', 'Subject')}: ${q.subject}',
     'classLine': '${tr('শ্রেণি', 'Class')}: ${classLabel(q.classNo)}',
     'marks': '${tr('পূর্ণমান', 'Full marks')}: ${numStr(marks)}',
   };
@@ -537,21 +570,52 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         setState(() => _capturePage = pi);
         // এই পৃষ্ঠা paint হওয়া পর্যন্ত অপেক্ষা করো।
         await WidgetsBinding.instance.endOfFrame;
-        await Future<void>.delayed(const Duration(milliseconds: 60));
+        // Network figure থাকলে load হওয়ার সময় দাও (offline-এ
+        // errorBuilder ফাঁকা রাখবে, PDF আটকাবে না)।
+        final bool hasNetFigure =
+            _pages[pi].any((Question q) => q.stem.contains('[figure:http'));
+        await Future<void>.delayed(
+            Duration(milliseconds: hasNetFigure ? 900 : 60));
         await WidgetsBinding.instance.endOfFrame;
-        final RenderRepaintBoundary boundary =
-            _pageKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        final ui.Image image = await boundary.toImage(pixelRatio: 2.6);
-        final ByteData? data =
-            await image.toByteData(format: ui.ImageByteFormat.png);
-        final Uint8List png = data!.buffer.asUint8List();
+        final RenderRepaintBoundary boundary = _pageKey.currentContext!
+            .findRenderObject()! as RenderRepaintBoundary;
+        // পুরনো ফোনে 2.6x capture-এ memory শেষ হয়ে PDF fail হতো
+        // (internet-এর দোষ নয়, PDF পুরোপুরি offline/local)।
+        // 2.0x-এ print পরিষ্কার থাকে; fail হলে ধাপে ধাপে কমিয়ে
+        // আবার চেষ্টা হয়, যাতে PDF যেভাবেই হোক তৈরি হয়।
+        Uint8List? png;
+        Object? lastError;
+        final List<double> ratios = totalPages > 12
+            ? <double>[1.3, 1.0]
+            : totalPages > 6
+                ? <double>[1.6, 1.2, 1.0]
+                : <double>[2.0, 1.5, 1.0];
+        for (final double ratio in ratios) {
+          try {
+            final ui.Image image = await boundary.toImage(pixelRatio: ratio);
+            try {
+              final ByteData? data =
+                  await image.toByteData(format: ui.ImageByteFormat.png);
+              if (data == null) throw StateError('png-null');
+              png = data.buffer.asUint8List();
+            } finally {
+              image.dispose();
+            }
+            break;
+          } catch (e) {
+            lastError = e;
+            png = null;
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+          }
+        }
+        if (png == null) throw lastError ?? StateError('capture-failed');
+        final Uint8List pngBytes = png;
         doc.addPage(
           pw.Page(
             pageFormat: widget.format.pdfFormat,
             margin: pw.EdgeInsets.zero,
             build: (pw.Context context) => pw.Image(
-              pw.MemoryImage(png),
+              pw.MemoryImage(pngBytes),
               width: widget.format.pdfFormat.width,
               height: widget.format.pdfFormat.height,
               fit: pw.BoxFit.contain,
@@ -688,9 +752,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
 
   Widget _omrWidget(List<Question> page, int startSerial) {
     // Mixed paper-এ OMR নম্বর = প্রশ্নপত্রের আসল নম্বর (MCQ-র ক্রম নয়)।
-    final List<int> numbers = page
-        .map((Question q) => widget.questions.indexOf(q) + 1)
-        .toList();
+    final List<int> numbers =
+        page.map((Question q) => widget.questions.indexOf(q) + 1).toList();
     final List<String> letters = optionLetters();
     Widget bubble(String t) => Container(
           width: 30,
@@ -764,10 +827,13 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           // দেখালেও ছবি পূর্ণ মাপেই ওঠে।
           Center(
             child: Builder(builder: (BuildContext context) {
-                final List<Question> page = pages[pi];
-                final int startSerial = serial;
-                return FittedBox(
-                  fit: BoxFit.scaleDown,
+              final List<Question> page = pages[pi];
+              final int startSerial = serial;
+              return FittedBox(
+                fit: BoxFit.scaleDown,
+                child: MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.noScaling),
                   child: RepaintBoundary(
                     key: _pageKey,
                     child: Container(
@@ -803,7 +869,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                   numbers: List<int>.generate(page.length,
                                       (int i) => startSerial + i + 1),
                                   f: widget.format,
-                                  showAnswer: widget.answerKeyOnly,
+                                  showAnswer: widget.includeAnswers ||
+                                      widget.answerKeyOnly,
                                   answerOnly: widget.answerKeyOnly,
                                   answerNumbers: widget.answerKeyOnly
                                       ? page
@@ -814,8 +881,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                 ),
                               const Spacer(),
                               if (!widget.omr &&
-                                  (widget.header['footer'] ?? '')
-                                      .isNotEmpty)
+                                  (widget.header['footer'] ?? '').isNotEmpty)
                                 Text(widget.header['footer']!,
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
@@ -834,7 +900,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                       ),
                     ),
                   ),
-                );
+                ),
+              );
             }),
           ),
           if (_working || _error != null)
@@ -850,13 +917,33 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                         if (_working) ...<Widget>[
                           const CircularProgressIndicator(),
                           const SizedBox(height: 14),
-                          Text(tr('PDF তৈরি হচ্ছে…', 'Making the PDF…')),
+                          Text(tr(
+                              'PDF তৈরি হচ্ছে… পৃষ্ঠা ${numStr(_capturePage + 1)}/${numStr(_pages.length)}',
+                              'Making the PDF… page ${_capturePage + 1}/${_pages.length}')),
                         ] else ...<Widget>[
                           Text(_error!),
                           const SizedBox(height: 12),
-                          ElevatedButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: Text(tr('ঠিক আছে', 'OK')),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              TextButton(
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: Text(tr('বন্ধ করো', 'Close')),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _working = true;
+                                    _error = null;
+                                    _capturePage = 0;
+                                  });
+                                  WidgetsBinding.instance
+                                      .addPostFrameCallback((_) => _capture());
+                                },
+                                child: Text(tr('আবার চেষ্টা করো', 'Try again')),
+                              ),
+                            ],
                           ),
                         ],
                       ],

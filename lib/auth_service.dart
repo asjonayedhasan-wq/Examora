@@ -130,7 +130,6 @@ String formulaSubjectFor(int classNo, String subject) {
   return sub;
 }
 
-
 List<int> visibleClassNos(int wantClassNo) {
   final int want = normalizeClassNo(wantClassNo);
   if (want == 9) return const <int>[9, 10];
@@ -221,14 +220,58 @@ class AuthController extends ChangeNotifier {
   bool _userSignedOut = false;
   static const String kPersistSessionKey = 'supabase.auth.token';
 
-  /// Session নিজে হাতে একই key-তে লিখে যাচাই: login-এর পরপরই
-  /// app বন্ধ হলেও session হারাবে না।
+  /// নিজের backup copy: package কোনো কারণে persisted session
+  /// মুছে ফেললেও (refresh race/kill) এখান থেকে session ফিরবে।
+  /// শুধু user নিজে sign out করলেই backup মোছে।
+  static const String _sessionBackupKey = 'examelia_session_backup_v1';
+  static const String _cachedUidKey = 'examelia_cached_uid_v1';
+  String? _cachedUid;
+  bool _hasStoredSession = false;
+  bool _recovering = false;
+  int _recoverFailures = 0;
+  Timer? _recoverRetryTimer;
+
+  static int? _sessionExpiresAt(String? json) {
+    if (json == null || json.isEmpty) return null;
+    try {
+      final dynamic m = jsonDecode(json);
+      if (m is Map && m['expires_at'] is num) {
+        return (m['expires_at'] as num).toInt();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Session নিজে হাতে একই key-তে + backup key-তে লিখে যাচাই:
+  /// login/token-refresh-এর পরপরই app বন্ধ হলেও session হারাবে না।
+  /// পুরনো session দিয়ে নতুন session overwrite হবে না।
   Future<void> _persistSessionNow(Session? session) async {
     if (session == null) return;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setString(kPersistSessionKey, jsonEncode(session.toJson()));
+      final int? existingExp =
+          _sessionExpiresAt(prefs.getString(kPersistSessionKey));
+      final int? newExp = session.expiresAt;
+      if (existingExp != null && newExp != null && existingExp > newExp) {
+        return;
+      }
+      final String encoded = jsonEncode(session.toJson());
+      await prefs.setString(kPersistSessionKey, encoded);
+      await prefs.setString(_sessionBackupKey, encoded);
+      _hasStoredSession = true;
     } catch (_) {}
+  }
+
+  Future<void> _clearStoredSession() async {
+    _hasStoredSession = false;
+    _recoverRetryTimer?.cancel();
+    _recoverRetryTimer = null;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_sessionBackupKey);
+      await prefs.remove(_cachedUidKey);
+    } catch (_) {}
+    _cachedUid = null;
   }
 
   /// MyChat-এর মতো signupHold: email code যাচাই + username/password
@@ -244,15 +287,25 @@ class AuthController extends ChangeNotifier {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       cachedSignedIn = prefs.getBool(_cachedSignedInKey) ?? false;
+      _cachedUid = prefs.getString(_cachedUidKey);
+      _hasStoredSession = prefs.containsKey(kPersistSessionKey) ||
+          prefs.containsKey(_sessionBackupKey);
       if (cachedSignedIn) notifyListeners();
     } catch (_) {}
   }
 
-  Future<void> _rememberSignedIn(bool value) async {
+  Future<void> _rememberSignedIn(bool value, {String? uid}) async {
     cachedSignedIn = value;
+    if (value && uid != null) _cachedUid = uid;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_cachedSignedInKey, value);
+      if (value && uid != null) {
+        await prefs.setString(_cachedUidKey, uid);
+      } else if (!value) {
+        await prefs.remove(_cachedUidKey);
+        _cachedUid = null;
+      }
     } catch (_) {}
   }
 
@@ -267,7 +320,10 @@ class AuthController extends ChangeNotifier {
     _bootWatchdog ??= Timer(const Duration(seconds: 6), forceShowLogin);
     // একবারই চলবে; Google tap-সহ সবাই এই একই কাজের জন্য অপেক্ষা করে,
     // তাই initialize শেষ হওয়ার আগে login চাপলেও ভাঙবে না।
-    return _initJob ??= _initInner();
+    final Future<void> job = _initJob ??= _initInner();
+    // Init ঝুলে থাকলেও login button চিরকাল busy থাকবে না;
+    // init background-এ চলবে, session এলে listener ধরবে।
+    return job.timeout(const Duration(seconds: 20), onTimeout: () {});
   }
 
   /// Loading আটকে গেলে login page-এ যাওয়ার fallback।
@@ -277,7 +333,7 @@ class AuthController extends ChangeNotifier {
     try {
       hasSession = _supabaseReady && _db.auth.currentSession != null;
     } catch (_) {}
-    phase = (hasSession || cachedSignedIn)
+    phase = (hasSession || cachedSignedIn || _hasStoredSession)
         ? AuthPhase.signedIn
         : AuthPhase.signedOut;
     notifyListeners();
@@ -336,6 +392,10 @@ class AuthController extends ChangeNotifier {
       if (state.session != null) {
         lastAuthError = null;
         _googleLaunchedAt = null;
+        // Auto token-refresh-এর নতুন session-ও সঙ্গে সঙ্গে backup-এ:
+        // refresh-এর ঠিক পরেই app kill হলেও পুরনো (burned) refresh
+        // token দিয়ে পরেরবার login চাইবে না।
+        unawaited(_persistSessionNow(state.session));
       }
       // initialSession-এর ফাঁকা event দিয়ে restored session মুছবে না।
       final Session? session = state.session ?? _db.auth.currentSession;
@@ -372,11 +432,16 @@ class AuthController extends ChangeNotifier {
       await _onSession(_db.auth.currentSession);
     }
     if (phase == AuthPhase.loading) {
-      // Session থাকলে কখনোই জোর করে signedOut নয়।
-      phase = _db.auth.currentSession == null
-          ? AuthPhase.signedOut
-          : AuthPhase.signedIn;
+      // Session/stored session থাকলে কখনোই জোর করে signedOut নয়;
+      // recover সাময়িক fail হলে Home-এ থেকে background-এ আবার চেষ্টা।
+      final bool keepSignedIn = _db.auth.currentSession != null ||
+          cachedSignedIn ||
+          _hasStoredSession;
+      phase = keepSignedIn ? AuthPhase.signedIn : AuthPhase.signedOut;
       notifyListeners();
+      if (_db.auth.currentSession == null && keepSignedIn) {
+        _scheduleRecoverRetry();
+      }
     }
   }
 
@@ -387,7 +452,9 @@ class AuthController extends ChangeNotifier {
     try {
       hasSession = _supabaseReady && _db.auth.currentSession != null;
     } catch (_) {}
-    phase = hasSession ? AuthPhase.signedIn : AuthPhase.signedOut;
+    phase = (hasSession || cachedSignedIn || _hasStoredSession)
+        ? AuthPhase.signedIn
+        : AuthPhase.signedOut;
     notifyListeners();
   }
 
@@ -417,11 +484,13 @@ class AuthController extends ChangeNotifier {
       if (session == null) {
         profile = null;
         isAuthor = false;
+        if (_userSignedOut) await _rememberSignedIn(false);
         phase = AuthPhase.signedOut;
         notifyListeners();
         return;
       }
       final User u = session.user;
+      if (!signupHold) _userSignedOut = false;
       if (signupHold) {
         // Signup-এর মাঝখানে: code মিললেও username+password বাকি।
         phase = AuthPhase.signedOut;
@@ -437,19 +506,13 @@ class AuthController extends ChangeNotifier {
       );
       // Google দিয়ে প্রথমবার এলে name/username+password setup শেষ না করে
       // Home-এ যাওয়া যাবে না (MyChat-এর মতো নিয়ম, metadata flag দিয়ে)।
-      final bool oldAccount = DateTime.now()
-              .toUtc()
-              .difference(DateTime.parse(u.createdAt).toUtc()) >
-          const Duration(minutes: 15);
-      if (meta['account_setup'] != true &&
-          !oldAccount &&
-          !await _setupAlreadyDone(u.id)) {
+      if (meta['account_setup'] != true && !await _setupAlreadyDone(u.id)) {
         phase = AuthPhase.needsProfileSetup;
         notifyListeners();
         return;
       }
       unawaited(_rememberSetupDone(u.id));
-      await _rememberSignedIn(true);
+      await _rememberSignedIn(true, uid: u.id);
       phase = AuthPhase.signedIn;
       notifyListeners();
       unawaited(_loadCachedRole(u.id));
@@ -481,6 +544,12 @@ class AuthController extends ChangeNotifier {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(_setupDoneKey(uid)) == true) return true;
     } catch (_) {}
+    // এই ফোনে এই account-এ আগেই login করে app ব্যবহার হয়ে থাকলে
+    // metadata flag হারালেও আবার setup/login চাইবে না।
+    if (cachedSignedIn && _cachedUid == uid) {
+      unawaited(_rememberSetupDone(uid));
+      return true;
+    }
     try {
       final Map<String, dynamic>? row = await _db
           .from('profiles')
@@ -489,6 +558,12 @@ class AuthController extends ChangeNotifier {
           .maybeSingle()
           .timeout(const Duration(seconds: 3));
       final String username = (row?['username'] ?? '').toString().trim();
+      if (row != null && username.isEmpty) {
+        // Profiles row আগেই তৈরি = আগে setup/login হয়ে গেছে;
+        // username ফাঁকা থাকলেও বারবার setup screen নয়।
+        unawaited(_rememberSetupDone(uid));
+        return true;
+      }
       if (username.isNotEmpty) {
         if (profile != null && profile!.username.isEmpty) {
           profile!.username = username;
@@ -502,7 +577,20 @@ class AuthController extends ChangeNotifier {
     return false;
   }
 
+  String _lastAfterLoginUid = '';
+  DateTime? _lastAfterLoginAt;
+
   Future<void> _afterLogin() async {
+    final String uid = user?.id ?? '';
+    final DateTime now = DateTime.now();
+    if (uid.isNotEmpty &&
+        uid == _lastAfterLoginUid &&
+        _lastAfterLoginAt != null &&
+        now.difference(_lastAfterLoginAt!) < const Duration(minutes: 2)) {
+      return;
+    }
+    _lastAfterLoginUid = uid;
+    _lastAfterLoginAt = now;
     await refreshProfileAndRole();
     await syncAll();
   }
@@ -616,6 +704,9 @@ class AuthController extends ChangeNotifier {
         DateTime.now().toUtc().difference(DateTime.parse(u.createdAt).toUtc());
     if (age > const Duration(minutes: 15)) {
       signupHold = false;
+      _userSignedOut = true;
+      await _clearStoredSession();
+      await _rememberSignedIn(false);
       await _db.auth.signOut();
       return false;
     }
@@ -633,6 +724,9 @@ class AuthController extends ChangeNotifier {
   /// Signup বাতিল: session ফেলে আবার signup tab-এ।
   Future<void> cancelSignup() async {
     signupHold = false;
+    _userSignedOut = true;
+    await _clearStoredSession();
+    await _rememberSignedIn(false);
     try {
       await _db.auth.signOut();
     } catch (_) {}
@@ -642,40 +736,89 @@ class AuthController extends ChangeNotifier {
     signupHold = false;
   }
 
+  void _scheduleRecoverRetry() {
+    if (_userSignedOut || signupHold) return;
+    _recoverRetryTimer?.cancel();
+    final int secs = 20 * (_recoverFailures + 1);
+    _recoverRetryTimer = Timer(Duration(seconds: secs > 120 ? 120 : secs), () {
+      if (!_userSignedOut &&
+          _supabaseReady &&
+          _db.auth.currentSession == null) {
+        unawaited(_recoverSession());
+      }
+    });
+  }
+
   Future<void> _recoverSession() async {
-    // MyChat পদ্ধতি: package-এর নিজের recovery-ই session ফেরায়।
-    // আগে এখানে refreshSession() + ৮ সেকেন্ড timeout ছিল — ধীর
-    // network-এ timeout হলেই stored session থাকা সত্ত্বেও
-    // _onSession(null) দিয়ে signedOut হয়ে যেত, আর package-এর
-    // async recoverSession-এর সঙ্গে refresh race-ও হতো।
-    String? stored;
+    // Package-এর নিজের recovery + আমাদের backup: দুটো জায়গা থেকেই
+    // চেষ্টা। আগে একটাই stored string ছিল — package refresh fail করে
+    // সেটা মুছে ফেললেই পরেরবার login চাইত। এখন backup থেকে ফিরবে,
+    // আর সাময়িক network fail-এ login page নয়, Home-এ থেকে retry।
+    if (_recovering || _userSignedOut) return;
+    _recovering = true;
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      stored = prefs.getString(kPersistSessionKey);
-    } catch (_) {}
-    if (stored != null && stored.isNotEmpty) {
+      final List<String> candidates = <String>[];
       try {
-        final AuthResponse r = await _db.auth.recoverSession(stored);
-        if (r.session != null) {
-          await _persistSessionNow(r.session);
-          await _onSession(r.session);
-          return;
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        final String? main = prefs.getString(kPersistSessionKey);
+        final String? backup = prefs.getString(_sessionBackupKey);
+        if (main != null && main.isNotEmpty) candidates.add(main);
+        if (backup != null && backup.isNotEmpty && backup != main) {
+          candidates.add(backup);
         }
-      } catch (_) {
-        // Network fail হলে stored session মুছবে না, signedOut-ও নয়:
-        // cached login থাকলে Home, session পরে listener-এ আসবে।
-        if (cachedSignedIn && phase == AuthPhase.loading) {
-          phase = AuthPhase.signedIn;
-          notifyListeners();
+      } catch (_) {}
+      _hasStoredSession = candidates.isNotEmpty;
+      // নতুন session আগে (expires_at বড় যেটা)।
+      candidates.sort((String a, String b) =>
+          (_sessionExpiresAt(b) ?? 0).compareTo(_sessionExpiresAt(a) ?? 0));
+      Object? lastError;
+      for (final String stored in candidates) {
+        try {
+          final AuthResponse r = await _db.auth
+              .recoverSession(stored)
+              .timeout(const Duration(seconds: 10));
+          if (r.session != null) {
+            _recoverFailures = 0;
+            await _persistSessionNow(r.session);
+            await _onSession(r.session);
+            return;
+          }
+        } catch (e) {
+          lastError = e;
         }
+      }
+      if (_db.auth.currentSession != null) {
+        _recoverFailures = 0;
+        await _onSession(_db.auth.currentSession);
         return;
       }
-    }
-    if (_db.auth.currentSession != null) {
-      await _onSession(_db.auth.currentSession);
-    } else if (!signupHold && !_userSignedOut) {
-      // সত্যিই কোনো stored session নেই তবেই login page।
-      await _onSession(null);
+      if (signupHold || _userSignedOut) return;
+      if (candidates.isEmpty && !cachedSignedIn) {
+        // সত্যিই কোনো stored session নেই তবেই login page।
+        await _onSession(null);
+        return;
+      }
+      // Stored session আছে কিন্তু recover এখন হলো না (weak/no
+      // internet বা সাময়িক server সমস্যা): login page নয়।
+      _recoverFailures++;
+      final bool tokenTrulyInvalid = lastError is AuthException &&
+          lastError is! AuthRetryableFetchException;
+      if (tokenTrulyInvalid && _recoverFailures >= 3) {
+        // Refresh token সত্যিই বাতিল (revoke/অন্য জায়গায় বদল):
+        // তখনই শুধু আবার login, backup-ও পরিষ্কার।
+        _recoverFailures = 0;
+        await _clearStoredSession();
+        await _rememberSignedIn(false);
+        await _onSession(null);
+        return;
+      }
+      if (phase == AuthPhase.loading || phase == AuthPhase.signedOut) {
+        phase = AuthPhase.signedIn;
+        notifyListeners();
+      }
+      _scheduleRecoverRetry();
+    } finally {
+      _recovering = false;
     }
   }
 
@@ -726,19 +869,19 @@ class AuthController extends ChangeNotifier {
     await _onSession(r.session ?? _db.auth.currentSession);
   }
 
-  /// App-এ ফিরে এলে (browser থেকে) session থাকলে login সম্পূর্ণ করে।
+  /// App-এ ফিরে এলে session যাচাই: session থাকলে Home, না থাকলে
+  /// stored/backup session থেকে recover (user নিজে sign out করে
+  /// থাকলে নয়)। Weak internet-এ session হারাবে না।
   Future<void> checkSession() async {
-    if (!_supabaseReady || signupHold) return;
-    if (phase == AuthPhase.signedIn || phase == AuthPhase.needsProfileSetup) {
-      return;
-    }
+    if (!_supabaseReady || signupHold || _userSignedOut) return;
     final Session? session = _db.auth.currentSession;
     if (session != null) {
       _googleLaunchedAt = null;
-      await _onSession(session);
-    } else if (_googleLaunchedAt != null) {
+      if (phase == AuthPhase.signedOut || phase == AuthPhase.loading) {
+        await _onSession(session);
+      }
+    } else if (_hasStoredSession || cachedSignedIn) {
       await _recoverSession();
-      if (_db.auth.currentSession == null) _googleLaunchedAt = null;
     }
   }
 
@@ -756,12 +899,25 @@ class AuthController extends ChangeNotifier {
     String newPassword,
   ) async {
     await init();
-    await _db.auth.verifyOTP(
-      email: email.trim(),
-      token: code.trim(),
-      type: OtpType.recovery,
-    );
-    await _db.auth.updateUser(UserAttributes(password: newPassword));
+    signupHold = true;
+    try {
+      await _db.auth.verifyOTP(
+        email: email.trim(),
+        token: code.trim(),
+        type: OtpType.recovery,
+      );
+      await _db.auth.updateUser(UserAttributes(password: newPassword));
+    } catch (_) {
+      try {
+        await _db.auth.signOut();
+      } catch (_) {}
+      rethrow;
+    } finally {
+      signupHold = false;
+    }
+    _userSignedOut = true;
+    await _clearStoredSession();
+    await _rememberSignedIn(false);
     await _db.auth.signOut();
   }
 
@@ -774,6 +930,17 @@ class AuthController extends ChangeNotifier {
   }) async {
     final String keepName =
         name.trim().isNotEmpty ? name.trim() : (profile?.name ?? '');
+    final User? u = user;
+    if (u != null) {
+      // আগে profile (username duplicate হলে এখানেই fail),
+      // তারপর metadata flag — উল্টো হলে flag বসে username ফাঁকা থাকে।
+      await _db.from('profiles').upsert(<String, dynamic>{
+        'id': u.id,
+        'email': u.email ?? '',
+        'name': keepName,
+        'username': username.trim(),
+      });
+    }
     await _db.auth.updateUser(
       UserAttributes(
         password: password,
@@ -784,16 +951,9 @@ class AuthController extends ChangeNotifier {
         },
       ),
     );
-    final User? u = user;
-    if (u != null) {
-      await _db.from('profiles').upsert(<String, dynamic>{
-        'id': u.id,
-        'email': u.email ?? '',
-        'name': keepName,
-        'username': username.trim(),
-      });
-    }
     signupHold = false;
+    _userSignedOut = false;
+    await _persistSessionNow(_db.auth.currentSession);
     await _onSession(_db.auth.currentSession);
   }
 
@@ -821,7 +981,7 @@ class AuthController extends ChangeNotifier {
       throw StateError('wrong-current-password');
     }
     await _db.auth.updateUser(UserAttributes(password: newPassword));
-    await _db.auth.signOut();
+    await signOut();
   }
 
   /// Google দিয়ে sign in করা অ্যাকাউন্ট কিনা (identity দেখে)।
@@ -891,6 +1051,9 @@ class AuthController extends ChangeNotifier {
     await Store.instance.applySyncedSets(<QuestionSet>[]);
     await Store.instance.applySyncedMarks(
         <String, String>{}, <String, String>{}, <String, int>{});
+    _userSignedOut = true;
+    await _clearStoredSession();
+    await _rememberSignedIn(false);
     try {
       await _db.auth.signOut();
     } catch (_) {
@@ -939,7 +1102,8 @@ class AuthController extends ChangeNotifier {
 
   Future<void> signOut() async {
     _userSignedOut = true;
-    _rememberSignedIn(false);
+    await _clearStoredSession();
+    await _rememberSignedIn(false);
     await _db.auth.signOut();
     profile = null;
     isAuthor = false;
@@ -974,6 +1138,15 @@ class AuthController extends ChangeNotifier {
     if (hash == _lastPushedHash) return;
     final Store s = Store.instance;
     try {
+      if (s.deletedSetIds.isNotEmpty) {
+        await _db
+            .from('user_sets')
+            .delete()
+            .eq('user_id', u.id)
+            .inFilter('id', s.deletedSetIds.toList())
+            .timeout(const Duration(seconds: 15));
+        await s.clearDeletedSetIds(Set<String>.of(s.deletedSetIds));
+      }
       if (s.sets.isNotEmpty) {
         await _db.from('user_sets').upsert(
               s.sets
@@ -1040,12 +1213,25 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> _refreshQuestionsInner() async {
+    // Cache load শেষ না হলে remoteCount ভুলভাবে ০ দেখায় আর
+    // cache থাকা সত্ত্বেও error banner আসে — আগে load শেষ হোক।
+    try {
+      await Store.instance.load().timeout(const Duration(seconds: 30));
+    } catch (_) {}
     // Session তৈরি হতে একটু সময় লাগতে পারে (app সবে খুলেছে):
     // সঙ্গে সঙ্গে fail না করে সর্বোচ্চ ৫ সেকেন্ড অপেক্ষা।
     for (int i = 0; user == null && i < 10; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
-    if (user == null) return false;
+    if (user == null) {
+      // Session এখনো তৈরি হয়নি/offline: cache-এর প্রশ্ন থাকলে
+      // সেটাই চলবে, 'প্রশ্ন আসেনি' error নয়।
+      if (Store.instance.questions.isNotEmpty) {
+        lastSyncError = null;
+        return true;
+      }
+      return false;
+    }
     syncing = true;
     notifyListeners();
     try {
@@ -1063,7 +1249,7 @@ class AuthController extends ChangeNotifier {
     } catch (e) {
       // একবার fail হলেই error নয়: ২ সেকেন্ড পরে আরেকবার চেষ্টা।
       // Banner আসবে শুধু দ্বিতীয়বারও fail হলে (আর cache ফাঁকা হলে)।
-      if (Store.instance.remoteCount == 0) {
+      if (Store.instance.questions.isEmpty) {
         await Future<void>.delayed(const Duration(seconds: 2));
         try {
           await syncQuestions();
@@ -1079,7 +1265,7 @@ class AuthController extends ChangeNotifier {
       }
       // Cache-এ প্রশ্ন থাকলে timeout-এর ভুল error banner দেখানো হয় না:
       // পুরনো প্রশ্ন দিয়েই অ্যাপ চলবে, পরের refresh-এ আবার চেষ্টা হবে।
-      if (Store.instance.remoteCount > 0) {
+      if (Store.instance.questions.isNotEmpty) {
         lastSyncError = null;
         lastSyncMessage = Store.instance.language == 'en'
             ? 'Showing saved questions; new ones will load on next refresh.'
@@ -1109,12 +1295,14 @@ class AuthController extends ChangeNotifier {
         .from('user_sets')
         .select('id,name,question_ids,created_at')
         .eq('user_id', u.id)
-        .order('created_at', ascending: false);
+        .order('created_at', ascending: false)
+        .timeout(const Duration(seconds: 15));
     final Map<String, QuestionSet> merged = <String, QuestionSet>{
       for (final QuestionSet e in s.sets) e.id: e,
     };
     for (final dynamic r in setRows) {
       final Map<String, dynamic> row = Map<String, dynamic>.from(r as Map);
+      if (s.deletedSetIds.contains(row['id'].toString())) continue;
       merged[row['id'].toString()] = QuestionSet(
         id: row['id'].toString(),
         name: (row['name'] ?? '').toString(),
@@ -1248,18 +1436,18 @@ class AuthController extends ChangeNotifier {
 
   Future<bool> syncQuestions() async {
     // ১) Count আগে (head query), retry সহ।
-    try {
-      serverQuestionCount =
-          await _exactCountRetry('questions', equals: const <String, Object>{
-        'is_published': true,
-        'is_deleted': false,
-      });
-      notifyListeners();
-    } catch (e) {
-      // Cache থাকলে count fail হলেও অ্যাপ চলবে, ভুল error নয়।
-      if (Store.instance.remoteCount == 0) rethrow;
-      return false;
-    }
+    // Count শুধু Home-এর হিসাব: background-এ, প্রশ্ন fetch-এর
+    // আগে await নয় (আগে ৩ বার ২০s timeout-এ sync আটকে থাকত)।
+    unawaited(() async {
+      try {
+        serverQuestionCount =
+            await _exactCountRetry('questions', equals: const <String, Object>{
+          'is_published': true,
+          'is_deleted': false,
+        });
+        notifyListeners();
+      } catch (_) {}
+    }());
     unawaited(_loadHomeStats());
 
     final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -1278,10 +1466,7 @@ class AuthController extends ChangeNotifier {
           .toIso8601String();
     }
     // ১ ঘণ্টা overlap: merge-এ duplicate হয় না, সীমানার row বাদ পড়ে না।
-    final String since = DateTime.parse(cursor)
-        .subtract(const Duration(hours: 1))
-        .toUtc()
-        .toIso8601String();
+    final String since = DateTime.parse(cursor).toUtc().toIso8601String();
     String maxUpdated = cursor;
     const int page = 1000;
     bool complete = false;
@@ -1312,8 +1497,7 @@ class AuthController extends ChangeNotifier {
               .mergeRemotePack(allFresh, await _tombstonesSafe());
           notifyListeners();
         }
-        await prefs.setString(_syncCursorKey, maxUpdated);
-        if (Store.instance.remoteCount > 0) return false;
+        if (Store.instance.questions.isNotEmpty) return false;
         rethrow;
       }
       final List<Question> fresh = <Question>[];
@@ -1364,10 +1548,10 @@ class AuthController extends ChangeNotifier {
     Map<String, Object> equals = const <String, Object>{},
   }) async {
     Object? lastErr;
-    for (int attempt = 0; attempt < 3; attempt++) {
+    for (int attempt = 0; attempt < 1; attempt++) {
       try {
         return await _exactCount(table, equals: equals)
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 8));
       } catch (e) {
         lastErr = e;
         await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
@@ -1459,6 +1643,7 @@ class AuthController extends ChangeNotifier {
 
   Future<int> _downloadPack(int classNo, String subject,
       {String division = '', String chapter = ''}) async {
+    await Store.instance.load();
     // পুরনো class_no 10/12 row থাকলেও SSC/HSC pack-এ আসবে;
     // HSC pack-এ Admission (13) আর Admission pack-এ HSC (11/12)-ও আসবে।
     final List<int> classNos = visibleClassNos(classNo);
@@ -1473,18 +1658,22 @@ class AuthController extends ChangeNotifier {
         ...?sharedSubjectDivisions['$classNo|$subject'],
         // HSC pack-এ Admission প্রশ্ন সব বিভাগের নামে থাকতে পারে
         // (যেমন বাংলা মানবিক নামে); দেখানোর filter client-এই।
-        if (classNo == 11) ...const <String>['বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
+        if (classNo == 11) ...const <String>[
+          'বিজ্ঞান',
+          'মানবিক',
+          'ব্যবসায় শিক্ষা'
+        ],
       }.toList();
     }
     const int page = 1000;
     const int maxPages = 30;
+    bool truncated = false;
     int fetched = 0;
     String lastId = '';
     // Page জমিয়ে শেষে একবার merge (প্রতি page-এ rebuild নয়)।
     // Cache ফাঁকা থাকলেই প্রথম page সঙ্গে সঙ্গে merge হয়,
     // যাতে খালি বিষয়ে ঢুকলে প্রশ্ন তাড়াতাড়ি দেখা যায়।
-    final bool hadCached =
-        Store.instance.hasSubjectQuestions(classNo, subject);
+    final bool hadCached = Store.instance.hasSubjectQuestions(classNo, subject);
     final List<Question> collected = <Question>[];
     final Set<String> tombs = await _tombstonesSafe();
     for (int p = 0; p < maxPages; p++) {
@@ -1515,11 +1704,15 @@ class AuthController extends ChangeNotifier {
         notifyListeners();
       }
       if (rows.length < page) break;
+      if (p == maxPages - 1) truncated = true;
     }
     if (collected.isNotEmpty) {
       await Store.instance.mergeRemotePack(collected, tombs);
       notifyListeners();
     }
+    // Chapter-only/truncated/খালি pack পুরো subject-কে fresh
+    // mark করবে না।
+    if (chapter.isNotEmpty || truncated || fetched == 0) return fetched;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final Map<String, dynamic> stamps = <String, dynamic>{};
@@ -2157,11 +2350,19 @@ class AuthController extends ChangeNotifier {
     final List<Map<String, dynamic>> file = await authorUncertainFacets();
     final Map<String, Map<String, dynamic>> agg =
         <String, Map<String, dynamic>>{};
-    for (final Map<String, dynamic> f in <Map<String, dynamic>>[...db, ...file]) {
+    for (final Map<String, dynamic> f in <Map<String, dynamic>>[
+      ...db,
+      ...file
+    ]) {
       final String key = <String>[
-        '${f['class_no']}', '${f['division'] ?? ''}', '${f['subject'] ?? ''}',
-        '${f['chapter'] ?? ''}', '${f['source'] ?? ''}', '${f['board'] ?? ''}',
-        '${f['year'] ?? ''}', '${f['type'] ?? ''}',
+        '${f['class_no']}',
+        '${f['division'] ?? ''}',
+        '${f['subject'] ?? ''}',
+        '${f['chapter'] ?? ''}',
+        '${f['source'] ?? ''}',
+        '${f['board'] ?? ''}',
+        '${f['year'] ?? ''}',
+        '${f['type'] ?? ''}',
       ].join('|');
       final Map<String, dynamic> m = agg.putIfAbsent(key, () {
         final Map<String, dynamic> c = Map<String, dynamic>.from(f);
@@ -2230,26 +2431,45 @@ class AuthController extends ChangeNotifier {
 
   /// Full filter দিয়ে লুকানো প্রশ্ন (খালি filter = সব)।
   Future<List<Map<String, dynamic>>> authorHiddenFiltered({
-    int? classNo, String division = '', String subject = '',
-    String chapter = '', String source = '', String board = '',
-    String year = '', String type = '', int offset = 0,
-    int limit = 100, bool all = false,
+    int? classNo,
+    String division = '',
+    String subject = '',
+    String chapter = '',
+    String source = '',
+    String board = '',
+    String year = '',
+    String type = '',
+    int offset = 0,
+    int limit = 100,
+    bool all = false,
   }) async {
     final List<Map<String, dynamic>> file = await authorUncertainFiltered(
-        classNo: classNo, division: division, subject: subject,
-        chapter: chapter, source: source, board: board, year: year,
-        type: type, all: all);
+        classNo: classNo,
+        division: division,
+        subject: subject,
+        chapter: chapter,
+        source: source,
+        board: board,
+        year: year,
+        type: type,
+        all: all);
     if (all) {
       final List<Map<String, dynamic>> db = await _authorHiddenFilteredDb(
-          classNo: classNo, division: division, subject: subject,
-          chapter: chapter, source: source, board: board, year: year,
-          type: type, all: true);
-      final Set<String> seen = file
-          .map((Map<String, dynamic> r) => r['id'].toString()).toSet();
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          chapter: chapter,
+          source: source,
+          board: board,
+          year: year,
+          type: type,
+          all: true);
+      final Set<String> seen =
+          file.map((Map<String, dynamic> r) => r['id'].toString()).toSet();
       return <Map<String, dynamic>>[
         ...file,
-        ...db.where((Map<String, dynamic> r) =>
-            !seen.contains(r['id'].toString())),
+        ...db.where(
+            (Map<String, dynamic> r) => !seen.contains(r['id'].toString())),
       ];
     }
     final List<Map<String, dynamic>> filePage =
@@ -2257,15 +2477,22 @@ class AuthController extends ChangeNotifier {
     if (filePage.length >= limit) return filePage;
     final int dbOffset = offset > file.length ? offset - file.length : 0;
     final List<Map<String, dynamic>> db = await _authorHiddenFilteredDb(
-        classNo: classNo, division: division, subject: subject,
-        chapter: chapter, source: source, board: board, year: year,
-        type: type, offset: dbOffset, limit: limit - filePage.length);
-    final Set<String> seen = file
-        .map((Map<String, dynamic> r) => r['id'].toString()).toSet();
+        classNo: classNo,
+        division: division,
+        subject: subject,
+        chapter: chapter,
+        source: source,
+        board: board,
+        year: year,
+        type: type,
+        offset: dbOffset,
+        limit: limit - filePage.length);
+    final Set<String> seen =
+        file.map((Map<String, dynamic> r) => r['id'].toString()).toSet();
     return <Map<String, dynamic>>[
       ...filePage,
-      ...db.where((Map<String, dynamic> r) =>
-          !seen.contains(r['id'].toString())),
+      ...db.where(
+          (Map<String, dynamic> r) => !seen.contains(r['id'].toString())),
     ];
   }
 
@@ -2323,7 +2550,6 @@ class AuthController extends ChangeNotifier {
     return out;
   }
 
-
   // ── অনিশ্চিত/ভুল প্রশ্ন: file storage (bucket examelia-uncertain) ──
   // নিশ্চিত প্রশ্ন database-এ, অনিশ্চিত file-এ। manifest.json-এ
   // chunk (class+division+subject) তালিকা + facet সংখ্যা থাকে;
@@ -2336,9 +2562,12 @@ class AuthController extends ChangeNotifier {
   /// Import JSON-এর একটা entry অনিশ্চিত/ভুল কিনা (auto split)।
   static bool isUncertainRaw(Map<String, dynamic> j) {
     if (j['_uncertain'] != null || j['uncertain'] == true) return true;
-    final String st = (j['status'] ?? j['state'] ?? '').toString().toLowerCase();
-    if (st.contains('uncertain') || st.contains('wrong') ||
-        st.contains('hidden') || st.contains('draft')) return true;
+    final String st =
+        (j['status'] ?? j['state'] ?? '').toString().toLowerCase();
+    if (st.contains('uncertain') ||
+        st.contains('wrong') ||
+        st.contains('hidden') ||
+        st.contains('draft')) return true;
     if ((j['reason'] ?? '').toString().trim().isNotEmpty &&
         j['stem_ocr'] != null) return true;
     if (j['is_published'] == false || j['is_deleted'] == true) return true;
@@ -2363,13 +2592,17 @@ class AuthController extends ChangeNotifier {
       }
       return '';
     }
+
     final dynamic rawOpts = j['options'] ?? j['options_ocr'];
     final List<String> options = rawOpts is List
         ? rawOpts.map((dynamic e) => e.toString()).toList()
         : rawOpts == null || rawOpts.toString().trim().isEmpty
             ? <String>[]
-            : rawOpts.toString().split(RegExp(r'\n|\|'))
-                .where((String e) => e.trim().isNotEmpty).toList();
+            : rawOpts
+                .toString()
+                .split(RegExp(r'\n|\|'))
+                .where((String e) => e.trim().isNotEmpty)
+                .toList();
     int classNo = 0;
     final dynamic cn = j['classNo'] ?? j['class_no'] ?? j['class'];
     if (cn is num) classNo = cn.toInt();
@@ -2378,9 +2611,8 @@ class AuthController extends ChangeNotifier {
     String id = v(<String>['id']);
     if (id.isEmpty) id = 'uncertain-${_uncertainHash(stem)}';
     final dynamic unc = j['_uncertain'];
-    final Map<String, dynamic> meta = unc is Map
-        ? Map<String, dynamic>.from(unc)
-        : <String, dynamic>{};
+    final Map<String, dynamic> meta =
+        unc is Map ? Map<String, dynamic>.from(unc) : <String, dynamic>{};
     meta['reason'] = (meta['reason'] ?? j['reason'] ?? '').toString();
     meta['origin'] = (meta['origin'] ?? origin).toString();
     meta['status'] = (meta['status'] ?? 'uncertain').toString();
@@ -2390,9 +2622,11 @@ class AuthController extends ChangeNotifier {
       'class_no': classNo == 0 ? 0 : normalizeClassNo(classNo),
       'division': v(<String>['division']),
       'subject': v(<String>['subject']).isEmpty
-          ? 'অজানা বিষয়' : canonicalSubject(v(<String>['subject'])),
+          ? 'অজানা বিষয়'
+          : canonicalSubject(v(<String>['subject'])),
       'chapter': v(<String>['chapter']),
-      'source': v(<String>['source']).isEmpty ? 'general' : v(<String>['source']),
+      'source':
+          v(<String>['source']).isEmpty ? 'general' : v(<String>['source']),
       'source_label': v(<String>['sourceLabel', 'source_label']),
       'type': v(<String>['type']).isEmpty ? 'mcq' : v(<String>['type']),
       'stem': stem,
@@ -2433,8 +2667,8 @@ class AuthController extends ChangeNotifier {
     await _db.storage.from(uncertainBucket).uploadBinary(
           path,
           Uint8List.fromList(utf8.encode(jsonEncode(data))),
-          fileOptions: const FileOptions(
-              upsert: true, contentType: 'application/json'),
+          fileOptions:
+              const FileOptions(upsert: true, contentType: 'application/json'),
         );
   }
 
@@ -2444,9 +2678,7 @@ class AuthController extends ChangeNotifier {
     final dynamic m = await _uncertainDownloadJson('manifest.json');
     _uncertainManifest = m is Map
         ? Map<String, dynamic>.from(m)
-        : <String, dynamic>{
-            'version': 1, 'total': 0, 'chunks': <dynamic>[]
-          };
+        : <String, dynamic>{'version': 1, 'total': 0, 'chunks': <dynamic>[]};
     return _uncertainManifest!;
   }
 
@@ -2456,36 +2688,47 @@ class AuthController extends ChangeNotifier {
           .map((Map e) => Map<String, dynamic>.from(e))
           .toList();
 
-  List<Map<String, dynamic>> _chunkFacets(
-      List<Map<String, dynamic>> rows) {
+  List<Map<String, dynamic>> _chunkFacets(List<Map<String, dynamic>> rows) {
     final Map<String, Map<String, dynamic>> agg =
         <String, Map<String, dynamic>>{};
     for (final Map<String, dynamic> r in rows) {
       final String key = <String>[
-        '${r['class_no']}', '${r['division']}', '${r['subject']}',
-        '${r['chapter']}', '${r['source']}', '${r['board']}',
-        '${r['year']}', '${r['type']}',
+        '${r['class_no']}',
+        '${r['division']}',
+        '${r['subject']}',
+        '${r['chapter']}',
+        '${r['source']}',
+        '${r['board']}',
+        '${r['year']}',
+        '${r['type']}',
       ].join('|');
-      final Map<String, dynamic> f = agg.putIfAbsent(key, () =>
-          <String, dynamic>{
-            'class_no': r['class_no'], 'division': r['division'],
-            'subject': r['subject'], 'chapter': r['chapter'],
-            'source': r['source'], 'board': r['board'],
-            'year': r['year'], 'type': r['type'], 'n': 0,
-          });
+      final Map<String, dynamic> f = agg.putIfAbsent(
+          key,
+          () => <String, dynamic>{
+                'class_no': r['class_no'],
+                'division': r['division'],
+                'subject': r['subject'],
+                'chapter': r['chapter'],
+                'source': r['source'],
+                'board': r['board'],
+                'year': r['year'],
+                'type': r['type'],
+                'n': 0,
+              });
       f['n'] = (f['n'] as int) + 1;
     }
     return agg.values.toList();
   }
 
-  Future<List<Map<String, dynamic>>> _loadUncertainChunk(
-      String path) async {
+  Future<List<Map<String, dynamic>>> _loadUncertainChunk(String path) async {
     final List<Map<String, dynamic>>? cached = _uncertainChunks[path];
     if (cached != null) return cached;
     final dynamic d = await _uncertainDownloadJson(path);
     final List<Map<String, dynamic>> rows = d is List
-        ? d.whereType<Map>()
-            .map((Map e) => Map<String, dynamic>.from(e)).toList()
+        ? d
+            .whereType<Map>()
+            .map((Map e) => Map<String, dynamic>.from(e))
+            .toList()
         : <Map<String, dynamic>>[];
     _uncertainChunks[path] = rows;
     return rows;
@@ -2515,7 +2758,8 @@ class AuthController extends ChangeNotifier {
     }
     manifest['chunks'] = chunks;
     manifest['total'] = chunks.fold<int>(
-        0, (int a, Map<String, dynamic> c) =>
+        0,
+        (int a, Map<String, dynamic> c) =>
             a + ((c['count'] as num?)?.toInt() ?? 0));
     manifest['version'] = ((manifest['version'] as num?)?.toInt() ?? 1) + 1;
     manifest['updatedAt'] = DateTime.now().toIso8601String();
@@ -2524,17 +2768,15 @@ class AuthController extends ChangeNotifier {
   }
 
   /// অনিশ্চিত entry গুলো file storage-এ (একই id replace, duplicate নয়)।
-  Future<int> authorImportUncertainRaw(
-      List<Map<String, dynamic>> raw, {String origin = ''}) async {
+  Future<int> authorImportUncertainRaw(List<Map<String, dynamic>> raw,
+      {String origin = ''}) async {
     final Map<String, List<Map<String, dynamic>>> byChunk =
         <String, List<Map<String, dynamic>>>{};
     int n = 0;
     for (final Map<String, dynamic> j in raw) {
-      final Map<String, dynamic> r =
-          normalizeUncertainRaw(j, origin: origin);
+      final Map<String, dynamic> r = normalizeUncertainRaw(j, origin: origin);
       if ((r['stem'] ?? '').toString().isEmpty) continue;
-      byChunk.putIfAbsent(_chunkPath(r), () => <Map<String, dynamic>>[])
-          .add(r);
+      byChunk.putIfAbsent(_chunkPath(r), () => <Map<String, dynamic>>[]).add(r);
       n++;
     }
     for (final MapEntry<String, List<Map<String, dynamic>>> e
@@ -2542,8 +2784,7 @@ class AuthController extends ChangeNotifier {
       final String legacy = _legacyChunkPath(e.value.first);
       final Map<String, Map<String, dynamic>> merged =
           <String, Map<String, dynamic>>{
-        for (final Map<String, dynamic> r
-            in await _loadUncertainChunk(e.key))
+        for (final Map<String, dynamic> r in await _loadUncertainChunk(e.key))
           r['id'].toString(): r,
         if (legacy != e.key)
           for (final Map<String, dynamic> r
@@ -2554,8 +2795,7 @@ class AuthController extends ChangeNotifier {
         merged[r['id'].toString()] = r;
       }
       await _saveUncertainChunk(e.key, merged.values.toList());
-      if (legacy != e.key &&
-          (await _loadUncertainChunk(legacy)).isNotEmpty) {
+      if (legacy != e.key && (await _loadUncertainChunk(legacy)).isNotEmpty) {
         // পুরনো hash-only chunk নতুন slug path-এ উঠে গেছে —
         // manifest থেকে পুরনোটা সরিয়ে দেওয়া (duplicate নয়)।
         await _saveUncertainChunk(legacy, <Map<String, dynamic>>[]);
@@ -2569,7 +2809,8 @@ class AuthController extends ChangeNotifier {
       final Map<String, dynamic> m = await _loadUncertainManifest();
       final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
       for (final Map<String, dynamic> c in _manifestChunks(m)) {
-        for (final dynamic f in (c['facets'] as List<dynamic>? ?? <dynamic>[])) {
+        for (final dynamic f
+            in (c['facets'] as List<dynamic>? ?? <dynamic>[])) {
           if (f is Map) out.add(Map<String, dynamic>.from(f));
         }
       }
@@ -2583,9 +2824,15 @@ class AuthController extends ChangeNotifier {
   /// সব chunk নামানো হয় না (বড় হতে পারে) — তখন খালি, সংখ্যা
   /// facet-এ দেখা যাবে। all=true হলে সব chunk (download-এর জন্য)।
   Future<List<Map<String, dynamic>>> authorUncertainFiltered({
-    int? classNo, String division = '', String subject = '',
-    String chapter = '', String source = '', String board = '',
-    String year = '', String type = '', bool all = false,
+    int? classNo,
+    String division = '',
+    String subject = '',
+    String chapter = '',
+    String source = '',
+    String board = '',
+    String year = '',
+    String type = '',
+    bool all = false,
   }) async {
     if (!all && classNo == null && subject.isEmpty) {
       return <Map<String, dynamic>>[];
@@ -2595,8 +2842,8 @@ class AuthController extends ChangeNotifier {
       final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
       for (final Map<String, dynamic> c in _manifestChunks(m)) {
         if (classNo != null &&
-            normalizeClassNo((c['classNo'] as num?)?.toInt() ?? -1) !=
-                classNo) continue;
+            normalizeClassNo((c['classNo'] as num?)?.toInt() ?? -1) != classNo)
+          continue;
         if (division.isNotEmpty && c['division'] != division) continue;
         if (subject.isNotEmpty && c['subject'] != subject) continue;
         for (final Map<String, dynamic> r
@@ -2620,7 +2867,8 @@ class AuthController extends ChangeNotifier {
     final Map<String, dynamic> m = await _loadUncertainManifest();
     final List<Map<String, dynamic>> chunks = _manifestChunks(m);
     chunks.sort((Map<String, dynamic> a, Map<String, dynamic> b) {
-      bool hit(Map<String, dynamic> c) => hint != null &&
+      bool hit(Map<String, dynamic> c) =>
+          hint != null &&
           c['subject'] == hint['subject'] &&
           normalizeClassNo((c['classNo'] as num?)?.toInt() ?? -1) ==
               normalizeClassNo((hint['class_no'] as num?)?.toInt() ?? -2);
@@ -2628,12 +2876,13 @@ class AuthController extends ChangeNotifier {
     });
     for (final Map<String, dynamic> c in chunks) {
       final String path = c['file'].toString();
-      final List<Map<String, dynamic>> rows =
-          await _loadUncertainChunk(path);
+      final List<Map<String, dynamic>> rows = await _loadUncertainChunk(path);
       if (rows.any((Map<String, dynamic> r) => r['id'].toString() == id)) {
-        await _saveUncertainChunk(path, rows
-            .where((Map<String, dynamic> r) => r['id'].toString() != id)
-            .toList());
+        await _saveUncertainChunk(
+            path,
+            rows
+                .where((Map<String, dynamic> r) => r['id'].toString() != id)
+                .toList());
         return true;
       }
     }
@@ -2651,8 +2900,7 @@ class AuthController extends ChangeNotifier {
     }
     final Map<String, dynamic> raw = q.toJson();
     raw['_uncertain'] = <String, dynamic>{
-      'reason': ((original?['_uncertain'] as Map?)?['reason'] ?? '')
-          .toString(),
+      'reason': ((original?['_uncertain'] as Map?)?['reason'] ?? '').toString(),
       'status': 'draft',
     };
     await authorImportUncertainRaw(<Map<String, dynamic>>[raw],
@@ -2666,7 +2914,6 @@ class AuthController extends ChangeNotifier {
     await authorRemoveUncertain(q.id, hint: original);
   }
 
-
   // ── পরিচালনা থেকে file storage আপলোড (সূত্র + অনিশ্চিত) ──
   // supabase.com-এ যাওয়া লাগবে না: app থেকেই JSON বেছে দিলে
   // সূত্র class+subject অনুযায়ী ভাগ হয়ে examelia-formulas
@@ -2676,8 +2923,7 @@ class AuthController extends ChangeNotifier {
   static const String formulasBucket = 'examelia-formulas';
 
   Map<String, dynamic> _normalizeFormula(Map<dynamic, dynamic> f) {
-    final List<Map<String, dynamic>> symbols =
-        <Map<String, dynamic>>[];
+    final List<Map<String, dynamic>> symbols = <Map<String, dynamic>>[];
     final dynamic rawSym = f['symbols'];
     if (rawSym is List) {
       for (final dynamic e in rawSym) {
@@ -2694,8 +2940,7 @@ class AuthController extends ChangeNotifier {
       }
     } else if (rawSym is Map) {
       rawSym.forEach((dynamic k, dynamic v) {
-        if (k.toString().trim().isNotEmpty &&
-            v.toString().trim().isNotEmpty) {
+        if (k.toString().trim().isNotEmpty && v.toString().trim().isNotEmpty) {
           symbols.add(<String, dynamic>{
             'symbol': k.toString().trim(),
             'meaning': v.toString().trim(),
@@ -2710,7 +2955,6 @@ class AuthController extends ChangeNotifier {
     };
   }
 
-
   Map<String, dynamic> _normalizePassage(Map<dynamic, dynamic> f) {
     String str(List<String> keys) {
       for (final String k in keys) {
@@ -2721,13 +2965,14 @@ class AuthController extends ChangeNotifier {
     }
 
     final List<Map<String, dynamic>> words = <Map<String, dynamic>>[];
-    final dynamic rawWords =
-        f['wordMeanings'] ?? f['word_meanings'] ?? f['words'] ?? f['vocabulary'];
+    final dynamic rawWords = f['wordMeanings'] ??
+        f['word_meanings'] ??
+        f['words'] ??
+        f['vocabulary'];
     if (rawWords is List) {
       for (final dynamic e in rawWords) {
         if (e is Map) {
-          final String w =
-              (e['word'] ?? e['term'] ?? '').toString().trim();
+          final String w = (e['word'] ?? e['term'] ?? '').toString().trim();
           final String m =
               (e['meaning'] ?? e['bangla'] ?? '').toString().trim();
           if (w.isNotEmpty && m.isNotEmpty) {
@@ -2737,8 +2982,7 @@ class AuthController extends ChangeNotifier {
       }
     } else if (rawWords is Map) {
       rawWords.forEach((dynamic k, dynamic v) {
-        if (k.toString().trim().isNotEmpty &&
-            v.toString().trim().isNotEmpty) {
+        if (k.toString().trim().isNotEmpty && v.toString().trim().isNotEmpty) {
           words.add(<String, dynamic>{
             'word': k.toString().trim(),
             'meaning': v.toString().trim(),
@@ -2790,8 +3034,9 @@ class AuthController extends ChangeNotifier {
       }
     }
     if (decoded is List) {
-      return decoded.whereType<Map>().any((Map e) =>
-          e['passage'] != null || e['passages'] is List);
+      return decoded
+          .whereType<Map>()
+          .any((Map e) => e['passage'] != null || e['passages'] is List);
     }
     return false;
   }
@@ -2890,8 +3135,7 @@ class AuthController extends ChangeNotifier {
               await _db.storage.from(formulasBucket).download(path);
           final dynamic old = jsonDecode(utf8.decode(bytes));
           if (old is Map && old['passages'] is List) {
-            final List<Map<String, dynamic>> merged =
-                <Map<String, dynamic>>[];
+            final List<Map<String, dynamic>> merged = <Map<String, dynamic>>[];
             for (final dynamic e in old['passages'] as List<dynamic>) {
               if (e is Map) merged.add(_normalizePassage(e));
             }
@@ -2909,8 +3153,17 @@ class AuthController extends ChangeNotifier {
               'passages': merged,
             };
           }
-        } catch (_) {
-          // আগের pack নেই — নতুন করেই উঠবে।
+        } catch (e) {
+          // শুধু সত্যিই আগের pack না থাকলেই নতুন করে উঠবে;
+          // network/permission/corrupt হলে merge থামবে, পুরনো
+          // pack মুছে যাবে না।
+          final String msg = e.toString().toLowerCase();
+          if (!msg.contains('not found') &&
+              !msg.contains('404') &&
+              !msg.contains('no such')) {
+            throw StateError('আগের pack পড়া যায়নি — merge বন্ধ রাখা হয়েছে, '
+                'পুরনো pack অক্ষত আছে। আবার চেষ্টা করো।');
+          }
         }
       }
       await _db.storage.from(formulasBucket).uploadBinary(
@@ -2939,7 +3192,7 @@ class AuthController extends ChangeNotifier {
   Future<List<String>> authorUploadFileStorageJson(
     dynamic decoded, {
     String origin = '',
-    bool merge = true,
+    bool merge = false,
     void Function(int done, int total, String label)? onProgress,
   }) async {
     // Web-এ session মেয়াদ শেষ থাকলে storage 403 দেয় —
@@ -2950,8 +3203,7 @@ class AuthController extends ChangeNotifier {
       } catch (_) {}
     }
     if (_db.auth.currentSession == null) {
-      throw StateError(
-          'লগইন session নেই/মেয়াদ শেষ — আবার লগইন করে '
+      throw StateError('লগইন session নেই/মেয়াদ শেষ — আবার লগইন করে '
           'পরিচালনা থেকে আপলোড করো।');
     }
     final List<String> lines = <String>[];
@@ -2989,21 +3241,17 @@ class AuthController extends ChangeNotifier {
       }
     }
     if (!looksFormula && questionEntries.isNotEmpty) {
-      final bool fileUncertain =
-          origin.toLowerCase().contains('uncertain');
-      final List<Map<String, dynamic>> uncertain =
-          questionEntries
-              .where((Map<String, dynamic> e) =>
-                  fileUncertain || isUncertainRaw(e))
-              .toList();
+      final bool fileUncertain = origin.toLowerCase().contains('uncertain');
+      final List<Map<String, dynamic>> uncertain = questionEntries
+          .where((Map<String, dynamic> e) => fileUncertain || isUncertainRaw(e))
+          .toList();
       final int certain = questionEntries.length - uncertain.length;
       if (uncertain.isEmpty) {
         throw StateError(
             'এগুলো নিশ্চিত প্রশ্ন — প্রশ্ন import (JSON) দিয়ে দাও, '
             'file storage-এ নয়।');
       }
-      final int n =
-          await authorImportUncertainRaw(uncertain, origin: origin);
+      final int n = await authorImportUncertainRaw(uncertain, origin: origin);
       lines.add('অনিশ্চিত প্রশ্ন $nটি → examelia-uncertain '
           'bucket (class+subject chunk) ✓');
       if (certain > 0) {
@@ -3013,8 +3261,7 @@ class AuthController extends ChangeNotifier {
       return lines;
     }
     if (!looksFormula) {
-      throw StateError(
-          'সূত্র বা অনিশ্চিত প্রশ্নের JSON চেনা গেল না। সূত্রের '
+      throw StateError('সূত্র বা অনিশ্চিত প্রশ্নের JSON চেনা গেল না। সূত্রের '
           'JSON-এ formulas/chapters থাকতে হবে।');
     }
 
@@ -3046,8 +3293,7 @@ class AuthController extends ChangeNotifier {
               });
       final List<Map<String, dynamic>> chapters =
           pack['chapters'] as List<Map<String, dynamic>>;
-      final String chName =
-          chapter.trim().isEmpty ? 'সাধারণ' : chapter.trim();
+      final String chName = chapter.trim().isEmpty ? 'সাধারণ' : chapter.trim();
       Map<String, dynamic>? ch;
       for (final Map<String, dynamic> e in chapters) {
         if (e['chapter'] == chName) ch = e;
@@ -3062,13 +3308,12 @@ class AuthController extends ChangeNotifier {
     }
 
     void addPack(Map<dynamic, dynamic> pack) {
-      final int c =
-          (pack['classNo'] as num?)?.toInt() ??
-              int.tryParse('${pack['classNo']}') ??
-              0;
+      final int c = (pack['classNo'] as num?)?.toInt() ??
+          int.tryParse('${pack['classNo']}') ??
+          0;
       final String sub = (pack['subject'] ?? '').toString();
-      for (final dynamic ch in (pack['chapters'] as List<dynamic>? ??
-          <dynamic>[])) {
+      for (final dynamic ch
+          in (pack['chapters'] as List<dynamic>? ?? <dynamic>[])) {
         if (ch is! Map) continue;
         for (final dynamic f
             in (ch['formulas'] as List<dynamic>? ?? <dynamic>[])) {
@@ -3133,8 +3378,8 @@ class AuthController extends ChangeNotifier {
             // অধ্যায়+নাম+সূত্র থাকলে নতুনটাই থাকবে।
             final List<Map<String, dynamic>> chapters =
                 <Map<String, dynamic>>[];
-            void mergeChapter(String name,
-                List<Map<String, dynamic>> formulas) {
+            void mergeChapter(
+                String name, List<Map<String, dynamic>> formulas) {
               Map<String, dynamic>? ch;
               for (final Map<String, dynamic> e in chapters) {
                 if (e['chapter'] == name) ch = e;
@@ -3148,8 +3393,7 @@ class AuthController extends ChangeNotifier {
                   ch['formulas'] as List<Map<String, dynamic>>;
               for (final Map<String, dynamic> f in formulas) {
                 list.removeWhere((Map<String, dynamic> e) =>
-                    e['title'] == f['title'] &&
-                    e['formula'] == f['formula']);
+                    e['title'] == f['title'] && e['formula'] == f['formula']);
                 list.add(f);
               }
             }
@@ -3175,14 +3419,22 @@ class AuthController extends ChangeNotifier {
             mergedPacks[path] = <String, dynamic>{
               'classNo': c,
               'subject': sub,
-              'version':
-                  (((old['version'] as num?)?.toInt() ?? 1) + 1),
+              'version': (((old['version'] as num?)?.toInt() ?? 1) + 1),
               'chapters': chapters,
             };
             out = mergedPacks[path]!;
           }
-        } catch (_) {
-          // আগের pack নেই — নতুন করেই উঠবে।
+        } catch (e) {
+          // শুধু সত্যিই আগের pack না থাকলেই নতুন করে উঠবে;
+          // network/permission/corrupt হলে merge থামবে, পুরনো
+          // pack মুছে যাবে না।
+          final String msg = e.toString().toLowerCase();
+          if (!msg.contains('not found') &&
+              !msg.contains('404') &&
+              !msg.contains('no such')) {
+            throw StateError('আগের pack পড়া যায়নি — merge বন্ধ রাখা হয়েছে, '
+                'পুরনো pack অক্ষত আছে। আবার চেষ্টা করো।');
+          }
         }
       }
       await _db.storage.from(formulasBucket).uploadBinary(
@@ -3214,8 +3466,8 @@ class AuthController extends ChangeNotifier {
     await _db.storage.from(formulasBucket).uploadBinary(
           formulaPackPath(classNo, subject),
           Uint8List.fromList(utf8.encode(jsonEncode(pack))),
-          fileOptions: const FileOptions(
-              upsert: true, contentType: 'application/json'),
+          fileOptions:
+              const FileOptions(upsert: true, contentType: 'application/json'),
         );
   }
 
@@ -3508,13 +3760,18 @@ String importErrorDetail(Object e) {
       low.contains('clientexception')) {
     hint = en ? 'No internet connection. ' : 'ইন্টারনেট সংযোগ নেই। ';
   }
-  return hint.isEmpty ? 'কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করো।' : hint.trim();
+  return hint.isEmpty
+      ? 'কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করো।'
+      : hint.trim();
 }
 
 String friendlyAuthError(Object e) {
   final bool en = Store.instance.language == 'en';
   String t(String bn, String english) => en ? english : bn;
   final String msg = e.toString().toLowerCase();
+  if (msg.contains('google-cancelled')) {
+    return t('Google login বাতিল করা হয়েছে', 'Google sign-in was cancelled');
+  }
   if (msg.contains('google-already-open')) {
     return t('Google login আগেই খোলা আছে — browser-এ account বেছে নাও',
         'Google login is already open — pick your account in the browser');

@@ -393,8 +393,13 @@ class Store extends ChangeNotifier {
   final ValueNotifier<bool> cacheSaveFailed = ValueNotifier<bool>(false);
 
   /// App বন্ধ/background-এ যাওয়ার আগে cache এখনই লিখে ফেলো।
+  int _cachePersistGen = 0;
+
   Future<void> flushRemoteCache() async {
     _cachePersistTimer?.cancel();
+    // Load শেষ হওয়ার আগে pause হলে ফাঁকা তালিকা দিয়ে ভালো
+    // cache overwrite করা যাবে না।
+    if (!cacheLoaded) return;
     await _persistRemoteCache();
   }
 
@@ -407,22 +412,40 @@ class Store extends ChangeNotifier {
 
   static const int kMaxCachedQuestions = 25000;
   Future<void> _persistRemoteCache() async {
+    if (!cacheLoaded) return;
+    final int gen = ++_cachePersistGen;
     try {
       // পুরো bank (১.৬ লাখ+) একটা SharedPreferences string-এ রাখলে
       // OOM হয়। Cache cap: শেষ ২৫ হাজারই persist, বাকি বিষয়
       // খুললে pack আবার আসে। In-memory তালিকা অক্ষত থাকে।
-      final List<Question> toCache = _remoteQuestions.length >
-              kMaxCachedQuestions
+      List<Question> toCache = _remoteQuestions.length > kMaxCachedQuestions
           ? _remoteQuestions
               .sublist(_remoteQuestions.length - kMaxCachedQuestions)
           : _remoteQuestions;
-      final List<Map<String, dynamic>> rows =
-          toCache.map((Question q) => q.toJson()).toList();
       final List<String> tombs = _tombstoneIds.toList();
-      final String encoded = await compute(
+      String encoded = await compute(
         _encodeRemoteCache,
-        <String, dynamic>{'questions': rows, 'tombstones': tombs},
+        <String, dynamic>{
+          'questions': toCache.map((Question q) => q.toJson()).toList(),
+          'tombstones': tombs,
+        },
       );
+      // SharedPreferences-এর পুরো file একবারে memory-তে ওঠে:
+      // cache string বড় হলে পরের startup-এই OOM/'প্রশ্ন আসেনি'।
+      // তাই encoded আকার ৮ MB-এর মধ্যে রাখা হয় (শেষের প্রশ্নগুলোই
+      // থাকে, বাকি বিষয় খুললে pack আবার আসে)।
+      while (encoded.length > 8 * 1024 * 1024 && toCache.length > 100) {
+        toCache = toCache.sublist(toCache.length ~/ 2);
+        encoded = await compute(
+          _encodeRemoteCache,
+          <String, dynamic>{
+            'questions': toCache.map((Question q) => q.toJson()).toList(),
+            'tombstones': tombs,
+          },
+        );
+      }
+      // এর মধ্যে নতুন persist শুরু হলে পুরনো encode লিখবে না।
+      if (gen != _cachePersistGen) return;
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final bool ok = await prefs.setString(_remoteCacheKey, encoded);
       cacheSaveFailed.value = !ok;
@@ -452,7 +475,16 @@ class Store extends ChangeNotifier {
             old.answer != q.answer ||
             old.explanation != q.explanation ||
             old.chapter != q.chapter ||
-            old.options.length != q.options.length) {
+            old.subject != q.subject ||
+            old.classNo != q.classNo ||
+            old.division != q.division ||
+            old.source != q.source ||
+            old.type != q.type ||
+            old.board != q.board ||
+            old.year != q.year ||
+            old.institution != q.institution ||
+            old.sourceLabel != q.sourceLabel ||
+            old.options.join('\u0001') != q.options.join('\u0001')) {
           changed = true;
           break;
         }
@@ -501,8 +533,8 @@ class Store extends ChangeNotifier {
                 optionOrder: local[s.id]!.optionOrder,
               ))
         .toList();
-    await _saveSets();
     notifyListeners();
+    _persistSetsInBackground();
   }
 
   Future<void> applySyncedMarks(Map<String, String> r, Map<String, String> pr,
@@ -528,7 +560,21 @@ class Store extends ChangeNotifier {
   /// তাই আলাদা অধ্যায়/source/type মিলিয়ে এক সেট বানানো যায়।
   final Set<String> selectedIds = <String>{};
 
-  Future<void> load() async {
+  Future<void>? _loadJob;
+  bool cacheLoaded = false;
+
+  /// Cache load একবারই; sync/banner সিদ্ধান্তের আগে এটা শেষ হওয়া
+  /// পর্যন্ত অপেক্ষা করতে হবে (আগে load চলার মধ্যেই refresh fail
+  /// হলে cache থাকা সত্ত্বেও 'প্রশ্ন আসেনি' banner এসে যেত)।
+  Future<void> load() => _loadJob ??= _loadInner().then((_) {
+        cacheLoaded = true;
+      }).catchError((Object e) {
+        // একবার fail হলে চিরকাল fail নয়: পরের call-এ আবার চেষ্টা।
+        _loadJob = null;
+        cacheLoaded = true;
+      });
+
+  Future<void> _loadInner() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? setRaw = prefs.getString(_settingsKey);
     bool fontMigrated = false;
@@ -647,12 +693,28 @@ class Store extends ChangeNotifier {
     );
   }
 
-  Future<void> _saveSets() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _setsKey,
-      jsonEncode(sets.map((QuestionSet s) => s.toJson()).toList()),
-    );
+  Future<bool> _saveSets() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      return await prefs.setString(
+        _setsKey,
+        jsonEncode(sets.map((QuestionSet s) => s.toJson()).toList()),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// সেট disk-এ লেখা background-এ: একই prefs ফাইলে বড় question
+  /// cache থাকায় লেখা ধীর হতে পারে, কিন্তু Save বাটন/UI কখনো
+  /// আটকে থাকবে না। ব্যর্থ হলে একবার আবার চেষ্টা হয়।
+  void _persistSetsInBackground() {
+    unawaited(() async {
+      if (!await _saveSets()) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await _saveSets();
+      }
+    }());
   }
 
   String newId() => DateTime.now().microsecondsSinceEpoch.toString();
@@ -729,15 +791,34 @@ class Store extends ChangeNotifier {
       set.questionIds.where((String id) => questionById(id) == null).length;
 
   Future<void> addSet(QuestionSet set) async {
+    // একই id আবার এলে duplicate নয়, নতুনটাই থাকবে।
+    sets.removeWhere((QuestionSet e) => e.id == set.id);
     sets.insert(0, set);
-    await _saveSets();
     notifyListeners();
+    _persistSetsInBackground();
   }
+
+  final Set<String> deletedSetIds = <String>{};
 
   Future<void> deleteSet(String id) async {
     sets.removeWhere((QuestionSet e) => e.id == id);
-    await _saveSets();
+    deletedSetIds.add(id);
     notifyListeners();
+    _persistSetsInBackground();
+    unawaited(_saveDeletedSetIds());
+  }
+
+  Future<void> _saveDeletedSetIds() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+          'examelia_deleted_sets_v1', deletedSetIds.toList());
+    } catch (_) {}
+  }
+
+  Future<void> clearDeletedSetIds(Set<String> done) async {
+    deletedSetIds.removeAll(done);
+    await _saveDeletedSetIds();
   }
 
   void toggleSelected(String id) {
@@ -832,6 +913,25 @@ class Store extends ChangeNotifier {
     } else {
       reactions[id] = value;
     }
+    dataVersion.value++;
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  /// Practice/Self Test-এর জন্য: একই value আবার এলে মুছবে না।
+  Future<void> setReactionValue(String id, String value) async {
+    if (value.isEmpty) {
+      reactions.remove(id);
+    } else {
+      reactions[id] = value;
+    }
+    dataVersion.value++;
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  Future<void> setReactionsBatch(Map<String, String> values) async {
+    reactions.addAll(values);
     dataVersion.value++;
     notifyListeners();
     await _saveMarks();

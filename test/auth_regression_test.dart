@@ -40,4 +40,22 @@ void main() {
     // MyChat-এর Web client ID Examelia-তে কখনো নয় (code 10 হয়)।
     expect(src, isNot(contains('37709995230-')));
   });
+
+  test('session expiry: backup + retry, login page only if truly gone', () {
+    // Backup copy থাকে, শুধু user sign out করলেই মোছে।
+    expect(src, contains("examelia_session_backup_v1"));
+    expect(src, contains('_clearStoredSession'));
+    // Token-refresh-এর নতুন session-ও backup-এ যায়।
+    expect(src, contains('unawaited(_persistSessionNow(state.session))'));
+    // Recover fail (weak internet) হলে login page নয়, retry হয়।
+    expect(src, contains('_scheduleRecoverRetry'));
+    expect(src, contains('AuthRetryableFetchException'));
+    // পুরনো session নতুনটাকে overwrite করতে পারে না।
+    expect(src, contains('existingExp > newExp'));
+    // একই account আগে এই ফোনে ঢুকে থাকলে setup gate আবার নয়।
+    expect(src, contains('_cachedUid == uid'));
+    // App-এ ফিরে এলে session recover চেষ্টা হয়।
+    final String main = File('lib/main.dart').readAsStringSync();
+    expect(main, contains('AuthController.instance.checkSession()'));
+  });
 }

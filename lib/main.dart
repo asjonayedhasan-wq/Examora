@@ -65,8 +65,8 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Update check startup/login-এর পথে নয়, একটু পরে।
-      unawaited(Future<void>.delayed(const Duration(seconds: 6),
-          () => checkExameliaUpdate()));
+      unawaited(Future<void>.delayed(
+          const Duration(seconds: 6), () => checkExameliaUpdate()));
     });
   }
 
@@ -80,6 +80,9 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(checkExameliaUpdate());
+      // ফিরে এলে session যাচাই/recover: weak internet-এও login
+      // থাকবে, stored session থাকলে login page আসবে না।
+      unawaited(AuthController.instance.checkSession());
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -598,6 +601,10 @@ void _showUpdateRequiredDialog(
           ),
         ),
         actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(),
+            child: Text(tr('পরে', 'Later')),
+          ),
           FilledButton(
             onPressed: () => unawaited(_downloadUpdate(c, apkArm64, apkArm32)),
             child: Text(tr('এখনই আপডেট করো', 'Update now')),

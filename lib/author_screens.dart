@@ -123,7 +123,10 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _dashError = e.toString());
+      if (mounted) {
+        setState(() => _dashError =
+            'Dashboard আসেনি। Refresh চাপো। (${friendlyAuthError(e)})');
+      }
     } finally {
       _dashLoading = false;
       if (mounted) setState(() {});
@@ -805,7 +808,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         () => push(const AuthorBulkImportScreen())),
                     action(
                         Icons.functions,
-                        tr('সূত্র / Passage / File storage', 'Formulas / Passage / file storage'),
+                        tr('সূত্র / Passage / File storage',
+                            'Formulas / Passage / file storage'),
                         tr('সূত্র/Passage JSON bucket-এ আপলোড',
                             'Upload formula JSON'),
                         modeColor(
@@ -2893,7 +2897,7 @@ class _AuthorFileStorageUploadScreenState
   final TextEditingController _json = TextEditingController();
   final List<String> _results = <String>[];
   bool _busy = false;
-  bool _merge = true;
+  bool _merge = false;
   String _progress = '';
 
   @override
@@ -2933,7 +2937,8 @@ class _AuthorFileStorageUploadScreenState
               'আবার Run করো (author আপলোডের অনুমতি ওখানেই আছে)।'
           : '';
       if (mounted) {
-        setState(() => _results.insert(0, '$name: ✗ $msg$hint'));
+        setState(() =>
+            _results.insert(0, '$name: ✗ আপলোড হয়নি। আবার চেষ্টা করো।$hint'));
       }
     }
   }
@@ -2968,12 +2973,16 @@ class _AuthorFileStorageUploadScreenState
           await _uploadText(file.name, utf8.decode(bytes));
         } catch (e) {
           if (mounted) {
-            setState(() => _results.insert(0, '${file.name}: ✗ $e'));
+            setState(() => _results.insert(
+                0, '${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।'));
           }
         }
       }
     } catch (e) {
-      if (mounted) setState(() => _results.insert(0, '✗ $e'));
+      if (mounted) {
+        setState(
+            () => _results.insert(0, '✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।'));
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -2995,8 +3004,8 @@ class _AuthorFileStorageUploadScreenState
     return Scaffold(
       appBar: AppBar(
           leading: exameliaBackButton(context),
-          title: Text(tr(
-              'সূত্র / Passage / File storage আপলোড', 'Formulas / Passage / file storage upload'))),
+          title: Text(tr('সূত্র / Passage / File storage আপলোড',
+              'Formulas / Passage / file storage upload'))),
       body: _managementColumn(ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
