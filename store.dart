@@ -1,0 +1,1233 @@
+// Examelia local storage (offline, phone-er vitorei thake).
+// shared_preferences diye JSON hisebe question ar set save hoy.
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'data.dart';
+import 'theme.dart';
+
+// Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
+// এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
+// ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
+// ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
+bool classVisibleIn(int storedClassNo, int wantClassNo) {
+  final int stored = normalizeClassNo(storedClassNo);
+  final int want = normalizeClassNo(wantClassNo);
+  if (stored == want) return true;
+  // একমুখী alias: Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে,
+  // কিন্তু HSC প্রশ্ন Admission-এ কখনোই নয়।
+  return stored == 13 && want == 11;
+}
+
+List<int> visibleClassNos(int wantClassNo) {
+  final int want = normalizeClassNo(wantClassNo);
+  if (want == 9) return const <int>[9, 10];
+  if (want == 11) return const <int>[11, 12, 13];
+  if (want == 13) return const <int>[13]; // Admission: শুধু Admission
+  return <int>[want];
+}
+
+List<String>? knownChapters(String subject, int classNo) {
+  final int c = normalizeClassNo(classNo);
+  return subjectChapters['$subject|$c'] ??
+      (c == 13 ? subjectChapters['$subject|11'] : null) ??
+      (c == 11 ? subjectChapters['$subject|13'] : null);
+}
+
+/// প্রশ্নটা [wantSubject]-এর ভেতরে দেখাবে কিনা — Admission
+/// (HSC ভেতরে) আর English Version (আলাদা tile) নিয়মসহ।
+/// English Version tile-এ শুধু English Version প্রশ্ন; বাংলা
+/// tile-এ English Version প্রশ্ন নয় (filter-এ আলাদা করে
+/// চালু করলে QuestionScreen-এ দেখা যাবে)।
+bool questionMatchesSubject(Question q, int wantClassNo, String wantSubject) {
+  final bool evQ =
+      questionIsEnglishVersion(q.subject, q.sourceLabel, q.division);
+  final String? banglaOfEv = banglaSubjectForEnglishVersion(wantSubject);
+  if (banglaOfEv != null) {
+    if (!evQ) return false;
+    return q.subject == wantSubject ||
+        subjectMatchesInClass(q.classNo, q.subject, wantClassNo, banglaOfEv);
+  }
+  if (evQ) return false;
+  return subjectMatchesInClass(q.classNo, q.subject, wantClassNo, wantSubject);
+}
+
+class Question {
+  Question({
+    required this.id,
+    required this.classNo,
+    required this.division,
+    required this.subject,
+    required this.chapter,
+    required this.source,
+    required this.type,
+    required this.stem,
+    required this.options,
+    this.board = '',
+    this.year = '',
+    this.institution = '',
+    this.answer = '',
+    this.explanation = '',
+    this.sourceLabel = '',
+  });
+
+  final String id;
+  int classNo;
+  String division; // ক্লাস ১-৮ হলে ফাঁকা
+  String subject;
+  String chapter;
+  String source; // general / textbook / board / school / college
+  String type; // mcq / cq / short
+  String stem;
+  List<String> options; // MCQ হলে ৪টি, নাহলে ফাঁকা
+  String board; // source == board হলে বোর্ডের নাম
+  String year;
+  String institution; // স্কুল/কলেজের নাম
+  String answer; // উত্তর (বইয়ের উত্তরমালা থেকে বা নিজে দেওয়া); না থাকলে ফাঁকা
+  String
+      explanation; // MCQ ব্যাখ্যা (Practice/উত্তর দেখায়; paper/PDF-তে কখনো নয়)
+  String sourceLabel; // লেখক/প্রকাশনীর নাম (Supabase থেকে এলে); না থাকলে ফাঁকা
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'classNo': classNo,
+      'division': division,
+      'subject': subject,
+      'chapter': chapter,
+      'source': source,
+      'type': type,
+      'stem': stem,
+      'options': options,
+      'board': board,
+      'year': year,
+      'institution': institution,
+      'answer': answer,
+      'explanation': explanation,
+      'sourceLabel': sourceLabel,
+    };
+  }
+
+  factory Question.fromJson(Map<String, dynamic> j) {
+    // Import JSON-এ classNo সংখ্যা বা লেখা ("9"/"৯") দুইভাবেই আসতে পারে,
+    // options-ও list বা লেখা হতে পারে — কোনোটাতেই crash নয়।
+    final dynamic rawOptions = j['options'];
+    final List<dynamic> optionList = rawOptions is List
+        ? rawOptions
+        : (rawOptions == null || rawOptions.toString().trim().isEmpty)
+            ? <dynamic>[]
+            : rawOptions
+                .toString()
+                .split(RegExp(r'\n|\|'))
+                .where((String e) => e.trim().isNotEmpty)
+                .toList();
+    int parseClass(dynamic v) {
+      if (v is num) return v.toInt();
+      const Map<String, String> bn = <String, String>{
+        '০': '0',
+        '১': '1',
+        '২': '2',
+        '৩': '3',
+        '৪': '4',
+        '৫': '5',
+        '৬': '6',
+        '৭': '7',
+        '৮': '8',
+        '৯': '9',
+      };
+      String t = (v ?? '').toString();
+      bn.forEach((String k, String val) => t = t.replaceAll(k, val));
+      return int.tryParse(t.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1;
+    }
+
+    // JSON-এ figure/image field থাকলে stem-এ [figure:...] হয়ে
+    // ঢোকে — আলাদা DB column ছাড়াই sync/PDF-এ চিত্র থাকে।
+    String stemText = (j['stem'] ?? '').toString();
+    final String figure =
+        (j['figure'] ?? j['image'] ?? j['imageUrl'] ?? j['image_url'] ?? '')
+            .toString()
+            .trim();
+    if (figure.isNotEmpty && !stemText.contains('[figure:')) {
+      stemText = '$stemText\n[figure:$figure]';
+    }
+    return Question(
+      id: remapQuestionId((j['id'] ?? '').toString().trim()),
+      classNo: normalizeClassNo(parseClass(j['classNo'] ?? j['class_no'])),
+      division: (j['division'] ?? '').toString(),
+      subject: canonicalSubject((j['subject'] ?? '').toString()),
+      chapter: (j['chapter'] ?? '').toString(),
+      source: (j['source'] ?? 'general').toString(),
+      type: (j['type'] ?? 'mcq').toString(),
+      stem: stemText,
+      options: optionList.map((dynamic e) => e.toString()).toList(),
+      board: (j['board'] ?? '').toString(),
+      year: (j['year'] ?? '').toString(),
+      institution: (j['institution'] ?? '').toString(),
+      answer: (j['answer'] ?? '').toString(),
+      explanation: (j['explanation'] ?? '').toString(),
+      sourceLabel: (j['sourceLabel'] ?? j['source_label'] ?? '').toString(),
+    );
+  }
+}
+
+class QuestionSet {
+  QuestionSet({
+    required this.id,
+    required this.name,
+    required this.questionIds,
+    required this.createdAt,
+    this.optionOrder = const <String, List<int>>{},
+  });
+
+  final String id;
+  String name;
+  List<String> questionIds;
+  final int createdAt; // millisecondsSinceEpoch
+
+  /// Set ক/খ/গ/ঘ-র অপশন ক্রম: questionId -> মূল অপশনের index ক্রম।
+  /// সেভ থাকে বলে পরে খুললেও ছাপানো paper-এর সঙ্গে উত্তরমালা মেলে।
+  final Map<String, List<int>> optionOrder;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'questionIds': questionIds,
+      'createdAt': createdAt,
+      if (optionOrder.isNotEmpty) 'optionOrder': optionOrder,
+    };
+  }
+
+  factory QuestionSet.fromJson(Map<String, dynamic> j) {
+    final List<dynamic> rawIds =
+        (j['questionIds'] as List<dynamic>?) ?? <dynamic>[];
+    return QuestionSet(
+      id: (j['id'] ?? '').toString(),
+      name: (j['name'] ?? '').toString(),
+      // পুরনো c10/c12 id SSC/HSC মূল id-তে, duplicate বাদ।
+      questionIds: rawIds
+          .map((dynamic e) => remapQuestionId(e.toString()))
+          .toSet()
+          .toList(),
+      createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+      optionOrder:
+          ((j['optionOrder'] as Map<String, dynamic>?) ?? <String, dynamic>{})
+              .map((String k, dynamic v) => MapEntry<String, List<int>>(
+                  remapQuestionId(k),
+                  ((v as List<dynamic>?) ?? <dynamic>[])
+                      .map((dynamic e) => (e as num).toInt())
+                      .toList())),
+    );
+  }
+}
+
+/// আগে বইয়ের প্রশ্ন app-এর ভিতরে built-in ছিল; migration-এর পর
+/// সব প্রশ্ন Supabase database-এ, app হালকা। পুরনো code যাতে না
+/// ভাঙে সেজন্য ফাঁকা তালিকা ফেরত দেয়।
+List<Question> allBuiltInQuestions() => const <Question>[];
+
+class Store extends ChangeNotifier {
+  Store._();
+  static final Store instance = Store._();
+
+  static const String _questionsKey = 'examelia_questions_v1';
+  static const String _setsKey = 'examelia_sets_v1';
+  static const String _settingsKey = 'examelia_settings_v1';
+  static const String _marksKey = 'examelia_marks_v1';
+  static const String _remoteCacheKey = 'examelia_remote_cache_v1';
+
+  /// Download করা বিষয়ের pack আলাদা key-তে (বিষয়প্রতি): পুরো
+  /// bank-এর এক cache-এ cap/8MB halving-এ আগের download করা
+  /// বিষয় বাদ পড়ে exit/re-enter-এ হারিয়ে যেত (akter,
+  /// ২০২৬-১২-২১)। এখন download করা বিষয় offline-এ থেকেই যাবে,
+  /// আবার download লাগবে না।
+  static const String _packIndexKey = 'examelia_pack_cache_index_v2';
+  static String _packCacheKey(String subjectKey) =>
+      'examelia_pack_cache_v2_$subjectKey';
+  final Set<String> _downloadedSubjects = <String>{};
+  static String subjectCacheKey(int classNo, String subject) =>
+      '$classNo|$subject';
+  static const String _selfTestKey = 'examelia_selftest_history_v1';
+
+  /// Examelia watermark: default ON, শুধু Settings থেকে বদলানো যায়।
+  bool watermarkEnabled = true;
+
+  /// Self Test ইতিহাস (তারিখ/বিষয়/score/ভুল প্রশ্নের id)।
+  List<Map<String, dynamic>> selfTestHistory = <Map<String, dynamic>>[];
+
+  /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়,
+  /// ভাষা 'bn' (বাংলা) / 'en' (English)।
+  String themeName = 'white';
+  double fontScale = 1.15; // default Small; বড় scale আগের মতোই আছে
+  String language = 'bn'; // নতুন user/first open: বাংলা default
+
+  /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
+  final Map<String, String> reactions = <String, String>{}; // got/wrong/doubt
+  final Map<String, String> priorities = <String, String>{}; // high/medium/low
+  final Map<String, int> ratings = <String, int>{}; // 0-5
+
+  List<Question> questions = <Question>[];
+
+  /// প্রশ্ন/marks বদলালে বাড়ে — তালিকা screen শুধু তখনই rebuild হয়,
+  /// background sync-এর অন্য notify-তে নয়।
+  final ValueNotifier<int> dataVersion = ValueNotifier<int>(0);
+
+  /// Select বদলালে বাড়ে — শুধু select বক্স আর নিচের বার rebuild হয়,
+  /// পুরো প্রশ্নের তালিকা নয় (আগে এক tap-এ পুরো screen + সব প্রশ্ন
+  /// scan হতো, তাই select দেরিতে দেখাত, দ্বিতীয় tap-এ deselect হতো)।
+  final ValueNotifier<int> selectionVersion = ValueNotifier<int>(0);
+  void _bumpSelection() => selectionVersion.value++;
+
+  /// প্রতি প্রশ্নের নিজস্ব select notifier: একটা প্রশ্ন select করলে
+  /// শুধু ওই কার্ডের বক্সটাই rebuild হয় — তালিকার সব কার্ডের বক্স নয়
+  /// (১৩–১৫টা select-এর পর প্রতিটা tap-এ সব বক্স rebuild হয়ে
+  /// স্লো লাগত, akter ২০২৬-১২-২১)।
+  final Map<String, ValueNotifier<bool>> _selectionNotifiers =
+      <String, ValueNotifier<bool>>{};
+  ValueNotifier<bool> selectionNotifier(String id) =>
+      _selectionNotifiers.putIfAbsent(
+          id, () => ValueNotifier<bool>(selectedIds.contains(id)));
+  void _syncSelectionNotifier(String id) {
+    final ValueNotifier<bool>? n = _selectionNotifiers[id];
+    if (n != null) n.value = selectedIds.contains(id);
+  }
+
+  /// Marks (reaction/priority/star) বদলালে বাড়ে — কার্ডের marks সারি
+  /// শুধু তখনই rebuild হয়, Store-এর যেকোনো notify-তে নয়।
+  final ValueNotifier<int> marksVersion = ValueNotifier<int>(0);
+  List<QuestionSet> sets = <QuestionSet>[];
+
+  /// নিজের যোগ করা প্রশ্ন (ফোনে সেভ থাকে) আর Supabase থেকে আসা
+  /// প্রকাশিত প্রশ্ন (cache থাকে, offline-এও দেখা যায়)।
+  List<Question> _localQuestions = <Question>[];
+  List<Question> _remoteQuestions = <Question>[];
+  Set<String> _tombstoneIds = <String>{};
+
+  /// id দিয়ে সরাসরি খোঁজা (৭৫ হাজার প্রশ্নে linear scan নয়)।
+  Map<String, Question> _byId = <String, Question>{};
+
+  /// class|subject index: chapter/subject খুললে শুধু ওই বিষয়ের
+  /// প্রশ্নই scan হয়, পুরো ৭৫ হাজার নয়। Data বদলালে একবার তৈরি।
+  Map<String, List<Question>> _subjectIndex = <String, List<Question>>{};
+  Map<String, Set<String>> _subjectDivisions = <String, Set<String>>{};
+
+  /// (subject, EV?, class, division) -> count, একবার হিসাব।
+  Map<(String, bool, int, String), int> groupCounts =
+      <(String, bool, int, String), int>{};
+  int subjectCount = 0;
+  int chapterCount = 0;
+
+  final Map<String, List<String>> _subjectsCache = <String, List<String>>{};
+  final Map<String, List<String>> _chaptersCache = <String, List<String>>{};
+
+  /// শুধু এই class+subject-এর প্রশ্ন (Admission HSC-তে, EV জোড়াসহ)।
+  List<Question> questionsForSubject(int classNo, String subject) {
+    classNo = normalizeClassNo(classNo);
+    final Set<String> names = <String>{subject};
+    final String? bangla = banglaSubjectForEnglishVersion(subject);
+    if (bangla != null) names.add(bangla);
+    final String? ev = englishVersionName(subject);
+    if (ev != null) names.add(ev);
+    final List<Question> out = <Question>[];
+    for (final int c in visibleClassNos(classNo)) {
+      for (final String n in names) {
+        final List<Question>? list = _subjectIndex['$c|$n'];
+        if (list != null) out.addAll(list);
+      }
+      if (c == 13 && classNo == 11) {
+        for (final String n in admissionSubjectsForHsc(subject)) {
+          if (names.contains(n)) continue;
+          final List<Question>? list = _subjectIndex['13|$n'];
+          if (list != null) out.addAll(list);
+        }
+      }
+    }
+    return out;
+  }
+
+  bool hasSubjectQuestions(int classNo, String subject) =>
+      questionsForSubject(classNo, subject).isNotEmpty;
+
+  /// নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
+  /// একই id হলে Supabase-এরটাই জেতে; tombstone থাকলে প্রশ্নটা সরে যায়।
+  void _rebuildQuestions() {
+    final Map<String, Question> byId = <String, Question>{};
+    final List<String> order = <String>[];
+    void put(Question q) {
+      if (!byId.containsKey(q.id)) order.add(q.id);
+      byId[q.id] = q;
+    }
+
+    for (final Question q in _localQuestions) {
+      put(q);
+    }
+    for (final Question q in _remoteQuestions) {
+      put(q);
+    }
+    questions = order
+        .where((String id) => !_tombstoneIds.contains(id))
+        .map((String id) => byId[id]!)
+        .toList();
+    _byId = <String, Question>{for (final Question q in questions) q.id: q};
+    // Index/count এক pass-এ; screen build-এ আর পুরো scan নয়।
+    _subjectIndex = <String, List<Question>>{};
+    _subjectDivisions = <String, Set<String>>{};
+    groupCounts = <(String, bool, int, String), int>{};
+    final Set<String> subs = <String>{};
+    final Set<String> chaps = <String>{};
+    for (final Question q in questions) {
+      final int c = normalizeClassNo(q.classNo);
+      (_subjectIndex['$c|${q.subject}'] ??= <Question>[]).add(q);
+      (_subjectDivisions['$c|${q.subject}'] ??= <String>{}).add(q.division);
+      final (String, bool, int, String) key = (
+        q.subject,
+        questionIsEnglishVersion(q.subject, q.sourceLabel, q.division),
+        c,
+        q.division,
+      );
+      groupCounts[key] = (groupCounts[key] ?? 0) + 1;
+      if (q.subject.isNotEmpty) subs.add(q.subject);
+      chaps.add('${q.subject}|${q.chapter}');
+    }
+    subjectCount = subs.length;
+    chapterCount = chaps.length;
+    _subjectsCache.clear();
+    _chaptersCache.clear();
+    dataVersion.value++;
+  }
+
+  /// Supabase sync-এর পর নতুন তালিকা বসায় আর cache করে রাখে।
+  Future<void> applyRemoteQuestions(
+    List<Question> remote,
+    Set<String> tombstones, {
+    bool persist = true,
+  }) async {
+    _remoteQuestions = remote;
+    _tombstoneIds = tombstones.map(remapQuestionId).toSet();
+    _rebuildQuestions();
+    notifyListeners();
+    // Cache লেখা UI আটকাবে না: page-এর পর page merge এলেও
+    // পুরো cache বারবার encode না করে ২ সেকেন্ডে একবার,
+    // আলাদা isolate-এ encode হয়ে background-এ সেভ হয়।
+    if (!persist) return;
+    _scheduleCachePersist();
+  }
+
+  Timer? _cachePersistTimer;
+
+  /// Cache সেভ ব্যর্থ হলে true — UI সতর্কতা দেখাতে পারে।
+  final ValueNotifier<bool> cacheSaveFailed = ValueNotifier<bool>(false);
+
+  /// App বন্ধ/background-এ যাওয়ার আগে cache এখনই লিখে ফেলো।
+  int _cachePersistGen = 0;
+
+  Future<void> flushRemoteCache() async {
+    _cachePersistTimer?.cancel();
+    // Load শেষ হওয়ার আগে pause হলে ফাঁকা তালিকা দিয়ে ভালো
+    // cache overwrite করা যাবে না।
+    if (!cacheLoaded) return;
+    await _persistRemoteCache();
+  }
+
+  void _scheduleCachePersist() {
+    _cachePersistTimer?.cancel();
+    _cachePersistTimer = Timer(const Duration(seconds: 5), () {
+      unawaited(_persistRemoteCache());
+    });
+  }
+
+  static const int kMaxCachedQuestions = 25000;
+  Future<void> _persistRemoteCache() async {
+    if (!cacheLoaded) return;
+    final int gen = ++_cachePersistGen;
+    try {
+      // পুরো bank (১.৬ লাখ+) একটা SharedPreferences string-এ রাখলে
+      // OOM হয়। Cache cap: শেষ ২৫ হাজারই persist, বাকি বিষয়
+      // খুললে pack আবার আসে। In-memory তালিকা অক্ষত থাকে।
+      // Download করা বিষয় আলাদা pack cache-এ থাকে — এই সাধারণ
+      // cache-এর cap-এ সেগুলো বাদ/দ্বিগুণ হবে না।
+      final List<Question> rest = _remoteQuestions
+          .where((Question q) => !_downloadedSubjects
+              .contains(subjectCacheKey(q.classNo, q.subject)))
+          .toList();
+      List<Question> toCache = rest.length > kMaxCachedQuestions
+          ? rest.sublist(rest.length - kMaxCachedQuestions)
+          : rest;
+      final List<String> tombs = _tombstoneIds.toList();
+      String encoded = await compute(
+        _encodeRemoteCache,
+        <String, dynamic>{
+          'questions': toCache.map((Question q) => q.toJson()).toList(),
+          'tombstones': tombs,
+        },
+      );
+      // SharedPreferences-এর পুরো file একবারে memory-তে ওঠে:
+      // cache string বড় হলে পরের startup-এই OOM/'প্রশ্ন আসেনি'।
+      // তাই encoded আকার ৮ MB-এর মধ্যে রাখা হয় (শেষের প্রশ্নগুলোই
+      // থাকে, বাকি বিষয় খুললে pack আবার আসে)।
+      while (encoded.length > 8 * 1024 * 1024 && toCache.length > 100) {
+        toCache = toCache.sublist(toCache.length ~/ 2);
+        encoded = await compute(
+          _encodeRemoteCache,
+          <String, dynamic>{
+            'questions': toCache.map((Question q) => q.toJson()).toList(),
+            'tombstones': tombs,
+          },
+        );
+      }
+      // এর মধ্যে নতুন persist শুরু হলে পুরনো encode লিখবে না।
+      if (gen != _cachePersistGen) return;
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final bool ok = await prefs.setString(_remoteCacheKey, encoded);
+      cacheSaveFailed.value = !ok;
+    } catch (_) {
+      // Cache ব্যর্থ হলে (web quota) নীরবে নয় — flag দিয়ে জানানো হয়।
+      cacheSaveFailed.value = true;
+    }
+  }
+
+  List<Question> get remoteQuestions =>
+      List<Question>.unmodifiable(_remoteQuestions);
+  Set<String> get tombstoneIds => Set<String>.unmodifiable(_tombstoneIds);
+  int get remoteCount => _remoteQuestions.length;
+
+  /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
+  Future<void> mergeRemotePack(List<Question> pack, Set<String> tombstones,
+      {bool persist = true, bool subjectPack = false}) async {
+    // Background sync-এ একই প্রশ্ন আবার এলে পুরো তালিকা rebuild +
+    // screen refilter হবে না — tap/keyboard আটকাবে না।
+    bool changed = tombstones.length != _tombstoneIds.length ||
+        !tombstones.containsAll(_tombstoneIds);
+    if (!changed) {
+      for (final Question q in pack) {
+        final Question? old = _byId[q.id];
+        if (old == null ||
+            old.stem != q.stem ||
+            old.answer != q.answer ||
+            old.explanation != q.explanation ||
+            old.chapter != q.chapter ||
+            old.subject != q.subject ||
+            old.classNo != q.classNo ||
+            old.division != q.division ||
+            old.source != q.source ||
+            old.type != q.type ||
+            old.board != q.board ||
+            old.year != q.year ||
+            old.institution != q.institution ||
+            old.sourceLabel != q.sourceLabel ||
+            old.options.join('\u0001') != q.options.join('\u0001')) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) {
+      // প্রশ্ন একই থাকলেও download করা বিষয় pack cache-এ
+      // নিশ্চিতভাবে লিখে রাখো (আগেরবার cap-এ বাদ পড়ে থাকতে পারে)।
+      if (subjectPack) await _persistSubjectPacks(pack);
+      return;
+    }
+    final Map<String, Question> byId = <String, Question>{
+      for (final Question q in _remoteQuestions) q.id: q,
+    };
+    for (final Question q in pack) {
+      byId[q.id] = q;
+    }
+    await applyRemoteQuestions(
+        byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
+        persist: persist);
+    if (subjectPack) await _persistSubjectPacks(pack);
+  }
+
+  /// Download করা বিষয়ের সব প্রশ্ন (memory-র পুরো বিষয় তালিকা)
+  /// বিষয়প্রতি আলাদা key-তে সঙ্গে সঙ্গে লেখা — debounce নয়,
+  /// তাই download শেষে app বন্ধ করলেও offline cache থাকবে।
+  Future<void> _persistSubjectPacks(List<Question> pack) async {
+    try {
+      final Set<String> keys = <String>{
+        for (final Question q in pack) subjectCacheKey(q.classNo, q.subject),
+      };
+      if (keys.isEmpty) return;
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      for (final String key in keys) {
+        final List<Question> all = _remoteQuestions
+            .where((Question q) =>
+                subjectCacheKey(q.classNo, q.subject) == key &&
+                !_tombstoneIds.contains(q.id))
+            .toList();
+        if (all.isEmpty) continue;
+        final String encoded = await compute(
+          _encodeRemoteCache,
+          <String, dynamic>{
+            'questions': all.map((Question q) => q.toJson()).toList(),
+            'tombstones': <String>[],
+          },
+        );
+        final bool ok = await prefs.setString(_packCacheKey(key), encoded);
+        if (ok) {
+          _downloadedSubjects.add(key);
+        } else {
+          cacheSaveFailed.value = true;
+        }
+      }
+      await prefs.setString(
+          _packIndexKey, jsonEncode(_downloadedSubjects.toList()));
+    } catch (_) {
+      cacheSaveFailed.value = true;
+    }
+  }
+
+  /// লুকানো/মোছা প্রশ্ন cache থেকে সরায় (পুরো sync ছাড়াই)।
+  Future<void> removeRemoteQuestions(Set<String> ids) async {
+    final Set<String> want = ids.map(remapQuestionId).toSet();
+    _remoteQuestions =
+        _remoteQuestions.where((Question q) => !want.contains(q.id)).toList();
+    _tombstoneIds = <String>{..._tombstoneIds, ...want};
+    _rebuildQuestions();
+    notifyListeners();
+    await applyRemoteQuestions(_remoteQuestions, _tombstoneIds);
+  }
+
+  /// Account sync থেকে আসা set/marks বসায় (local-এও সেভ থাকে, offline চলবে)।
+  Future<void> applySyncedSets(List<QuestionSet> synced) async {
+    // Account sync-এ optionOrder থাকে না — local-এরটা id ধরে বাঁচিয়ে রাখো,
+    // নাহলে Set ক/খ-র অপশন ক্রম হারিয়ে উত্তরমালা মিলবে না।
+    final Map<String, QuestionSet> local = <String, QuestionSet>{
+      for (final QuestionSet s in sets) s.id: s
+    };
+    sets = synced
+        .map((QuestionSet s) => s.optionOrder.isNotEmpty ||
+                local[s.id] == null ||
+                local[s.id]!.optionOrder.isEmpty
+            ? s
+            : QuestionSet(
+                id: s.id,
+                name: s.name,
+                questionIds: s.questionIds,
+                createdAt: s.createdAt,
+                optionOrder: local[s.id]!.optionOrder,
+              ))
+        .toList();
+    notifyListeners();
+    _persistSetsInBackground();
+  }
+
+  Future<void> applySyncedMarks(Map<String, String> r, Map<String, String> pr,
+      Map<String, int> ra) async {
+    reactions
+      ..clear()
+      ..addAll(r.map((String k, String v) =>
+          MapEntry<String, String>(remapQuestionId(k), v)));
+    priorities
+      ..clear()
+      ..addAll(pr.map((String k, String v) =>
+          MapEntry<String, String>(remapQuestionId(k), v)));
+    ratings
+      ..clear()
+      ..addAll(ra.map(
+          (String k, int v) => MapEntry<String, int>(remapQuestionId(k), v)));
+    await _saveMarks();
+    dataVersion.value++;
+    notifyListeners();
+  }
+
+  /// সিলেক্ট করা প্রশ্নের id — filter বদলালেও থেকে যায়,
+  /// তাই আলাদা অধ্যায়/source/type মিলিয়ে এক সেট বানানো যায়।
+  final Set<String> selectedIds = <String>{};
+
+  Future<void>? _loadJob;
+  bool cacheLoaded = false;
+
+  /// Cache load একবারই; sync/banner সিদ্ধান্তের আগে এটা শেষ হওয়া
+  /// পর্যন্ত অপেক্ষা করতে হবে (আগে load চলার মধ্যেই refresh fail
+  /// হলে cache থাকা সত্ত্বেও 'প্রশ্ন আসেনি' banner এসে যেত)।
+  Future<void> load() => _loadJob ??= _loadInner().then((_) {
+        cacheLoaded = true;
+      }).catchError((Object e) {
+        // একবার fail হলে চিরকাল fail নয়: পরের call-এ আবার চেষ্টা।
+        _loadJob = null;
+        cacheLoaded = true;
+      });
+
+  Future<void> _loadInner() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? setRaw = prefs.getString(_settingsKey);
+    bool fontMigrated = false;
+    if (setRaw != null && setRaw.isNotEmpty) {
+      try {
+        final Map<String, dynamic> j =
+            jsonDecode(setRaw) as Map<String, dynamic>;
+        themeName = (j['theme'] ?? 'white').toString();
+        // আগের Extra Large (1.35) এখন Normal/default; পুরোনো saved
+        // মাপ একবারই একই অনুপাতে বড় করে নেওয়া হয়।
+        final double savedFont = (j['fontScale'] as num?)?.toDouble() ?? 1.12;
+        final int fontVersion = (j['fontScaleVersion'] as num?)?.toInt() ?? 1;
+        fontScale = (fontVersion >= 3
+                ? savedFont
+                : fontVersion == 2
+                    ? savedFont * 1.35 / 1.25
+                    : savedFont * 1.35 / 1.12)
+            .clamp(1.05, 1.65);
+        // v4: আগের default Normal (1.35) একবার Small (1.15) হবে;
+        // নিজে বাছা অন্য মাপ বদলাবে না।
+        if (fontVersion < 4 && (fontScale - 1.35).abs() < 0.03) {
+          fontScale = 1.15;
+        }
+        fontMigrated = fontVersion < 4;
+        language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
+        watermarkEnabled = j['watermark'] != false;
+      } catch (_) {}
+    }
+    currentPalette = paletteFor(themeName);
+    if (fontMigrated) await _saveSettings();
+    final String? marksRaw = prefs.getString(_marksKey);
+    if (marksRaw != null && marksRaw.isNotEmpty) {
+      try {
+        final Map<String, dynamic> j =
+            jsonDecode(marksRaw) as Map<String, dynamic>;
+        (j['reactions'] as Map<String, dynamic>? ?? <String, dynamic>{})
+            .forEach((String k, dynamic v) =>
+                reactions[remapQuestionId(k)] = v.toString());
+        (j['priorities'] as Map<String, dynamic>? ?? <String, dynamic>{})
+            .forEach((String k, dynamic v) =>
+                priorities[remapQuestionId(k)] = v.toString());
+        (j['ratings'] as Map<String, dynamic>? ?? <String, dynamic>{}).forEach(
+            (String k, dynamic v) =>
+                ratings[remapQuestionId(k)] = (v as num?)?.toInt() ?? 0);
+      } catch (_) {}
+    }
+    final String? qRaw = prefs.getString(_questionsKey);
+    if (qRaw != null && qRaw.isNotEmpty) {
+      try {
+        final List<dynamic> list = jsonDecode(qRaw) as List<dynamic>;
+        _localQuestions = list
+            .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } catch (_) {
+        _localQuestions = <Question>[];
+      }
+    }
+    final String? remoteRaw = prefs.getString(_remoteCacheKey);
+    if (remoteRaw != null && remoteRaw.length > 25 * 1024 * 1024) {
+      // পুরনো giant cache decode করলে OOM — ফেলে দাও, বিষয়
+      // খুললে pack download হবে।
+      await prefs.remove(_remoteCacheKey);
+    } else if (remoteRaw != null && remoteRaw.isNotEmpty) {
+      // ৭৫ হাজার প্রশ্নের cache decode main thread-এ নয়:
+      // আলাদা isolate-এ, তাই app খোলা/chapter tap আটকায় না।
+      try {
+        final (List<Question>, Set<String>) decoded =
+            await compute(_decodeRemoteCache, remoteRaw);
+        _remoteQuestions = decoded.$1;
+        _tombstoneIds = decoded.$2;
+      } catch (_) {
+        try {
+          final Map<String, dynamic> j =
+              jsonDecode(remoteRaw) as Map<String, dynamic>;
+          _remoteQuestions = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
+              .toList();
+          _tombstoneIds = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic e) => remapQuestionId(e.toString()))
+              .toSet();
+        } catch (_) {}
+      }
+    }
+    // Download করা বিষয়ের pack cache: exit/re-enter-এর পরেও
+    // offline-এ প্রশ্ন থাকবে, আবার download নয়।
+    try {
+      final String? idxRaw = prefs.getString(_packIndexKey);
+      if (idxRaw != null && idxRaw.isNotEmpty) {
+        final List<dynamic> keys = jsonDecode(idxRaw) as List<dynamic>;
+        final Map<String, Question> byId = <String, Question>{
+          for (final Question q in _remoteQuestions) q.id: q,
+        };
+        for (final dynamic k in keys) {
+          final String key = k.toString();
+          final String? raw = prefs.getString(_packCacheKey(key));
+          if (raw == null || raw.isEmpty) continue;
+          try {
+            final (List<Question>, Set<String>) decoded =
+                await compute(_decodeRemoteCache, raw);
+            for (final Question q in decoded.$1) {
+              if (!_tombstoneIds.contains(q.id)) byId[q.id] = q;
+            }
+            if (decoded.$1.isNotEmpty) _downloadedSubjects.add(key);
+          } catch (_) {}
+        }
+        _remoteQuestions = byId.values.toList();
+      }
+    } catch (_) {}
+    final String? sRaw = prefs.getString(_setsKey);
+    if (sRaw != null && sRaw.isNotEmpty) {
+      try {
+        final List<dynamic> list = jsonDecode(sRaw) as List<dynamic>;
+        sets = list
+            .map((dynamic e) => QuestionSet.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } catch (_) {
+        sets = <QuestionSet>[];
+      }
+    }
+    final String? stRaw = prefs.getString(_selfTestKey);
+    if (stRaw != null && stRaw.isNotEmpty) {
+      try {
+        selfTestHistory = (jsonDecode(stRaw) as List<dynamic>)
+            .map((dynamic e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      } catch (_) {}
+    }
+    // প্রশ্ন আসে Supabase cache আর নিজের যোগ করা প্রশ্ন থেকে;
+    // built-in প্রশ্ন আর app-এর ভিতরে নেই (database-এ আছে)।
+    _rebuildQuestions();
+    notifyListeners();
+  }
+
+  Future<void> _saveQuestions() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _questionsKey,
+      jsonEncode(
+        _localQuestions.map((Question q) => q.toJson()).toList(),
+      ),
+    );
+  }
+
+  Future<bool> _saveSets() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      return await prefs.setString(
+        _setsKey,
+        jsonEncode(sets.map((QuestionSet s) => s.toJson()).toList()),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// সেট disk-এ লেখা background-এ: একই prefs ফাইলে বড় question
+  /// cache থাকায় লেখা ধীর হতে পারে, কিন্তু Save বাটন/UI কখনো
+  /// আটকে থাকবে না। ব্যর্থ হলে একবার আবার চেষ্টা হয়।
+  void _persistSetsInBackground() {
+    unawaited(() async {
+      if (!await _saveSets()) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await _saveSets();
+      }
+    }());
+  }
+
+  String newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+  Future<void> addQuestion(Question q) async {
+    _localQuestions.add(q);
+    _rebuildQuestions();
+    await _saveQuestions();
+    notifyListeners();
+  }
+
+  Future<void> updateQuestion(Question q) async {
+    final int i = _localQuestions.indexWhere((Question e) => e.id == q.id);
+    if (i >= 0) {
+      _localQuestions[i] = q;
+    } else {
+      _localQuestions.add(q);
+    }
+    _rebuildQuestions();
+    await _saveQuestions();
+    notifyListeners();
+  }
+
+  Future<void> deleteQuestion(String id) async {
+    _localQuestions.removeWhere((Question e) => e.id == id);
+    selectedIds.remove(id);
+    _rebuildQuestions();
+    await _saveQuestions();
+    notifyListeners();
+  }
+
+  Question? questionById(String id) => _byId[remapQuestionId(id)];
+
+  int questionCountOfSet(QuestionSet set) =>
+      set.questionIds.where(_byId.containsKey).length;
+
+  List<Question> questionsOfSet(QuestionSet set) {
+    final List<Question> result = <Question>[];
+    for (final String id in set.questionIds) {
+      final Question? q = questionById(id);
+      if (q == null) continue;
+      final List<int>? order = set.optionOrder[id];
+      if (order == null ||
+          order.length != q.options.length ||
+          order.any((int i) => i < 0 || i >= q.options.length)) {
+        result.add(q);
+        continue;
+      }
+      final int? correct = correctOptionIndex(q);
+      const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+      result.add(Question(
+        id: q.id,
+        classNo: q.classNo,
+        division: q.division,
+        subject: q.subject,
+        chapter: q.chapter,
+        source: q.source,
+        type: q.type,
+        stem: q.stem,
+        options: order.map((int i) => q.options[i]).toList(),
+        board: q.board,
+        year: q.year,
+        institution: q.institution,
+        answer: correct == null ? q.answer : letters[order.indexOf(correct)],
+        explanation: q.explanation,
+        sourceLabel: q.sourceLabel,
+      ));
+    }
+    return result;
+  }
+
+  /// সেটের কয়টা প্রশ্ন এখন পাওয়া যাচ্ছে না (missing)।
+  int missingInSet(QuestionSet set) =>
+      set.questionIds.where((String id) => questionById(id) == null).length;
+
+  Future<void> addSet(QuestionSet set) async {
+    // একই id আবার এলে duplicate নয়, নতুনটাই থাকবে।
+    sets.removeWhere((QuestionSet e) => e.id == set.id);
+    sets.insert(0, set);
+    notifyListeners();
+    _persistSetsInBackground();
+  }
+
+  final Set<String> deletedSetIds = <String>{};
+
+  Future<void> deleteSet(String id) async {
+    sets.removeWhere((QuestionSet e) => e.id == id);
+    deletedSetIds.add(id);
+    notifyListeners();
+    _persistSetsInBackground();
+    unawaited(_saveDeletedSetIds());
+  }
+
+  Future<void> _saveDeletedSetIds() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+          'examelia_deleted_sets_v1', deletedSetIds.toList());
+    } catch (_) {}
+  }
+
+  Future<void> clearDeletedSetIds(Set<String> done) async {
+    deletedSetIds.removeAll(done);
+    await _saveDeletedSetIds();
+  }
+
+  void toggleSelected(String id) {
+    if (selectedIds.contains(id)) {
+      selectedIds.remove(id);
+    } else {
+      selectedIds.add(id);
+    }
+    _syncSelectionNotifier(id);
+    _bumpSelection();
+  }
+
+  void clearSelected() {
+    if (selectedIds.isEmpty) return;
+    final List<String> old = selectedIds.toList();
+    selectedIds.clear();
+    for (final String id in old) {
+      _syncSelectionNotifier(id);
+    }
+    _bumpSelection();
+  }
+
+  void selectAll(Iterable<String> ids) {
+    selectedIds.addAll(ids);
+    for (final String id in ids) {
+      _syncSelectionNotifier(id);
+    }
+    _bumpSelection();
+  }
+
+  void deselectAll(Iterable<String> ids) {
+    selectedIds.removeAll(ids);
+    for (final String id in ids) {
+      _syncSelectionNotifier(id);
+    }
+    _bumpSelection();
+  }
+
+  Future<void> _saveSettings() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _settingsKey,
+      jsonEncode(<String, dynamic>{
+        'theme': themeName,
+        'fontScale': fontScale,
+        'fontScaleVersion': 4,
+        'language': language,
+        'watermark': watermarkEnabled,
+      }),
+    );
+  }
+
+  Future<void> setTheme(String name) async {
+    themeName = name;
+    currentPalette = paletteFor(name);
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setLanguage(String lang) async {
+    language = lang == 'en' ? 'en' : 'bn';
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setWatermark(bool on) async {
+    watermarkEnabled = on;
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> addSelfTestResult(Map<String, dynamic> result) async {
+    selfTestHistory.insert(0, result);
+    if (selfTestHistory.length > 50) {
+      selfTestHistory = selfTestHistory.take(50).toList();
+    }
+    notifyListeners();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_selfTestKey, jsonEncode(selfTestHistory));
+  }
+
+  Future<void> setFontScale(double scale) async {
+    fontScale = scale.clamp(1.05, 1.65);
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> _saveMarks() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _marksKey,
+      jsonEncode(<String, dynamic>{
+        'reactions': reactions,
+        'priorities': priorities,
+        'ratings': ratings,
+      }),
+    );
+  }
+
+  Future<void> setReaction(String id, String value) async {
+    if (value.isEmpty || reactions[id] == value) {
+      reactions.remove(id);
+    } else {
+      reactions[id] = value;
+    }
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  /// Practice/Self Test-এর জন্য: একই value আবার এলে মুছবে না।
+  Future<void> setReactionValue(String id, String value) async {
+    if (value.isEmpty) {
+      reactions.remove(id);
+    } else {
+      reactions[id] = value;
+    }
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  Future<void> setReactionsBatch(Map<String, String> values) async {
+    reactions.addAll(values);
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  Future<void> setPriority(String id, String value) async {
+    if (value.isEmpty) {
+      priorities.remove(id);
+    } else {
+      priorities[id] = value;
+    }
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  Future<void> setRating(String id, int value) async {
+    if (value <= 0) {
+      ratings.remove(id);
+    } else {
+      ratings[id] = value.clamp(1, 5);
+    }
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+    await _saveMarks();
+  }
+
+  /// বিষয়ের তালিকা: data.dart-এর তালিকা + প্রশ্ন থেকে পাওয়া নতুন বিষয়।
+  /// Database-এ নতুন বই/বিষয় উঠলে build ছাড়াই এখানে দেখা যাবে।
+  /// SSC/HSC-তে বিভাগ মিলতে হবে; বিভাগ ফাঁকা থাকা প্রশ্নের বিষয়
+  /// 'সাধারণ' বিভাগে দেখায় (যাতে হারিয়ে না যায়)।
+  List<String> subjectsWithRemote(int classNo, String division) {
+    classNo = normalizeClassNo(classNo);
+    final String cacheKey = '$classNo|$division';
+    final List<String>? hit = _subjectsCache[cacheKey];
+    if (hit != null) return List<String>.of(hit);
+    final List<String> result = List<String>.of(subjectsFor(classNo, division));
+    // সাধারণ বিষয় (বাংলা/English/ICT/গণিত) যেকোনো বিভাগ থেকেই
+    // দেখা যাবে — fresh phone-এ বিজ্ঞান বাছলেও যেন হারিয়ে না যায়।
+    if (classNo > 8 && division != 'সাধারণ') {
+      for (final String s in subjectsFor(classNo, 'সাধারণ')) {
+        if (!result.contains(s)) result.add(s);
+      }
+    }
+    // পুরো প্রশ্ন scan নয়: index-এর subject entry (কয়েকশো) দেখা হয়।
+    _subjectDivisions.forEach((String key, Set<String> divs) {
+      final int bar = key.indexOf('|');
+      final int qClass = int.tryParse(key.substring(0, bar)) ?? 0;
+      final String subject = key.substring(bar + 1);
+      if (!classVisibleIn(qClass, classNo)) return;
+      if (classNo == 11 && qClass == 13) return;
+      if (subject.isEmpty || result.contains(subject)) return;
+      if (classNo <= 2) return;
+      if (classNo > 8 &&
+          !divs.any((String d) =>
+              subjectVisibleInDivision(classNo, subject, d, division) ||
+              subjectVisibleInDivision(classNo, subject, d, 'সাধারণ'))) {
+        return;
+      }
+      result.add(subject);
+    });
+    List<String> out = result;
+    if (classNo != 13) {
+      final List<String> withEv = <String>[];
+      for (final String sub in result) {
+        withEv.add(sub);
+        final String? ev = englishVersionName(sub);
+        if (ev != null && !result.contains(ev) && !withEv.contains(ev)) {
+          withEv.add(ev);
+        }
+      }
+      out = withEv;
+    }
+    _subjectsCache[cacheKey] = out;
+    return List<String>.of(out);
+  }
+
+  /// অধ্যায়ের তালিকা: বইয়ের জানা অধ্যায় + প্রশ্ন থেকে পাওয়া নতুন অধ্যায়।
+  /// জানা তালিকা না থাকলে প্রশ্নের অধ্যায়গুলোই দেখায় (সাধারণ
+  /// 'অধ্যায় ১-১২' নাম দিয়ে ভরে না); প্রশ্নও না থাকলে সাধারণ নাম।
+  List<String> chaptersWithRemote(String subject, int classNo) {
+    classNo = normalizeClassNo(classNo);
+    final String cacheKey = '$classNo|$subject';
+    final List<String>? hit = _chaptersCache[cacheKey];
+    if (hit != null) return List<String>.of(hit);
+    final List<String> fromQuestions = <String>[];
+    for (final Question q in questionsForSubject(classNo, subject)) {
+      if (classNo == 11 && normalizeClassNo(q.classNo) == 13) continue;
+      if (!questionMatchesSubject(q, classNo, subject)) continue;
+      if (q.chapter.isNotEmpty && !fromQuestions.contains(q.chapter)) {
+        fromQuestions.add(q.chapter);
+      }
+    }
+    final List<String>? known = knownChapters(subject, classNo);
+    final List<String> out;
+    if (known != null) {
+      out = <String>[
+        ...known,
+        ...fromQuestions.where((String c) => !known.contains(c)),
+      ];
+    } else if (fromQuestions.isNotEmpty) {
+      out = fromQuestions;
+    } else {
+      out = chaptersFor(subject, classNo);
+    }
+    _chaptersCache[cacheKey] = out;
+    return List<String>.of(out);
+  }
+
+  Future<QuestionSet> duplicateSet(QuestionSet set) async {
+    final QuestionSet copy = QuestionSet(
+      id: newId(),
+      name: language == 'en' ? '${set.name} (copy)' : '${set.name} (কপি)',
+      questionIds: List<String>.of(set.questionIds),
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      optionOrder: set.optionOrder.map((String k, List<int> v) =>
+          MapEntry<String, List<int>>(k, List<int>.of(v))),
+    );
+    await addSet(copy);
+    return copy;
+  }
+}
+
+/// MCQ-এর সঠিক অপশনের index, উত্তর জানা থাকলে। না জানলে null।
+/// বইয়ের উত্তর অপশনের লেখার সঙ্গে মিললে বা ক/খ/গ/ঘ দিয়ে শুরু হলে ধরা হয়।
+int? correctOptionIndex(Question q) {
+  if (q.options.isEmpty || q.answer.trim().isEmpty) return null;
+  // 'Answer: খ', 'উত্তর: b', 'Ans-গ' জাতীয় prefix বাদ দিয়ে পড়ো।
+  String ans = q.answer.trim();
+  ans = ans
+      .replaceFirst(
+          RegExp(r'^(answer|ans|উত্তর|সঠিক উত্তর)\s*[:：\-–]?\s*',
+              caseSensitive: false),
+          '')
+      .trim();
+  const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+  // উত্তরের শুরুতে অপশনের অক্ষর: 'গ', 'গ.', 'গ)', 'গ;' (পূর্ণ সমাধানেও এমনই থাকে)।
+  for (int i = 0; i < letters.length && i < q.options.length; i++) {
+    if (ans == letters[i] ||
+        ans.startsWith('${letters[i]})') ||
+        ans.startsWith('${letters[i]}.') ||
+        ans.startsWith('${letters[i]};') ||
+        ans.startsWith('${letters[i]}:')) {
+      return i;
+    }
+  }
+  // English অক্ষর: 'b', 'B)', 'c.', 'd:' — অপশনের ক্রমেই।
+  const List<String> enLetters = <String>['a', 'b', 'c', 'd', 'e'];
+  final String low = ans.toLowerCase();
+  for (int i = 0; i < enLetters.length && i < q.options.length; i++) {
+    if (low == enLetters[i] ||
+        low.startsWith('${enLetters[i]})') ||
+        low.startsWith('${enLetters[i]}.') ||
+        low.startsWith('${enLetters[i]}:') ||
+        low.startsWith('${enLetters[i]};')) {
+      return i;
+    }
+  }
+  String norm(String s) => s.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+  final String na = norm(ans);
+  for (int i = 0; i < q.options.length; i++) {
+    if (norm(q.options[i]) == na) return i;
+  }
+  return null;
+}
+
+String _encodeRemoteCache(Map<String, dynamic> data) => jsonEncode(data);
+
+/// Cache decode isolate-এ (main thread/UI আটকায় না)।
+(List<Question>, Set<String>) _decodeRemoteCache(String raw) {
+  final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
+  final List<Question> qs = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
+      .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
+      .toList();
+  final Set<String> tombs = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+      .map((dynamic e) => remapQuestionId(e.toString()))
+      .toSet();
+  return (qs, tombs);
+}

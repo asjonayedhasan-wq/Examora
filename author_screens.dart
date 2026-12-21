@@ -1,0 +1,3172 @@
+// পরিচালনা — শুধু Supabase-এ অধিকার দেওয়া মেইলের জন্য।
+// আসল ক্ষমতা সার্ভারের RLS ঠিক করে; এই screen শুধু দেখায়।
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+
+import 'auth_service.dart';
+import 'data.dart';
+import 'i18n.dart';
+import 'store.dart';
+import 'theme.dart';
+
+// Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
+// এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
+// ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
+// ব্যবহৃত হয়, imported-টা ঢাকা পড়ে — Dart-এ এটা বৈধ)।
+bool classVisibleIn(int storedClassNo, int wantClassNo) {
+  final int stored = normalizeClassNo(storedClassNo);
+  final int want = normalizeClassNo(wantClassNo);
+  if (stored == want) return true;
+  // একমুখী alias: Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে,
+  // কিন্তু HSC প্রশ্ন Admission-এ কখনোই নয়।
+  return stored == 13 && want == 11;
+}
+
+List<int> visibleClassNos(int wantClassNo) {
+  final int want = normalizeClassNo(wantClassNo);
+  if (want == 9) return const <int>[9, 10];
+  if (want == 11) return const <int>[11, 12, 13];
+  if (want == 13) return const <int>[13]; // Admission: শুধু Admission
+  return <int>[want];
+}
+
+/// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
+/// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
+/// মোবাইলে প্রস্থ এর চেয়ে কম, তাই কোনো বদল হয় না।
+Widget _managementColumn(Widget child, {double maxWidth = 760}) {
+  return Center(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: child,
+    ),
+  );
+}
+
+/// পরিচালনার ভেতরের screen-গুলোতেও দৃশ্যমান back button (web + mobile)।
+Widget exameliaBackButton(BuildContext context) {
+  return IconButton(
+    tooltip: tr('পেছনে', 'Back'),
+    icon: const Icon(Icons.arrow_back),
+    onPressed: () {
+      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    },
+  );
+}
+
+class AuthorDashboardScreen extends StatefulWidget {
+  const AuthorDashboardScreen({super.key});
+  @override
+  State<AuthorDashboardScreen> createState() => _AuthorDashboardScreenState();
+}
+
+class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
+  Map<String, int>? _counts;
+  String? _error;
+
+  /// ড্যাশবোর্ড টেবিলের সারি (Supabase থেকে live)।
+  List<DashboardRow>? _dash;
+  bool _dashLoading = false;
+  String? _dashError;
+
+  /// Supabase storage ব্যবহার (RPC; null = SQL setup বাকি)।
+  Map<String, dynamic>? _storage;
+  bool _storageChecked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    _loadDashboard();
+    AuthController.instance
+        .authorStorageUsage()
+        .then((Map<String, dynamic>? v) {
+      if (mounted) {
+        setState(() {
+          _storage = v;
+          _storageChecked = true;
+        });
+      }
+    });
+    try {
+      final Map<String, int> c = await AuthController.instance.authorCounts();
+      if (mounted) {
+        setState(() {
+          _counts = c;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyAuthError(e));
+    }
+  }
+
+  Future<void> _loadDashboard() async {
+    if (_dashLoading) return;
+    _dashLoading = true;
+    if (mounted) setState(() {});
+    try {
+      final List<DashboardRow> rows =
+          await AuthController.instance.authorDashboardRows();
+      if (mounted) {
+        setState(() {
+          _dash = rows;
+          _dashError = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _dashError =
+            'Dashboard আসেনি। Refresh চাপো। (${friendlyAuthError(e)})');
+      }
+    } finally {
+      _dashLoading = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Widget _numCell(int value, {bool bold = false}) {
+    return SizedBox(
+      width: 42,
+      child: Text(
+        numStr(value),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+          color: value == 0 ? kMuted : kInk,
+        ),
+      ),
+    );
+  }
+
+  Widget _dashRow(DashboardRow r) {
+    final bool uploaded = r.total > 0;
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final List<String> notes = <String>[
+      if (!uploaded) tr('এখনো আপলোড হয়নি', 'Not uploaded yet'),
+      if (r.hidden > 0)
+        tr('লুকানো ${numStr(r.hidden)}টি', '${numStr(r.hidden)} hidden'),
+    ];
+    return Container(
+      decoration: BoxDecoration(
+        color: uploaded
+            ? Colors.green.withValues(alpha: dark ? 0.22 : 0.13)
+            : (dark ? Colors.transparent : Colors.white),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      margin: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(r.subject,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: kInk)),
+                Text(
+                  '${sourceLabelOf(r.source)}'
+                  '${r.bookLabel.isEmpty ? '' : ' · ${r.bookLabel}'}'
+                  '${notes.isEmpty ? '' : ' · ${notes.join(' · ')}'}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: uploaded ? kMuted : kAmber,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _numCell(r.mcq),
+          _numCell(r.cq),
+          _numCell(r.short),
+          _numCell(r.total, bold: true),
+        ],
+      ),
+    );
+  }
+
+  /// এক ক্লাসের সব সারি: প্রত্যাশিত বিষয়/উৎস (data.dart অনুযায়ী) +
+  /// database-এ থাকা অতিরিক্ত বিষয়/উৎস/বিভাগও সারি হয়ে আসে।
+  List<Widget> _dashClassChildren(int classNo) {
+    // পুরনো সেভ করা dashboard-এ বিভাগ/বানান ভিন্ন থাকলেও
+    // আসল সারির সঙ্গে মিলিয়ে নেওয়া (নাহলে সংখ্যা 'নেই' দেখায়)।
+    final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
+    for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
+      final String div = r.classNo <= 8 ? '' : r.division;
+      final String key =
+          '${r.classNo}|$div|${canonicalSubject(r.subject)}|${r.source}';
+      final DashboardRow? prev = byKey[key];
+      if (prev == null) {
+        byKey[key] = DashboardRow(
+          classNo: r.classNo,
+          division: div,
+          subject: canonicalSubject(r.subject),
+          source: r.source,
+        )
+          ..mcq = r.mcq
+          ..cq = r.cq
+          ..short = r.short
+          ..other = r.other
+          ..hidden = r.hidden
+          ..bookLabel = r.bookLabel;
+      } else {
+        prev.mcq += r.mcq;
+        prev.cq += r.cq;
+        prev.short += r.short;
+        prev.other += r.other;
+        prev.hidden += r.hidden;
+      }
+    }
+    final Set<String> used = <String>{};
+    DashboardRow rowFor(String division, String subject, String source) {
+      // লেখক-বই (অক্ষরপত্র/মাহবুবুর রহমান/book) এই বিষয়ের
+      // textbook-ই: textbook সারিতেই ওই সংখ্যা সবুজ দেখাবে,
+      // পাশে আলাদা খালি textbook সারি থাকবে না।
+      if (source == 'textbook' || source == 'general') {
+        final DashboardRow merged = DashboardRow(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          source: source,
+        );
+        const List<String> bookSources = <String>[
+          'textbook',
+          'general',
+          'akkharpatra',
+          'mahbub',
+          'book',
+        ];
+        final List<String> divs = <String>[
+          division,
+          ...?sharedSubjectDivisions['$classNo|$subject'],
+        ];
+        int aliasUsed = -1;
+        for (final int c in visibleClassNos(classNo)) {
+          for (final String d in divs) {
+            for (final String src in bookSources) {
+              if (src == 'general' && source != 'general') continue;
+              if (src == 'textbook' && source != 'textbook') continue;
+              final String k = '$c|$d|$subject|$src';
+              used.add(k);
+              final DashboardRow? r = byKey[k];
+              if (r == null) continue;
+              // Alias class-এর একই সারি দুইবার যোগ নয়: মূল class
+              // আগে, alias শুধু মূলটায় কিছু না থাকলে (নিচে যাচাই)।
+              if (c != classNo && merged.total > 0 && aliasUsed != c) {
+                continue;
+              }
+              if (c != classNo) aliasUsed = c;
+              merged.mcq += r.mcq;
+              merged.cq += r.cq;
+              merged.short += r.short;
+              merged.other += r.other;
+              merged.hidden += r.hidden;
+              if (merged.bookLabel.isEmpty && r.bookLabel.isNotEmpty) {
+                merged.bookLabel = r.bookLabel;
+              }
+            }
+          }
+        }
+        // লেখক-বইয়ের নাম জানা থাকলে textbook সারিতেই দেখাবে।
+        if (merged.bookLabel.isEmpty && merged.total > 0) {
+          if (subject == 'উচ্চতর গণিত ১ম পত্র' ||
+              subject == 'উচ্চতর গণিত ২য় পত্র') {
+            merged.bookLabel = 'অক্ষরপত্র';
+          } else if (subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
+            merged.bookLabel = 'মাহবুবুর রহমান';
+          }
+        }
+        return merged;
+      }
+      final String key = '$classNo|$division|$subject|$source';
+      used.add(key);
+      DashboardRow? row = byKey[key];
+      // Shared বিষয় (যেমন SSC বিজ্ঞান): প্রশ্ন এক বিভাগের নামে
+      // তোলা থাকলেও অন্য বিভাগের সারিতেও একই সংখ্যা সবুজ দেখাবে।
+      // মোট হিসাবে database-এর সারি একবারই গোনা হয় (নিচের total)।
+      final List<String>? shared = sharedSubjectDivisions['$classNo|$subject'];
+      if (shared != null) {
+        for (final String d in shared) {
+          used.add('$classNo|$d|$subject|$source');
+          row ??= byKey['$classNo|$d|$subject|$source'];
+        }
+      }
+      // HSC <-> Admission alias: প্রশ্ন অন্য class-এ তোলা থাকলেও
+      // এই class-এর সারিতে একই সংখ্যা দেখাবে। used-এ alias key
+      // রাখায় নিচের extra-row loop একই সারি আবার যোগ করবে না;
+      // সর্বমোট (publishedTotal) database-এর সারি একবারই গোনে।
+      for (final int aliasClass in visibleClassNos(classNo)) {
+        if (aliasClass == classNo) continue;
+        final String aliasKey = '$aliasClass|$division|$subject|$source';
+        used.add(aliasKey);
+        row ??= byKey[aliasKey];
+        if (shared != null) {
+          for (final String d in shared) {
+            used.add('$aliasClass|$d|$subject|$source');
+            row ??= byKey['$aliasClass|$d|$subject|$source'];
+          }
+        }
+      }
+      return row ??
+          DashboardRow(
+            classNo: classNo,
+            division: division,
+            subject: subject,
+            source: source,
+          );
+    }
+
+    final List<String> divisionList =
+        classNo <= 8 ? const <String>[''] : divisions;
+    final List<Widget> children = <Widget>[];
+    void addGroup(String division, List<DashboardRow> rows) {
+      if (classNo > 8) {
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(4, 10, 4, 4),
+          child: Text(divisionLabel(division),
+              style: TextStyle(fontWeight: FontWeight.w900, color: kPrimary)),
+        ));
+      }
+      children.addAll(rows.map(_dashRow));
+    }
+
+    // বিষয়ভিত্তিক আসল মোট (সব উৎস মিলিয়ে) সবার ওপরে —
+    // যেমন ক্লাস ১ বাংলা মোট ৩৮ (টেক্সটবুক ০ + এক্সট্রা ৩৮ হলেও
+    // মোটটা স্পষ্ট সবুজে দেখা যাবে, 'নেই' মনে হবে না)।
+    {
+      final Map<String, int> subjectTotals = <String, int>{};
+      for (final DashboardRow r in byKey.values) {
+        if (!classVisibleIn(r.classNo, classNo)) continue;
+        if (r.classNo != classNo && subjectTotals.isNotEmpty) continue;
+        subjectTotals[r.subject] = (subjectTotals[r.subject] ?? 0) + r.total;
+      }
+      final List<String> subs = subjectTotals.keys.toList()..sort();
+      if (subs.isNotEmpty) {
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
+          child: Text(
+            tr('বিষয়ভিত্তিক মোট (সব উৎস মিলিয়ে)',
+                'Subject totals (all sources)'),
+            style: TextStyle(fontWeight: FontWeight.w900, color: kPrimary),
+          ),
+        ));
+        for (final String sub in subs) {
+          final int total = subjectTotals[sub] ?? 0;
+          children.add(Container(
+            decoration: BoxDecoration(
+              color: total > 0
+                  ? Colors.green.withValues(alpha: 0.13)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            margin: const EdgeInsets.only(bottom: 3),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    '$sub · ${tr('মোট', 'Total')}',
+                    style: TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w800, color: kInk),
+                  ),
+                ),
+                _numCell(total, bold: true),
+              ],
+            ),
+          ));
+        }
+      }
+    }
+
+    for (final String division in divisionList) {
+      final List<DashboardRow> rows = <DashboardRow>[];
+      for (final String subject in subjectsFor(classNo, division)) {
+        for (final String source in sourcesForSubject(classNo, subject)) {
+          // HSC বাংলা ২য় পত্র ও English 2nd Paper-এ টেক্সটবুক প্রশ্ন
+          // দেওয়া হবে না — খালি "এখনো আপলোড হয়নি" টেক্সটবুক সারি
+          // দেখাবে না। database-এ আসল টেক্সটবুক প্রশ্ন থাকলে নিচের
+          // অতিরিক্ত-সারি loop তা আসল সংখ্যাসহ দেখাবে; কিছুই মুছা হয় না।
+          if (classNo == 11 &&
+              source == 'textbook' &&
+              (subject == 'বাংলা ২য় পত্র' || subject == 'English 2nd Paper')) {
+            continue;
+          }
+          // লেখক-বইয়ের আলাদা সারি নয়: সংখ্যা textbook সারিতেই
+          // মিশে গেছে (rowFor), তাই এখানে বাদ।
+          if (source == 'akkharpatra' || source == 'mahbub') {
+            continue;
+          }
+          rows.add(rowFor(division, subject, source));
+        }
+      }
+      // এই বিভাগে database-এর অতিরিক্ত বিষয়/উৎস।
+      for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
+        final String key =
+            '${r.classNo}|${r.division}|${r.subject}|${r.source}';
+        if (classVisibleIn(r.classNo, classNo) &&
+            r.division == division &&
+            !used.contains(key)) {
+          used.add(key);
+          rows.add(r);
+        }
+      }
+      addGroup(division, rows);
+    }
+    // তালিকার বাইরের বিভাগ (database-এ থাকলে) শেষে।
+    final Map<String, List<DashboardRow>> extraDivisions =
+        <String, List<DashboardRow>>{};
+    for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
+      final String key = '${r.classNo}|${r.division}|${r.subject}|${r.source}';
+      if (classVisibleIn(r.classNo, classNo) && !used.contains(key)) {
+        extraDivisions.putIfAbsent(r.division, () => <DashboardRow>[]).add(r);
+      }
+    }
+    extraDivisions.forEach(addGroup);
+    return children;
+  }
+
+  String _fmtBytes(num? b) {
+    if (b == null) return '—';
+    final double v = b.toDouble();
+    if (v >= 1024 * 1024 * 1024) {
+      return '${(v / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (v >= 1024 * 1024) {
+      return '${(v / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (v >= 1024) return '${(v / 1024).toStringAsFixed(1)} KB';
+    return '${v.toInt()} B';
+  }
+
+  /// Supabase জায়গা: database কত ভরেছে / কত ফাঁকা (Free plan
+  /// 500 MB ধরে), file storage কত ব্যবহৃত (Free 1 GB ধরে)।
+  /// RPC/SQL setup না থাকলে ভুয়া সংখ্যা নয় — setup-এর কথা বলবে।
+  Widget _storageCard() {
+    if (!_storageChecked) return const SizedBox.shrink();
+    final Map<String, dynamic>? st = _storage;
+    if (st == null) {
+      return Card(
+        child: ListTile(
+          leading: const Icon(Icons.storage_outlined),
+          title: Text(tr('Supabase জায়গা (storage)', 'Supabase storage')),
+          subtitle: Text(tr(
+              'দেখতে একবার supabase/hidden_filter_storage_setup.sql ফাইলটা Supabase SQL Editor-এ Run করো।',
+              'Run supabase/hidden_filter_storage_setup.sql once in the Supabase SQL Editor to see this.')),
+        ),
+      );
+    }
+    final num dbUsed = (st['database_bytes'] as num?) ?? 0;
+    final num qUsed = (st['questions_bytes'] as num?) ?? 0;
+    final num fileUsed = (st['storage_bytes'] as num?) ?? 0;
+    const num dbLimit = 500 * 1024 * 1024; // Supabase Free database
+    const num fileLimit = 1024 * 1024 * 1024; // Supabase Free storage
+    final num dbFree = dbLimit - dbUsed;
+    final double dbPct = (dbUsed / dbLimit).clamp(0, 1).toDouble();
+    final double filePct = (fileUsed / fileLimit).clamp(0, 1).toDouble();
+    Widget bar(String label, num used, num limit, double pct) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              '$label: ${_fmtBytes(used)} / ${_fmtBytes(limit)}'
+              ' (${(pct * 100).toStringAsFixed(1)}%)'
+              ' · ${tr('ফাঁকা', 'free')} ${_fmtBytes(limit - used > 0 ? limit - used : 0)}',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            LinearProgressIndicator(
+              value: pct,
+              minHeight: 8,
+              color: pct > 0.85 ? Colors.red : kPrimary,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(children: <Widget>[
+              const Icon(Icons.storage_outlined),
+              const SizedBox(width: 8),
+              Text(tr('Supabase জায়গা', 'Supabase storage'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w900)),
+            ]),
+            const SizedBox(height: 10),
+            bar(tr('Database (প্রশ্নসহ সব)', 'Database (all, incl. questions)'),
+                dbUsed, dbLimit, dbPct),
+            Text(
+              tr('শুধু questions table: ${_fmtBytes(qUsed)}',
+                  'Questions table only: ${_fmtBytes(qUsed)}'),
+              style: TextStyle(color: kMuted),
+            ),
+            const SizedBox(height: 10),
+            bar(tr('File storage', 'File storage'), fileUsed, fileLimit,
+                filePct),
+            Text(
+              tr('সীমা Supabase Free plan ধরে (database 500 MB, file 1 GB)। Paid plan হলে সীমা বেশি — ব্যবহৃত জায়গাটা আসল।',
+                  'Limits assume the Supabase Free plan (database 500 MB, files 1 GB). On a paid plan the limit is higher — the used amount is real.'),
+              style: TextStyle(color: kMuted, height: 1.35),
+            ),
+            if (dbFree <= 0)
+              Text(
+                tr('⚠ Database Free সীমা পার হয়ে গেছে — Supabase quota warning আসতে পারে।',
+                    '⚠ Database is over the Free limit — a Supabase quota warning may come.'),
+                style: const TextStyle(
+                    color: Colors.red, fontWeight: FontWeight.w800),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dashboardCard() {
+    final List<DashboardRow> dash = _dash ?? <DashboardRow>[];
+    final int publishedTotal =
+        dash.fold(0, (int a, DashboardRow r) => a + r.total);
+    final int hiddenTotal =
+        dash.fold(0, (int a, DashboardRow r) => a + r.hidden);
+    Widget headerCell(String text) => SizedBox(
+          width: 42,
+          child: Text(text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 11, fontWeight: FontWeight.w900, color: kMuted)),
+        );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.table_chart_outlined, color: kPrimary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    tr('কোন ক্লাস/বিষয়ে কত প্রশ্ন উঠেছে',
+                        'Uploaded questions by class/subject'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                IconButton(
+                  tooltip: tr('আবার লোড করো', 'Reload'),
+                  icon: _dashLoading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.refresh),
+                  onPressed: _dashLoading ? null : _load,
+                ),
+              ],
+            ),
+            if (_dash != null)
+              Text(
+                tr(
+                    'সর্বমোট প্রকাশিত প্রশ্ন: ${numStr(publishedTotal)}টি'
+                        '${hiddenTotal > 0 ? ' · লুকানো ${numStr(hiddenTotal)}টি' : ''}',
+                    'Total published questions: ${numStr(publishedTotal)}'
+                        '${hiddenTotal > 0 ? ' · ${numStr(hiddenTotal)} hidden' : ''}'),
+                style: TextStyle(color: kMuted, height: 1.4),
+              ),
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: Colors.green.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(tr('প্রশ্ন উঠেছে', 'Uploaded'),
+                    style: TextStyle(fontSize: 11.5, color: kMuted)),
+                const SizedBox(width: 14),
+                Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border.all(color: kBorder),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(tr('এখনো আপলোড হয়নি', 'Not uploaded yet'),
+                    style: TextStyle(fontSize: 11.5, color: kMuted)),
+              ],
+            ),
+            if (_dashError != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(_dashError!, style: TextStyle(color: kBad)),
+              TextButton.icon(
+                onPressed: _dashLoading ? null : _loadDashboard,
+                icon: const Icon(Icons.refresh),
+                label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+              ),
+            ],
+            if (_dash == null && _dashLoading) ...<Widget>[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+              const SizedBox(height: 6),
+              Text(
+                  tr('Database থেকে সংখ্যা আসছে…',
+                      'Loading counts from the database…'),
+                  style: TextStyle(color: kMuted)),
+            ],
+            if (_dash != null)
+              for (final int classNo in classOptions)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  initiallyExpanded: false,
+                  title: Text(classLabel(classNo),
+                      style: const TextStyle(fontWeight: FontWeight.w900)),
+                  subtitle: Text(
+                    () {
+                      final List<DashboardRow> rows = dash
+                          .where((DashboardRow r) =>
+                              classVisibleIn(r.classNo, classNo))
+                          .toList();
+                      final int total =
+                          rows.fold(0, (int a, DashboardRow r) => a + r.total);
+                      final int uploadedRows =
+                          rows.where((DashboardRow r) => r.total > 0).length;
+                      return tr(
+                          'মোট ${numStr(total)}টি প্রশ্ন · ${numStr(uploadedRows)}টি সারিতে প্রশ্ন উঠেছে',
+                          '${numStr(total)} questions · ${numStr(uploadedRows)} rows uploaded');
+                    }(),
+                    style: TextStyle(fontSize: 11.5, color: kMuted),
+                  ),
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(tr('বিষয় · উৎস', 'Subject · Source'),
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                    color: kMuted)),
+                          ),
+                        ),
+                        headerCell('MCQ'),
+                        headerCell(tr('সৃজনশীল', 'CQ')),
+                        headerCell(tr('সংক্ষিপ্ত', 'Short')),
+                        headerCell(tr('মোট', 'Total')),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    ..._dashClassChildren(classNo),
+                  ],
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(String label, int? value, IconData icon) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: <Widget>[
+            Icon(icon, color: kPrimary, size: 38),
+            const SizedBox(height: 5),
+            Text(value == null ? '…' : '$value',
+                style:
+                    const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+            Text(label,
+                style: TextStyle(color: kMuted, fontSize: 12),
+                textAlign: TextAlign.center),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // সব কাজ সামনে: প্রথমেই action grid, scroll করে নিচে যেতে হয় না।
+    // Web/বড় পর্দায় একাধিক column, মোবাইলে ২ column।
+    Widget action(IconData icon, String title, String sub, Color color,
+        Future<void> Function() go) {
+      return Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () async {
+            await go();
+            if (mounted) _load();
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              // সব মাঝখানে: বড় topic icon, তার নিচে নাম ও বিবরণ।
+              crossAxisAlignment: CrossAxisAlignment.center,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                        color: color.withValues(alpha: 0.35), width: 2),
+                  ),
+                  child: Icon(icon, color: color, size: 40),
+                ),
+                const SizedBox(height: 9),
+                Text(title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 15.5, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 3),
+                Text(sub,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: kMuted, height: 1.35),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<void> push(Widget screen) =>
+        Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => screen,
+        ));
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
+        title: Text(tr('পরিচালনা', 'Management')),
+        actions: <Widget>[
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        ],
+      ),
+      body: _managementColumn(
+        LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints c) {
+            final int cols = c.maxWidth > 1080 ? 3 : 2;
+            final bool wide = c.maxWidth > 900;
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: <Widget>[
+                if (_error != null)
+                  Card(
+                    child: ListTile(
+                      leading: Icon(Icons.error_outline, color: kAmber),
+                      title: Text(_error!),
+                      subtitle: Text(tr(
+                          'SQL setup শেষ হয়েছে কিনা আর ইন্টারনেট আছে কিনা দেখো',
+                          'Check the SQL setup and your internet connection')),
+                    ),
+                  ),
+                GridView.count(
+                  crossAxisCount: cols,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: wide ? 1.35 : 0.98,
+                  children: <Widget>[
+                    action(
+                        Icons.file_upload,
+                        tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
+                        tr('একসাথে অনেক প্রশ্ন database-এ',
+                            'Many questions at once'),
+                        kPrimary,
+                        () => push(const AuthorBulkImportScreen())),
+                    action(
+                        Icons.functions,
+                        tr('সূত্র / Passage / File storage',
+                            'Formulas / Passage / file storage'),
+                        tr('সূত্র/Passage JSON bucket-এ আপলোড',
+                            'Upload formula JSON'),
+                        modeColor(
+                            const Color(0xFF6E6390), const Color(0xFFC4B8E8)),
+                        () => push(const AuthorFileStorageUploadScreen())),
+                    action(
+                        Icons.edit_note,
+                        tr('নতুন প্রশ্ন যোগ', 'Add a question'),
+                        tr('একটা করে প্রশ্ন লিখে যোগ', 'Write one question'),
+                        kAmber,
+                        () => push(const AuthorQuestionFormScreen())),
+                    action(
+                        Icons.manage_search,
+                        tr('প্রশ্ন দেখো / বদলাও', 'View / edit questions'),
+                        tr('Full filter দিয়ে খুঁজে বদলাও',
+                            'Find with full filter'),
+                        kSky,
+                        () => push(const AuthorQuestionListScreen())),
+                    action(
+                        Icons.visibility_off,
+                        tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden'),
+                        tr('ঠিক করে main bank-এ publish', 'Fix and publish'),
+                        modeColor(
+                            const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
+                        () => push(const AuthorHiddenScreen())),
+                    action(
+                        Icons.groups,
+                        tr('User ও পরিচালক', 'Users & managers'),
+                        tr('তালিকা, পরিচালক করা/সরানো',
+                            'List and manager access'),
+                        modeColor(
+                            const Color(0xFF5A6B72), const Color(0xFFB9C8CC)),
+                        () => push(const AuthorUsersScreen())),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                GridView.count(
+                  crossAxisCount: wide ? 4 : 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: wide ? 1.7 : 1.45,
+                  children: <Widget>[
+                    _tile(tr('Supabase-এ প্রশ্ন', 'Questions in Supabase'),
+                        _counts?['questions'], Icons.quiz_outlined),
+                    _tile(tr('Publish করা', 'Published'), _counts?['published'],
+                        Icons.public),
+                    _tile(tr('খসড়া / লুকানো', 'Draft / hidden'),
+                        _counts?['draft'], Icons.visibility_off),
+                    _tile(tr('মোট User', 'Total users'), _counts?['users'],
+                        Icons.groups),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (wide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(child: _storageCard()),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 2, child: _dashboardCard()),
+                    ],
+                  )
+                else ...<Widget>[
+                  _storageCard(),
+                  const SizedBox(height: 6),
+                  _dashboardCard(),
+                ],
+              ],
+            );
+          },
+        ),
+        maxWidth: 1280,
+      ),
+    );
+  }
+}
+
+/// ভুল/লুকানো প্রশ্ন: Home-এর মতো full filter —
+/// class → division → subject → chapter → source → board →
+/// year → type। Edit করে confirm করলে main bank-এ publish।
+class AuthorHiddenScreen extends StatefulWidget {
+  const AuthorHiddenScreen({super.key});
+  @override
+  State<AuthorHiddenScreen> createState() => _AuthorHiddenScreenState();
+}
+
+class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
+  List<Map<String, dynamic>> _facets = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  int? _classNo;
+  String _division = '';
+  String _subject = '';
+  String _chapter = '';
+  String _source = '';
+  String _board = '';
+  String _year = '';
+  String _type = '';
+  bool _loading = true;
+  bool _rowsLoading = false;
+  bool _more = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFacets();
+  }
+
+  Future<void> _loadFacets() async {
+    setState(() => _loading = true);
+    try {
+      _facets = await AuthController.instance.authorHiddenFacets();
+      _error = null;
+    } catch (e) {
+      _error = friendlyAuthError(e);
+    }
+    if (mounted) setState(() => _loading = false);
+    await _loadRows(reset: true);
+  }
+
+  bool _matches(Map<String, dynamic> f, {String except = ''}) {
+    String v(String k) => (f[k] ?? '').toString();
+    if (except != 'class' &&
+        _classNo != null &&
+        normalizeClassNo((f['class_no'] as num?)?.toInt() ?? -1) != _classNo) {
+      return false;
+    }
+    if (except != 'division' &&
+        _division.isNotEmpty &&
+        v('division') != _division) {
+      return false;
+    }
+    if (except != 'subject' &&
+        _subject.isNotEmpty &&
+        v('subject') != _subject) {
+      return false;
+    }
+    if (except != 'chapter' &&
+        _chapter.isNotEmpty &&
+        v('chapter') != _chapter) {
+      return false;
+    }
+    if (except != 'source' && _source.isNotEmpty && v('source') != _source) {
+      return false;
+    }
+    if (except != 'board' && _board.isNotEmpty && v('board') != _board) {
+      return false;
+    }
+    if (except != 'year' && _year.isNotEmpty && v('year') != _year) {
+      return false;
+    }
+    if (except != 'type' && _type.isNotEmpty && v('type') != _type) {
+      return false;
+    }
+    return true;
+  }
+
+  int get _total => _facets.where((Map<String, dynamic> f) => _matches(f)).fold(
+      0,
+      (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
+
+  /// এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
+  List<(String, int)> _options(String field, String except) {
+    final Map<String, int> m = <String, int>{};
+    for (final Map<String, dynamic> f in _facets) {
+      if (!_matches(f, except: except)) continue;
+      final String v = field == 'class_no'
+          ? '${normalizeClassNo((f['class_no'] as num?)?.toInt() ?? 1)}'
+          : (f[field] ?? '').toString();
+      if (v.isEmpty) continue;
+      m[v] = (m[v] ?? 0) + ((f['n'] as num?)?.toInt() ?? 0);
+    }
+    final List<(String, int)> out =
+        m.entries.map((MapEntry<String, int> e) => (e.key, e.value)).toList();
+    out.sort(((String, int) a, (String, int) b) =>
+        field == 'year' || field == 'class_no'
+            ? a.$1.compareTo(b.$1)
+            : b.$2.compareTo(a.$2));
+    return out;
+  }
+
+  Future<void> _loadRows({bool reset = false}) async {
+    if (reset) {
+      _rows.clear();
+      _more = true;
+    }
+    if (mounted) setState(() => _rowsLoading = true);
+    try {
+      final List<Map<String, dynamic>> page =
+          await AuthController.instance.authorHiddenFiltered(
+        classNo: _classNo,
+        division: _division,
+        subject: _subject,
+        chapter: _chapter,
+        source: _source,
+        board: _board,
+        year: _year,
+        type: _type,
+        offset: _rows.length,
+        limit: 100,
+      );
+      _rows.addAll(page);
+      _more = page.length >= 100;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
+      }
+    }
+    if (mounted) setState(() => _rowsLoading = false);
+  }
+
+  final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
+
+  void _changed(void Function() apply) {
+    setState(apply);
+    _filterTick.value++;
+    _loadRows(reset: true);
+  }
+
+  Future<void> _download() async {
+    setState(() => _busy = true);
+    try {
+      final List<Map<String, dynamic>> all =
+          await AuthController.instance.authorHiddenFiltered(
+        classNo: _classNo,
+        division: _division,
+        subject: _subject,
+        chapter: _chapter,
+        source: _source,
+        board: _board,
+        year: _year,
+        type: _type,
+        all: true,
+      );
+      final List<Map<String, dynamic>> json = all
+          .map((Map<String, dynamic> r) =>
+              AuthController.instance.questionFromRowPublic(r).toJson())
+          .toList();
+      await FilePicker.saveFile(
+        fileName: 'examelia-hidden-filtered.json',
+        bytes: Uint8List.fromList(
+            utf8.encode(const JsonEncoder.withIndent('  ').convert(json))),
+        mimeType: 'application/json',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                '${numStr(json.length)}টি প্রশ্ন download হয়েছে ✓',
+                '${numStr(json.length)} questions downloaded ✓'))));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _dropdown({
+    required String label,
+    required String value,
+    required List<(String, int)> options,
+    required String Function(String) labelOf,
+    required void Function(String) onChanged,
+  }) {
+    final List<String> values = options.map(((String, int) e) => e.$1).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DropdownButtonFormField<String>(
+        key: ValueKey<String>('$label|$value'),
+        initialValue: values.contains(value) ? value : '',
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label),
+        items: <DropdownMenuItem<String>>[
+          DropdownMenuItem<String>(value: '', child: Text(tr('সব', 'All'))),
+          for (final (String, int) e in options)
+            DropdownMenuItem<String>(
+              value: e.$1,
+              child: Text('${labelOf(e.$1)} (${numStr(e.$2)})',
+                  overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (String? v) => onChanged(v ?? ''),
+      ),
+    );
+  }
+
+  Widget _hiddenFilterPanel() {
+    return Card(
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: <Widget>[
+            _dropdown(
+              label: tr('ক্লাস', 'Class'),
+              value: _classNo?.toString() ?? '',
+              options: _options('class_no', 'class'),
+              labelOf: (String v) => classLabel(int.tryParse(v) ?? 1),
+              onChanged: (String v) => _changed(() {
+                _classNo = int.tryParse(v);
+                _division = '';
+                _subject = '';
+                _chapter = '';
+                _source = '';
+                _board = '';
+                _year = '';
+                _type = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিভাগ / গ্রুপ', 'Division / group'),
+              value: _division,
+              options: _options('division', 'division'),
+              labelOf: divisionLabel,
+              onChanged: (String v) => _changed(() {
+                _division = v;
+                _subject = '';
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিষয়', 'Subject'),
+              value: _subject,
+              options: _options('subject', 'subject'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() {
+                _subject = v;
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('অধ্যায়', 'Chapter'),
+              value: _chapter,
+              options: _options('chapter', 'chapter'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _chapter = v),
+            ),
+            _dropdown(
+              label: tr('উৎস', 'Source'),
+              value: _source,
+              options: _options('source', 'source'),
+              labelOf: sourceLabelOf,
+              onChanged: (String v) => _changed(() => _source = v),
+            ),
+            _dropdown(
+              label: tr('বোর্ড', 'Board'),
+              value: _board,
+              options: _options('board', 'board'),
+              labelOf: boardTitle,
+              onChanged: (String v) => _changed(() => _board = v),
+            ),
+            _dropdown(
+              label: tr('সাল', 'Year'),
+              value: _year,
+              options: _options('year', 'year'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _year = v),
+            ),
+            _dropdown(
+              label: tr('ধরন', 'Type'),
+              value: _type,
+              options: _options('type', 'type'),
+              labelOf: typeLabel,
+              onChanged: (String v) => _changed(() => _type = v),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি',
+                    'Hidden in this filter: ${numStr(_total)}'),
+                style: const TextStyle(fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openHiddenFilter() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext c) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(c).size.height * 0.88,
+          child: Column(
+            children: <Widget>[
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _filterTick,
+                    builder: (BuildContext context, int _, Widget? child) =>
+                        _hiddenFilterPanel(),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(c).pop(),
+                    child: Text(tr('প্রশ্ন দেখো', 'See questions')),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
+        title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Filter',
+            icon: const Icon(Icons.filter_list),
+            onPressed: _openHiddenFilter,
+          ),
+          IconButton(
+            tooltip: tr('Filter করা প্রশ্ন JSON download',
+                'Download filtered questions as JSON'),
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.download_outlined),
+            onPressed: _busy ? null : _download,
+          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadFacets),
+        ],
+      ),
+      body: _managementColumn(_loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(child: Text(_error!))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: <Widget>[
+                    Text(
+                      tr('Home-এর মতো filter করে বেছে নাও। অনিশ্চিত প্রশ্ন file storage-এ থাকে — তালিকা দেখতে ক্লাস+বিষয় বাছো। প্রশ্নে tap করে edit করো: Draft save = file-এই থাকবে, Publish confirm = main bank-এ যাবে।',
+                          'Filter like Home. Uncertain questions live in file storage — pick class+subject to list them. Tap to edit: Draft save keeps it in the file, Publish confirm moves it to the main bank.'),
+                      style: TextStyle(color: kMuted, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
+                    if (_rowsLoading && _rows.isEmpty)
+                      const Center(child: CircularProgressIndicator())
+                    else if (_rows.isEmpty)
+                      Center(
+                          child: Text(tr('এই filter-এ লুকানো প্রশ্ন নেই ✓',
+                              'No hidden questions in this filter ✓')))
+                    else ...<Widget>[
+                      for (final Map<String, dynamic> r in _rows)
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.edit_outlined),
+                            title: Text((r['stem'] ?? '').toString(),
+                                maxLines: 3, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(
+                                '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1))}'
+                                '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
+                                ' • ${r['subject']} • ${r['chapter']}'
+                                ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
+                                ' • ${typeLabel((r['type'] ?? '').toString())}'
+                                '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                                '${r['_file'] == true ? tr(' • File storage', ' • File storage') : ''}'),
+                            onTap: () async {
+                              await Navigator.of(context)
+                                  .push(MaterialPageRoute<void>(
+                                builder: (_) => AuthorQuestionFormScreen(
+                                  existing: AuthController.instance
+                                      .questionFromRowPublic(r),
+                                  published: true,
+                                  confirmPublish: true,
+                                  uncertainRow: r['_file'] == true ? r : null,
+                                ),
+                              ));
+                              _loadFacets();
+                            },
+                          ),
+                        ),
+                      if (_more)
+                        Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: OutlinedButton(
+                            onPressed: _rowsLoading ? null : () => _loadRows(),
+                            child: Text(tr('আরো দেখাও', 'Show more')),
+                          ),
+                        ),
+                    ],
+                  ],
+                )),
+    );
+  }
+}
+
+/// View/Edit: Home/Practice-এর মতো full filter —
+/// class → division → subject → chapter → source → board →
+/// year → type, সঙ্গে search। সব প্রশ্ন (publish/খসড়া/লুকানো)।
+class AuthorQuestionListScreen extends StatefulWidget {
+  const AuthorQuestionListScreen({super.key});
+  @override
+  State<AuthorQuestionListScreen> createState() =>
+      _AuthorQuestionListScreenState();
+}
+
+class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
+  final TextEditingController _search = TextEditingController();
+  List<Map<String, dynamic>> _facets = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  int? _classNo;
+  String _division = '';
+  String _subject = '';
+  String _chapter = '';
+  String _source = '';
+  String _board = '';
+  String _year = '';
+  String _type = '';
+  bool _loading = true;
+  bool _rowsLoading = false;
+  bool _more = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFacets();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFacets() async {
+    setState(() => _loading = true);
+    // Facets না এলেও (SQL চালানো হয়নি) filter চলবে —
+    // তখন জানা তালিকা থেকে option, সংখ্যা ছাড়া।
+    _facets = await AuthController.instance.authorAllFacets();
+    if (mounted) setState(() => _loading = false);
+    await _loadRows(reset: true);
+  }
+
+  bool _matches(Map<String, dynamic> f, {String except = ''}) {
+    String v(String k) => (f[k] ?? '').toString();
+    if (except != 'class' &&
+        _classNo != null &&
+        normalizeClassNo((f['class_no'] as num?)?.toInt() ?? -1) != _classNo) {
+      return false;
+    }
+    if (except != 'division' &&
+        _division.isNotEmpty &&
+        v('division') != _division) {
+      return false;
+    }
+    if (except != 'subject' &&
+        _subject.isNotEmpty &&
+        v('subject') != _subject) {
+      return false;
+    }
+    if (except != 'chapter' &&
+        _chapter.isNotEmpty &&
+        v('chapter') != _chapter) {
+      return false;
+    }
+    if (except != 'source' && _source.isNotEmpty && v('source') != _source) {
+      return false;
+    }
+    if (except != 'board' && _board.isNotEmpty && v('board') != _board) {
+      return false;
+    }
+    if (except != 'year' && _year.isNotEmpty && v('year') != _year) {
+      return false;
+    }
+    if (except != 'type' && _type.isNotEmpty && v('type') != _type) {
+      return false;
+    }
+    return true;
+  }
+
+  int get _total => _facets.where((Map<String, dynamic> f) => _matches(f)).fold(
+      0,
+      (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
+
+  /// Facets থেকে এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
+  List<(String, int)> _facetOptions(String field, String except) {
+    final Map<String, int> m = <String, int>{};
+    for (final Map<String, dynamic> f in _facets) {
+      if (!_matches(f, except: except)) continue;
+      final String v = field == 'class_no'
+          ? '${normalizeClassNo((f['class_no'] as num?)?.toInt() ?? 1)}'
+          : (f[field] ?? '').toString();
+      if (v.isEmpty) continue;
+      m[v] = (m[v] ?? 0) + ((f['n'] as num?)?.toInt() ?? 0);
+    }
+    final List<(String, int)> out =
+        m.entries.map((MapEntry<String, int> e) => (e.key, e.value)).toList();
+    out.sort(((String, int) a, (String, int) b) =>
+        field == 'year' || field == 'class_no'
+            ? a.$1.compareTo(b.$1)
+            : b.$2.compareTo(a.$2));
+    return out;
+  }
+
+  /// SQL/facets না থাকলে জানা তালিকা থেকে option (সংখ্যা ০ =
+  /// পাশে সংখ্যা দেখাবে না)। Class/division অনুযায়ী বিষয়,
+  /// বিষয় অনুযায়ী অধ্যায় — Home/Practice-এর cascade-এর মতোই।
+  List<(String, int)> _staticOptions(String field) {
+    List<String> values;
+    switch (field) {
+      case 'class_no':
+        values = classOptions.map((int c) => '$c').toList();
+      case 'division':
+        values =
+            (_classNo == null || _classNo! > 8) ? divisions : const <String>[];
+      case 'subject':
+        if (_classNo == null) {
+          values = const <String>[];
+        } else if (_division.isNotEmpty) {
+          values = subjectsFor(_classNo!, _division);
+        } else {
+          final Set<String> all = <String>{};
+          for (final String d in divisions) {
+            all.addAll(subjectsFor(_classNo!, d));
+          }
+          values = all.toList();
+        }
+        // English Version বিষয়ও filter-এ থাকবে।
+        final List<String> withEv = <String>[];
+        for (final String v in values) {
+          withEv.add(v);
+          final String? ev = englishVersionName(v);
+          if (ev != null && !values.contains(ev)) withEv.add(ev);
+        }
+        values = withEv;
+      case 'chapter':
+        values = _subject.isEmpty
+            ? const <String>[]
+            : chaptersFor(_subject, _classNo ?? 0);
+      case 'source':
+        values = _classNo == null
+            ? sourceNames.keys.toList()
+            : <String>{
+                ...sourcesForSubject(_classNo!, _subject),
+                if (_classNo == 11) 'admission',
+                'english_version',
+              }.toList();
+      case 'board':
+        values = boards;
+      case 'year':
+        values =
+            List<String>.generate(12, (int i) => '${DateTime.now().year - i}');
+      case 'type':
+        values = questionTypes.keys.toList();
+      default:
+        values = const <String>[];
+    }
+    return values.map((String v) => (v, 0)).toList();
+  }
+
+  List<(String, int)> _options(String field, String except) =>
+      _facets.isNotEmpty ? _facetOptions(field, except) : _staticOptions(field);
+
+  Future<void> _loadRows({bool reset = false}) async {
+    if (reset) {
+      _rows.clear();
+      _more = true;
+    }
+    if (mounted) setState(() => _rowsLoading = true);
+    try {
+      final List<Map<String, dynamic>> page =
+          await AuthController.instance.authorQuestionsFiltered(
+        search: _search.text,
+        classNo: _classNo,
+        division: _division,
+        subject: _subject,
+        chapter: _chapter,
+        source: _source,
+        board: _board,
+        year: _year,
+        type: _type,
+        offset: _rows.length,
+        limit: 100,
+      );
+      _rows.addAll(page);
+      _more = page.length >= 100;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
+      }
+    }
+    if (mounted) setState(() => _rowsLoading = false);
+  }
+
+  final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
+
+  void _changed(void Function() apply) {
+    setState(apply);
+    _filterTick.value++;
+    _loadRows(reset: true);
+  }
+
+  /// Filter ওপরের icon থেকে sheet-এ আসে; প্রশ্নের page ঢাকে না।
+  void _openFilter() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext c) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(c).size.height * 0.88,
+          child: Column(
+            children: <Widget>[
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _filterTick,
+                    builder: (BuildContext context, int _, Widget? child) =>
+                        _filterPanel(),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(c).pop(),
+                    child: Text(tr('প্রশ্ন দেখো', 'See questions')),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dropdown({
+    required String label,
+    required String value,
+    required List<(String, int)> options,
+    required String Function(String) labelOf,
+    required void Function(String) onChanged,
+  }) {
+    final List<String> values = options.map(((String, int) e) => e.$1).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DropdownButtonFormField<String>(
+        key: ValueKey<String>('$label|$value'),
+        initialValue: values.contains(value) ? value : '',
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label),
+        items: <DropdownMenuItem<String>>[
+          DropdownMenuItem<String>(value: '', child: Text(tr('সব', 'All'))),
+          for (final (String, int) e in options)
+            DropdownMenuItem<String>(
+              value: e.$1,
+              child: Text(
+                  e.$2 > 0
+                      ? '${labelOf(e.$1)} (${numStr(e.$2)})'
+                      : labelOf(e.$1),
+                  overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (String? v) => onChanged(v ?? ''),
+      ),
+    );
+  }
+
+  Widget _filterPanel() {
+    return Card(
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.filter_alt_outlined, color: kPrimary, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    tr('ফিল্টার করে প্রশ্ন বেছে নাও',
+                        'Filter and pick questions'),
+                    style: TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w900, color: kInk),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _dropdown(
+              label: tr('ক্লাস', 'Class'),
+              value: _classNo?.toString() ?? '',
+              options: _options('class_no', 'class'),
+              labelOf: (String v) => classLabel(int.tryParse(v) ?? 1),
+              onChanged: (String v) => _changed(() {
+                _classNo = int.tryParse(v);
+                _division = '';
+                _subject = '';
+                _chapter = '';
+                _source = '';
+                _board = '';
+                _year = '';
+                _type = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিভাগ / গ্রুপ', 'Division / group'),
+              value: _division,
+              options: _options('division', 'division'),
+              labelOf: divisionLabel,
+              onChanged: (String v) => _changed(() {
+                _division = v;
+                _subject = '';
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('বিষয়', 'Subject'),
+              value: _subject,
+              options: _options('subject', 'subject'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() {
+                _subject = v;
+                _chapter = '';
+              }),
+            ),
+            _dropdown(
+              label: tr('অধ্যায়', 'Chapter'),
+              value: _chapter,
+              options: _options('chapter', 'chapter'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _chapter = v),
+            ),
+            _dropdown(
+              label: tr('উৎস', 'Source'),
+              value: _source,
+              options: _options('source', 'source'),
+              labelOf: sourceLabelOf,
+              onChanged: (String v) => _changed(() => _source = v),
+            ),
+            _dropdown(
+              label: tr('বোর্ড', 'Board'),
+              value: _board,
+              options: _options('board', 'board'),
+              labelOf: boardTitle,
+              onChanged: (String v) => _changed(() => _board = v),
+            ),
+            _dropdown(
+              label: tr('সাল', 'Year'),
+              value: _year,
+              options: _options('year', 'year'),
+              labelOf: (String v) => v,
+              onChanged: (String v) => _changed(() => _year = v),
+            ),
+            _dropdown(
+              label: tr('ধরন', 'Type'),
+              value: _type,
+              options: _options('type', 'type'),
+              labelOf: typeLabel,
+              onChanged: (String v) => _changed(() => _type = v),
+            ),
+            if (_facets.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  tr('Filter-এ মোট প্রশ্ন: ${numStr(_total)}টি',
+                      'Questions in this filter: ${numStr(_total)}'),
+                  style: const TextStyle(fontWeight: FontWeight.w900),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
+        title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions')),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Filter',
+            icon: const Icon(Icons.filter_list),
+            onPressed: _openFilter,
+          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadFacets),
+        ],
+      ),
+      body: _managementColumn(_loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(14),
+              children: <Widget>[
+                TextField(
+                  controller: _search,
+                  decoration: InputDecoration(
+                    hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: IconButton(
+                        icon: const Icon(Icons.arrow_forward),
+                        onPressed: () => _loadRows(reset: true)),
+                  ),
+                  onSubmitted: (_) => _loadRows(reset: true),
+                ),
+                const SizedBox(height: 10),
+                if (_rowsLoading && _rows.isEmpty)
+                  const Center(child: CircularProgressIndicator())
+                else if (_rows.isEmpty)
+                  Center(
+                    child: Text(
+                      tr('এই filter-এ প্রশ্ন নেই।',
+                          'No questions in this filter.'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kMuted),
+                    ),
+                  )
+                else ...<Widget>[
+                  for (final Map<String, dynamic> r in _rows)
+                    Builder(builder: (BuildContext context) {
+                      final bool published = r['is_published'] == true;
+                      final bool deleted = r['is_deleted'] == true;
+                      return Card(
+                        child: ListTile(
+                          title: Text(
+                            (r['stem'] ?? '').toString(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 9))}'
+                            '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
+                            ' • ${r['subject']} • ${r['chapter']}'
+                            ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
+                            ' • ${typeLabel((r['type'] ?? '').toString())}'
+                            '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                            '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? ' • Publish' : tr(' • খসড়া', ' • Draft')}',
+                          ),
+                          trailing: PopupMenuButton<String>(
+                            onSelected: (String v) async {
+                              final AuthController auth =
+                                  AuthController.instance;
+                              try {
+                                if (v == 'edit') {
+                                  await Navigator.of(context)
+                                      .push(MaterialPageRoute<void>(
+                                    builder: (_) => AuthorQuestionFormScreen(
+                                      existing: auth.questionFromRowPublic(r),
+                                      published: published,
+                                    ),
+                                  ));
+                                } else if (v == 'toggle') {
+                                  await auth.authorSetPublished(
+                                      r['id'].toString(), !published);
+                                } else if (v == 'delete') {
+                                  await auth
+                                      .authorDeleteQuestion(r['id'].toString());
+                                }
+                              } catch (e) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content: Text(friendlyAuthError(e))));
+                                }
+                              }
+                              _loadFacets();
+                            },
+                            itemBuilder: (_) => <PopupMenuEntry<String>>[
+                              PopupMenuItem<String>(
+                                  value: 'edit',
+                                  child: Text(tr('বদলাও', 'Edit'))),
+                              PopupMenuItem<String>(
+                                  value: 'toggle',
+                                  child: Text(
+                                      tr('Publish / লুকাও', 'Publish / hide'))),
+                              PopupMenuItem<String>(
+                                  value: 'delete',
+                                  child: Text(tr('মুছে ফেলো', 'Delete'))),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                  if (_more)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: OutlinedButton(
+                        onPressed: _rowsLoading ? null : () => _loadRows(),
+                        child: Text(tr('আরো দেখাও', 'Show more')),
+                      ),
+                    ),
+                ],
+              ],
+            )),
+    );
+  }
+}
+
+class AuthorQuestionFormScreen extends StatefulWidget {
+  const AuthorQuestionFormScreen(
+      {super.key,
+      this.existing,
+      this.published = true,
+      this.confirmPublish = false,
+      this.uncertainRow});
+  final Question? existing;
+  final bool published;
+
+  /// File storage-এর অনিশ্চিত প্রশ্ন হলে মূল row (reason সহ)।
+  final Map<String, dynamic>? uncertainRow;
+
+  /// ভুল/লুকানো থেকে এলে save-এর আগে confirm: main bank-এ publish হবে।
+  final bool confirmPublish;
+  @override
+  State<AuthorQuestionFormScreen> createState() =>
+      _AuthorQuestionFormScreenState();
+}
+
+class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
+  late int _classNo = normalizeClassNo(widget.existing?.classNo ?? 9);
+  late final TextEditingController _division =
+      TextEditingController(text: widget.existing?.division ?? '');
+  late final TextEditingController _subject =
+      TextEditingController(text: widget.existing?.subject ?? '');
+  late final TextEditingController _chapter =
+      TextEditingController(text: widget.existing?.chapter ?? '');
+  late final TextEditingController _sourceLabel =
+      TextEditingController(text: widget.existing?.sourceLabel ?? '');
+  late final TextEditingController _board =
+      TextEditingController(text: widget.existing?.board ?? '');
+  late final TextEditingController _year =
+      TextEditingController(text: widget.existing?.year ?? '');
+  late final TextEditingController _stem =
+      TextEditingController(text: widget.existing?.stem ?? '');
+  late final TextEditingController _options = TextEditingController(
+      text: (widget.existing?.options ?? <String>[]).join('\n'));
+  late final TextEditingController _answer =
+      TextEditingController(text: widget.existing?.answer ?? '');
+  late String _source = widget.existing?.source ?? 'textbook';
+  late String _type = widget.existing?.type ?? 'mcq';
+  late bool _published = widget.published;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    for (final TextEditingController c in <TextEditingController>[
+      _division,
+      _subject,
+      _chapter,
+      _sourceLabel,
+      _board,
+      _year,
+      _stem,
+      _options,
+      _answer,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Widget _field(TextEditingController c, String label,
+      {int lines = 1, TextInputType? keyboard}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TextField(
+        controller: c,
+        maxLines: lines,
+        keyboardType: keyboard,
+        decoration: InputDecoration(labelText: label),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text(widget.existing == null
+              ? tr('নতুন প্রশ্ন (Supabase)', 'New question (Supabase)')
+              : tr('প্রশ্ন বদলাও (Supabase)', 'Edit question (Supabase)'))),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          Row(children: <Widget>[
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: DropdownButtonFormField<int>(
+                  initialValue: classOptions.contains(_classNo) ? _classNo : 9,
+                  decoration: InputDecoration(labelText: tr('ক্লাস', 'Class')),
+                  items: classOptions
+                      .map((int c) => DropdownMenuItem<int>(
+                          value: c, child: Text(classLabel(c))))
+                      .toList(),
+                  onChanged: (int? v) => setState(() => _classNo = v ?? 9),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+                child: _field(
+                    _division,
+                    tr('বিভাগ (সাধারণ/বিজ্ঞান/…)',
+                        'Division (সাধারণ/বিজ্ঞান/…)'))),
+          ]),
+          _field(_subject, tr('বিষয়', 'Subject')),
+          _field(_chapter, tr('অধ্যায়', 'Chapter')),
+          Row(children: <Widget>[
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue:
+                    sourceNames.containsKey(_source) ? _source : 'textbook',
+                decoration: InputDecoration(labelText: tr('উৎস', 'Source')),
+                items: sourceNames.entries
+                    .map((MapEntry<String, String> e) =>
+                        DropdownMenuItem<String>(
+                            value: e.key, child: Text(sourceLabelOf(e.key))))
+                    .toList(),
+                onChanged: (String? v) =>
+                    setState(() => _source = v ?? 'textbook'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: _type,
+                decoration: InputDecoration(labelText: tr('ধরন', 'Type')),
+                items: questionTypes.entries
+                    .map((MapEntry<String, String> e) =>
+                        DropdownMenuItem<String>(
+                            value: e.key, child: Text(typeLabel(e.key))))
+                    .toList(),
+                onChanged: (String? v) => setState(() => _type = v ?? 'mcq'),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          _field(
+              _sourceLabel,
+              tr('লেখক/প্রকাশনীর নাম (বইয়ের প্রশ্ন হলে)',
+                  'Writer/publisher name (for book questions)')),
+          Row(children: <Widget>[
+            Expanded(
+                child: _field(
+                    _board,
+                    tr('বোর্ডের নাম (বোর্ড প্রশ্ন হলে)',
+                        'Board name (for board questions)'))),
+            const SizedBox(width: 10),
+            Expanded(child: _field(_year, tr('সাল', 'Year'))),
+          ]),
+          _field(_stem, tr('প্রশ্ন', 'Question'), lines: 3),
+          _field(_options,
+              tr('MCQ অপশন (প্রতি লাইনে একটা)', 'MCQ options (one per line)'),
+              lines: 4),
+          _field(_answer, tr('উত্তর / পুরো সমাধান', 'Answer / full solution'),
+              lines: 4),
+          if (widget.uncertainRow != null)
+            Card(
+              color: kSoft,
+              child: ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(tr('অনিশ্চিত প্রশ্ন — file storage-এ আছে',
+                    'Uncertain question — in file storage')),
+                subtitle: Text(
+                    '${((widget.uncertainRow!['_uncertain'] as Map?)?['reason'] ?? '').toString()}'
+                    '${tr('\nPublish বন্ধ রেখে সেভ = Draft (file-এই থাকবে)। Publish চালু করে সেভ = main bank-এ যাবে, file থেকে সরবে।', '\nSave with Publish off = Draft (stays in file). Save with Publish on = moves to main bank, removed from file.')}'),
+              ),
+            ),
+          SwitchListTile(
+            title: Text(tr('সবার জন্য Publish', 'Publish for everyone')),
+            subtitle: Text(tr('বন্ধ থাকলে খসড়া হিসেবে লুকানো থাকবে',
+                'If off, it stays hidden as a draft')),
+            value: _published,
+            onChanged: (bool v) => setState(() => _published = v),
+          ),
+          const SizedBox(height: 8),
+          ElevatedButton(
+            onPressed: _busy
+                ? null
+                : () async {
+                    if (_subject.text.trim().isEmpty ||
+                        _stem.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr('বিষয় আর প্রশ্ন লিখতেই হবে',
+                              'Subject and question are required'))));
+                      return;
+                    }
+                    if (widget.confirmPublish && _published) {
+                      final bool? ok = await showDialog<bool>(
+                        context: context,
+                        builder: (BuildContext c) => AlertDialog(
+                          title: Text(tr('Main bank-এ publish করবে?',
+                              'Publish to the main bank?')),
+                          content: Text(tr(
+                              'ঠিক করা প্রশ্নটা confirm করলেই সবার main question bank-এ চলে যাবে।',
+                              'Confirming will put this fixed question into everyone\'s main question bank.')),
+                          actions: <Widget>[
+                            TextButton(
+                              onPressed: () => Navigator.of(c).pop(false),
+                              child: Text(tr('না, এখন না', 'Not now')),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.of(c).pop(true),
+                              child: Text(
+                                  tr('হ্যাঁ, publish করো', 'Yes, publish')),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return;
+                    }
+                    setState(() => _busy = true);
+                    try {
+                      final Question q = Question(
+                        id: widget.existing?.id ??
+                            'author-${DateTime.now().microsecondsSinceEpoch}',
+                        classNo: _classNo,
+                        division: _division.text.trim(),
+                        subject: _subject.text.trim(),
+                        chapter: _chapter.text.trim(),
+                        source: _source,
+                        type: _type,
+                        stem: _stem.text.trim(),
+                        options: _options.text
+                            .split('\n')
+                            .map((String e) => e.trim())
+                            .where((String e) => e.isNotEmpty)
+                            .toList(),
+                        board: _board.text.trim(),
+                        year: _year.text.trim(),
+                        answer: _answer.text.trim(),
+                        explanation: widget.existing?.explanation ?? '',
+                        institution: widget.existing?.institution ?? '',
+                        sourceLabel: _sourceLabel.text.trim(),
+                      );
+                      if (widget.uncertainRow != null && _published) {
+                        await AuthController.instance.authorPublishUncertain(q,
+                            original: widget.uncertainRow);
+                      } else if (widget.uncertainRow != null) {
+                        await AuthController.instance.authorSaveUncertainDraft(
+                            q,
+                            original: widget.uncertainRow);
+                      } else {
+                        await AuthController.instance
+                            .authorUpsertQuestion(q, _published);
+                      }
+                      if (mounted) Navigator.of(context).pop();
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(friendlyAuthError(e))));
+                      }
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
+            child: Text(widget.uncertainRow == null
+                ? tr('Supabase-এ সেভ করো', 'Save to Supabase')
+                : (_published
+                    ? tr('Publish করো (main bank)', 'Publish (main bank)')
+                    : tr('Draft save (file storage)',
+                        'Draft save (file storage)'))),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AuthorBulkImportScreen extends StatefulWidget {
+  const AuthorBulkImportScreen({super.key});
+  @override
+  State<AuthorBulkImportScreen> createState() => _AuthorBulkImportScreenState();
+}
+
+class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
+  final TextEditingController _json = TextEditingController();
+  bool _busy = false;
+
+  /// আসল upload progress: কতটি প্রশ্ন উঠেছে / মোট কতটি।
+  int _progressDone = 0;
+  int _progressTotal = 0;
+  String _progressLabel = '';
+
+  /// প্রতি ফাইল/paste-এর ফলাফল (কতটি উঠল বা error)।
+  final List<String> _results = <String>[];
+
+  /// progress-এর নিচের বাড়তি লাইন (ফাইলের size / কোন ধাপ চলছে)।
+  String _progressDetail = '';
+
+  /// true হলে progress byte-এ (গোনার ধাপ), নাহলে প্রশ্নের সংখ্যায়।
+  bool _progressIsBytes = false;
+
+  /// শেষ import-এ বাদ যাওয়া প্রশ্ন — "আবার চেষ্টা" বাটনে শুধু
+  /// এগুলোই আবার উঠবে, পুরো ফাইল আবার দিতে হবে না।
+  List<Question> _failedQuestions = <Question>[];
+  int _failedTotal = 0;
+
+  @override
+  void dispose() {
+    _json.dispose();
+    super.dispose();
+  }
+
+  List<Question> _parse(String text) {
+    // BOM/আশপাশের ফাঁকা জায়গা বাদ; array অথবা {"questions":[...]} দুটোই চলবে।
+    final String clean = text.replaceFirst('\uFEFF', '').trim();
+    final dynamic decoded = jsonDecode(clean);
+    final dynamic list = decoded is List
+        ? decoded
+        : (decoded is Map ? decoded['questions'] : null);
+    if (list is! List) {
+      throw FormatException(tr(
+          'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+          'No JSON array found (is this a questions JSON file?)'));
+    }
+    final List<Question> questions = <Question>[];
+    int skipped = 0;
+    for (final dynamic e in list) {
+      if (e is! Map) {
+        skipped++;
+        continue;
+      }
+      final Question q = Question.fromJson(Map<String, dynamic>.from(e));
+      if (q.id.isEmpty || q.stem.isEmpty) {
+        skipped++;
+      } else {
+        questions.add(q);
+      }
+    }
+    if (questions.isEmpty) {
+      throw FormatException(tr(
+          'কোনো প্রশ্ন পাওয়া যায়নি ($skippedটি বাদ গেছে — id/stem নেই)',
+          'No questions found ($skipped skipped — missing id/stem)'));
+    }
+    return questions;
+  }
+
+  String _errorText(Object e) {
+    if (e is FormatException) {
+      return e.message.isEmpty
+          ? tr('JSON ঠিকমতো লেখা হয়নি — আবার দেখো',
+              'The JSON is not written correctly — check again')
+          : e.message;
+    }
+    if (e is StateError) return e.message;
+    return importErrorDetail(e);
+  }
+
+  /// একটা JSON লেখা import করে ফলাফলের লাইন ফেরত দেয়।
+  /// [offset]/[grandTotal] দিলে একাধিক ফাইলের মোট percent দেখায়।
+  Future<String> _importText(
+    String label,
+    String text, {
+    int offset = 0,
+    int grandTotal = 0,
+  }) async {
+    try {
+      // Auto split: নিশ্চিত → database, অনিশ্চিত/ভুল → file storage।
+      final String clean = text.replaceFirst('\uFEFF', '').trim();
+      final dynamic decoded = jsonDecode(clean);
+      final dynamic list = decoded is List
+          ? decoded
+          : (decoded is Map ? decoded['questions'] : null);
+      if (list is! List) {
+        throw FormatException(tr(
+            'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+            'No JSON array found (is this a questions JSON file?)'));
+      }
+      final bool allUncertain = label.toLowerCase().contains('uncertain');
+      final List<Question> questions = <Question>[];
+      final List<Map<String, dynamic>> uncertain = <Map<String, dynamic>>[];
+      for (final dynamic e in list) {
+        if (e is! Map) continue;
+        final Map<String, dynamic> raw = Map<String, dynamic>.from(e);
+        if (allUncertain || AuthController.isUncertainRaw(raw)) {
+          uncertain.add(raw);
+        } else {
+          final Question q = Question.fromJson(raw);
+          if (q.id.isNotEmpty && q.stem.isNotEmpty) questions.add(q);
+        }
+      }
+      if (questions.isEmpty && uncertain.isEmpty) {
+        throw FormatException(
+            tr('কোনো প্রশ্ন পাওয়া যায়নি', 'No questions found'));
+      }
+      final int total =
+          grandTotal > 0 ? grandTotal : questions.length + uncertain.length;
+      if (mounted) {
+        setState(() {
+          _progressLabel = label;
+          _progressDone = offset;
+          _progressTotal = total;
+        });
+      }
+      int n = 0;
+      if (questions.isNotEmpty) {
+        n = await AuthController.instance.authorBulkImport(
+          questions,
+          onProgress: (int done, int _) {
+            if (mounted) {
+              setState(() {
+                _progressDone = offset + done;
+                _progressTotal = total;
+              });
+            }
+          },
+        );
+      }
+      int u = 0;
+      if (uncertain.isNotEmpty) {
+        u = await AuthController.instance
+            .authorImportUncertainRaw(uncertain, origin: label);
+      }
+      return tr(
+          '$label: ${numStr(n)}টি database-এ, ${numStr(u)}টি অনিশ্চিত file storage-এ উঠেছে ✓',
+          '$label: ${numStr(n)} to database, ${numStr(u)} uncertain to file storage ✓');
+    } catch (e) {
+      return '$label: ✗ ${_errorText(e)}';
+    }
+  }
+
+  String _fmtSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  void _setProgress({
+    required String label,
+    required int done,
+    required int total,
+    String detail = '',
+    bool isBytes = false,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      _progressLabel = label;
+      _progressDone = done;
+      _progressTotal = total;
+      _progressDetail = detail;
+      _progressIsBytes = isBytes;
+    });
+  }
+
+  /// Web-এ file_picker-এর byte stream প্রতিবার blob URL fetch করে
+  /// পড়ে — laptop browser-এ ওই পথ ভেঙে যাচ্ছিল (mobile-এ ঠিক
+  /// ছিল)। তাই web-এ ফাইলের bytes একবারই পড়ে memory থেকে
+  /// chunk করে দেওয়া হয়। Mobile-এ stream (বড় ফাইল memory-তে
+  /// ওঠে না)।
+  Stream<List<int>> _fileChunks(PlatformFile file, Uint8List? bytes) async* {
+    if (bytes == null) {
+      yield* file.readAsByteStream();
+      return;
+    }
+    const int chunk = 64 * 1024;
+    for (int start = 0; start < bytes.length; start += chunk) {
+      final int end =
+          start + chunk > bytes.length ? bytes.length : start + chunk;
+      yield Uint8List.sublistView(bytes, start, end);
+      // UI যেন জমে না যায়।
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  /// এক ফাইল একবারই stream করে batch ধরে upload। আগে count
+  /// করার জন্য পুরো ফাইল আরেকবার পড়া হতো — বড় ফাইলে percent
+  /// অনেকক্ষণ 0%-এর কাছে আটকে থাকত। এখন percent আসল byte
+  /// progress (পড়া byte / মোট byte); batch inline upload হয়
+  /// বলে byte এগোনো মানেই আগের batch উঠে গেছে। ফেরত ফলাফল।
+  Future<String> _importFileStream(
+    PlatformFile file,
+    int size, {
+    required int offsetBytes,
+    required int totalBytes,
+    Uint8List? bytes,
+  }) async {
+    final _JsonQuestionScanner scanner = _JsonQuestionScanner();
+    int uploaded = 0;
+    int skipped = 0;
+    int bytesRead = 0;
+    final List<Question> batch = <Question>[];
+    final List<Map<String, dynamic>> uncertainBatch = <Map<String, dynamic>>[];
+    int uncertainUploaded = 0;
+    final bool allUncertain = file.name.toLowerCase().contains('uncertain');
+    final List<Question> failedHere = <Question>[];
+    Object? lastError;
+    DateTime lastShow = DateTime.fromMillisecondsSinceEpoch(0);
+
+    void showProgress({bool force = false}) {
+      final DateTime now = DateTime.now();
+      if (!force && now.difference(lastShow).inMilliseconds < 100) return;
+      lastShow = now;
+      _setProgress(
+        label: file.name,
+        done: offsetBytes + bytesRead,
+        total: totalBytes,
+        detail: tr(
+            'ফাইল ${_fmtSize(size)} · এখন পর্যন্ত ${numStr(uploaded)}টি প্রশ্ন উঠেছে',
+            'File ${_fmtSize(size)} · ${numStr(uploaded)} questions uploaded so far'),
+        isBytes: true,
+      );
+    }
+
+    Future<void> flushUncertain() async {
+      if (uncertainBatch.isEmpty) return;
+      final List<Map<String, dynamic>> part =
+          List<Map<String, dynamic>>.of(uncertainBatch);
+      uncertainBatch.clear();
+      uncertainUploaded += await AuthController.instance
+          .authorImportUncertainRaw(part, origin: file.name);
+    }
+
+    Future<void> flush() async {
+      if (batch.isEmpty) return;
+      final List<Question> part = List<Question>.of(batch);
+      batch.clear();
+      final (int up, List<Question> fail, Object? err) =
+          await AuthController.instance.authorBulkImportBatch(
+        part,
+        mergeLocal: false,
+        onProgress: (int _) => showProgress(),
+      );
+      uploaded += up;
+      failedHere.addAll(fail);
+      if (err != null) lastError = err;
+      showProgress(force: true);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    showProgress(force: true);
+    final Stream<List<int>> counted = _fileChunks(file, bytes).map(
+      (List<int> c) {
+        bytesRead += c.length;
+        return c;
+      },
+    );
+    await for (final String text
+        in const Utf8Decoder(allowMalformed: true).bind(counted)) {
+      scanner.feed(text);
+      for (final String obj in scanner.takeReady()) {
+        try {
+          final dynamic decoded = jsonDecode(obj);
+          if (decoded is! Map) {
+            skipped++;
+            continue;
+          }
+          final Map<String, dynamic> raw = Map<String, dynamic>.from(decoded);
+          if (allUncertain || AuthController.isUncertainRaw(raw)) {
+            // অনিশ্চিত: database নয়, file storage (auto)।
+            uncertainBatch.add(raw);
+            if (uncertainBatch.length >= 200) await flushUncertain();
+          } else {
+            final Question q = Question.fromJson(raw);
+            if (q.id.isEmpty || q.stem.isEmpty) {
+              skipped++;
+            } else {
+              batch.add(q);
+              if (batch.length >= 50) await flush();
+            }
+          }
+        } catch (_) {
+          skipped++;
+        }
+      }
+      showProgress();
+      // প্রতি chunk-এর পর UI-কে ছাড়, যাতে percent নড়ে।
+      await Future<void>.delayed(Duration.zero);
+    }
+    scanner.finish();
+    skipped += scanner.skippedCount;
+    await flush();
+    await flushUncertain();
+    bytesRead = size;
+    showProgress(force: true);
+
+    final int count =
+        uploaded + uncertainUploaded + failedHere.length + skipped;
+    if (failedHere.isNotEmpty) {
+      _failedTotal += failedHere.length;
+      if (_failedQuestions.length < 5000) {
+        _failedQuestions
+            .addAll(failedHere.take(5000 - _failedQuestions.length));
+      }
+    }
+    final String sizeText = _fmtSize(size);
+    if (uploaded == 0 && uncertainUploaded == 0 && failedHere.isEmpty) {
+      return tr(
+          '${file.name} ($sizeText): ✗ কোনো প্রশ্ন পাওয়া যায়নি '
+              '($skippedটি বাদ গেছে — id/stem নেই)',
+          '${file.name} ($sizeText): ✗ No questions found '
+              '($skipped skipped — missing id/stem)');
+    }
+    final StringBuffer line = StringBuffer(tr(
+        '${file.name} ($sizeText): ${numStr(uploaded)}টি database-এ, '
+            '${numStr(uncertainUploaded)}টি অনিশ্চিত file storage-এ '
+            '(মোট ${numStr(count)})',
+        '${file.name} ($sizeText): ${numStr(uploaded)} to database, '
+            '${numStr(uncertainUploaded)} uncertain to file storage '
+            '(total ${numStr(count)})'));
+    if (failedHere.isNotEmpty) {
+      line.write(tr(
+          '; ${numStr(failedHere.length)}টি ওঠেনি — কারণ: '
+              '${importErrorDetail(lastError ?? '')} '
+              '(নিচের "আবার চেষ্টা" বাটনে শুধু এগুলো আবার উঠবে)',
+          '; ${numStr(failedHere.length)} failed — reason: '
+              '${importErrorDetail(lastError ?? '')} '
+              '(the retry button below re-uploads only these)'));
+    }
+    if (skipped > 0) {
+      line.write(tr('; $skippedটি বাদ (id/stem নেই)',
+          '; $skipped skipped (missing id/stem)'));
+    }
+    if (failedHere.isEmpty) line.write(' ✓');
+    return line.toString();
+  }
+
+  /// সরাসরি .json ফাইল বেছে আপলোড (একসাথে কয়েকটা ফাইলও হয়)।
+  /// বড় ফাইল একবারই stream করে ওঠে — পুরো ফাইল memory-তে
+  /// ওঠে না, percent byte অনুযায়ী আসল। মাঝপথে থামলে একই
+  /// ফাইল আবার দিলেই বাকিটা উঠবে (একই id বদলে যায়)।
+  Future<void> _pickFiles() async {
+    setState(() => _busy = true);
+    try {
+      final List<PlatformFile> files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: <String>['json'],
+      );
+      if (files.isEmpty) return;
+      _failedQuestions = <Question>[];
+      _failedTotal = 0;
+      final List<int> sizes = <int>[];
+      int totalBytes = 0;
+      for (final PlatformFile file in files) {
+        final int size = file.lengthSync() ?? await file.length() ?? 0;
+        sizes.add(size);
+        totalBytes += size;
+      }
+      int offsetBytes = 0;
+      for (int i = 0; i < files.length; i++) {
+        final PlatformFile file = files[i];
+        final int size = sizes[i];
+        try {
+          final Uint8List? bytes = kIsWeb ? await file.readAsBytes() : null;
+          final String line = await _importFileStream(
+            file,
+            size,
+            offsetBytes: offsetBytes,
+            totalBytes: totalBytes,
+            bytes: bytes,
+          );
+          if (mounted) setState(() => _results.insert(0, line));
+        } catch (e) {
+          if (mounted) {
+            setState(() => _results.insert(
+                0, '${file.name} (${_fmtSize(size)}): ✗ ${_errorText(e)}'));
+          }
+        }
+        offsetBytes += size;
+      }
+      if (mounted) {
+        _setProgress(
+          label: tr('হয়ে গেছে ✓', 'Done ✓'),
+          done: totalBytes,
+          total: totalBytes,
+          detail: tr('প্রশ্ন উঠে গেছে; app পেছনে sync করছে।',
+              'Questions uploaded; syncing in the background.'),
+          isBytes: true,
+        );
+      }
+      unawaited(AuthController.instance.refreshQuestions(force: true));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _results.insert(0, '✗ ${_errorText(e)}'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// বাদ যাওয়া প্রশ্নগুলোই আবার upload (পুরো ফাইল নয়)।
+  Future<void> _retryFailed() async {
+    if (_failedQuestions.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final List<Question> retry = List<Question>.of(_failedQuestions);
+      _failedQuestions = <Question>[];
+      _failedTotal = 0;
+      int processed = 0;
+      int uploaded = 0;
+      Object? lastError;
+      for (int start = 0; start < retry.length; start += 50) {
+        final int end = start + 50 > retry.length ? retry.length : start + 50;
+        final int base = processed;
+        final (int up, List<Question> fail, Object? err) =
+            await AuthController.instance.authorBulkImportBatch(
+          retry.sublist(start, end),
+          mergeLocal: false,
+          onProgress: (int inBatch) {
+            _setProgress(
+              label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
+              done: base + inBatch,
+              total: retry.length,
+            );
+          },
+        );
+        uploaded += up;
+        _failedQuestions.addAll(fail);
+        _failedTotal += fail.length;
+        if (err != null) lastError = err;
+        processed = base + (end - start);
+        _setProgress(
+          label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
+          done: processed,
+          total: retry.length,
+        );
+      }
+      unawaited(AuthController.instance.refreshQuestions(force: true));
+      if (mounted) {
+        setState(() => _results.insert(
+            0,
+            _failedQuestions.isEmpty
+                ? tr('আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে ✓',
+                    'Retry: ${numStr(uploaded)} uploaded ✓')
+                : tr(
+                    'আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে, '
+                        '${numStr(_failedTotal)}টি এখনো ওঠেনি — কারণ: '
+                        '${importErrorDetail(lastError ?? '')}',
+                    'Retry: ${numStr(uploaded)} uploaded, '
+                        '${numStr(_failedTotal)} still failed — reason: '
+                        '${importErrorDetail(lastError ?? '')}')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importPaste() async {
+    setState(() => _busy = true);
+    final String line =
+        await _importText(tr('Paste করা JSON', 'Pasted JSON'), _json.text);
+    if (mounted) {
+      setState(() {
+        _results.insert(0, line);
+        _busy = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: const Text('Bulk import (JSON)')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          Text(
+            tr(
+                'সরাসরি .json ফাইল বেছে আপলোড করো (একসাথে কয়েকটা ফাইলও '
+                    'বাছা যাবে; বড় ফাইল — কয়েক দশ MB / কয়েক দশ হাজার '
+                    'প্রশ্নও চলবে, app আটকাবে না), অথবা নিচে JSON array '
+                    'paste করো। প্রতিটা '
+                    'প্রশ্নে থাকবে: id, classNo, division, subject, chapter, '
+                    'source, type, stem, options, board, year, answer, '
+                    'sourceLabel। একই id থাকলে আগেরটা বদলে যাবে, '
+                    'duplicate হবে না।',
+                'Pick .json file(s) to upload directly (several at once '
+                    'is fine), or paste a JSON array below. Each question '
+                    'needs: id, classNo, division, subject, chapter, source, '
+                    'type, stem, options, board, year, answer, sourceLabel. '
+                    'Same id replaces the old one; no duplicates.'),
+            style: TextStyle(color: kMuted, height: 1.45),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: _busy ? null : _pickFiles,
+            icon: const Icon(Icons.file_upload),
+            label: Text(_busy
+                ? tr('আপলোড হচ্ছে…', 'Uploading…')
+                : tr('ফাইল বেছে আপলোড', 'Pick file(s) to upload')),
+          ),
+          if (_busy && _progressTotal > 0) ...<Widget>[
+            const SizedBox(height: 16),
+            Builder(builder: (BuildContext context) {
+              final double frac =
+                  (_progressDone / _progressTotal).clamp(0.0, 1.0);
+              final String percent = (frac * 100).toStringAsFixed(1);
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: kSoft,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: kBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            _progressLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, color: kInk),
+                          ),
+                        ),
+                        Text(
+                          '$percent%',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            color: kPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: frac,
+                        minHeight: 12,
+                        backgroundColor: kBorder,
+                        valueColor: AlwaysStoppedAnimation<Color>(kPrimary),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _progressIsBytes
+                          ? tr(
+                              '${_fmtSize(_progressDone)} / '
+                                  '${_fmtSize(_progressTotal)} হয়েছে',
+                              '${_fmtSize(_progressDone)} / '
+                                  '${_fmtSize(_progressTotal)} done')
+                          : tr(
+                              '${numStr(_progressDone)} / ${numStr(_progressTotal)}টি প্রশ্ন উঠেছে',
+                              '${numStr(_progressDone)} / ${numStr(_progressTotal)} questions uploaded'),
+                      style: TextStyle(color: kMuted, fontSize: 12.5),
+                    ),
+                    if (_progressDetail.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        _progressDetail,
+                        style: TextStyle(color: kMuted, fontSize: 12.5),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
+          ],
+          const SizedBox(height: 18),
+          TextField(
+            controller: _json,
+            maxLines: 10,
+            decoration: const InputDecoration(
+              hintText: '[{"id":"...","classNo":9,"subject":"গণিত",…}]',
+            ),
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton(
+            onPressed: _busy ? null : _importPaste,
+            child: Text(tr('Paste করা JSON Import করো', 'Import pasted JSON')),
+          ),
+          if (!_busy && _failedQuestions.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: _retryFailed,
+              icon: const Icon(Icons.refresh),
+              label: Text(tr(
+                  'বাদ যাওয়া ${numStr(_failedTotal)}টি আবার চেষ্টা করো',
+                  'Retry the ${numStr(_failedTotal)} failed')),
+            ),
+          ],
+          if (_results.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 18),
+            Text(tr('ফলাফল', 'Result'),
+                style: TextStyle(fontWeight: FontWeight.w800, color: kPrimary)),
+            const SizedBox(height: 6),
+            ..._results.map(
+              (String r) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(r, style: const TextStyle(height: 1.4)),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// বড় JSON ফাইলের stream scanner: পুরো ফাইল memory-তে না তুলে,
+/// টুকরো টুকরো লেখা থেকে প্রশ্নের object একটা একটা বের করে।
+/// ফরম্যাট: [...] অথবা {"questions":[...]}। object নয় এমন
+/// element skippedCount-এ যায়। ফাইল অসম্পূর্ণ হলে finish()
+/// পরিষ্কার error দেয়।
+class _JsonQuestionScanner {
+  String _pending = '';
+  int _state = 0; // 0 = array খুঁজছি, 1 = array-র ভিতরে, 2 = শেষ
+  int objectCount = 0;
+  int skippedCount = 0;
+  final List<String> _ready = <String>[];
+
+  List<String> takeReady() {
+    if (_ready.isEmpty) return const <String>[];
+    final List<String> out = List<String>.of(_ready);
+    _ready.clear();
+    return out;
+  }
+
+  void feed(String chunk) {
+    if (_state == 2 || chunk.isEmpty) return;
+    _pending += chunk;
+    _scan();
+  }
+
+  void finish() {
+    if (_state == 0) {
+      throw FormatException(tr(
+          'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+          'No JSON array found (is this a questions JSON file?)'));
+    }
+    if (_state == 1) {
+      final String rest = _pending.replaceAll(RegExp(r'[\s,]'), '');
+      if (rest.isNotEmpty) {
+        throw FormatException(tr(
+            'ফাইলটা অসম্পূর্ণ/ভাঙা মনে হচ্ছে (শেষের দিকে কাটা?) — '
+                'আবার download করে চেষ্টা করো',
+            'The file looks incomplete/broken (cut off at the end?) — '
+                'download it again and retry'));
+      }
+      throw FormatException(tr(
+          'ফাইলটা অসম্পূর্ণ (JSON array শেষ হয়নি) — আবার download '
+              'করে চেষ্টা করো',
+          'The file is incomplete (JSON array never ends) — download '
+              'it again and retry'));
+    }
+  }
+
+  void _scan() {
+    if (_state == 0) {
+      String s = _pending;
+      // BOM + শুরুর ফাঁকা জায়গা বাদ।
+      s = s.replaceFirst(RegExp(r'^\uFEFF?\s*'), '');
+      if (s.isEmpty) {
+        _pending = '';
+        return;
+      }
+      if (s.startsWith('[')) {
+        _pending = s.substring(1);
+        _state = 1;
+      } else if (s.startsWith('{')) {
+        final int key = s.indexOf('"questions"');
+        if (key < 0) {
+          if (s.length > 1024 * 1024) {
+            throw FormatException(tr(
+                'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+                'No JSON array found (is this a questions JSON file?)'));
+          }
+          _pending = s; // আরও লেখা আসুক
+          return;
+        }
+        final int bracket = s.indexOf('[', key);
+        if (bracket < 0) {
+          _pending = s;
+          return;
+        }
+        _pending = s.substring(bracket + 1);
+        _state = 1;
+      } else {
+        throw FormatException(tr(
+            'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
+            'No JSON array found (is this a questions JSON file?)'));
+      }
+    }
+    if (_state != 1) return;
+    final String s = _pending;
+    int i = 0;
+    while (i < s.length) {
+      final int c = s.codeUnitAt(i);
+      if (c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0x2C) {
+        i++; // ফাঁকা জায়গা / comma
+        continue;
+      }
+      if (c == 0x5D) {
+        // ']' — array শেষ
+        _state = 2;
+        _pending = '';
+        return;
+      }
+      final int end = _elementEnd(s, i);
+      if (end < 0) break; // অসম্পূর্ণ element, আরও লেখা আসুক
+      if (c == 0x7B) {
+        // '{' — প্রশ্নের object
+        objectCount++;
+        _ready.add(s.substring(i, end + 1));
+      } else {
+        skippedCount++;
+      }
+      i = end + 1;
+    }
+    _pending = i >= s.length ? '' : s.substring(i);
+  }
+
+  /// s[start] থেকে শুরু element-এর শেষ index; অসম্পূর্ণ হলে -1।
+  int _elementEnd(String s, int start) {
+    int depth = 0;
+    bool inString = false;
+    bool escape = false;
+    for (int i = start; i < s.length; i++) {
+      final int c = s.codeUnitAt(i);
+      if (inString) {
+        if (escape) {
+          escape = false;
+        } else if (c == 0x5C) {
+          escape = true;
+        } else if (c == 0x22) {
+          inString = false;
+        }
+        continue;
+      }
+      if (c == 0x22) {
+        inString = true;
+      } else if (c == 0x7B || c == 0x5B) {
+        depth++;
+      } else if (c == 0x7D || c == 0x5D) {
+        if (depth == 0) return i - 1; // array-র ']' এর আগে শেষ
+        depth--;
+        if (depth == 0) return i;
+      } else if (c == 0x2C && depth == 0) {
+        return i - 1;
+      }
+    }
+    return -1;
+  }
+}
+
+/// পরিচালনা থেকে সরাসরি file storage আপলোড — supabase.com-এ
+/// যাওয়া লাগবে না। সূত্রের JSON দিলে class+subject অনুযায়ী
+/// ভাগ হয়ে examelia-formulas bucket-এ pack উঠবে; অনিশ্চিত
+/// প্রশ্নের JSON দিলে examelia-uncertain bucket-এ যাবে।
+class AuthorFileStorageUploadScreen extends StatefulWidget {
+  const AuthorFileStorageUploadScreen({super.key});
+
+  @override
+  State<AuthorFileStorageUploadScreen> createState() =>
+      _AuthorFileStorageUploadScreenState();
+}
+
+class _AuthorFileStorageUploadScreenState
+    extends State<AuthorFileStorageUploadScreen> {
+  final TextEditingController _json = TextEditingController();
+  final List<String> _results = <String>[];
+  bool _busy = false;
+  bool _merge = false;
+  String _progress = '';
+
+  @override
+  void dispose() {
+    _json.dispose();
+    super.dispose();
+  }
+
+  Future<void> _uploadText(String name, String text) async {
+    try {
+      final dynamic decoded =
+          jsonDecode(text.replaceFirst('\uFEFF', '').trim());
+      final List<String> lines =
+          await AuthController.instance.authorUploadFileStorageJson(
+        decoded,
+        origin: name,
+        merge: _merge,
+        onProgress: (int done, int total, String label) {
+          if (mounted) {
+            setState(() => _progress = '$done/$total pack · $label');
+          }
+        },
+      );
+      if (mounted) {
+        setState(() => _results.insertAll(0, <String>[
+              '$name:',
+              ...lines.map((String l) => '  $l'),
+            ]));
+      }
+    } catch (e) {
+      final String msg = e.toString();
+      final String hint = (msg.contains('row-level security') ||
+              msg.contains('42501') ||
+              msg.contains('Unauthorized') ||
+              msg.contains('403'))
+          ? '\n  → Supabase SQL Editor-এ formulas_storage_setup.sql '
+              'আবার Run করো (author আপলোডের অনুমতি ওখানেই আছে)।'
+          : '';
+      if (mounted) {
+        setState(() =>
+            _results.insert(0, '$name: ✗ আপলোড হয়নি। আবার চেষ্টা করো।$hint'));
+      }
+    }
+  }
+
+  Future<void> _pickFiles() async {
+    setState(() {
+      _busy = true;
+      _progress = '';
+    });
+    try {
+      // Web/Android-এ custom .json filter-এ ফাইল ধূসর
+      // (select করা যায় না) হতে পারে — তাই any, নাম যাচাই
+      // এখানে। Bytes একবারই পড়া (web blob সমস্যা এড়াতে)।
+      final List<PlatformFile> files =
+          await FilePicker.pickFiles(type: FileType.any);
+      for (final PlatformFile file in files) {
+        try {
+          if (!file.name.toLowerCase().endsWith('.json')) {
+            if (mounted) {
+              setState(() =>
+                  _results.insert(0, '${file.name}: ✗ শুধু .json ফাইল দাও'));
+            }
+            continue;
+          }
+          final Uint8List bytes = await file.readAsBytes();
+          if (bytes.isEmpty) {
+            if (mounted) {
+              setState(() => _results.insert(0, '${file.name}: ✗ ফাইল খালি'));
+            }
+            continue;
+          }
+          await _uploadText(file.name, utf8.decode(bytes));
+        } catch (e) {
+          if (mounted) {
+            setState(() => _results.insert(
+                0, '${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।'));
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(
+            () => _results.insert(0, '✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = '';
+        });
+      }
+    }
+  }
+
+  Future<void> _uploadPaste() async {
+    setState(() => _busy = true);
+    await _uploadText(tr('Paste করা JSON', 'Pasted JSON'), _json.text);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text(tr('সূত্র / Passage / File storage আপলোড',
+              'Formulas / Passage / file storage upload'))),
+      body: _managementColumn(ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          Text(
+            tr(
+                'এখান থেকে সরাসরি আপলোড হবে — supabase.com-এ '
+                    'যাওয়া লাগবে না।\n\n'
+                    '• সূত্রের JSON (একসাথে সব class-এর এক ফাইল হলেও '
+                    'চলবে): নিজে নিজে class+subject অনুযায়ী ভাগ '
+                    'হয়ে সূত্রের bucket-এ pack হিসেবে উঠবে।\n'
+                    '• Passage JSON (type: passages, Class 6–HSC English 1st): '
+                    'chapter/lesson/passage/অর্থ/word meaning/প্রশ্নসহ '
+                    'file storage-এ pack উঠবে; merge OFF দিলে আগের pack '
+                    'পুরোপুরি বদলে যাবে।\n'
+                    '• অনিশ্চিত/ভুল প্রশ্নের JSON: অনিশ্চিত bucket-এ '
+                    'যাবে, ভুল/লুকানো তালিকায় দেখাবে।\n'
+                    '• নিশ্চিত প্রশ্ন এখানে নয় — সেগুলো প্রশ্ন '
+                    'import দিয়ে দাও।',
+                'Upload directly from here — no need to open '
+                    'supabase.com. Formula JSON is split by '
+                    'class+subject into packs; uncertain-question '
+                    'JSON goes to the uncertain bucket.'),
+            style: TextStyle(color: kMuted, height: 1.45),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('আগের pack-এর সাথে মিলিয়ে যোগ করো',
+                'Merge with existing pack')),
+            subtitle: Text(tr(
+                'বন্ধ থাকলে ওই subject-এর pack পুরোপুরি বদলে যাবে',
+                'Off = replace that subject pack completely')),
+            value: _merge,
+            onChanged: _busy ? null : (bool v) => setState(() => _merge = v),
+          ),
+          const SizedBox(height: 8),
+          ElevatedButton.icon(
+            onPressed: _busy ? null : _pickFiles,
+            icon: const Icon(Icons.functions),
+            label: Text(_busy
+                ? tr('আপলোড হচ্ছে…', 'Uploading…')
+                : tr('JSON ফাইল বেছে আপলোড', 'Pick JSON file(s) to upload')),
+          ),
+          if (_progress.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(_progress, style: TextStyle(color: kMuted, fontSize: 13)),
+          ],
+          const SizedBox(height: 18),
+          TextField(
+            controller: _json,
+            maxLines: 8,
+            decoration: const InputDecoration(
+              hintText: '{"type":"formulas","formulas":[…]}',
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: _busy ? null : _uploadPaste,
+            child: Text(tr('Paste করা JSON আপলোড করো', 'Upload pasted JSON')),
+          ),
+          if (_results.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 18),
+            for (final String line in _results)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(line, style: const TextStyle(height: 1.4)),
+              ),
+          ],
+        ],
+      )),
+    );
+  }
+}
+
+class AuthorUsersScreen extends StatefulWidget {
+  const AuthorUsersScreen({super.key});
+  @override
+  State<AuthorUsersScreen> createState() => _AuthorUsersScreenState();
+}
+
+class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
+  List<Map<String, dynamic>> _users = <Map<String, dynamic>>[];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      _users = await AuthController.instance.authorUsers();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
+      }
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String myId = AuthController.instance.profile?.id ?? '';
+    return Scaffold(
+      appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text(tr('User তালিকা', 'User list'))),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView.builder(
+              padding: const EdgeInsets.all(14),
+              itemCount: _users.length,
+              itemBuilder: (BuildContext context, int i) {
+                final Map<String, dynamic> u = _users[i];
+                final bool isAuthor = u['is_author'] == true;
+                final bool isMe = u['id'].toString() == myId;
+                return Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: kAmberSoft,
+                      child: Icon(
+                          isAuthor ? Icons.verified : Icons.person_outline,
+                          color: kPrimary),
+                    ),
+                    title: Text(
+                      (u['name'] ?? '').toString().isEmpty
+                          ? (u['email'] ?? '').toString()
+                          : (u['name'] ?? '').toString(),
+                    ),
+                    subtitle: Text(
+                      '${u['email']}'
+                      '${(u['username'] ?? '').toString().isEmpty ? '' : ' • @${u['username']}'}'
+                      '${isAuthor ? tr(' • পরিচালক', ' • Manager') : ''}${isMe ? tr(' • তুমি', ' • You') : ''}',
+                    ),
+                    trailing: isMe
+                        ? null
+                        : TextButton(
+                            onPressed: () async {
+                              try {
+                                await AuthController.instance.authorSetAuthor(
+                                    u['id'].toString(), !isAuthor);
+                                _load();
+                              } catch (e) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content: Text(friendlyAuthError(e))));
+                                }
+                              }
+                            },
+                            child: Text(isAuthor
+                                ? tr('পরিচালক সরাও', 'Remove manager')
+                                : tr('পরিচালক করো', 'Make manager')),
+                          ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
