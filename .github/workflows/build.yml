@@ -162,6 +162,8 @@ jobs:
               '                conn.instanceFollowRedirects = true',
               '                conn.connectTimeout = 20000; conn.readTimeout = 60000',
               '                conn.setRequestProperty("User-Agent", "Examelia")',
+              '                conn.setRequestProperty("Cache-Control", "no-cache")',
+              '                conn.useCaches = false',
               '                if (conn.responseCode !in 200..299) { updState = "error"; updCode = "UDL" + conn.responseCode; return@Thread }',
               '                val total = conn.contentLengthLong',
               '                val out = File(cacheDir, "examelia-update.apk")',
@@ -871,14 +873,19 @@ jobs:
           SUPABASE_URL="${SUPABASE_URL:-https://dahivqabuhqnbxzjxzmp.supabase.co}"
           export SUPABASE_URL
           for f in app-arm64-v8a-release.apk app-armeabi-v7a-release.apk; do
-            echo "Upload $f"
-            curl -sf -X PUT \
-              "$SUPABASE_URL/storage/v1/object/examelia-apk/$f" \
-              -H "apikey: $SUPABASE_SECRET_KEY" \
-              -H "Content-Type: application/vnd.android.package-archive" \
-              -H "x-upsert: true" \
-              --data-binary "@apk-artifact/$f"
-            echo
+            # Versioned name too: fixed-name cache must never serve
+            # an older APK as the new build.
+            vf="${f%.apk}-$RUN_NUMBER.apk"
+            for name in "$f" "$vf"; do
+              echo "Upload $name"
+              curl -sf -X PUT \
+                "$SUPABASE_URL/storage/v1/object/examelia-apk/$name" \
+                -H "apikey: $SUPABASE_SECRET_KEY" \
+                -H "Content-Type: application/vnd.android.package-archive" \
+                -H "x-upsert: true" \
+                --data-binary "@apk-artifact/$f"
+              echo
+            done
           done
           ls -lh apk-artifact/
           python3 - <<'PYEOF'
@@ -892,8 +899,8 @@ jobs:
               'build': int(os.environ['RUN_NUMBER']),
               'version': m.group(1) if m else '',
               'notes': read('release_notes.txt') or 'নতুন আপডেট এসেছে।',
-              'apkArm64': base + '/storage/v1/object/public/examelia-apk/app-arm64-v8a-release.apk',
-              'apkArm32': base + '/storage/v1/object/public/examelia-apk/app-armeabi-v7a-release.apk',
+              'apkArm64': base + '/storage/v1/object/public/examelia-apk/app-arm64-v8a-release-' + os.environ['RUN_NUMBER'] + '.apk',
+              'apkArm32': base + '/storage/v1/object/public/examelia-apk/app-armeabi-v7a-release-' + os.environ['RUN_NUMBER'] + '.apk',
           }
           pathlib.Path('build/web/update.json').write_text(
               json.dumps(data, ensure_ascii=False), encoding='utf-8')
