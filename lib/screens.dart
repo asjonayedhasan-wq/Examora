@@ -3830,25 +3830,57 @@ class _SortScreenState extends State<SortScreen> {
 
   Future<void> _autoAdd() async {
     int count = 5;
+    String source = '';
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext c) => StatefulBuilder(
         builder: (BuildContext c, StateSetter setD) => AlertDialog(
           title: Text(tr('+Auto প্রশ্ন', '+Auto questions')),
-          content: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              IconButton(
-                  icon: const Icon(Icons.remove_circle_outline),
-                  onPressed: () =>
-                      setD(() => count = count > 1 ? count - 1 : 1)),
-              Text(numStr(count),
-                  style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w900)),
-              IconButton(
-                  icon: const Icon(Icons.add_circle_outline),
-                  onPressed: () =>
-                      setD(() => count = count < 50 ? count + 1 : 50)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  IconButton(
+                      icon: const Icon(Icons.remove_circle_outline),
+                      onPressed: () =>
+                          setD(() => count = count > 1 ? count - 1 : 1)),
+                  Text(numStr(count),
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w900)),
+                  IconButton(
+                      icon: const Icon(Icons.add_circle_outline),
+                      onPressed: () =>
+                          setD(() => count = count < 50 ? count + 1 : 50)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                  tr('কোন source থেকে যোগ করবা',
+                      'Which source to add from'),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700, color: kInk)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: <Widget>[
+                  for (final (String value, String bn, String en)
+                      in autoSourceOptions)
+                    ChoiceChip(
+                      label: Text(tr(bn, en)),
+                      selected: source == value,
+                      selectedColor: kPrimary,
+                      labelStyle: TextStyle(
+                          color: source == value ? kOnPrimary : kPrimary),
+                      backgroundColor: kSurface,
+                      side: BorderSide(color: kBorder),
+                      onSelected: (_) => setD(() => source = value),
+                    ),
+                ],
+              ),
             ],
           ),
           actions: <Widget>[
@@ -3869,6 +3901,7 @@ class _SortScreenState extends State<SortScreen> {
     final List<Question> pool = <Question>[];
     int seenCount = 0;
     for (final Question q in _pool()) {
+      if (!autoSourceMatches(source, q.source)) continue;
       seenCount++;
       if (pool.length < count) {
         pool.add(q);
@@ -7026,6 +7059,26 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 }
 
+/// Auto প্রশ্নের source বাছাই (akter, ২০২৬-১২-২১): generate-এর আগেই
+/// কোন source থেকে প্রশ্ন বানাবে তা বাছা যাবে। '' = সব source,
+/// 'school_college' = স্কুল + কলেজ দুটোই। বাকিগুলো হুবহু ওই source-ই।
+const List<(String, String, String)> autoSourceOptions =
+    <(String, String, String)>[
+  ('', 'সব source', 'All sources'),
+  ('board', 'বোর্ড প্রশ্ন', 'Board'),
+  ('textbook', 'টেক্সটবুক প্রশ্ন', 'Textbook'),
+  ('school_college', 'স্কুল/কলেজ প্রশ্ন', 'School/College'),
+  ('extra', 'এক্সট্রা প্রশ্ন', 'Extra'),
+];
+
+bool autoSourceMatches(String selected, String questionSource) {
+  if (selected.isEmpty) return true;
+  if (selected == 'school_college') {
+    return questionSource == 'school' || questionSource == 'college';
+  }
+  return questionSource == selected;
+}
+
 /// Auto প্রশ্ন — ধরন অনুযায়ী সংখ্যা দিলে এলোমেলো প্রশ্নে সেট বানায়।
 class AutoQuestionScreen extends StatefulWidget {
   const AutoQuestionScreen({super.key});
@@ -7038,6 +7091,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   String _division = divisions.first;
   String _subject = 'গণিত';
   String _chapter = '';
+  String _source = '';
   final Map<String, int> _counts = <String, int>{
     'mcq': 10,
     'cq': 2,
@@ -7074,6 +7128,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       }
       final int want = _counts[q.type] ?? 0;
       if (want <= 0 || q.subject != _subject) continue;
+      if (!autoSourceMatches(_source, q.source)) continue;
       if (_chapter.isNotEmpty && q.chapter != _chapter) continue;
       if (_classNo > 8) {
         final bool ok = divisionOk.putIfAbsent(
@@ -7103,8 +7158,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     });
     if (out.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
-              'No questions in this class/subject yet'))));
+          content: Text(_source.isEmpty
+              ? tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
+                  'No questions in this class/subject yet')
+              : tr('এই source-এ এই ক্লাস/বিষয়ে প্রশ্ন নেই — অন্য source বাছো',
+                  'No questions from this source in this class/subject — pick another source'))));
     }
   }
 
@@ -7299,6 +7357,29 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                       DropdownMenuItem<String>(value: ch, child: Text(ch))),
                 ],
                 onChanged: (String? v) => setState(() => _chapter = v ?? ''),
+              ),
+              SectionTitle(tr('কোন source থেকে প্রশ্ন বানাবা',
+                  'Which source to make questions from')),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  for (final (String value, String bn, String en)
+                      in autoSourceOptions)
+                    ChoiceChip(
+                      label: Text(tr(bn, en)),
+                      selected: _source == value,
+                      selectedColor: kPrimary,
+                      labelStyle: TextStyle(
+                          color: _source == value ? kOnPrimary : kPrimary),
+                      backgroundColor: kSurface,
+                      side: BorderSide(color: kBorder),
+                      onSelected: (_) => setState(() {
+                        _source = value;
+                        _generated = <Question>[];
+                      }),
+                    ),
+                ],
               ),
               SectionTitle(
                   tr('কোন ধরনের কয়টা প্রশ্ন', 'How many of each type')),

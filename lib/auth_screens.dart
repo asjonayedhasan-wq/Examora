@@ -1130,6 +1130,21 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
               ],
             ),
           ),
+          // পরিচালনা: শুধু server-verified author (akter) দেখবে —
+          // JSON import / file storage এখান থেকে। সাধারণ user
+          // কখনো এই tile দেখবে না।
+          if (auth.isAuthor)
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings),
+              title: Text(tr('পরিচালনা', 'Management'),
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(tr('JSON import · File storage · Dashboard',
+                  'JSON import · File storage · Dashboard')),
+              onTap: () {
+                Navigator.of(context).pop();
+                openAuthor();
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.person_outline),
             title: Text(tr('আমার Profile', 'My Profile')),

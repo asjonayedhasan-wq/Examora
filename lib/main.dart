@@ -383,8 +383,10 @@ class _ShellState extends State<Shell> {
             ],
           ),
           actions: <Widget>[
-            // পরিচালনা Home/tab-এ নয়: শুধু প্রশ্ন বানানো আর
-            // সূত্রের ভেতরে, যেখানে edit করা যায়।
+            // পরিচালনা Home-এও স্পষ্টভাবে: শুধু server-verified
+            // author দেখবে (JSON import/file storage-এর জন্য),
+            // সাধারণ user কখনো নয়। Drawer-এও একই tile আছে।
+            managementButton(context),
             if (wide)
               ...List<Widget>.generate(
                 labels.length,
