@@ -140,6 +140,49 @@ List<int> visibleClassNos(int wantClassNo) {
   return <int>[want];
 }
 
+/// Pack download সত্যিই fail হলে (session নেই / সার্ভার 0 row
+/// দিল / network ভাঙল) — UI plain Bengali বার্তা + retry দেখাবে,
+/// চুপচাপ ফাঁকা অধ্যায়-তালিকায় ফিরবে না (akter-এর video,
+/// ২০২৬-১২-২২: download popup -> সব অধ্যায়ে 'Download করলেই
+/// প্রশ্ন আসবে' -> মোট ০টি -> আবার download, loop)।
+class PackDownloadException implements Exception {
+  const PackDownloadException(this.kind);
+  final String kind; // session | empty | network
+  @override
+  String toString() => 'PackDownloadException($kind)';
+}
+
+/// 0 প্রশ্ন এলে সেটা সফল download নয় — cache-এও প্রশ্ন না
+/// থাকলে failure হিসেবে দেখাতে হবে। আংশিক এসে থাকলে বা
+/// cache-এ প্রশ্ন থাকলে সেই প্রশ্নই খুলবে।
+/// Pack download-এ কোন কোন division-এর row আসবে। সাধারণ
+/// বিষয় (বাংলা ১ম পত্র, English, ICT) যেকোনো বিভাগের screen
+/// থেকে খুললেও download হবে: row সাধারণ/ফাঁকা/অন্য বিভাগের
+/// নামে থাকলেও বাদ পড়বে না — দেখানোর filter client-এই।
+/// HSC-তে সব বিভাগই ধরা হয় (Admission row-ও আসে)।
+List<String>? packDivisionsFor(int classNo, String subject, String division) {
+  classNo = normalizeClassNo(classNo);
+  if (classNo <= 8 || division.isEmpty) return null;
+  return <String>{
+    division,
+    '',
+    'সাধারণ',
+    'English Version',
+    ...?sharedSubjectDivisions['$classNo|$subject'],
+    // SSC/HSC/Admission: সব বিভাগের row-ই pack-এ আসবে
+    // (Admission বাংলা মানবিক/বিজ্ঞান/ব্যবসায় সব নামেই আছে)।
+    if (classNo == 9 || classNo == 11 || classNo == 13)
+      ...const <String>['বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
+  }.toList();
+}
+
+bool packZeroIsFailure({
+  required int fetched,
+  required int alreadyFetched,
+  required bool hasCache,
+}) =>
+    fetched + alreadyFetched == 0 && !hasCache;
+
 const String _envSupabaseUrl = String.fromEnvironment('EXAMELIA_SUPABASE_URL');
 const String _envSupabaseAnonKey =
     String.fromEnvironment('EXAMELIA_SUPABASE_ANON_KEY');
@@ -2275,30 +2318,98 @@ class AuthController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Download-এর আগে আসল Supabase session আছে কিনা নিশ্চিত
+  /// করা। Cached Home session ছাড়াও খোলে (login flash fix),
+  /// কিন্তু questions table-এর RLS শুধু authenticated-কে row
+  /// দেয় — session না থাকলে query error নয়, চুপচাপ 0 row
+  /// ফেরত আসে, আর সেটাই 'download হলো কিন্তু ভেতরে ফাঁকা'
+  /// loop বানাত। তাই আগে recover/refresh, না হলে failure।
+  Future<bool> _ensurePackSession({bool forceRefresh = false}) async {
+    if (!supabaseConfigured) return false;
+    try {
+      if (_db.auth.currentSession != null && !forceRefresh) return true;
+      if (_db.auth.currentSession == null) {
+        await _recoverSession();
+        for (int i = 0; i < 20 && _recovering; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+      }
+      if (_db.auth.currentSession == null || forceRefresh) {
+        try {
+          await _db.auth
+              .refreshSession()
+              .timeout(const Duration(seconds: 10));
+        } catch (_) {}
+      }
+      return _db.auth.currentSession != null;
+    } catch (_) {
+      return _db.auth.currentSession != null;
+    }
+  }
+
+  bool _packRpcUsable = true;
+
+  /// এক page pack প্রশ্ন: আগে server RPC (examelia_pack_page,
+  /// statement_timeout ৬০s + index, supabase/
+  /// examelia-pack-rpc-run-once.sql), RPC না থাকলে/fail হলে
+  /// সরাসরি table query — SQL না চালালেও app চলবে, অধ্যায়
+  /// ধরে সরু query-তেই download হবে।
+  Future<List<dynamic>> _fetchPackPage({
+    required List<int> classNos,
+    required List<String> subjects,
+    required List<String>? divisions,
+    required String chapterFilter,
+    required String afterId,
+    required int limit,
+  }) async {
+    if (_packRpcUsable) {
+      try {
+        final dynamic res = await _db.rpc<dynamic>(
+          'examelia_pack_page',
+          params: <String, dynamic>{
+            'p_classes': classNos,
+            'p_subjects': subjects,
+            'p_divisions': divisions,
+            'p_chapter': chapterFilter,
+            'p_after_id': afterId,
+            'p_limit': limit,
+          },
+        ).timeout(const Duration(seconds: 25));
+        if (res is List<dynamic>) return res;
+        _packRpcUsable = false;
+      } catch (_) {
+        _packRpcUsable = false;
+      }
+    }
+    return _fetchPage(() {
+      dynamic q = _db
+          .from('questions')
+          .select(_qCols)
+          .eq('is_published', true)
+          .eq('is_deleted', false)
+          .inFilter('class_no', classNos)
+          .inFilter('subject', subjects);
+      if (divisions != null) q = q.inFilter('division', divisions);
+      if (chapterFilter.isNotEmpty) q = q.eq('chapter', chapterFilter);
+      if (afterId.isNotEmpty) q = q.gt('id', afterId);
+      return q.order('id').limit(limit);
+    }, attempts: 2);
+  }
+
   Future<int> _downloadPack(int classNo, String subject,
       {String division = '', String chapter = ''}) async {
     await Store.instance.load();
+    if (!await _ensurePackSession()) {
+      _packFailAt['$classNo|$subject'] =
+          DateTime.now().millisecondsSinceEpoch;
+      throw const PackDownloadException('session');
+    }
     // পুরনো class_no 10/12 row থাকলেও SSC/HSC pack-এ আসবে;
     // HSC pack-এ Admission (13) আর Admission pack-এ HSC (11/12)-ও আসবে।
     final List<int> classNos = visibleClassNos(classNo);
     final List<String> subjects = _subjectVariants(subject);
-    List<String>? divisions;
-    if (classNo > 8 && division.isNotEmpty) {
-      divisions = <String>{
-        division,
-        '',
-        'সাধারণ',
-        'English Version',
-        ...?sharedSubjectDivisions['$classNo|$subject'],
-        // HSC pack-এ Admission প্রশ্ন সব বিভাগের নামে থাকতে পারে
-        // (যেমন বাংলা মানবিক নামে); দেখানোর filter client-এই।
-        if (classNo == 11) ...const <String>[
-          'বিজ্ঞান',
-          'মানবিক',
-          'ব্যবসায় শিক্ষা'
-        ],
-      }.toList();
-    }
+    final List<String>? divisions =
+        packDivisionsFor(classNo, subject, division);
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String cursorKey = '$classNo|$division|$subject';
     // আংশিক download থাকলে সেখান থেকে resume (পুরো বিষয়ের
@@ -2327,19 +2438,32 @@ class AuthController extends ChangeNotifier {
     // মোট কয়টা আসবে আগে জেনে percent দেখানো হয়। Count query
     // ভারী হলে বেশিক্ষণ আটকে থাকা নয় — percent ছাড়াই চলবে।
     int packTotal = 0;
-    try {
-      dynamic cq = _db
-          .from('questions')
-          .count(CountOption.exact)
-          .eq('is_published', true)
-          .eq('is_deleted', false)
-          .inFilter('class_no', classNos)
-          .inFilter('subject', subjects);
-      if (divisions != null) cq = cq.inFilter('division', divisions);
-      if (chapter.isNotEmpty) cq = cq.eq('chapter', chapter);
-      packTotal = await (cq as Future<int>).timeout(const Duration(seconds: 6));
-      packProgress.value = (alreadyFetched, packTotal);
-    } catch (_) {}
+    bool countKnown = false;
+    // Count fail/0 হলেও download থামবে না; percent-এর জন্য
+    // পরে (fallback stage-এ) আবার count চেষ্টা হবে। Count 0
+    // মানেই বিষয় ফাঁকা নয় — session/RLS/filter-এও 0 আসে।
+    Future<void> recount({required bool useDivisions}) async {
+      try {
+        dynamic cq = _db
+            .from('questions')
+            .count(CountOption.exact)
+            .eq('is_published', true)
+            .eq('is_deleted', false)
+            .inFilter('class_no', classNos)
+            .inFilter('subject', subjects);
+        if (useDivisions && divisions != null) {
+          cq = cq.inFilter('division', divisions);
+        }
+        if (chapter.isNotEmpty) cq = cq.eq('chapter', chapter);
+        final int n =
+            await (cq as Future<int>).timeout(const Duration(seconds: 6));
+        countKnown = true;
+        if (n > packTotal) packTotal = n;
+        packProgress.value = (alreadyFetched, packTotal);
+      } catch (_) {}
+    }
+
+    await recount(useDivisions: true);
     final Set<String> tombs = await _tombstonesSafe();
     // ছোট page: বড় page-এ server statement timeout (57014)
     // হয়। Fail হলে page আরও ছোট করে একই জায়গা থেকে retry।
@@ -2347,6 +2471,77 @@ class AuthController extends ChangeNotifier {
     int fetched = 0;
     bool complete = false;
     bool failed = false;
+    bool zeroFailure = false;
+    // Fallback stage: 0 = স্বাভাবিক filter, 1 = division filter
+    // ছাড়া, 2 = অধ্যায় ধরে ধরে (সরু query, index ছাড়াও
+    // statement timeout কম)। প্রথম page-এ 0 row/error এলে
+    // সফল ধরে ফাঁকা খোলা নয় — পরের stage চেষ্টা হবে।
+    // Structural fix (akter, ২০২৬-১২-২২: সব Intermediate
+    // বিষয়ে loop): বড় বিষয়ে পুরো-subject query server-এ
+    // ভারী (index না থাকলে statement timeout)। তাই fresh
+    // download অধ্যায় ধরে ধরে — প্রতি অধ্যায় সরু query, শেষ
+    // হলেই save, percent মোট count ধরে। অধ্যায়ের নাম না
+    // মিললে/কিছু না এলে পুরো-subject, তারপর division ছাড়া
+    // fallback। Resume cursor থাকলে পুরো-subject ordering-ই।
+    final List<String> knownChapters = chapter.isEmpty
+        ? Store.instance.chaptersWithRemote(subject, classNo)
+        : <String>[];
+    final List<int> stageSeq = (chapter.isEmpty &&
+            alreadyFetched == 0 &&
+            knownChapters.isNotEmpty)
+        ? <int>[2, 0, 1]
+        : <int>[0, 1, 2];
+    int stagePos = 0;
+    int stage = stageSeq.first;
+    String chapterFilter = chapter;
+    List<String> stageChapters = <String>[];
+    int stageChapterIdx = 0;
+    bool sessionRefreshed = false;
+    if (stage == 2) {
+      stageChapters = knownChapters;
+      chapterFilter = stageChapters.first;
+      pageSize = 200;
+    }
+    Future<bool> advanceStage() async {
+      if (chapter.isNotEmpty) return false;
+      stagePos++;
+      if (stagePos >= stageSeq.length) return false;
+      stage = stageSeq[stagePos];
+      lastId = '';
+      pageSize = 200;
+      if (stage == 2) {
+        stageChapters = knownChapters;
+        stageChapterIdx = 0;
+        if (stageChapters.isEmpty) return advanceStage();
+        chapterFilter = stageChapters.first;
+      } else {
+        chapterFilter = '';
+        if (stage == 1 && packTotal == 0) {
+          await recount(useDivisions: false);
+        }
+      }
+      return true;
+    }
+
+    // অধ্যায়-stage শেষ: প্রশ্ন এসে থাকলে count মিললেই complete;
+    // count-এর চেয়ে কম এলে অজানা অধ্যায়ের জন্য একবার পুরো
+    // sweep (merge-এ duplicate হয় না)। কিছুই না এলে পরের stage।
+    Future<bool> chapterStageDone() async {
+      if (fetched + alreadyFetched == 0) {
+        if (await advanceStage()) return true;
+        zeroFailure = true;
+        return false;
+      }
+      if (packTotal > 0 && alreadyFetched + fetched < packTotal) {
+        stage = 3;
+        chapterFilter = '';
+        lastId = '';
+        pageSize = 200;
+        return true;
+      }
+      complete = true;
+      return false;
+    }
     final List<Question> collected = <Question>[];
     int sincePersist = 0;
 
@@ -2378,7 +2573,7 @@ class AuthController extends ChangeNotifier {
             subjectPack: true, packComplete: markComplete);
         notifyListeners();
       }
-      if (chapter.isEmpty) {
+      if (chapter.isEmpty && stage != 2) {
         await _savePackCursor(prefs, cursorKey,
             markComplete ? '' : lastId, alreadyFetched + fetched);
       }
@@ -2388,19 +2583,14 @@ class AuthController extends ChangeNotifier {
       final int want = pageSize;
       List<dynamic> rows;
       try {
-        rows = await _fetchPage(() {
-          dynamic q = _db
-              .from('questions')
-              .select(_qCols)
-              .eq('is_published', true)
-              .eq('is_deleted', false)
-              .inFilter('class_no', classNos)
-              .inFilter('subject', subjects);
-          if (divisions != null) q = q.inFilter('division', divisions);
-          if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
-          if (lastId.isNotEmpty) q = q.gt('id', lastId);
-          return q.order('id').limit(want);
-        }, attempts: 2);
+        rows = await _fetchPackPage(
+          classNos: classNos,
+          subjects: subjects,
+          divisions: stage == 1 ? null : divisions,
+          chapterFilter: chapterFilter,
+          afterId: lastId,
+          limit: want,
+        );
       } catch (e) {
         if (pageSize > 50) {
           // Server ধীর/timeout: ছোট page-এ একই cursor থেকে আবার।
@@ -2408,10 +2598,42 @@ class AuthController extends ChangeNotifier {
           await Future<void>.delayed(const Duration(seconds: 1));
           continue;
         }
+        // প্রথম page-ই fail (কিছুই আসেনি): session refresh +
+        // সরু fallback stage চেষ্টা, তারপরই failure।
+        if (fetched == 0 && alreadyFetched == 0) {
+          if (!sessionRefreshed) {
+            sessionRefreshed = true;
+            await _ensurePackSession(forceRefresh: true);
+          }
+          if (await advanceStage()) continue;
+        }
         failed = true;
         break;
       }
       if (rows.isEmpty) {
+        if (stage == 2) {
+          // এই অধ্যায়ে কিছু নেই/শেষ: save করে পরের অধ্যায়।
+          await flushCollected(markComplete: false);
+          stageChapterIdx++;
+          if (stageChapterIdx < stageChapters.length) {
+            chapterFilter = stageChapters[stageChapterIdx];
+            lastId = '';
+            continue;
+          }
+          if (await chapterStageDone()) continue;
+          break;
+        }
+        if (fetched == 0 && alreadyFetched == 0) {
+          // 0 row সফল নয় (count জানা থাকুক বা না থাকুক):
+          // division ছাড়া, তারপর অধ্যায় ধরে চেষ্টা।
+          if (!sessionRefreshed) {
+            sessionRefreshed = true;
+            await _ensurePackSession(forceRefresh: true);
+          }
+          if (await advanceStage()) continue;
+          zeroFailure = true;
+          break;
+        }
         complete = true;
         break;
       }
@@ -2432,18 +2654,44 @@ class AuthController extends ChangeNotifier {
         await flushCollected(markComplete: false);
       }
       if (lastPage) {
+        if (stage == 2) {
+          // অধ্যায় শেষ হলেই save — মাঝপথে ভাঙলেও ওই অধ্যায় থাকে।
+          await flushCollected(markComplete: false);
+          stageChapterIdx++;
+          if (stageChapterIdx < stageChapters.length) {
+            chapterFilter = stageChapters[stageChapterIdx];
+            lastId = '';
+            continue;
+          }
+          if (await chapterStageDone()) continue;
+          break;
+        }
         complete = true;
         break;
       }
       if (alreadyFetched + fetched > 120000) break;
     }
-    if (failed) {
-      // আংশিক হলেও যা এসেছে save থাকে; throw নয় — ভেতরে
-      // ঢুকলে সেই প্রশ্ন দেখাবে, বাকিটা পরেরবার resume হবে।
+    if (failed || zeroFailure) {
+      // আংশিক হলেও যা এসেছে save থাকে — ভেতরে ঢুকলে সেই
+      // প্রশ্ন দেখাবে, বাকিটা পরেরবার resume হবে। কিন্তু
+      // একটাও প্রশ্ন না এলে চুপচাপ ফাঁকা খোলা নয়: plain
+      // বার্তা + retry (UI PackDownloadException ধরবে)।
       await flushCollected(markComplete: false);
       _packFailAt['$classNo|$subject'] =
           DateTime.now().millisecondsSinceEpoch;
       packProgress.value = (alreadyFetched + fetched, packTotal);
+      if (packZeroIsFailure(
+        fetched: fetched,
+        alreadyFetched: alreadyFetched,
+        hasCache: Store.instance.hasSubjectQuestions(classNo, subject),
+      )) {
+        throw PackDownloadException(
+            _db.auth.currentSession == null
+                ? 'session'
+                : (zeroFailure && countKnown && packTotal == 0
+                    ? 'empty'
+                    : 'network'));
+      }
       return fetched;
     }
     final bool markComplete = chapter.isEmpty && complete;
@@ -2781,24 +3029,28 @@ class AuthController extends ChangeNotifier {
   Future<List<DashboardRow>> _dashboardRpcByClass() async {
     const List<int> classes = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
     final List<DashboardRow> out = <DashboardRow>[];
-    for (int i = 0; i < classes.length; i += 3) {
-      final List<int> batch = classes.sublist(
-          i, i + 3 > classes.length ? classes.length : i + 3);
-      final List<List<DashboardRow>> parts =
-          await Future.wait(batch.map((int c) async {
+    // একটা একটা করে, লম্বা timeout, একবার retry: আগে ৩টা
+    // ভারী query একসাথে + ২০s timeout-এ SSC/HSC (সবচেয়ে
+    // বড় class) fail হয়ে চুপচাপ [] ফিরত, dashboard-এ
+    // SSC/Intermediate ০টি দেখাত — প্রশ্ন database-এই ছিল,
+    // Home total-এও ছিল (akter, ২০২৬-১২-২২)। SQL RPC-র
+    // নিজের timeout ৬০s, app তার আগেই কেটে দেবে না।
+    for (final int c in classes) {
+      List<DashboardRow> rows = <DashboardRow>[];
+      for (int attempt = 0; attempt < 2 && rows.isEmpty; attempt++) {
         try {
           final dynamic res = await _db.rpc<dynamic>(
               'examelia_dashboard_counts_class',
               params: <String, dynamic>{'p_class': c}).timeout(
-              const Duration(seconds: 20));
-          return _dashboardRowsFromRpc(res);
+              const Duration(seconds: 55));
+          rows = _dashboardRowsFromRpc(res);
         } catch (_) {
-          return <DashboardRow>[];
+          if (attempt == 0) {
+            await Future<void>.delayed(const Duration(seconds: 2));
+          }
         }
-      }));
-      for (final List<DashboardRow> part in parts) {
-        out.addAll(part);
       }
+      out.addAll(rows);
     }
     return out;
   }

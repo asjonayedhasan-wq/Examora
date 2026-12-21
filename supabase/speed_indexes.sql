@@ -104,7 +104,9 @@ as $$
          q.type, q.is_published, count(*) as n
   from public.questions q
   where q.is_deleted = false
-    and q.class_no = p_class
+    and (q.class_no = p_class
+       or (p_class = 9 and q.class_no = 10)
+       or (p_class = 11 and q.class_no = 12))
     and (select public.is_author())
   group by q.class_no, q.division, q.subject, q.source, q.source_label, q.type, q.is_published;
 $$;

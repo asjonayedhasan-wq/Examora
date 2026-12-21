@@ -719,7 +719,8 @@ void _showUpdateRequiredDialog(
             child: Text(tr('পরে', 'Later')),
           ),
           FilledButton(
-            onPressed: () => unawaited(_downloadUpdate(c, apkArm64, apkArm32)),
+            onPressed: () =>
+                unawaited(_downloadUpdate(c, apkArm64, apkArm32, build)),
             child: Text(tr('এখনই আপডেট করো', 'Update now')),
           ),
         ],
@@ -729,8 +730,12 @@ void _showUpdateRequiredDialog(
 }
 
 Future<void> _downloadUpdate(
-    BuildContext ctx, String apkArm64, String apkArm32) async {
+    BuildContext ctx, String apkArm64, String apkArm32, int build) async {
   String url = apkArm64.isNotEmpty ? apkArm64 : _kApkArm64Url;
+  // Fixed APK নামের পুরনো cache যাতে নতুন build-এর বদলে পুরনো
+  // APK না দেয়: build নম্বর query-তে (workflow এখন versioned
+  // নামেও APK তোলে, এটা তার ওপর বাড়তি সুরক্ষা)।
+  if (!url.contains('?')) url = '$url?v=$build';
   try {
     final Map<String, Object?>? m =
         await _updateChannel.invokeMapMethod<String, Object?>('deviceSupport');
@@ -740,6 +745,7 @@ Future<void> _downloadUpdate(
         !abis.contains('arm64-v8a') &&
         abis.contains('armeabi-v7a')) {
       url = apkArm32.isNotEmpty ? apkArm32 : _kApkArm32Url;
+      if (!url.contains('?')) url = '$url?v=$build';
     }
   } catch (_) {}
   if (!ctx.mounted) return;

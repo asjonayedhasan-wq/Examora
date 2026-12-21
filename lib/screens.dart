@@ -193,9 +193,14 @@ Widget fontSizeTopButton() {
 /// প্রথমবার বিষয়/অধ্যায় খুললে download হচ্ছে দেখায় (spinner +
 /// কত প্রশ্ন এসেছে), শেষ হলে প্রশ্ন খোলে। Cache থাকলে এটা আসে না,
 /// সঙ্গে সঙ্গে offline খোলে। Download চলার সময় UI আটকায় না।
-Future<void> showPackDownloading(
-    BuildContext context, Future<int> job, String title) async {
+Future<bool> showPackDownloading(
+    BuildContext context, Future<int> job, String title,
+    {Future<int> Function()? retry}) async {
   bool done = false;
+  Object? jobError;
+  unawaited(job.then((_) {}, onError: (Object e) {
+    jobError = e;
+  }));
   BuildContext? dialogCtx;
   unawaited(job.whenComplete(() {
     done = true;
@@ -266,9 +271,46 @@ Future<void> showPackDownloading(
   );
   if (!done) {
     try {
-      await job.timeout(const Duration(seconds: 90));
-    } catch (_) {}
+      await job.timeout(const Duration(seconds: 180));
+    } catch (e) {
+      jobError ??= e;
+    }
   }
+  if (jobError == null) return true;
+  // Download সত্যিই fail: চুপচাপ ফাঁকা screen নয় — plain
+  // Bengali বার্তা + আবার চেষ্টা (raw error কখনো নয়)।
+  if (!context.mounted) return false;
+  final String kind =
+      jobError is PackDownloadException ? (jobError! as PackDownloadException).kind : 'network';
+  final bool? again = await showDialog<bool>(
+    context: context,
+    builder: (BuildContext c) => AlertDialog(
+      icon: Icon(Icons.cloud_off_outlined, size: 34, color: kAmber),
+      title: Text(tr('প্রশ্ন download হয়নি', 'Questions not downloaded')),
+      content: Text(kind == 'session'
+          ? tr(
+              'লগইন session-এর সমস্যায় সার্ভার প্রশ্ন দেয়নি। ইন্টারনেট চালু আছে কিনা দেখে আবার চেষ্টা করো। বারবার হলে Logout করে আবার Login করো।',
+              'The server did not send questions because of a login session problem. Check your internet and try again. If it keeps happening, log out and log in again.')
+          : tr(
+              'সার্ভার থেকে প্রশ্ন নামেনি — সার্ভার ধীর বা ইন্টারনেটের সমস্যা হতে পারে। আবার চেষ্টা করলে অধ্যায় ধরে ধরে নামবে।',
+              'Questions did not download — the server may be slow or the connection weak. Trying again downloads chapter by chapter.')),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(c).pop(false),
+          child: Text(tr('বন্ধ করো', 'Close')),
+        ),
+        FilledButton.icon(
+          onPressed: () => Navigator.of(c).pop(true),
+          icon: const Icon(Icons.refresh),
+          label: Text(tr('আবার চেষ্টা করো', 'Try again')),
+        ),
+      ],
+    ),
+  );
+  if (again == true && retry != null && context.mounted) {
+    return showPackDownloading(context, retry(), title, retry: retry);
+  }
+  return false;
 }
 
 /// সূত্র/Passage pack download popup: আসল percent (byte
@@ -407,14 +449,15 @@ Widget emptyQuestionsView(
             const SizedBox(height: 14),
             ElevatedButton.icon(
               onPressed: () async {
-                try {
-                  await showPackDownloading(
-                    context,
-                    AuthController.instance.downloadPack(classNo, subject,
-                        division: division),
-                    subject,
-                  );
-                } catch (_) {}
+                await showPackDownloading(
+                  context,
+                  AuthController.instance.downloadPack(classNo, subject,
+                      division: division),
+                  subject,
+                  retry: () => AuthController.instance.downloadPack(
+                      classNo, subject,
+                      division: division),
+                );
               },
               icon: const Icon(Icons.download_outlined),
               label: Text(tr('প্রশ্ন download করো', 'Download questions')),
@@ -1793,15 +1836,19 @@ class _SubjectScreenState extends State<SubjectScreen> {
             .downloadPack(classNo, sub, division: division)
             .catchError((Object _) => 0));
       } else if (!Store.instance.isSubjectDownloaded(classNo, sub)) {
-        try {
-          await showPackDownloading(
-            context,
-            AuthController.instance
-                .downloadPack(classNo, sub, division: division),
-            sub,
-          );
-        } catch (_) {}
+        final bool ok = await showPackDownloading(
+          context,
+          AuthController.instance
+              .downloadPack(classNo, sub, division: division),
+          sub,
+          retry: () => AuthController.instance
+              .downloadPack(classNo, sub, division: division),
+        );
         if (!context.mounted) return;
+        // একটাও প্রশ্ন নামেনি: ফাঁকা অধ্যায়-তালিকায় ঢোকা নয়।
+        if (!ok && !Store.instance.hasSubjectQuestions(classNo, sub)) {
+          return;
+        }
       } else {
         AuthController.instance
             .maybeRefreshPack(classNo, sub, division: division);
@@ -1986,15 +2033,19 @@ class ChapterShelfScreen extends StatelessWidget {
             .downloadPack(classNo, subject, division: division)
             .catchError((Object _) => 0));
       } else if (!Store.instance.isSubjectDownloaded(classNo, subject)) {
-        try {
-          await showPackDownloading(
-            context,
-            AuthController.instance
-                .downloadPack(classNo, subject, division: division),
-            subject,
-          );
-        } catch (_) {}
+        final bool ok = await showPackDownloading(
+          context,
+          AuthController.instance
+              .downloadPack(classNo, subject, division: division),
+          subject,
+          retry: () => AuthController.instance
+              .downloadPack(classNo, subject, division: division),
+        );
         if (!context.mounted) return;
+        if (!ok &&
+            !Store.instance.hasSubjectQuestions(classNo, subject)) {
+          return;
+        }
       }
       if (readMode) {
         Navigator.of(context).push(MaterialPageRoute<void>(
@@ -2032,8 +2083,11 @@ class ChapterShelfScreen extends StatelessWidget {
               syncing:
                   AuthController.instance.isDownloadingPack(classNo, subject),
               onPressed: () async {
-                final int n = await AuthController.instance
-                    .downloadPack(classNo, subject, division: division);
+                int n = 0;
+                try {
+                  n = await AuthController.instance
+                      .downloadPack(classNo, subject, division: division);
+                } catch (_) {}
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                   content: Text(n > 0
@@ -7720,14 +7774,14 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       );
       if (!mounted) return;
       if (want == true) {
-        try {
-          await showPackDownloading(
-            context,
-            AuthController.instance
-                .downloadPack(classNo, subject, division: division),
-            subject,
-          );
-        } catch (_) {}
+        await showPackDownloading(
+          context,
+          AuthController.instance
+              .downloadPack(classNo, subject, division: division),
+          subject,
+          retry: () => AuthController.instance
+              .downloadPack(classNo, subject, division: division),
+        );
         if (!mounted || token != _genToken) return;
       }
     } else if (AuthController.instance.hasNewQuestions) {
