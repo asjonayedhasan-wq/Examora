@@ -235,13 +235,17 @@ class AuthController extends ChangeNotifier {
         await Supabase.initialize(
             url: kSupabaseUrl,
             publishableKey: kSupabaseAnonKey,
-            authOptions: const FlutterAuthClientOptions(
+            authOptions: FlutterAuthClientOptions(
               // PKCE-তে Google থেকে ফেরা code exchange-এ বারবার
               // otp_expired/flow_state_expired হচ্ছিল (verifier
               // overwrite/মেয়াদ)। Implicit flow-তে token সরাসরি
               // deep link-এ আসে, code exchange-ই নেই।
-              authFlowType: AuthFlowType.pkce,
+              authFlowType: AuthFlowType.implicit,
               detectSessionInUri: true,
+              // Session storage key নির্দিষ্ট: update-এর পরেও
+              // একই জায়গা থেকে login ফিরবে।
+              localStorage: SharedPreferencesLocalStorage(
+                  persistSessionKey: 'supabase.auth.token'),
             ));
         _supabaseReady = true;
       } catch (e) {
@@ -264,7 +268,10 @@ class AuthController extends ChangeNotifier {
       return;
     }
     _sub ??= _db.auth.onAuthStateChange.listen((AuthState state) {
-      if (state.session != null) lastAuthError = null;
+      if (state.session != null) {
+        lastAuthError = null;
+        _googleLaunchedAt = null;
+      }
       // initialSession-এর ফাঁকা event দিয়ে restored session মুছবে না।
       final Session? session = state.session ?? _db.auth.currentSession;
       if (state.event == AuthChangeEvent.signedOut) {
@@ -283,10 +290,17 @@ class AuthController extends ChangeNotifier {
       // Deep link থেকে session বানাতে fail হলে (আগে চুপচাপ
       // হারিয়ে যেত) login screen-এ আসল error দেখানো হবে।
       lastAuthError = e;
+      _googleLaunchedAt = null;
       notifyListeners();
     });
     Store.instance.addListener(_schedulePush);
-    await _onSession(_db.auth.currentSession);
+    if (_db.auth.currentSession == null) {
+      // Update-এর পর প্রথম খোলায় stored refresh token দিয়ে
+      // session ফেরানোর চেষ্টা আগে, তারপরই signedOut সিদ্ধান্ত।
+      await _recoverSession();
+    } else {
+      await _onSession(_db.auth.currentSession);
+    }
     if (phase == AuthPhase.loading) {
       // Session থাকলে কখনোই জোর করে signedOut নয়।
       phase = _db.auth.currentSession == null
@@ -584,18 +598,22 @@ class AuthController extends ChangeNotifier {
     signupHold = false;
     final DateTime now = DateTime.now();
     if (_googleLaunchedAt != null &&
-        now.difference(_googleLaunchedAt!) < const Duration(seconds: 30)) {
+        now.difference(_googleLaunchedAt!) < const Duration(seconds: 3)) {
       throw StateError('google-already-open');
     }
     _googleLaunchedAt = now;
     lastAuthError = null;
-    await _db.auth.signInWithOAuth(
+    final bool launched = await _db.auth.signInWithOAuth(
       OAuthProvider.google,
       redirectTo: _redirectTo,
       authScreenLaunchMode: LaunchMode.externalApplication,
       // MyChat-এর মতো প্রতিবার account বেছে নেওয়ার সুযোগ
       queryParams: const <String, String>{'prompt': 'select_account'},
     );
+    if (!launched) {
+      _googleLaunchedAt = null;
+      throw StateError('google-launch-failed');
+    }
     // Browser থেকে ফেরার session event কোনো কারণে miss হলে
     // polling দিয়ে ধরা হবে — account বেছে নেওয়ার পর
     // login না হয়ে আটকে থাকবে না।
@@ -624,9 +642,11 @@ class AuthController extends ChangeNotifier {
     }
     final Session? session = _db.auth.currentSession;
     if (session != null) {
+      _googleLaunchedAt = null;
       await _onSession(session);
     } else if (_googleLaunchedAt != null) {
       await _recoverSession();
+      if (_db.auth.currentSession == null) _googleLaunchedAt = null;
     }
   }
 
