@@ -271,6 +271,161 @@ Future<void> showPackDownloading(
   }
 }
 
+/// সূত্র/Passage pack download popup: আসল percent (byte
+/// হিসেবে), শেষ হলে popup বন্ধ হয়ে ভিতরে ঢোকে। Server
+/// মোট size না জানালে ভুয়া percent নয় — কত KB এসেছে
+/// সেটাই দেখায়। Cache থাকলে এটা ডাকাই হয় না।
+Future<T> showFilePackDownloading<T>(
+  BuildContext context,
+  String title,
+  Future<T> Function(PackDownloadProgress onProgress) job,
+) async {
+  final ValueNotifier<(int, int?)> progress =
+      ValueNotifier<(int, int?)>((0, null));
+  bool done = false;
+  BuildContext? dialogCtx;
+  final Future<T> future = job((int received, int? total) {
+    progress.value = (received, total);
+  });
+  unawaited(future.then((_) {}, onError: (_) {}).whenComplete(() {
+    done = true;
+    final BuildContext? dc = dialogCtx;
+    if (dc != null && dc.mounted && (ModalRoute.of(dc)?.isCurrent ?? false)) {
+      Navigator.of(dc).pop();
+    }
+  }));
+  unawaited(showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (BuildContext c) {
+      dialogCtx = c;
+      return PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(tr('download হচ্ছে…', 'Downloading…'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(title, textAlign: TextAlign.center),
+              const SizedBox(height: 10),
+              ValueListenableBuilder<(int, int?)>(
+                valueListenable: progress,
+                builder: (BuildContext c, (int, int?) pr, Widget? _) {
+                  final int? pct = packDownloadPercent(pr.$1, pr.$2);
+                  final int kb = (pr.$1 / 1024).ceil();
+                  final int? totalKb =
+                      pr.$2 == null ? null : (pr.$2! / 1024).ceil();
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      LinearProgressIndicator(
+                          value: pct == null ? null : pct / 100,
+                          minHeight: 8),
+                      const SizedBox(height: 8),
+                      Text(
+                        pct != null
+                            ? tr('${numStr(pct)}% · ${numStr(kb)}/${numStr(totalKb!)} KB',
+                                '$pct% · $kb/$totalKb KB')
+                            : kb > 0
+                                ? tr('${numStr(kb)} KB এসেছে',
+                                    '$kb KB downloaded')
+                                : tr('প্রথমবারই download হবে, পরে offline চলবে',
+                                    'First time only, then it works offline'),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 14),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  ));
+  try {
+    return await future;
+  } finally {
+    if (!done) {
+      final BuildContext? dc = dialogCtx;
+      if (dc != null &&
+          dc.mounted &&
+          (ModalRoute.of(dc)?.isCurrent ?? false)) {
+        Navigator.of(dc).pop();
+      }
+    }
+    progress.dispose();
+  }
+}
+
+/// Download না থাকলে 'প্রশ্ন নেই' বলা যাবে না — database-এ
+/// প্রশ্ন থাকতেই পারে, শুধু এই ফোনে নামানো হয়নি।
+String emptyChapterLabel(bool downloaded) => downloaded
+    ? tr('প্রশ্ন নেই', 'No questions')
+    : tr('Download করলেই প্রশ্ন আসবে', 'Download to get questions');
+
+/// খালি তালিকার জায়গা: download না থাকলে download বাটন,
+/// download থাকার পরেও খালি হলেই কেবল 'প্রশ্ন নেই'।
+Widget emptyQuestionsView(
+  BuildContext context, {
+  required int classNo,
+  required String division,
+  required String subject,
+  required String downloadedMessage,
+}) {
+  final bool downloaded =
+      Store.instance.isSubjectDownloaded(classNo, subject);
+  return Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(
+              downloaded
+                  ? Icons.inbox_outlined
+                  : Icons.download_outlined,
+              size: 40,
+              color: kMuted),
+          const SizedBox(height: 10),
+          Text(
+            downloaded
+                ? downloadedMessage
+                : tr('এই বিষয়ের প্রশ্ন এখনো download হয়নি।\nDownload করলেই সব প্রশ্ন আসবে।',
+                    'This subject is not downloaded yet.\nDownload it to get all questions.'),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: kMuted, height: 1.5),
+          ),
+          if (!downloaded) ...<Widget>[
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: () async {
+                try {
+                  await showPackDownloading(
+                    context,
+                    AuthController.instance.downloadPack(classNo, subject,
+                        division: division),
+                    subject,
+                  );
+                } catch (_) {}
+              },
+              icon: const Icon(Icons.download_outlined),
+              label: Text(tr('প্রশ্ন download করো', 'Download questions')),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
 /// প্রশ্নপত্র PDF download (web-এ download, mobile-এ share/save)।
 Future<void> downloadPaper(
   BuildContext context, {
@@ -1899,7 +2054,8 @@ class ChapterShelfScreen extends StatelessWidget {
                   subject: subject,
                   title: ch,
                   subtitle: (chapterCounts[ch] ?? 0) == 0
-                      ? tr('প্রশ্ন নেই', 'No questions')
+                      ? emptyChapterLabel(Store.instance
+                          .isSubjectDownloaded(classNo, subject))
                       : tr(
                           '${numStr(chapterDone[ch] ?? 0)}/${numStr(chapterCounts[ch] ?? 0)} প্র্যাকটিস',
                           '${numStr(chapterDone[ch] ?? 0)}/${numStr(chapterCounts[ch] ?? 0)} practiced'),
@@ -1978,9 +2134,13 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
             children: <Widget>[
               Expanded(
                 child: qs.isEmpty
-                    ? Center(
-                        child: Text(tr('এই অধ্যায়ে এখনো প্রশ্ন নেই',
-                            'No questions in this chapter yet')))
+                    ? emptyQuestionsView(context,
+                        classNo: widget.classNo,
+                        division: '',
+                        subject: widget.subject,
+                        downloadedMessage: tr(
+                            'এই অধ্যায়ে এখনো প্রশ্ন নেই',
+                            'No questions in this chapter yet'))
                     : ListView.builder(
                         padding: const EdgeInsets.all(16),
                         itemCount: qs.length,
@@ -2886,23 +3046,19 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ),
             Expanded(
               child: list.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          tr('এই filter-এ কোনো প্রশ্ন নেই।\n',
-                                  'No questions match this filter.\n') +
-                              (widget.makeMode
-                                  ? tr(
-                                      'Filter বদলে দেখো, অথবা “প্রশ্ন যোগ করো” দিয়ে নিজের প্রশ্ন যোগ করো।',
-                                      'Change the filter, or add your own question with “Add question”.')
-                                  : tr('Filter বদলে দেখো।',
-                                      'Try changing the filter.')),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: kMuted, height: 1.5),
-                        ),
-                      ),
-                    )
+                  ? emptyQuestionsView(context,
+                      classNo: _classNo,
+                      division: _division,
+                      subject: _subject,
+                      downloadedMessage: tr(
+                              'এই filter-এ কোনো প্রশ্ন নেই।\n',
+                              'No questions match this filter.\n') +
+                          (widget.makeMode
+                              ? tr(
+                                  'Filter বদলে দেখো, অথবা “প্রশ্ন যোগ করো” দিয়ে নিজের প্রশ্ন যোগ করো।',
+                                  'Change the filter, or add your own question with “Add question”.')
+                              : tr('Filter বদলে দেখো।',
+                                  'Try changing the filter.')))
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                       itemCount: (_visibleCount < list.length
@@ -4013,7 +4169,7 @@ class _SortScreenState extends State<SortScreen> {
 
   Future<void> _autoAdd() async {
     int count = 5;
-    String source = '';
+    Set<String> sources = <String>{''};
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext c) => StatefulBuilder(
@@ -4055,13 +4211,15 @@ class _SortScreenState extends State<SortScreen> {
                           _list.isEmpty ? 9 : _list.first.classNo))
                     ChoiceChip(
                       label: Text(tr(bn, en)),
-                      selected: source == value,
+                      selected: sources.contains(value),
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
-                          color: source == value ? kOnPrimary : kPrimary),
+                          color:
+                              sources.contains(value) ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
-                      onSelected: (_) => setD(() => source = value),
+                      onSelected: (_) =>
+                          setD(() => sources = toggleAutoSource(sources, value)),
                     ),
                 ],
               ),
@@ -4085,7 +4243,7 @@ class _SortScreenState extends State<SortScreen> {
     final List<Question> pool = <Question>[];
     int seenCount = 0;
     for (final Question q in _pool()) {
-      if (!autoSourceMatches(source, q.source)) continue;
+      if (!autoSourcesMatch(sources, q.source)) continue;
       seenCount++;
       if (pool.length < count) {
         pool.add(q);
@@ -6639,7 +6797,7 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  SectionTitle(tr('Examelia সম্পর্কে', 'About Examelia')),
+                  SectionTitle('About'),
                   Card(
                     child: ListTile(
                       leading: CircleAvatar(
@@ -6652,8 +6810,21 @@ class SettingsScreen extends StatelessWidget {
                       subtitle: Text(tr(
                               'Offline প্রশ্ন সেট বানানো ও প্র্যাকটিস অ্যাপ। ',
                               'Offline question set maker and practice app. ') +
-                          tr('Login লাগে না, সব তথ্য এই ফোনেই থাকে।',
+                          tr('তোমার সেট আর অগ্রগতি তোমার account-এ সেভ থাকে।',
                               'Your sets and progress stay saved in your account.')),
+                    ),
+                  ),
+                  // Developer information (akter, ২০২৬-১২-২১)।
+                  Card(
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: kSoft,
+                        child: Icon(Icons.developer_mode, color: kPrimary),
+                      ),
+                      title: Text(tr('Developer', 'Developer'),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, color: kInk)),
+                      subtitle: const Text('asjonayedhasan@gmail.com'),
                     ),
                   ),
                 ],
@@ -7293,7 +7464,8 @@ class _SearchScreenState extends State<SearchScreen> {
 }
 
 /// Auto প্রশ্নের source বাছাই (akter, ২০২৬-১২-২১): generate-এর আগেই
-/// কোন source থেকে প্রশ্ন বানাবে তা বাছা যাবে। '' = সব source,
+/// কোন source থেকে প্রশ্ন বানাবে তা বাছা যাবে, একাধিকও একসঙ্গে।
+/// '' = সব source,
 /// 'school_college' = স্কুল + কলেজ দুটোই। বাকিগুলো হুবহু ওই source-ই।
 const List<(String, String, String)> autoSourceOptions =
     <(String, String, String)>[
@@ -7303,6 +7475,23 @@ const List<(String, String, String)> autoSourceOptions =
   ('school_college', 'স্কুল/কলেজ প্রশ্ন', 'School/College'),
   ('extra', 'এক্সট্রা প্রশ্ন', 'Extra'),
 ];
+
+/// একাধিক source একসঙ্গে বাছা (akter, ২০২৬-১২-২১): খালি set
+/// বা '' থাকলে সব source; নাহলে বাছা sourceগুলোর যেকোনো একটা
+/// মিললেই প্রশ্ন আসবে (যেমন Board + Textbook একসঙ্গে)।
+bool autoSourcesMatch(Set<String> selected, String questionSource) {
+  if (selected.isEmpty || selected.contains('')) return true;
+  return selected.any((String v) => autoSourceMatches(v, questionSource));
+}
+
+/// Source chip toggle: 'সব source' চাপলে বাকি সব বাদ; অন্য chip
+/// চাপলে 'সব' বাদ গিয়ে ওটা যোগ/বাদ হয়; সব বাদ গেলে আবার 'সব'।
+Set<String> toggleAutoSource(Set<String> current, String value) {
+  if (value.isEmpty) return <String>{''};
+  final Set<String> next = Set<String>.of(current)..remove('');
+  if (!next.remove(value)) next.add(value);
+  return next.isEmpty ? <String>{''} : next;
+}
 
 bool autoSourceMatches(String selected, String questionSource) {
   if (selected.isEmpty) return true;
@@ -7352,7 +7541,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   String _division = divisions.first;
   String _subject = 'গণিত';
   String _chapter = '';
-  String _source = '';
+  Set<String> _sources = <String>{''};
   final Map<String, int> _counts = <String, int>{
     'mcq': 10,
     'cq': 2,
@@ -7400,7 +7589,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     final String division = _division;
     final String subject = _subject;
     final String chapter = _chapter;
-    final String source = _source;
+    final Set<String> sources = Set<String>.of(_sources);
     final Map<String, int> counts = Map<String, int>.of(_counts);
     // বিষয় download না থাকলে আগে জিজ্ঞেস করো; রাজি হলে percent
     // popup-সহ পুরো বিষয় নামবে, তারপর প্রশ্ন বানাবে।
@@ -7466,7 +7655,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           !questionMatchesSubject(q, classNo, subject)) {
         continue;
       }
-      if (!autoSourceMatches(source, q.source)) continue;
+      if (!autoSourcesMatch(sources, q.source)) continue;
       if (chapter.isNotEmpty && q.chapter != chapter) continue;
       if (classNo > 8) {
         final bool ok = divisionOk.putIfAbsent(
@@ -7509,7 +7698,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     }
     if (out.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(source.isEmpty
+          content: Text(!Store.instance.isSubjectDownloaded(classNo, subject)
+              ? tr('বিষয়টা download হয়নি — download করলেই প্রশ্ন আসবে',
+                  'Subject not downloaded — download it to get questions')
+              : sources.contains('')
               ? tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
                   'No questions in this class/subject yet')
               : tr('এই source-এ এই ক্লাস/বিষয়ে প্রশ্ন নেই — অন্য source বাছো',
@@ -7579,7 +7771,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         in Store.instance.questionsForSubject(_classNo, _subject)) {
       if (have.contains(q.id) || q.type != old.type) continue;
       if (!questionMatchesSubject(q, _classNo, _subject)) continue;
-      if (!autoSourceMatches(_source, q.source)) continue;
+      if (!autoSourcesMatch(_sources, q.source)) continue;
       if (_chapter.isNotEmpty && q.chapter != _chapter) continue;
       if (stems.contains(q.stem.trim().toLowerCase())) continue;
       seenCount++;
@@ -7776,14 +7968,15 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                       in autoSourceOptionsFor(_classNo))
                     ChoiceChip(
                       label: Text(tr(bn, en)),
-                      selected: _source == value,
+                      selected: _sources.contains(value),
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
-                          color: _source == value ? kOnPrimary : kPrimary),
+                          color:
+                              _sources.contains(value) ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
                       onSelected: (_) => setState(() {
-                        _source = value;
+                        _sources = toggleAutoSource(_sources, value);
                         _clearGenerated();
                       }),
                     ),
@@ -7796,7 +7989,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
               stepper('short', tr('সংক্ষিপ্ত', 'Short'), Icons.short_text),
               Builder(builder: (BuildContext context) {
                 final String sig =
-                    '$_classNo|$_division|$_subject|$_chapter|$_source|${Store.instance.dataVersion.value}';
+                    '$_classNo|$_division|$_subject|$_chapter|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
                 if (sig != _poolSig) {
                   _poolSig = sig;
                   _poolCounts = <String, int>{};
@@ -7805,7 +7998,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                     if (!questionMatchesSubject(q, _classNo, _subject)) {
                       continue;
                     }
-                    if (!autoSourceMatches(_source, q.source)) continue;
+                    if (!autoSourcesMatch(_sources, q.source)) continue;
                     if (_chapter.isNotEmpty && q.chapter != _chapter) {
                       continue;
                     }
@@ -8029,9 +8222,14 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
       }
     }
     if (pool.isEmpty) {
+      final bool downloaded =
+          Store.instance.isSubjectDownloaded(_classNo, _subject);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
-              'No questions in this class/subject yet'))));
+          content: Text(downloaded
+              ? tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
+                  'No questions in this class/subject yet')
+              : tr('বিষয়টা download হয়নি — আগে বিষয়টা download করো',
+                  'Subject not downloaded — download it first'))));
       return;
     }
     Navigator.of(context).push(
@@ -8878,7 +9076,15 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
       String? json =
           prefs.getString(_passageCacheKey(widget.classNo, widget.subject));
       if (json == null || forceDownload) {
-        json = await downloadPassagePack(widget.classNo, widget.subject);
+        json = mounted
+            ? await showFilePackDownloading<String?>(
+                context,
+                tr('Passage', 'Passages'),
+                (PackDownloadProgress onProgress) => downloadPassagePack(
+                    widget.classNo, widget.subject,
+                    onProgress: onProgress),
+              )
+            : await downloadPassagePack(widget.classNo, widget.subject);
         if (json == null || json.isEmpty) throw Exception('empty');
         jsonDecode(json);
         final bool saved = await prefs.setString(
@@ -9888,6 +10094,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     bool anyOk = false;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
+      // সামগ্রিক watchdog: যেকোনো একটা call আটকে থাকলেও
+      // ৬ সেকেন্ডে loading শেষ — spinner চিরকাল ঘুরবে না।
       await Future.wait<void>(_classes.map((int c) async {
         final Set<String>? names = await uploadedFormulaPackNames(c);
         // list ব্যর্থ হলে (অফলাইন/timeout) আগের জানা তালিকাই থাকবে।
@@ -9897,7 +10105,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
           await prefs.setStringList(
               'formula_uploaded_$c', names.toList()..sort());
         }
-      }));
+      })).timeout(const Duration(seconds: 6),
+          onTimeout: () => <void>[]);
     } catch (_) {
       // যাই হোক, loading চিরকাল ঘুরবে না।
     } finally {
@@ -9915,7 +10124,15 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     final String key = _key(_classNo, subject);
     setState(() => _busy.add(key));
     try {
-      final String? json = await downloadFormulaPack(_classNo, subject);
+      final String? json = mounted
+          ? await showFilePackDownloading<String?>(
+              context,
+              subject,
+              (PackDownloadProgress onProgress) => downloadFormulaPack(
+                  _classNo, subject,
+                  onProgress: onProgress),
+            )
+          : await downloadFormulaPack(_classNo, subject);
       if (json == null || json.isEmpty) throw Exception('empty');
       jsonDecode(json); // ভাঙা file cache হবে না
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -9977,8 +10194,15 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<int> visibleClasses = _visibleClasses;
-    final List<String> subjects = _visibleSubjects(_classNo);
+    // List আনা না গেলে (ধীর/অফলাইন) screen খালি/loading-এ
+    // আটকে থাকবে না: সব বিষয় download-যোগ্য দেখাবে, tap
+    // করলেই pack নামবে (না থাকলে সহজ message)।
+    final bool listFallback = _listFailed && _visibleClasses.isEmpty;
+    final List<int> visibleClasses =
+        listFallback ? _classes : _visibleClasses;
+    final List<String> subjects = listFallback
+        ? _allSubjects(_classNo)
+        : _visibleSubjects(_classNo);
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(

@@ -170,13 +170,119 @@ TextStyle _paperTextStyle(PaperFormat f, {double? fontSize, FontWeight? w}) {
 
 final Map<String, double> _paperTextHeightCache = <String, double>{};
 
-int _countPlaceholders(InlineSpan span) {
-  if (span is WidgetSpan) return 1;
-  if (span is TextSpan && span.children != null) {
-    return span.children!
-        .fold(0, (int a, InlineSpan c) => a + _countPlaceholders(c));
+void _collectWidgetSpans(InlineSpan span, List<WidgetSpan> out) {
+  if (span is WidgetSpan) {
+    out.add(span);
+  } else if (span is TextSpan && span.children != null) {
+    for (final InlineSpan c in span.children!) {
+      _collectWidgetSpans(c, out);
+    }
   }
-  return 0;
+}
+
+/// Widget গাছের ভেতরের RichText/Text গুলো (ক্রম ঠিক রেখে)।
+void _collectTexts(Widget w, List<(InlineSpan, TextStyle?)> out) {
+  if (w is RichText) {
+    out.add((w.text, null));
+  } else if (w is Text) {
+    out.add((TextSpan(text: w.data ?? ''), w.style));
+  } else if (w is Transform) {
+    if (w.child != null) _collectTexts(w.child!, out);
+  } else if (w is IntrinsicWidth) {
+    if (w.child != null) _collectTexts(w.child!, out);
+  } else if (w is Center) {
+    if (w.child != null) _collectTexts(w.child!, out);
+  } else if (w is Padding) {
+    if (w.child != null) _collectTexts(w.child!, out);
+  } else if (w is Container) {
+    if (w.child != null) _collectTexts(w.child!, out);
+  } else if (w is Column) {
+    for (final Widget c in w.children) {
+      _collectTexts(c, out);
+    }
+  } else if (w is Row) {
+    for (final Widget c in w.children) {
+      _collectTexts(c, out);
+    }
+  }
+}
+
+/// একটা span এক লাইনে আসলে কতটা জায়গা নেবে (ভেতরের math
+/// widget-সহ, recursion-এ)।
+Size _spanSize(InlineSpan span, TextStyle style) {
+  final List<WidgetSpan> widgets = <WidgetSpan>[];
+  _collectWidgetSpans(span, widgets);
+  final TextPainter tp = TextPainter(
+    text: span,
+    textDirection: TextDirection.ltr,
+    textScaler: TextScaler.noScaling,
+  );
+  if (widgets.isNotEmpty) {
+    tp.setPlaceholderDimensions(<PlaceholderDimensions>[
+      for (final WidgetSpan w in widgets) _placeholderFor(w, style),
+    ]);
+  }
+  tp.layout();
+  final Size size = Size(tp.width, tp.height);
+  tp.dispose();
+  return size;
+}
+
+/// Math widget-এর আসল মাপ। আগে সব widget-কেই একই বড় বাক্স
+/// (fs×1.7 চওড়া, fs×1.85 উঁচু) ধরা হতো — superscript/subscript-ও।
+/// Math-ভরা CQ-তে তাই মাপা height আসলের চেয়ে অনেক বেশি হতো,
+/// পেজ অর্ধেক ফাঁকা রেখেই পরের পেজে চলে যেত (akter-এর PDF,
+/// ২০২৬-১২-২১: ১১ CQ-র মাত্র ৮টা প্রথম পেজে)। এখন script,
+/// ভগ্নাংশ আর root — প্রতিটা তার আসল মাপে।
+PlaceholderDimensions _placeholderFor(WidgetSpan span, TextStyle style) {
+  final double fs = style.fontSize ?? 14;
+  final Widget child = span.child;
+  final List<(InlineSpan, TextStyle?)> texts = <(InlineSpan, TextStyle?)>[];
+  _collectTexts(child, texts);
+  if (texts.isEmpty) {
+    return PlaceholderDimensions(
+      size: Size(fs * 1.7, fs * 1.85),
+      alignment: PlaceholderAlignment.middle,
+    );
+  }
+  final List<Size> sizes = <Size>[
+    for (final (InlineSpan s, TextStyle? st) in texts)
+      _spanSize(
+          s,
+          st == null
+              ? style
+              : style.copyWith(
+                  fontSize: st.fontSize ?? fs, height: st.height ?? 1.0)),
+  ];
+  if (child is Transform) {
+    // Superscript/subscript: ছোট লেখাটাই আসল মাপ, baseline-এ বসে।
+    final Size size = sizes.first;
+    return PlaceholderDimensions(
+      size: size,
+      alignment: PlaceholderAlignment.baseline,
+      baseline: TextBaseline.alphabetic,
+      baselineOffset: size.height * 0.8,
+    );
+  }
+  if (child is IntrinsicWidth) {
+    // Stacked ভগ্নাংশ: লব/হর উপরে-নিচে, মাঝে দাগ, পাশে padding।
+    final double w =
+        sizes.map((Size s) => s.width).reduce(math.max) + fs * 0.36;
+    final double h = sizes.fold(0.0, (double a, Size s) => a + s.height) +
+        4 +
+        (fs * 0.045).clamp(1.0, 2.0);
+    return PlaceholderDimensions(
+      size: Size(w, h),
+      alignment: PlaceholderAlignment.middle,
+    );
+  }
+  // Root (√): চিহ্ন আর ভেতরের লেখা পাশাপাশি, উপরে দাগের padding।
+  final double w = sizes.fold(0.0, (double a, Size s) => a + s.width) + 3;
+  final double h = sizes.map((Size s) => s.height).reduce(math.max) + 2;
+  return PlaceholderDimensions(
+    size: Size(w, h),
+    alignment: PlaceholderAlignment.middle,
+  );
 }
 
 /// MathText আসলে যতটুকু জায়গা নেবে তার মাপ — একই font/style-এ
@@ -210,22 +316,19 @@ double paperTextHeight(String text, TextStyle style, double width) {
     if (part.trim().isEmpty) continue;
     final String display = formatCqStem(part.trim());
     final List<InlineSpan> spans = mathSpans(display, style);
-    final int placeholders =
-        spans.fold(0, (int a, InlineSpan e) => a + _countPlaceholders(e));
-    final double fs = style.fontSize ?? 14;
+    final List<WidgetSpan> widgets = <WidgetSpan>[];
+    for (final InlineSpan e in spans) {
+      _collectWidgetSpans(e, widgets);
+    }
     final TextPainter tp = TextPainter(
       text: TextSpan(style: style, children: spans),
       textDirection: TextDirection.ltr,
       textScaler: TextScaler.noScaling,
     );
-    if (placeholders > 0) {
-      tp.setPlaceholderDimensions(List<PlaceholderDimensions>.generate(
-        placeholders,
-        (_) => PlaceholderDimensions(
-          size: Size(fs * 1.7, fs * 1.85),
-          alignment: PlaceholderAlignment.middle,
-        ),
-      ));
+    if (widgets.isNotEmpty) {
+      tp.setPlaceholderDimensions(<PlaceholderDimensions>[
+        for (final WidgetSpan w in widgets) _placeholderFor(w, style),
+      ]);
     }
     tp.layout(maxWidth: width);
     h += tp.height;
@@ -362,8 +465,11 @@ double paperQuestionHeight(Question q, PaperFormat f,
       h += paperTextHeight(stimulus, stemStyle, stemW);
     }
     for (final (String letter, String body, String _) in cqParts) {
+      // অংশের সারিতে tag নেই — প্রস্থ পুরো কলাম থেকে serial (34)
+      // আর নম্বরের জায়গা (28) বাদে। আগে tag-এর জায়গাও বাদ
+      // যেত বলে মাপে লাইন বেশি ধরত, height ফুলে যেত।
       h += 3 +
-          paperTextHeight('$letter. $body', stemStyle, stemW - 28);
+          paperTextHeight('$letter. $body', stemStyle, colW - 34 - 28);
     }
   }
   for (final String fig in figs) {
@@ -396,8 +502,10 @@ double paperQuestionHeight(Question q, PaperFormat f,
                 fontSize: f.fontSize - 1, w: FontWeight.w600),
             colW - 34); // widget-এ উত্তর serial indent থেকে শুরু
   }
-  // নিচের ফাঁক 14 + সামান্য safety (math widget-এর বাড়তি উচ্চতা)।
-  return h * 1.09 + 16; // বোর্ডের মতো ঘন ব্যবধান
+  // নিচের ফাঁক (widget-এ bottom padding 10) + সামান্য safety।
+  // Math widget এখন আসল মাপে মাপা হয় বলে আগের ৯% বাড়তি
+  // লাগে না — ওটাই পেজ ফাঁকা রাখত।
+  return h * 1.03 + 12;
 }
 
 /// Header কতটা উঁচু — preview আর PDF একই হিসাব ব্যবহার করে,
@@ -916,12 +1024,30 @@ List<List<Question>> paperPaginate(List<Question> questionsIn, PaperFormat forma
   final int cols = format.columns.clamp(1, 4);
   final List<List<Question>> pages = <List<Question>>[];
   List<Question> page = <Question>[];
-  int col = 0;
-  double colUsed = 0;
+  List<double> pageHeights = <double>[];
   double usable() => paperUsableHeight(format,
       firstPage: pages.isEmpty,
       headerHeight: headerHeight,
       hasFooter: hasFooter);
+  // পেজে ধরবে কিনা — render-এর মতোই balanced কলাম ভাগে বিচার।
+  // আগে greedy কলাম ভরানো হতো: প্রথম কলামের শেষে জায়গা নষ্ট
+  // হয়ে দ্বিতীয় কলাম আগেই ভরে যেত, পেজ ফাঁকা রেখেই পরের
+  // পেজে চলে যেত, অথচ balanced ভাগে প্রশ্নটা ধরত।
+  bool fits(List<double> heights) {
+    if (heights.isEmpty) return true;
+    final List<(int, int)> ranges =
+        paperColumnRanges(heights, math.min(cols, heights.length));
+    final double limit = usable();
+    for (final (int start, int end) in ranges) {
+      double sum = 0;
+      for (int i = start; i < end; i++) {
+        sum += heights[i];
+      }
+      if (sum > limit) return false;
+    }
+    return true;
+  }
+
   final bool mixedTypes =
       questions.map((Question q) => q.type).toSet().length > 1;
   String prevType = '';
@@ -930,17 +1056,13 @@ List<List<Question>> paperPaginate(List<Question> questionsIn, PaperFormat forma
             showAnswer: withAnswers, answerOnly: answerOnly) +
         (mixedTypes && q.type != prevType ? paperSectionHeadingHeight : 0);
     prevType = q.type;
-    if (page.isNotEmpty && colUsed + h > usable()) {
-      col++;
-      colUsed = 0;
-      if (col >= cols) {
-        pages.add(page);
-        page = <Question>[];
-        col = 0;
-      }
+    if (page.isNotEmpty && !fits(<double>[...pageHeights, h])) {
+      pages.add(page);
+      page = <Question>[];
+      pageHeights = <double>[];
     }
     page.add(q);
-    colUsed += h;
+    pageHeights.add(h);
   }
   if (page.isNotEmpty || pages.isEmpty) pages.add(page);
   return pages;

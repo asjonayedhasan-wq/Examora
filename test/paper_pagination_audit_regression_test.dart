@@ -457,4 +457,125 @@ void main() {
       expect(justified, isTrue);
     }
   });
+
+  // akter-এর PDF (২০২৬-১২-২১): SSC গণিত ১১ CQ, 2 column A4 —
+  // মাত্র ৮টা প্রথম পেজে, নিচে এক-তৃতীয়াংশ ফাঁকা, বাকি ৩টা
+  // দ্বিতীয় পেজে। কারণ ছিল math placeholder-এর বাড়তি মাপ +
+  // CQ অংশের প্রস্থ থেকে tag বাদ + greedy কলাম ভরানো।
+  testWidgets('11 math CQ fill first page, no half-empty page',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 1));
+    tester.view.physicalSize = const Size(1200, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Question cq(int i, String stem,
+            {String source = 'extra', String board = '', String year = ''}) =>
+        Question(
+            id: 'cq$i',
+            classNo: 9,
+            division: 'সাধারণ',
+            subject: 'গণিত',
+            chapter: 'অধ্যায় ৪',
+            source: source,
+            type: 'cq',
+            stem: stem,
+            options: const <String>[],
+            answer: '',
+            board: board,
+            year: year);
+    final List<Question> qs = <Question>[
+  cq(1, 'a=2, b=3, c=5 এবং d=7 হলে,\nক. b log a + log c এর মান নির্ণয় কর।\nখ. দেখাও যে, d log(ac/b^2)-a log(c^2/a^2c)+b log(b^4/a^2b)=log2\nগ. log c+a^2 log(b/bc)+a^2b log(c^2/a^2b)+d log(a^4/a^2b) এর মান নির্ণয় কর।'),
+  cq(2, 'A = 7^(m+1)/(7^m)^n-1, B = 49^(m+1)/(7^(m-1))^n+1, C = log(x+5)+log(x-5)-4 log 2-2 log 3.\nক. 32 এর 4 ভিত্তিক লগ নির্ণয় করো। (২)\nখ. দেখাও যে, A+B×√49 = 1/7. (৪)\nগ. C=0 হলে, x এর মান নির্ণয় করো। (৪)',
+      source: 'board', board: 'jashore', year: '2023'),
+  cq(3, 'a=0.0021, b=0.032 এবং c=324।\nক. a ও c-কে বৈজ্ঞানিকরূপে প্রকাশ কর।\nখ. log b ও log c-এর অংশক ও পূর্ণক নির্ণয় কর।\nগ. log_x c = log a·log b হলে x-এর মান নির্ণয় কর।'),
+  cq(4, 'p=x^a, q=x^b, r=x^c।\nক. (p/q)^c×(q/r)^a×(r/p)^b-এর মান নির্ণয় কর।\nখ. দেখাও যে, ((a-b)log(pq)+(b-c)log(qr)+(c-a)log(rp))/(√(a^-1)b×√(b^-1)c×√(c^-1)a)=0।\nগ. সরল কর: 2abc{(p/q)^(a+b-c)×(q/r)^(b+c-a)×(r/p)^(c+a-b)}×√(a^-3b^-2c)×√(c^-3a)।'),
+  cq(5, 'P = (49)^(x+1)/7^(x+2x-1), x ∈ N, Q = log_10 x + log_10(x-9).\nক. 5^(2x+1) = (125)^(x-3) হলে, x এর মান নির্ণয় করো। (২)\nখ. P=1 হলে, দেখাও যে, x = (1+√17)/2. (৪)\nগ. Q=1 হলে, x এর মান নির্ণয় করো। (৪)',
+      source: 'board', board: 'sylhet', year: '2023'),
+  cq(6, '(i) log_a 9=2 (ii) log_x 144=4 (iii) log_(2√5) 400+log_(3√2) 324+log_6(6√6)।\nক. (i) নং হতে a-এর মান নির্ণয় কর।\nখ. (ii) নং হতে x-এর মান নির্ণয় কর।\nগ. (iii) নং সরল কর।'),
+  cq(7, '(x^a/x^b)^(1/ab), (x^b/x^c)^(1/bc), (x^c/x^a)^(1/ca) সূচক সংবলিত তিনটি রাশি।\nক. ১ম ও ২য় রাশিকে x^n আকারে প্রকাশ কর।\nখ. প্রমাণ কর যে, রাশিগুলোর গুণফল=1।\nগ. দেখাও যে, (3·2^x-4·2^(x-2))/(2^x-2^(x-1)) = 4·(x^a/x^b)^(1/ab)·(x^b/x^c)^(1/bc)·(x^c/x^a)^(1/ca)।'),
+  cq(8, '3^(m+1)/(3^m)^n-1, 9^(m+1)/(3^(m-1))^n+1, ∛81, √(3^-1·3) চারটি রাশি।\nক. √(3^-1·3)=কত?\nখ. ১ম ও ২য় রাশিকে সরল কর।\nগ. ১ম রাশিকে ২য় রাশি দ্বারা ভাগ করে ভাগফলকে তৃতীয় রাশি দ্বারা গুণ কর।'),
+  cq(9, 'm=x^p, n=x^q, l=x^r, a=p+q+r এবং b=1/pqr হলে—\nক. দেখাও যে, (mnl)^-1 = 1/x^a।\nখ. দেখাও যে, (m/n)^br×(n/l)^bp×(l/m)^bq=1।\nগ. প্রমাণ কর যে, (n/l)^(a-2p)×(l/m)^(a-2q)×(m/n)^(a-2r)=1।'),
+  cq(10, '(i) x^2 = 7+4√3, x>0. (ii) P = (log√27+log√64-log√1000)/(log 6-log 5)\nক. উৎপাদকে বিশ্লেষণ করো: a^2-2ab-2b-1. (২)\nখ. (x^6-1)/x^3 এর মান নির্ণয় করো। (৪)\nগ. দেখাও যে, P=3/2. (৪)',
+      source: 'board', board: 'mymensingh', year: '2024'),
+  cq(11, 'P=∛81×⁶√256, Q=⁶√9×∛2 এবং R=5×∛6।\nক. P-এর সরলমান নির্ণয় কর।\nখ. PQR-এর মান কত?\nগ. দেখাও যে, P/R-Q/R=1।'),
+];
+    final PaperFormat f = PaperFormat();
+    final Map<String, String> header = <String, String>{
+      'institution': 'প্রতিষ্ঠানের নাম',
+      'exam': 'মডেল টেস্ট',
+      'subject': 'বিষয়: গণিত',
+      'classLine': 'শ্রেণি: SSC',
+      'time': 'সময়: ৩ ঘণ্টা',
+      'marks': 'পূর্ণমান: ১১০',
+      'date': '',
+      'instructions': '',
+      'footer': '',
+    };
+    final double headerH = paperHeaderHeight(header);
+    final List<List<Question>> pages =
+        paperPaginate(qs, f, headerHeight: headerH);
+    expect(pages.length, 1,
+        reason: '11 CQ must fit page 1, got ${pages.map((p) => p.length)}');
+    expect(pages.first.length, 11);
+    // মাপা height আসল render-এর কাছাকাছি (আগে ~১.৫ গুণ ছিল)।
+    double meas = 0, real = 0;
+    for (int i = 0; i < qs.length; i++) {
+      meas += paperQuestionHeight(qs[i], f);
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.noScaling),
+        child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              key: const ValueKey<String>('q'),
+              width: paperColumnInnerWidth(f),
+              child: paperQuestionWidget(i + 1, qs[i], f),
+            )),
+      ))));
+      real += tester.getSize(find.byKey(const ValueKey<String>('q'))).height;
+    }
+    expect(meas / real, lessThan(1.25),
+        reason: 'measured=$meas real=$real');
+    expect(meas / real, greaterThan(0.95),
+        reason: 'measured must not understate: measured=$meas real=$real');
+    // পুরো পেজ render-এ overflow নয়।
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.noScaling),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Container(
+              width: f.previewWidth,
+              height: f.previewHeight,
+              color: Colors.white,
+              padding:
+                  EdgeInsets.fromLTRB(f.previewMargin, 36, f.previewMargin, 30),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  paperHeaderWidget(header),
+                  paperPageBody(
+                    page: pages.first,
+                    numbers:
+                        List<int>.generate(pages.first.length, (int i) => i + 1),
+                    f: f,
+                    bodyHeight: paperUsableHeight(f,
+                        firstPage: true, headerHeight: headerH),
+                  ),
+                  const Spacer(),
+                  const Text('পৃষ্ঠা ১ / ১',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+  });
 }

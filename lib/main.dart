@@ -75,6 +75,8 @@ class ExameliaApp extends StatefulWidget {
 }
 
 class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
+  bool _shellMounted = false;
+
   @override
   void initState() {
     super.initState();
@@ -199,22 +201,35 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
           home: AnimatedBuilder(
             animation: AuthController.instance,
             builder: (BuildContext context, Widget? child) {
-              switch (AuthController.instance.phase) {
-                case AuthPhase.loading:
-                  // আগের login cache থাকলে Home সঙ্গে সঙ্গে (offline-ও);
-                  // না থাকলে loading।
-                  return AuthController.instance.cachedSignedIn
-                      ? const Shell()
-                      : const AuthLoadingScreen();
-                case AuthPhase.setupNeeded:
-                  return const SetupNeededScreen();
-                case AuthPhase.signedOut:
-                  return const AuthScreen();
-                case AuthPhase.needsProfileSetup:
-                  return const ProfileSetupScreen();
-                case AuthPhase.signedIn:
-                  return const Shell();
-              }
+              final AuthController auth = AuthController.instance;
+              final bool showShell = auth.phase == AuthPhase.signedIn ||
+                  (auth.phase == AuthPhase.loading && auth.cachedSignedIn);
+              if (showShell) _shellMounted = true;
+              // Shell একবার mount হলে আর unmount হয় না (akter,
+              // ২০২৬-১২-২১): background থেকে ফিরে session check-এ
+              // phase সাময়িক বদলালেও tab/scroll/selection যেখানে
+              // ছিল সেখানেই থাকে, Home-এ ফিরে যায় না। Login দরকার
+              // হলে auth screen Shell-এর ওপরে overlay হয়ে আসে।
+              // Explicit logout-এ shellEpoch বদলে Shell নতুন করে
+              // শুরু হয় (আগের user-এর অবস্থা থাকে না)।
+              return Stack(
+                children: <Widget>[
+                  if (_shellMounted)
+                    Shell(key: ValueKey<int>(auth.shellEpoch)),
+                  if (!showShell)
+                    Positioned.fill(
+                      child: switch (auth.phase) {
+                        AuthPhase.loading => const AuthLoadingScreen(),
+                        AuthPhase.setupNeeded =>
+                          const SetupNeededScreen(),
+                        AuthPhase.signedOut => const AuthScreen(),
+                        AuthPhase.needsProfileSetup =>
+                          const ProfileSetupScreen(),
+                        AuthPhase.signedIn => const SizedBox.shrink(),
+                      },
+                    ),
+                ],
+              );
             },
           ),
         );
@@ -229,9 +244,76 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _tab = 0;
   final Set<int> _visitedTabs = <int>{0};
+
+  /// Background-এ process মরে গেলেও (recent apps থেকে ফিরলে)
+  /// যেখানে ছিল সেখানেই ফেরা: tab + history ফোনে save থাকে,
+  /// ২ ঘণ্টার মধ্যে ফিরলে restore হয়। পুরোপুরি exit (double
+  /// Back) বা logout-এ save মুছে যায় — তখন Home থেকে শুরু।
+  static const String _navKey = 'examelia_shell_nav_v1';
+
+  Future<void> _saveNav() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _navKey,
+        jsonEncode(<String, dynamic>{
+          'tab': _tab,
+          'history': _tabHistory,
+          'visited': _visitedTabs.toList(),
+          'at': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _restoreNav() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString(_navKey);
+      if (raw == null) return;
+      final dynamic m = jsonDecode(raw);
+      if (m is! Map) return;
+      final int at = (m['at'] as num?)?.toInt() ?? 0;
+      final int ageMs = DateTime.now().millisecondsSinceEpoch - at;
+      if (ageMs < 0 || ageMs > const Duration(hours: 2).inMilliseconds) {
+        return;
+      }
+      final int tab = (m['tab'] as num?)?.toInt() ?? 0;
+      if (tab < 0 || tab > 3 || !mounted) return;
+      setState(() {
+        _tab = tab;
+        _visitedTabs
+          ..add(tab)
+          ..addAll(((m['visited'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic e) => (e as num).toInt())
+              .where((int i) => i >= 0 && i <= 3));
+        _tabHistory
+          ..clear()
+          ..addAll(((m['history'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic e) => (e as num).toInt())
+              .where((int i) => i >= 0 && i <= 3));
+      });
+      if (exameliaTab.value != tab) {
+        _syncingTab = true;
+        exameliaTab.value = tab;
+        _syncingTab = false;
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Home বাটন চেপে বের হলেই অবস্থা save — recent থেকে ফিরলে
+    // (process বেঁচে থাকুক বা না থাকুক) যেখানে ছিল সেখানেই।
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      unawaited(_saveNav());
+    }
+  }
 
   // ব্যাক বাটন: আগের tab/function-এ ধাপে ধাপে ফেরা।
   // ভেতরের screen (Navigator.push) আগের মতোই এক ধাপ করে pop হয়;
@@ -245,11 +327,14 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     exameliaTab.addListener(_onTabRequest);
+    unawaited(_restoreNav());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     exameliaTab.removeListener(_onTabRequest);
     super.dispose();
   }
@@ -275,6 +360,7 @@ class _ShellState extends State<Shell> {
       exameliaTab.value = i;
       _syncingTab = false;
     }
+    unawaited(_saveNav());
   }
 
   void _handleBack() {
@@ -295,6 +381,14 @@ class _ShellState extends State<Shell> {
     final DateTime now = DateTime.now();
     if (_lastHomeBackAt != null &&
         now.difference(_lastHomeBackAt!) < const Duration(seconds: 2)) {
+      // পুরোপুরি exit: পরেরবার Home থেকেই শুরু হবে।
+      unawaited(() async {
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.remove(_navKey);
+        } catch (_) {}
+      }());
       SystemNavigator.pop();
       return;
     }

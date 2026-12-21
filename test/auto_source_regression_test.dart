@@ -29,8 +29,9 @@ void main() {
   });
 
   test('Auto generate filters by chosen source before picking', () {
-    expect(screens, contains('String _source = \'\';'));
-    expect(screens, contains('if (!autoSourceMatches(_source, q.source))'));
+    expect(screens, contains("Set<String> _sources = <String>{''};"));
+    expect(screens, contains('if (!autoSourcesMatch(_sources, q.source))'));
+    expect(screens, contains('if (!autoSourcesMatch(sources, q.source))'));
     // Selector UI generate বাটনের আগেই থাকে।
     final int selectorAt =
         screens.indexOf("tr('কোন source থেকে প্রশ্ন বানাবা'");
@@ -41,7 +42,7 @@ void main() {
 
   test('+Auto dialog also offers source choice and filters pool', () {
     expect(screens, contains("tr('কোন source থেকে যোগ করবা'"));
-    expect(screens, contains('if (!autoSourceMatches(source, q.source))'));
+    expect(screens, contains('if (!autoSourcesMatch(sources, q.source))'));
   });
 
   test('source tag still shown on generated question cards', () {

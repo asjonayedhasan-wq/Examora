@@ -9,7 +9,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -189,6 +191,54 @@ class UserProfile {
   String username;
 }
 
+/// Logout-এর পর ফোনে থেকে যাওয়া account (akter, ২০২৬-১২-২১):
+/// পরের বার account-এ tap করলেই ঢোকা যাবে — password save করা
+/// থাকলে সরাসরি, Google হলে Google দিয়ে; save না থাকলে শুধু
+/// password দিলেই হবে, email আবার লিখতে হবে না। Password নিজে
+/// এখানে থাকে না — secure storage-এ (Keystore-encrypted) থাকে।
+class SavedAccount {
+  const SavedAccount({
+    required this.email,
+    this.name = '',
+    this.username = '',
+    this.provider = 'password',
+    this.hasSavedPassword = false,
+  });
+  final String email;
+  final String name;
+  final String username;
+
+  /// 'password' বা 'google'।
+  final String provider;
+  final bool hasSavedPassword;
+
+  bool get isGoogle => provider == 'google';
+
+  /// Tap করলেই (আর কিছু না লিখে) ঢোকা যাবে কিনা।
+  bool get oneClick => isGoogle || hasSavedPassword;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'email': email,
+        'name': name,
+        'username': username,
+        'provider': provider,
+        'hasSavedPassword': hasSavedPassword,
+      };
+
+  static SavedAccount? fromJson(dynamic m) {
+    if (m is! Map) return null;
+    final String email = (m['email'] ?? '').toString().trim();
+    if (email.isEmpty || !email.contains('@')) return null;
+    return SavedAccount(
+      email: email,
+      name: (m['name'] ?? '').toString(),
+      username: (m['username'] ?? '').toString(),
+      provider: m['provider'] == 'google' ? 'google' : 'password',
+      hasSavedPassword: m['hasSavedPassword'] == true,
+    );
+  }
+}
+
 
 /// Session storage যা package নিজে মুছতে পারে না।
 /// supabase_flutter-এর SupabaseAuth signedOut event পেলেই
@@ -244,6 +294,17 @@ class AuthController extends ChangeNotifier {
   DateTime? _lastRoleAttemptAt;
   String _roleAttemptUid = '';
   bool syncing = false;
+
+  /// Logout-এর পর থেকে যাওয়া account (one-click login-এর জন্য)।
+  SavedAccount? savedAccount;
+  static const String _savedAccountKey = 'examelia_saved_account_v1';
+  static const String _savedPasswordKey = 'examelia_saved_password_v1';
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+
+  /// Main-shell remount epoch: explicit logout-এর পরেই বাড়ে, যাতে
+  /// আগের user-এর tab/scroll নতুন login-এ না থাকে। Background
+  /// থেকে ফিরলে এটা বদলায় না — যেখানে ছিল সেখানেই থাকবে।
+  int shellEpoch = 0;
   String? lastSyncMessage;
   String? lastSyncError;
   DateTime? lastQuestionSyncAt;
@@ -445,6 +506,7 @@ class AuthController extends ChangeNotifier {
     if (cachedSignedIn && _cachedUid != null) {
       await _loadCachedRole(_cachedUid!);
     }
+    await loadSavedAccount();
     if (cachedSignedIn || _hasStoredSession) notifyListeners();
   }
 
@@ -1066,6 +1128,30 @@ class AuthController extends ChangeNotifier {
     );
     await _persistSessionNow(r.session ?? _db.auth.currentSession);
     await _onSession(r.session ?? _db.auth.currentSession);
+    await _rememberAccountIdentity(email.trim(), google: false);
+  }
+
+  /// Login হওয়া account-টাই saved account হিসেবে থাকবে, যাতে
+  /// logout-এর পর tap করে ফেরা যায়। অন্য account হলে আগের
+  /// save করা password মুছে যাবে (ভুল account-এর password নয়)।
+  Future<void> _rememberAccountIdentity(String email,
+      {required bool google}) async {
+    if (email.isEmpty) return;
+    final SavedAccount? prev = savedAccount;
+    final bool same = prev != null &&
+        prev.email.toLowerCase() == email.toLowerCase();
+    if (!same) {
+      try {
+        await _secureStorage.delete(key: _savedPasswordKey);
+      } catch (_) {}
+    }
+    await _storeSavedAccount(SavedAccount(
+      email: email,
+      name: profile?.name ?? (same ? prev.name : ''),
+      username: profile?.username ?? (same ? prev.username : ''),
+      provider: google ? 'google' : 'password',
+      hasSavedPassword: same && prev.hasSavedPassword && !google,
+    ));
   }
 
   Future<void> signInWithGoogle() async {
@@ -1101,6 +1187,9 @@ class AuthController extends ChangeNotifier {
     );
     await _persistSessionNow(r.session ?? _db.auth.currentSession);
     await _onSession(r.session ?? _db.auth.currentSession);
+    await _rememberAccountIdentity(
+        (user?.email ?? acc.email).trim(),
+        google: true);
   }
 
   /// App-এ ফিরে এলে session যাচাই: session থাকলে Home, না থাকলে
@@ -1165,6 +1254,18 @@ class AuthController extends ChangeNotifier {
       signupHold = false;
     }
     _userSignedOut = true;
+    // Password বদলে গেছে — save করা পুরনোটা আর চলবে না।
+    try {
+      await _secureStorage.delete(key: _savedPasswordKey);
+    } catch (_) {}
+    if (savedAccount != null) {
+      await _storeSavedAccount(SavedAccount(
+        email: savedAccount!.email,
+        name: savedAccount!.name,
+        username: savedAccount!.username,
+        provider: savedAccount!.provider,
+      ));
+    }
     await _clearStoredSession();
     await _rememberSignedIn(false);
     await _db.auth.signOut();
@@ -1230,6 +1331,14 @@ class AuthController extends ChangeNotifier {
       throw StateError('wrong-current-password');
     }
     await _db.auth.updateUser(UserAttributes(password: newPassword));
+    // Save করা password থাকলে নতুনটাই থাকবে, নাহলে one-click
+    // login পুরনো password দিয়ে fail করত।
+    if (savedAccount?.hasSavedPassword ?? false) {
+      try {
+        await _secureStorage.write(
+            key: _savedPasswordKey, value: newPassword);
+      } catch (_) {}
+    }
     await signOut();
   }
 
@@ -1301,6 +1410,7 @@ class AuthController extends ChangeNotifier {
     await Store.instance.applySyncedMarks(
         <String, String>{}, <String, String>{}, <String, int>{});
     _userSignedOut = true;
+    await forgetSavedAccount();
     await _clearStoredSession();
     await _rememberSignedIn(false);
     try {
@@ -1349,8 +1459,120 @@ class AuthController extends ChangeNotifier {
     super.dispose();
   }
 
+  /// ফোনে থেকে যাওয়া account পড়া (login screen-এ দেখানোর জন্য)।
+  Future<void> loadSavedAccount() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString(_savedAccountKey);
+      savedAccount =
+          raw == null ? null : SavedAccount.fromJson(jsonDecode(raw));
+    } catch (_) {
+      savedAccount = null;
+    }
+  }
+
+  Future<void> _storeSavedAccount(SavedAccount? account) async {
+    savedAccount = account;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (account == null) {
+        await prefs.remove(_savedAccountKey);
+      } else {
+        await prefs.setString(_savedAccountKey, jsonEncode(account.toJson()));
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  /// Saved account পুরোপুরি ভুলে যাওয়া (password-সহ)।
+  Future<void> forgetSavedAccount() async {
+    try {
+      await _secureStorage.delete(key: _savedPasswordKey);
+    } catch (_) {}
+    await _storeSavedAccount(null);
+  }
+
+  /// Logout (akter-এর নিয়ম): সরাসরি logout নয় — আগে password
+  /// save করার option। [savePassword] true হলে password secure
+  /// storage-এ (plain text নয়) থাকবে, পরের বার account tap
+  /// করলেই ঢোকা যাবে। False হলে account থেকে যাবে, পরের বার
+  /// শুধু password দিলেই হবে। Google account-এ password লাগে
+  /// না — tap করলেই Google দিয়ে ঢুকবে।
+  /// Password ভুল হলে StateError('wrong-current-password') —
+  /// তখন logout হয় না।
+  Future<void> signOutWithChoice({
+    required bool savePassword,
+    String password = '',
+  }) async {
+    final User? u = user;
+    final String email = (u?.email ?? profile?.email ?? '').trim();
+    final bool google = isGoogleUser;
+    if (savePassword && !google) {
+      if (!await verifyCurrentPassword(password)) {
+        throw StateError('wrong-current-password');
+      }
+      await _secureStorage.write(key: _savedPasswordKey, value: password);
+    } else {
+      try {
+        await _secureStorage.delete(key: _savedPasswordKey);
+      } catch (_) {}
+    }
+    if (email.isNotEmpty) {
+      await _storeSavedAccount(SavedAccount(
+        email: email,
+        name: profile?.name ?? '',
+        username: profile?.username ?? '',
+        provider: google ? 'google' : 'password',
+        hasSavedPassword: savePassword && !google,
+      ));
+    }
+    await signOut();
+  }
+
+  /// Saved account-এ tap করে login: Google হলে Google দিয়ে,
+  /// password save থাকলে সেটা দিয়ে। Save না থাকলে
+  /// StateError('no-saved-password') — UI তখন শুধু password
+  /// চাইবে, email আবার লিখতে হবে না।
+  Future<void> signInSavedAccount() async {
+    final SavedAccount? account = savedAccount;
+    if (account == null) throw StateError('no-saved-account');
+    if (account.isGoogle) {
+      await signInWithGoogle();
+      return;
+    }
+    String? password;
+    try {
+      password = await _secureStorage.read(key: _savedPasswordKey);
+    } catch (_) {}
+    if (password == null || password.isEmpty) {
+      throw StateError('no-saved-password');
+    }
+    try {
+      await signIn(account.email, password);
+    } catch (_) {
+      // Save করা password আর চলছে না (বদলে গেছে): মুছে দাও,
+      // UI শুধু password চেয়ে আবার চেষ্টা করবে।
+      try {
+        await _secureStorage.delete(key: _savedPasswordKey);
+      } catch (_) {}
+      await _storeSavedAccount(SavedAccount(
+        email: account.email,
+        name: account.name,
+        username: account.username,
+        provider: account.provider,
+      ));
+      throw StateError('no-saved-password');
+    }
+  }
+
   Future<void> signOut() async {
     _userSignedOut = true;
+    shellEpoch++;
+    // Logout-এর পর আগের tab অবস্থা restore হবে না।
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.remove('examelia_shell_nav_v1');
+    } catch (_) {}
     await _clearStoredSession();
     await _rememberSignedIn(false);
     ExameliaSessionStorage.explicitClear = true;
@@ -2234,7 +2456,28 @@ class AuthController extends ChangeNotifier {
   Future<int> authorQuestionCount() =>
       _exactCount('questions', equals: <String, Object>{'is_deleted': false});
 
+  static const String _authorCountsCacheKey = 'examelia_author_counts_v1';
+
   Future<Map<String, int>> authorCounts() async {
+    try {
+      return await _authorCountsFresh();
+    } catch (_) {
+      // Server timeout: আগের সেভ করা হিসাবই দেখাও, error নয়।
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        final String? raw = prefs.getString(_authorCountsCacheKey);
+        if (raw != null && raw.isNotEmpty) {
+          return (jsonDecode(raw) as Map<String, dynamic>)
+              .map((String k, dynamic v) =>
+                  MapEntry<String, int>(k, (v as num).toInt()));
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<Map<String, int>> _authorCountsFresh() async {
     // সব head-count একসাথে (আগে একটার পর একটা, dashboard দেরি হতো)।
     final List<int> r = await Future.wait(<Future<int>>[
       _exactCountRetry('questions', equals: const <String, Object>{
@@ -2249,13 +2492,17 @@ class AuthController extends ChangeNotifier {
           equals: const <String, Object>{'is_deleted': true}),
       _exactCountRetry('profiles'),
     ]);
-    return <String, int>{
+    final Map<String, int> counts = <String, int>{
       'questions': r[0] + r[1] + r[2],
       'published': r[0],
       'draft': r[1],
       'deleted': r[2],
       'users': r[3],
     };
+    unawaited(SharedPreferences.getInstance().then(
+        (SharedPreferences prefs) =>
+            prefs.setString(_authorCountsCacheKey, jsonEncode(counts))));
+    return counts;
   }
 
   /// বইয়ের built-in প্রশ্নগুলো batch আকারে Supabase-এ তোলে (upsert,
@@ -2302,52 +2549,92 @@ class AuthController extends ChangeNotifier {
   /// ভুল করে সব 'আপলোড হয়নি' দেখানো হয় না।
   static const String _dashCacheKey = 'examelia_dashboard_cache_v1';
 
+  /// আগের সেভ করা dashboard (থাকলে) — screen খুললেই দেখানোর জন্য।
+  Future<List<DashboardRow>?> cachedDashboardRows() =>
+      _loadDashboardCache();
+
+  Future<List<DashboardRow>> _dashboardRpcOnce() async {
+    final dynamic res = await _db
+        .rpc<dynamic>('examelia_dashboard_counts')
+        .timeout(const Duration(seconds: 25));
+    return _dashboardRowsFromRpc(res);
+  }
+
+  /// পুরো dashboard এক query-তে timeout হলে class ধরে ছোট
+  /// ছোট query (নতুন SQL-এর examelia_dashboard_counts_class)।
+  Future<List<DashboardRow>> _dashboardRpcByClass() async {
+    const List<int> classes = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
+    final List<DashboardRow> out = <DashboardRow>[];
+    for (int i = 0; i < classes.length; i += 3) {
+      final List<int> batch = classes.sublist(
+          i, i + 3 > classes.length ? classes.length : i + 3);
+      final List<List<DashboardRow>> parts =
+          await Future.wait(batch.map((int c) async {
+        try {
+          final dynamic res = await _db.rpc<dynamic>(
+              'examelia_dashboard_counts_class',
+              params: <String, dynamic>{'p_class': c}).timeout(
+              const Duration(seconds: 20));
+          return _dashboardRowsFromRpc(res);
+        } catch (_) {
+          return <DashboardRow>[];
+        }
+      }));
+      for (final List<DashboardRow> part in parts) {
+        out.addAll(part);
+      }
+    }
+    return out;
+  }
+
   Future<List<DashboardRow>> authorDashboardRows() async {
     List<DashboardRow> rpcRows = <DashboardRow>[];
     try {
-      final dynamic res = await _db
-          .rpc<dynamic>('examelia_dashboard_counts')
-          .timeout(const Duration(seconds: 20));
-      rpcRows = _dashboardRowsFromRpc(res);
+      rpcRows = await _dashboardRpcOnce();
     } catch (_) {
-      // RPC তৈরি হয়নি (PGRST202) বা server ব্যস্ত: fallback।
+      // Server ধীর/timeout: একবার নিজে থেকে আবার, তারপর
+      // class ধরে ছোট query। কোনোটাতেই পুরো dashboard
+      // error হয়ে যাবে না।
+      try {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        rpcRows = await _dashboardRpcOnce();
+      } catch (_) {
+        rpcRows = await _dashboardRpcByClass();
+      }
     }
-    // App-এ যে প্রশ্ন দেখা যাচ্ছে, dashboard-এ তার চেয়ে কম
-    // কখনো দেখাবে না: RPC আর cache-এর মধ্যে প্রতি সারিতে
-    // বড় সংখ্যাটাই আসল ধরা হয় (import-এর পর cache আগে
-    // update হলেও 'নেই/আপলোড হয়নি' ভুল দেখাবে না)।
     final List<DashboardRow> cacheRows = Store.instance.questions.isEmpty
         ? <DashboardRow>[]
         : _dashboardRowsFromCache();
-    if (rpcRows.isNotEmpty || cacheRows.isNotEmpty) {
+    final List<DashboardRow> savedRows =
+        await _loadDashboardCache() ?? <DashboardRow>[];
+    if (rpcRows.isNotEmpty || cacheRows.isNotEmpty || savedRows.isNotEmpty) {
+      // প্রতি সারিতে সবচেয়ে বড় সংখ্যাটাই আসল: RPC, cache আর
+      // আগের সেভ করা হিসাবের মধ্যে কমটা কখনো দেখাবে না।
       final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
       String keyOf(DashboardRow r) =>
           '${r.classNo}|${r.division}|${canonicalSubject(r.subject)}|${r.source}';
-      for (final DashboardRow r in rpcRows) {
-        byKey[keyOf(r)] = r;
-      }
-      for (final DashboardRow r in cacheRows) {
-        final DashboardRow? prev = byKey[keyOf(r)];
-        if (prev == null || r.total > prev.total) {
-          if (prev != null && r.hidden < prev.hidden) {
-            r.hidden = prev.hidden;
+      for (final List<DashboardRow> rows in <List<DashboardRow>>[
+        savedRows,
+        rpcRows,
+        cacheRows,
+      ]) {
+        for (final DashboardRow r in rows) {
+          final DashboardRow? prev = byKey[keyOf(r)];
+          if (prev == null || r.total > prev.total) {
+            if (prev != null && r.hidden < prev.hidden) {
+              r.hidden = prev.hidden;
+            }
+            byKey[keyOf(r)] = r;
           }
-          byKey[keyOf(r)] = r;
         }
       }
       final List<DashboardRow> rows = byKey.values.toList();
-      unawaited(_saveDashboardCache(rows));
+      if (rpcRows.isNotEmpty) unawaited(_saveDashboardCache(rows));
       return rows;
     }
-    final List<DashboardRow>? saved = await _loadDashboardCache();
-    if (saved != null && saved.isNotEmpty) return saved;
     throw StateError(Store.instance.language == 'en'
-        ? 'Dashboard counts need one server setup: run '
-            'supabase/speed_indexes.sql once in Supabase SQL Editor, '
-            'then reopen পরিচালনা.'
-        : 'ড্যাশবোর্ডের হিসাবের জন্য একবার সার্ভার setup লাগবে: '
-            'Supabase SQL Editor-এ supabase/speed_indexes.sql ফাইলটা '
-            'একবার Run করে পরিচালনা আবার খোলো।');
+        ? 'Server is slow right now — pull to refresh in a moment.'
+        : 'সার্ভার এখন ধীর — একটু পরে আবার চেষ্টা করো।');
   }
 
   /// লেখক-বইয়ের প্রশ্ন কোন source-এ থাকলেও চেনা:
@@ -4152,27 +4439,87 @@ String friendlyAuthError(Object e) {
 /// একবার ডাউনলোড; app ফোন storage-এ cache করে অফলাইনে পড়ে।
 /// Path: <classNo>/<ASCII slug>.json — upload-এর একই mapping
 /// (storageSlugForSubject), বাংলা নামে InvalidKey হয় বলে।
-Future<String?> downloadFormulaPack(int classNo, String subject) async {
-  if (!supabaseConfigured) return null;
-  // Timeout ছাড়া মোবাইলে download আটকে spinner চিরকাল ঘুরত
-  // (akter, ২০২৬-১২-২১: সূত্র আসছেই না, শুধু loading)।
-  final List<int> bytes = await Supabase.instance.client.storage
-      .from('examelia-formulas')
-      .download(formulaPackPath(classNo, subject))
-      .timeout(const Duration(seconds: 25));
-  return utf8.decode(bytes);
+/// Pack download অগ্রগতি: কত byte এসেছে, মোট কত byte
+/// (server content-length না দিলে total null — তখন ভুয়া
+/// percent নয়, শুধু KB দেখানো হয়)।
+typedef PackDownloadProgress = void Function(int received, int? total);
+
+/// আসল percent; total জানা না থাকলে null।
+int? packDownloadPercent(int received, int? total) {
+  if (total == null || total <= 0) return null;
+  return (received * 100 ~/ total).clamp(0, 100);
 }
+
+/// File storage থেকে streaming download — byte আসার সঙ্গে
+/// সঙ্গে onProgress ডাকা হয়, তাই popup-এ আসল percent
+/// দেখানো যায় (akter, ২০২৬-১২-২১: subject-এ click করলে
+/// downloading কত percent দেখাবে, শেষ হলে ভিতরে ঢুকবে)।
+/// Streaming ব্যর্থ হলে আগের supabase download-ই fallback,
+/// যাতে percent-এর জন্য download ভেঙে না যায়।
+Future<String?> _downloadPackStreaming(
+  String path, {
+  PackDownloadProgress? onProgress,
+}) async {
+  if (!supabaseConfigured) return null;
+  try {
+    final String token =
+        Supabase.instance.client.auth.currentSession?.accessToken ??
+            kSupabaseAnonKey;
+    final Uri uri = Uri.parse(
+        '$kSupabaseUrl/storage/v1/object/examelia-formulas/$path');
+    final http.Client client = http.Client();
+    try {
+      final http.Request request = http.Request('GET', uri)
+        ..headers['apikey'] = kSupabaseAnonKey
+        ..headers['Authorization'] = 'Bearer $token';
+      final http.StreamedResponse response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw Exception('pack download ${response.statusCode}');
+      }
+      final int? total = response.contentLength;
+      final List<int> bytes = <int>[];
+      onProgress?.call(0, total);
+      await for (final List<int> chunk in response.stream
+          .timeout(const Duration(seconds: 30))) {
+        bytes.addAll(chunk);
+        onProgress?.call(bytes.length, total);
+      }
+      if (bytes.isEmpty) throw Exception('empty pack');
+      onProgress?.call(bytes.length, total ?? bytes.length);
+      return utf8.decode(bytes);
+    } finally {
+      client.close();
+    }
+  } catch (_) {
+    // Fallback: আগের পথ (percent ছাড়া, কিন্তু download হবে)।
+    final List<int> bytes = await Supabase.instance.client.storage
+        .from('examelia-formulas')
+        .download(path)
+        .timeout(const Duration(seconds: 25));
+    onProgress?.call(bytes.length, bytes.length);
+    return utf8.decode(bytes);
+  }
+}
+
+Future<String?> downloadFormulaPack(
+  int classNo,
+  String subject, {
+  PackDownloadProgress? onProgress,
+}) =>
+    _downloadPackStreaming(formulaPackPath(classNo, subject),
+        onProgress: onProgress);
 
 /// Passage pack download (সূত্রের মতোই file storage থেকে একবার,
 /// তারপর ফোনে cache করে অফলাইন)।
-Future<String?> downloadPassagePack(int classNo, String subject) async {
-  if (!supabaseConfigured) return null;
-  final List<int> bytes = await Supabase.instance.client.storage
-      .from('examelia-formulas')
-      .download(passagePackPath(classNo, subject))
-      .timeout(const Duration(seconds: 25));
-  return utf8.decode(bytes);
-}
+Future<String?> downloadPassagePack(
+  int classNo,
+  String subject, {
+  PackDownloadProgress? onProgress,
+}) =>
+    _downloadPackStreaming(passagePackPath(classNo, subject),
+        onProgress: onProgress);
 
 /// ওই class-এ bucket-এ upload থাকা সূত্র pack file-এর নামের set।
 /// সূত্র তালিকায় শুধু upload করা বিষয় দেখাতে লাগে — upload হয়নি
@@ -4186,7 +4533,7 @@ Future<Set<String>?> uploadedFormulaPackNames(int classNo) async {
     final List<FileObject> files = await Supabase.instance.client.storage
         .from('examelia-formulas')
         .list(path: '$classNo')
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 5));
     return files
         .map((FileObject f) => f.name)
         .where((String n) => n.endsWith('.json'))

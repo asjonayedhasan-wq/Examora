@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'auth_service.dart';
 import 'i18n.dart';
 import 'legal_screens.dart';
-import 'screens.dart' show exameliaTab;
+import 'screens.dart' show SettingsScreen, exameliaTab;
 import 'store.dart';
 import 'theme.dart';
 
@@ -207,6 +207,87 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AuthController.instance.addListener(_onAuthChanged);
+    // Logout-এর পর থেকে যাওয়া account থাকলে login screen-এ
+    // tap করে ঢোকার card দেখাবে।
+    AuthController.instance.loadSavedAccount().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// Saved account-এ tap: password save/Google হলে সরাসরি
+  /// ঢুকবে; save না থাকলে email বসে যাবে, শুধু password
+  /// লিখলেই হবে।
+  Future<void> _savedAccountTap() async {
+    final SavedAccount? account = AuthController.instance.savedAccount;
+    if (account == null || _busy) return;
+    if (!account.oneClick) {
+      setState(() {
+        _isSignup = false;
+        _email.text = account.email;
+      });
+      _msg(tr('শুধু password-টা লেখো', 'Just enter your password'));
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await AuthController.instance.signInSavedAccount();
+    } catch (e) {
+      if (!mounted) return;
+      if (e.toString().contains('no-saved-password')) {
+        setState(() {
+          _isSignup = false;
+          _email.text = account.email;
+        });
+        _msg(tr('Save করা password আর চলছে না — password-টা লেখো',
+            'Saved password no longer works — enter your password'));
+      } else {
+        _showError(context, e);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _savedAccountCard() {
+    final SavedAccount? account = AuthController.instance.savedAccount;
+    if (account == null || _isSignup) return const SizedBox.shrink();
+    final String title = account.name.isNotEmpty
+        ? account.name
+        : (account.username.isNotEmpty
+            ? account.username
+            : account.email);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Card(
+        child: ListTile(
+          leading: CircleAvatar(
+            backgroundColor: kAmber,
+            child: Icon(
+                account.isGoogle ? Icons.g_mobiledata : Icons.person,
+                color: kPrimary),
+          ),
+          title: Text(title,
+              style: const TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: Text(account.oneClick
+              ? tr('${account.email}\nTap করলেই ঢুকবে',
+                  '${account.email}\nTap to sign in')
+              : tr('${account.email}\nTap করে শুধু password দাও',
+                  '${account.email}\nTap and just enter your password')),
+          isThreeLine: true,
+          trailing: IconButton(
+            tooltip: tr('Account ভুলে যাও', 'Forget account'),
+            icon: const Icon(Icons.close),
+            onPressed: _busy
+                ? null
+                : () async {
+                    await AuthController.instance.forgetSavedAccount();
+                    if (mounted) setState(() {});
+                  },
+          ),
+          onTap: _busy ? null : _savedAccountTap,
+        ),
+      ),
+    );
   }
 
   @override
@@ -485,6 +566,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
           _logoHeader(tr('প্রশ্ন বানাও • প্র্যাকটিস করো • নিজের সেট সেভ রাখো',
               'Make questions • Practice • Save your sets')),
           const SizedBox(height: 22),
+          _savedAccountCard(),
           SegmentedButton<bool>(
             segments: const <ButtonSegment<bool>>[
               ButtonSegment<bool>(value: false, label: Text('Login')),
@@ -1090,6 +1172,111 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
   }
 }
 
+/// Logout (akter, ২০২৬-১২-২১): Logout চাপলেই সরাসরি logout
+/// নয় — আগে password save করার option। Save করলে পরের বার
+/// account-এ tap করলেই ঢোকা যাবে; save না করলে account থেকে
+/// যাবে, পরের বার শুধু password দিলেই হবে। Google account-এ
+/// password লাগে না, tap করলেই Google দিয়ে ঢুকবে।
+Future<void> showLogoutDialog(BuildContext context) async {
+  final AuthController auth = AuthController.instance;
+  final bool google = auth.isGoogleUser;
+  final TextEditingController password = TextEditingController();
+  bool busy = false;
+  String? error;
+  await showDialog<void>(
+    context: context,
+    builder: (BuildContext c) => StatefulBuilder(
+      builder: (BuildContext c, StateSetter setD) {
+        Future<void> doLogout(bool save) async {
+          if (busy) return;
+          if (save && !google && password.text.isEmpty) {
+            setD(() => error = tr(
+                'Save করতে বর্তমান password-টা লেখো',
+                'Enter your current password to save it'));
+            return;
+          }
+          setD(() {
+            busy = true;
+            error = null;
+          });
+          try {
+            await auth.signOutWithChoice(
+                savePassword: save, password: password.text);
+            if (c.mounted) Navigator.of(c).pop();
+          } catch (e) {
+            setD(() {
+              busy = false;
+              error = e.toString().contains('wrong-current-password')
+                  ? tr('Password ভুল — আবার লেখো, logout হয়নি',
+                      'Wrong password — try again, not logged out')
+                  : friendlyAuthError(e);
+            });
+          }
+        }
+
+        return AlertDialog(
+          title: const Text('Logout'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                google
+                    ? tr(
+                        'Logout করলেও তোমার account এই ফোনে থেকে যাবে। পরের বার account-এ tap করলেই Google দিয়ে ঢুকতে পারবে।',
+                        'Your account stays on this phone. Next time, tap your account to sign in with Google.')
+                    : tr(
+                        'Password save করে রাখলে পরের বার account-এ tap করলেই ঢুকতে পারবে। Save না করলেও account থেকে যাবে — পরের বার শুধু password দিলেই হবে, email আবার লিখতে হবে না।',
+                        'Save your password and next time one tap on your account signs you in. Without saving, your account still stays — next time just enter your password, no need to type your email again.'),
+                style: TextStyle(color: kMuted, height: 1.45),
+              ),
+              if (!google) ...<Widget>[
+                const SizedBox(height: 14),
+                TextField(
+                  controller: password,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: tr('বর্তমান Password', 'Current password'),
+                    prefixIcon: const Icon(Icons.lock_outline),
+                  ),
+                ),
+              ],
+              if (error != null) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(error!,
+                    style: TextStyle(color: Colors.red.shade700)),
+              ],
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: busy ? null : () => Navigator.of(c).pop(),
+              child: Text(tr('বাতিল', 'Cancel')),
+            ),
+            if (!google)
+              TextButton(
+                onPressed: busy ? null : () => doLogout(false),
+                child: Text(tr('Save না করে Logout', 'Log out without saving')),
+              ),
+            ElevatedButton(
+              onPressed: busy ? null : () => doLogout(true),
+              child: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(google
+                      ? 'Logout'
+                      : tr('Save করে Logout', 'Save and log out')),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  password.dispose();
+}
+
 /// Drawer-এর ভিতরের অংশ (main.dart থেকে ব্যবহার হয়)।
 Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
   final AuthController auth = AuthController.instance;
@@ -1208,11 +1395,17 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
             subtitle: Text('Examelia'),
           ),
           ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('About'),
+            subtitle: const Text('Developer · asjonayedhasan@gmail.com'),
+            onTap: () => go(const SettingsScreen()),
+          ),
+          ListTile(
             leading: const Icon(Icons.logout),
             title: const Text('Logout'),
             onTap: () async {
               Navigator.of(context).pop();
-              await auth.signOut();
+              await showLogoutDialog(context);
             },
           ),
         ],

@@ -112,6 +112,16 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   Future<void> _loadDashboard() async {
     if (_dashLoading) return;
     _dashLoading = true;
+    // আগের সেভ করা হিসাব থাকলে সঙ্গে সঙ্গে দেখাও; নতুন হিসাব
+    // background-এ এসে বদলে যাবে। Server ধীর হলেও ফাঁকা
+    // screen/error দেখাবে না।
+    if (_dash == null) {
+      final List<DashboardRow>? cached =
+          await AuthController.instance.cachedDashboardRows();
+      if (cached != null && cached.isNotEmpty && mounted) {
+        setState(() => _dash = cached);
+      }
+    }
     if (mounted) setState(() {});
     try {
       final List<DashboardRow> rows =
@@ -123,10 +133,18 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         });
       }
     } catch (e) {
+      // আগের হিসাব দেখানো থাকলে লাল error নয়, শুধু ছোট note।
       if (mounted) {
-        setState(() => _dashError =
-            'Dashboard আসেনি। Refresh চাপো। (${friendlyAuthError(e)})');
+        setState(() => _dashError = _dash != null
+            ? tr('সার্ভার ধীর — আগের হিসাবই দেখাচ্ছে, একটু পরে নিজে থেকে আবার চেষ্টা হবে।',
+                'Server is slow — showing the last counts; it will retry by itself.')
+            : tr('সার্ভার এখন ধীর — একটু পরে আবার চেষ্টা করো।',
+                'Server is slow right now — try again in a moment.'));
       }
+      // নিজে থেকে একবার আবার চেষ্টা (বারবার Refresh চাপতে হবে না)।
+      Future<void>.delayed(const Duration(seconds: 20), () {
+        if (mounted && !_dashLoading) _loadDashboard();
+      });
     } finally {
       _dashLoading = false;
       if (mounted) setState(() {});
@@ -622,7 +640,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             ),
             if (_dashError != null) ...<Widget>[
               const SizedBox(height: 10),
-              Text(_dashError!, style: TextStyle(color: kBad)),
+              Text(_dashError!,
+                  style: TextStyle(color: _dash != null ? kMuted : kBad)),
               TextButton.icon(
                 onPressed: _dashLoading ? null : _loadDashboard,
                 icon: const Icon(Icons.refresh),
