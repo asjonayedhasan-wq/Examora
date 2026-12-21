@@ -23,7 +23,16 @@ void main() {
     expect(src, contains('AuthFlowType.implicit'));
   });
 
+  test('startup spinner can never hang forever', () {
+    expect(src, contains('Timer(const Duration(seconds: 6), forceShowLogin)'));
+    expect(src, contains('void forceShowLogin()'));
+    expect(src, contains('.timeout(const Duration(seconds: 8))'));
+  });
+
   test('google web client id is set', () {
-    expect(src, contains('.apps.googleusercontent.com'));
+    expect(src, contains(
+        '264047323558-41gqjmd90gqks45d3ij8tu5o30ot0vs7.apps.googleusercontent.com'));
+    // MyChat-এর Web client ID Examelia-তে কখনো নয় (code 10 হয়)।
+    expect(src, isNot(contains('37709995230-')));
   });
 }

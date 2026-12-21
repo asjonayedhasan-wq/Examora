@@ -64,7 +64,9 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(checkExameliaUpdate());
+      // Update check startup/login-এর পথে নয়, একটু পরে।
+      unawaited(Future<void>.delayed(const Duration(seconds: 6),
+          () => checkExameliaUpdate()));
     });
   }
 

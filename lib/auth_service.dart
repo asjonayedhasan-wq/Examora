@@ -143,12 +143,13 @@ String get _redirectTo =>
 /// (account picker) → ID token → Supabase signInWithIdToken।
 /// Browser পথে Gmail select হলেও deep link/fragment হারিয়ে
 /// login হতো না বারবার। Web-এ শুধু OAuth redirect।
-/// এই Web Client ID Examelia Supabase → Authentication →
+/// এই Web Client ID Examelia-র নিজের (Web Client 1) —
+/// MyChat-এর ID নয়। Examelia Supabase → Authentication →
 /// Providers → Google → Authorized Client IDs-এ থাকতে হবে,
 /// আর একই Google Cloud project-এ Android OAuth client
 /// (package com.examelia.examelia + signing SHA-1) থাকতে হবে।
 const String kGoogleWebClientId =
-    '37709995230-9aq0904ba2rk3on5c3aneh4ph6rme2il.apps.googleusercontent.com';
+    '264047323558-41gqjmd90gqks45d3ij8tu5o30ot0vs7.apps.googleusercontent.com';
 const bool kUseNativeGoogleSignInOnMobile = true;
 
 enum AuthPhase { loading, setupNeeded, signedOut, needsProfileSetup, signedIn }
@@ -193,6 +194,7 @@ class AuthController extends ChangeNotifier {
   Object? lastAuthError;
   DateTime? _googleLaunchedAt;
   bool _hasPendingSession = false;
+  Timer? _bootWatchdog;
 
   /// MyChat-এর মতো signupHold: email code যাচাই + username/password
   /// set শেষ না হওয়া পর্যন্ত session থাকলেও Home-এ যাবে না।
@@ -227,9 +229,26 @@ class AuthController extends ChangeNotifier {
   bool get signedIn => phase == AuthPhase.signedIn;
 
   Future<void> init() {
+    // Spinner কখনোই forever নয়: ৬ সেকেন্ডে session সিদ্ধান্ত না
+    // এলে login page দেখাবে, init background-এ চলতেই থাকবে —
+    // session পরে এলে listener নিজে Home-এ নিয়ে যাবে।
+    _bootWatchdog ??= Timer(const Duration(seconds: 6), forceShowLogin);
     // একবারই চলবে; Google tap-সহ সবাই এই একই কাজের জন্য অপেক্ষা করে,
     // তাই initialize শেষ হওয়ার আগে login চাপলেও ভাঙবে না।
     return _initJob ??= _initInner();
+  }
+
+  /// Loading আটকে গেলে login page-এ যাওয়ার fallback।
+  void forceShowLogin() {
+    if (phase != AuthPhase.loading) return;
+    bool hasSession = false;
+    try {
+      hasSession = _supabaseReady && _db.auth.currentSession != null;
+    } catch (_) {}
+    phase = (hasSession || cachedSignedIn)
+        ? AuthPhase.signedIn
+        : AuthPhase.signedOut;
+    notifyListeners();
   }
 
   Future<void> _initInner() async {
@@ -331,10 +350,8 @@ class AuthController extends ChangeNotifier {
     try {
       hasSession = _supabaseReady && _db.auth.currentSession != null;
     } catch (_) {}
-    if (!hasSession) {
-      phase = AuthPhase.signedOut;
-      notifyListeners();
-    }
+    phase = hasSession ? AuthPhase.signedIn : AuthPhase.signedOut;
+    notifyListeners();
   }
 
   Future<void> _onSession(Session? session) async {
@@ -401,7 +418,11 @@ class AuthController extends ChangeNotifier {
       unawaited(_loadCachedRole(u.id));
       unawaited(_afterLogin());
     } catch (_) {
-      // Session handling-এর ভুলে app আটকাবে না।
+      // Session handling-এর ভুলে app আটকাবে না, spinner-ও নয়।
+      if (phase == AuthPhase.loading) {
+        phase = session == null ? AuthPhase.signedOut : AuthPhase.signedIn;
+        notifyListeners();
+      }
     }
   }
 
@@ -429,7 +450,7 @@ class AuthController extends ChangeNotifier {
           .select('username,name')
           .eq('id', uid)
           .maybeSingle()
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 3));
       final String username = (row?['username'] ?? '').toString().trim();
       if (username.isNotEmpty) {
         if (profile != null && profile!.username.isEmpty) {
@@ -586,7 +607,9 @@ class AuthController extends ChangeNotifier {
 
   Future<void> _recoverSession() async {
     try {
-      final AuthResponse r = await _db.auth.refreshSession();
+      final AuthResponse r = await _db.auth
+          .refreshSession()
+          .timeout(const Duration(seconds: 8));
       if (r.session != null) {
         await _onSession(r.session);
         return;

@@ -1,3 +1,4 @@
+import 'dart:async';
 // Examelia login/signup screens — Bengali, teal/amber, নিজস্ব design।
 
 import 'package:flutter/material.dart';
@@ -119,8 +120,31 @@ class SetupNeededScreen extends StatelessWidget {
   }
 }
 
-class AuthLoadingScreen extends StatelessWidget {
+class AuthLoadingScreen extends StatefulWidget {
   const AuthLoadingScreen({super.key});
+  @override
+  State<AuthLoadingScreen> createState() => _AuthLoadingScreenState();
+}
+
+class _AuthLoadingScreenState extends State<AuthLoadingScreen> {
+  bool _showFallback = false;
+  Timer? _timer;
+  @override
+  void initState() {
+    super.initState();
+    // Spinner forever নয়: ৪ সেকেন্ড পর login page-এ যাওয়ার
+    // button, ৬ সেকেন্ডে AuthController নিজেই fallback নেয়।
+    _timer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _showFallback = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return _authScaffold(
@@ -131,6 +155,13 @@ class AuthLoadingScreen extends StatelessWidget {
           _logoHeader(tr('একটু অপেক্ষা করো…', 'Please wait…')),
           const SizedBox(height: 24),
           CircularProgressIndicator(color: kPrimary),
+          if (_showFallback) ...<Widget>[
+            const SizedBox(height: 24),
+            ElevatedButton(
+              onPressed: AuthController.instance.forceShowLogin,
+              child: Text(tr('Login page-এ যাও', 'Go to login page')),
+            ),
+          ],
         ],
       ),
     );
