@@ -499,6 +499,12 @@ Future<void> _downloadPaperInner(
     }
     return;
   }
+  // উত্তরমালা/উত্তরসহ PDF-এর আগে CQ উত্তর file storage pack
+  // থেকে বসিয়ে নাও — preview খোলার আগেই download চাপলেও
+  // উত্তর ফাঁকা থাকবে না।
+  if (answerKeyOnly || includeAnswers) {
+    await fillCqAnswersFromPack(questions);
+  }
   if (answerKeyOnly && questions.every((Question q) => q.answer.isEmpty)) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -3970,8 +3976,11 @@ class _QuestionCardState extends State<QuestionCard> {
                   ),
                 ],
               ],
-              if (!selectable && widget.showAnswer && q.answer.isNotEmpty)
-                AnswerToggle(answer: q.answer, explanation: q.explanation),
+              if (!selectable &&
+                  widget.showAnswer &&
+                  (q.answer.isNotEmpty || q.type == 'cq'))
+                AnswerToggle(
+                    answer: q.answer, explanation: q.explanation, question: q),
               QuestionMarks(question: q),
             ],
           ),
@@ -6060,10 +6069,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                     ),
                                   ),
                                 ),
-                              if (q.answer.isNotEmpty)
+                              if (q.answer.isNotEmpty || q.type == 'cq')
                                 AnswerToggle(
                                     answer: q.answer,
-                                    explanation: q.explanation),
+                                    explanation: q.explanation,
+                                    question: q),
                             ],
                           ),
                         ),
@@ -6077,30 +6087,56 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 }
 
-/// উত্তর দেখুন/লুকান — বইয়ের উত্তর থাকলেই আসে।
+/// উত্তর দেখুন/লুকান — বইয়ের উত্তর থাকলেই আসে। CQ-র উত্তর
+/// database-এ না থাকলে file storage pack থেকে load হয়
+/// (akter, ২০২৬-১২-২২: শুধু CQ উত্তর file storage-এ)।
 class AnswerToggle extends StatefulWidget {
-  const AnswerToggle({super.key, required this.answer, this.explanation = ''});
+  const AnswerToggle(
+      {super.key, required this.answer, this.explanation = '', this.question});
   final String answer;
   final String explanation;
+  final Question? question;
   @override
   State<AnswerToggle> createState() => _AnswerToggleState();
 }
 
 class _AnswerToggleState extends State<AnswerToggle> {
   bool _show = false;
+  bool _loading = false;
+  String _loaded = '';
+
+  String get _answer => widget.answer.isNotEmpty ? widget.answer : _loaded;
+
+  Future<void> _toggle() async {
+    if (!_show &&
+        _answer.isEmpty &&
+        widget.question != null &&
+        widget.question!.type == 'cq') {
+      setState(() => _loading = true);
+      await fillCqAnswersFromPack(<Question>[widget.question!]);
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loaded = widget.question!.answer;
+      });
+    }
+    if (mounted) setState(() => _show = !_show);
+  }
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         TextButton.icon(
-          onPressed: () => setState(() => _show = !_show),
+          onPressed: _loading ? null : _toggle,
           icon: Icon(_show ? Icons.visibility_off : Icons.visibility,
               size: 17, color: kPrimary),
           label: Text(
-              _show
-                  ? tr('উত্তর লুকান', 'Hide answer')
-                  : tr('উত্তর দেখুন', 'Show answer'),
+              _loading
+                  ? tr('উত্তর আসছে...', 'Loading answer...')
+                  : _show
+                      ? tr('উত্তর লুকান', 'Hide answer')
+                      : tr('উত্তর দেখুন', 'Show answer'),
               style: TextStyle(color: kPrimary, fontWeight: FontWeight.w700)),
         ),
         if (_show)
@@ -6117,7 +6153,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
               constraints: const BoxConstraints(maxHeight: 340),
               child: SingleChildScrollView(
                 child: MathText(
-                    '${tr('উত্তর', 'Answer')}: ${widget.answer}'
+                    '${tr('উত্তর', 'Answer')}: ${_answer.isEmpty ? tr('এই প্রশ্নের উত্তর এখনো যোগ হয়নি।', 'Answer not added yet.') : _answer}'
                     '${widget.explanation.isEmpty ? '' : '\n${tr('ব্যাখ্যা', 'Explanation')}: ${widget.explanation}'}',
                     style: TextStyle(color: kInk, height: 1.45)),
               ),
@@ -6177,6 +6213,10 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     super.initState();
     _header.addAll(paperHeaderDefaults(widget.questions));
     _loadHeader();
+    // CQ উত্তর file storage pack থেকে (উত্তরমালার জন্য)।
+    fillCqAnswersFromPack(widget.questions).then((int n) {
+      if (mounted && n > 0) setState(() {});
+    });
     PaperFormat.load().then((PaperFormat f) {
       if (mounted) setState(() => _fmt = f);
     });
@@ -6859,7 +6899,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
 }
 
 /// উত্তরমালা — সেটের যেসব প্রশ্নের উত্তর আছে শুধু সেগুলো।
-class AnswerKeyScreen extends StatelessWidget {
+class AnswerKeyScreen extends StatefulWidget {
   const AnswerKeyScreen({
     super.key,
     required this.title,
@@ -6867,9 +6907,24 @@ class AnswerKeyScreen extends StatelessWidget {
   });
   final String title;
   final List<Question> questions;
+  @override
+  State<AnswerKeyScreen> createState() => _AnswerKeyScreenState();
+}
+
+class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // CQ উত্তর file storage pack থেকে (database-এ ফাঁকা থাকলে)।
+    fillCqAnswersFromPack(widget.questions).then((int n) {
+      if (mounted && n > 0) setState(() {});
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final String title = widget.title;
+    final List<Question> questions = widget.questions;
     final List<Question> withAnswers =
         questions.where((Question q) => q.answer.isNotEmpty).toList();
     // ফাঁকা উত্তরও নম্বরসহ দেখাবে — নম্বরে ফাঁক নয়।

@@ -100,6 +100,29 @@ String formulaPackPath(int classNo, String subject) =>
 String passagePackPath(int classNo, String subject) =>
     'passages/$classNo/${storageSlugForSubject(subject)}.json';
 
+/// CQ উত্তর pack (akter, ২০২৬-১২-২২): শুধু সৃজনশীলের পূর্ণ
+/// উত্তর file storage-এ, সেখান থেকে load হবে — database-এ
+/// space কম। MCQ উত্তর database-এই থাকে। সূত্রের একই public
+/// bucket, answers/ folder। Path: answers/<classNo>/<slug>.json
+/// Pack format: {"type":"cq_answers","classNo":9,"subject":"গণিত",
+/// "version":1,"answers":{"<questionId>":"পূর্ণ উত্তর"}}
+String cqAnswerPackPath(int classNo, String subject) =>
+    'answers/${normalizeClassNo(classNo)}/'
+    '${storageSlugForSubject(canonicalSubject(subject))}.json';
+
+/// CQ উত্তর pack JSON থেকে id→উত্তর map। ভাঙা/অন্য format হলে
+/// খালি map — app আগের মতোই চলবে, crash নয়।
+Map<String, String> parseCqAnswerPack(Object? decoded) {
+  final Map<String, String> out = <String, String>{};
+  if (decoded is Map && decoded['answers'] is Map) {
+    (decoded['answers'] as Map).forEach((Object? k, Object? v) {
+      final String ans = '$v'.trim();
+      if ('$k'.isNotEmpty && ans.isNotEmpty) out['$k'] = ans;
+    });
+  }
+  return out;
+}
+
 /// প্রশ্ন pack (বড় প্রকল্পের পদ্ধতি, akter ২০২৬-১২-২২): বিষয়ের
 /// সব প্রশ্ন আগে থেকে তৈরি একটা file হিসেবে file storage-এ
 /// থাকে (সূত্র/Passage-এর একই public bucket, packs/ folder)।
@@ -4902,6 +4925,59 @@ class AuthController extends ChangeNotifier {
           'পরিচালনা থেকে আপলোড করো।');
     }
     final List<String> lines = <String>[];
+    // ── CQ উত্তর pack: শুধু সৃজনশীলের পূর্ণ উত্তর file storage-এ
+    // (akter, ২০২৬-১২-২২)। MCQ উত্তর database-এই থাকে। ──
+    if (decoded is Map &&
+        decoded['type'] == 'cq_answers' &&
+        decoded['answers'] is Map) {
+      final int c = (decoded['classNo'] as num?)?.toInt() ??
+          int.tryParse('${decoded['classNo']}') ??
+          0;
+      final String sub = canonicalSubject('${decoded['subject'] ?? ''}');
+      final Map<String, String> answers = parseCqAnswerPack(decoded);
+      if (!const <int>[6, 7, 8, 9, 11, 13].contains(normalizeClassNo(c)) ||
+          sub.isEmpty ||
+          answers.isEmpty) {
+        throw StateError('CQ উত্তর pack চেনা গেল না (classNo + subject + '
+            'answers লাগবে)।');
+      }
+      final String path = cqAnswerPackPath(c, sub);
+      Map<String, String> outAnswers = answers;
+      if (merge) {
+        try {
+          final List<int> bytes =
+              await _db.storage.from(formulasBucket).download(path);
+          final Map<String, String> old =
+              parseCqAnswerPack(jsonDecode(utf8.decode(bytes)));
+          outAnswers = <String, String>{...old, ...answers};
+        } catch (e) {
+          final String msg = e.toString().toLowerCase();
+          if (!msg.contains('not found') &&
+              !msg.contains('404') &&
+              !msg.contains('no such')) {
+            throw StateError('আগের CQ উত্তর pack পড়া যায়নি — merge বন্ধ, '
+                'পুরনো pack অক্ষত আছে। আবার চেষ্টা করো।');
+          }
+        }
+      }
+      await _db.storage.from(formulasBucket).uploadBinary(
+            path,
+            Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
+              'type': 'cq_answers',
+              'classNo': normalizeClassNo(c),
+              'subject': sub,
+              'version': 1,
+              'answers': outAnswers,
+            }))),
+            fileOptions: const FileOptions(
+                upsert: true, contentType: 'application/json'),
+          );
+      _cqAnswerCache.remove(path);
+      onProgress?.call(1, 1, path);
+      return <String>[
+        'CQ উত্তর ${outAnswers.length}টি → file storage $path ✓'
+      ];
+    }
     // ── Passage pack আগে: ভেতরে questions থাকলেও এটা প্রশ্ন
     // import নয়, file storage-এর passage pack। ──
     if (_looksPassageJson(decoded)) {
@@ -5616,6 +5692,66 @@ Future<String?> downloadPassagePack(
 }) =>
     _downloadPackStreaming(passagePackPath(classNo, subject),
         onProgress: onProgress);
+
+/// CQ উত্তর pack: file storage থেকে একবার, ফোনে cache, অফলাইনেও
+/// চলবে। Pack না থাকলে/ভাঙা হলে খালি map — উত্তর আগের মতোই।
+final Map<String, Map<String, String>> _cqAnswerCache =
+    <String, Map<String, String>>{};
+
+Future<Map<String, String>> loadCqAnswers(
+    int classNo, String subject) async {
+  final String path = cqAnswerPackPath(classNo, subject);
+  final Map<String, String>? hit = _cqAnswerCache[path];
+  if (hit != null) return hit;
+  Map<String, String> answers = <String, String>{};
+  try {
+    final String? json = await _downloadPackStreaming(path)
+        .timeout(const Duration(seconds: 25));
+    if (json != null && json.isNotEmpty) {
+      answers = parseCqAnswerPack(jsonDecode(json));
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString('cq_answers_$path', json);
+    }
+  } catch (_) {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? cached = prefs.getString('cq_answers_$path');
+      if (cached != null && cached.isNotEmpty) {
+        answers = parseCqAnswerPack(jsonDecode(cached));
+      }
+    } catch (_) {}
+  }
+  _cqAnswerCache[path] = answers;
+  return answers;
+}
+
+/// যেসব CQ-র উত্তর database-এ নেই, file storage pack থেকে বসাও।
+/// ফেরত: কয়টার উত্তর বসল। MCQ/short ছোঁয়া হয় না।
+Future<int> fillCqAnswersFromPack(List<Question> questions) async {
+  final Set<String> keys = <String>{};
+  for (final Question q in questions) {
+    if (q.type == 'cq' && q.answer.trim().isEmpty) {
+      keys.add('${q.classNo}|${q.subject}');
+    }
+  }
+  int filled = 0;
+  for (final String key in keys) {
+    final List<String> parts = key.split('|');
+    final Map<String, String> answers =
+        await loadCqAnswers(int.tryParse(parts[0]) ?? 0, parts[1]);
+    if (answers.isEmpty) continue;
+    for (final Question q in questions) {
+      if (q.type == 'cq' && q.answer.trim().isEmpty) {
+        final String? ans = answers[q.id];
+        if (ans != null && ans.isNotEmpty) {
+          q.answer = ans;
+          filled++;
+        }
+      }
+    }
+  }
+  return filled;
+}
 
 /// ওই class-এ bucket-এ upload থাকা সূত্র pack file-এর নামের set।
 /// সূত্র তালিকায় শুধু upload করা বিষয় দেখাতে লাগে — upload হয়নি

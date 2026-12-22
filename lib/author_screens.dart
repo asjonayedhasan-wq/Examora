@@ -3003,8 +3003,12 @@ class _AuthorFileStorageUploadScreenState
               'আবার Run করো (author আপলোডের অনুমতি ওখানেই আছে)।'
           : '';
       if (mounted) {
-        setState(() =>
-            _results.insert(0, '$name: ✗ আপলোড হয়নি। আবার চেষ্টা করো।$hint'));
+        // আসল কারণটা দেখাও (StateError-এর বাংলা বার্তা) —
+        // শুধু 'আপলোড হয়নি' বললে বোঝা যায় না কেন।
+        final String reason = e is StateError
+            ? e.message.toString()
+            : 'আপলোড হয়নি। আবার চেষ্টা করো।';
+        setState(() => _results.insert(0, '$name: ✗ $reason$hint'));
       }
     }
   }
@@ -3086,6 +3090,11 @@ class _AuthorFileStorageUploadScreenState
                     'chapter/lesson/passage/অর্থ/word meaning/প্রশ্নসহ '
                     'file storage-এ pack উঠবে; merge OFF দিলে আগের pack '
                     'পুরোপুরি বদলে যাবে।\n'
+                    '• CQ উত্তর pack (type: cq_answers): সৃজনশীলের '
+                    'পূর্ণ উত্তর file storage-এ উঠবে, উত্তর দেখার '
+                    'সময় সেখান থেকে load হবে। merge OFF = ওই '
+                    'subject-এর আগের CQ উত্তর pack বদলে যাবে, '
+                    'merge ON = আগের উত্তরের সাথে মিলিয়ে যোগ হবে।\n'
                     '• অনিশ্চিত/ভুল প্রশ্নের JSON: অনিশ্চিত bucket-এ '
                     'যাবে, ভুল/লুকানো তালিকায় দেখাবে।\n'
                     '• নিশ্চিত প্রশ্ন এখানে নয় — সেগুলো প্রশ্ন '
@@ -3124,7 +3133,7 @@ class _AuthorFileStorageUploadScreenState
             controller: _json,
             maxLines: 8,
             decoration: const InputDecoration(
-              hintText: '{"type":"formulas","formulas":[…]}',
+              hintText: '{"type":"formulas"} / {"type":"cq_answers",…}',
             ),
           ),
           const SizedBox(height: 12),
