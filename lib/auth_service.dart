@@ -261,25 +261,57 @@ int clampQuestionPage(int page, int total, {int perPage = kQuestionsPerPage}) {
   return page;
 }
 
-/// নম্বর পেজের সারি: daricomma-র মতো < 1 2 … শেষ >।
-/// null মানে ellipsis (…).
-List<int?> paginationWindow(int current, int totalPages) {
-  if (totalPages <= 9) {
+/// এক লাইনে কয়টা item (নম্বর + …) ধরবে, width অনুযায়ী
+/// (akter preview অনুমোদন ২০২৬-১২-২২): নম্বর কখনো দ্বিতীয়
+/// লাইনে নামবে না। একটা বাটন ~৩৪px, দুই পাশে < > তীর।
+int paginationSlotsForWidth(double width) {
+  final int slots = ((width - 80) / 34).floor();
+  if (slots < 5) return 5;
+  if (slots > 17) return 17;
+  return slots;
+}
+
+/// নম্বর পেজের সারি এক লাইনে: যতগুলো ধরে ততগুলো নম্বর,
+/// তারপর … আর শেষ পেজ (preview: < 1 2 3 4 5 6 7 … 49 >,
+/// মাঝে < 1 … 8 9 10 11 12 … 49 >, শেষে < 1 … 43..49 >)।
+/// null মানে ellipsis (…). [slots] = এক লাইনে মোট item।
+List<int?> paginationWindow(int current, int totalPages, {int slots = 9}) {
+  if (totalPages < 1) return const <int?>[];
+  final int s = slots < 5 ? 5 : slots;
+  if (totalPages <= s) {
     return List<int?>.generate(totalPages, (int i) => i + 1);
   }
-  final Set<int> keep = <int>{1, 2, totalPages - 1, totalPages};
-  for (int i = current - 2; i <= current + 2; i++) {
-    if (i >= 1 && i <= totalPages) keep.add(i);
+  final int cur = current < 1
+      ? 1
+      : (current > totalPages ? totalPages : current);
+  // শুরুর দিকে: 1..(s-2) … শেষ।
+  if (cur <= s - 4) {
+    return <int?>[
+      for (int i = 1; i <= s - 2; i++) i,
+      null,
+      totalPages,
+    ];
   }
-  final List<int> sorted = keep.toList()..sort();
-  final List<int?> out = <int?>[];
-  int prev = 0;
-  for (final int n in sorted) {
-    if (prev != 0 && n - prev > 1) out.add(null);
-    out.add(n);
-    prev = n;
+  // শেষের দিকে: 1 … শেষের (s-2)টা নম্বর।
+  if (cur >= totalPages - (s - 5)) {
+    return <int?>[
+      1,
+      null,
+      for (int i = totalPages - (s - 3); i <= totalPages; i++) i,
+    ];
   }
-  return out;
+  // মাঝে: 1 … বর্তমানকে মাঝে রেখে (s-4)টা নম্বর … শেষ।
+  final int count = s - 4;
+  int start = cur - (count ~/ 2);
+  if (start < 2) start = 2;
+  if (start + count - 1 > totalPages - 1) start = totalPages - count;
+  return <int?>[
+    1,
+    null,
+    for (int i = start; i < start + count; i++) i,
+    null,
+    totalPages,
+  ];
 }
 
 /// এক পেজ প্রশ্ন + মোট সংখ্যা (server pagination-এর ফল)।
@@ -2565,11 +2597,39 @@ class AuthController extends ChangeNotifier {
     return n;
   }
 
+  /// Auto pool-এর জন্য কোন কোন পেজ আনা হবে: প্রথম পেজ + এলোমেলো
+  /// আলাদা পেজ, মোট পেজের বেশি নয়, সর্বোচ্চ ৬ পেজ (১৫০ প্রশ্ন)।
+  /// want বড় হলেও pool সীমিত থাকে — পুরো বিষয় কখনোই নয়।
+  static List<int> autoPoolPages(int total, int want, int seed) {
+    final int pages = questionPageCount(total);
+    if (pages <= 1 || want <= 0) return const <int>[1];
+    int take = (want * 3 + kQuestionsPerPage - 1) ~/ kQuestionsPerPage;
+    if (take < 2) take = 2;
+    if (take > 6) take = 6;
+    if (take > pages) take = pages;
+    final List<int> out = <int>[1];
+    int cursor = seed.abs() % pages;
+    while (out.length < take) {
+      cursor = (cursor + 7) % pages;
+      final int pg = cursor + 1;
+      if (!out.contains(pg)) out.add(pg);
+      // pages ছোট হলে ঘুরে আবার 1-এ এলে থামো (infinite loop নয়)।
+      if (cursor == seed.abs() % pages && out.length < take) break;
+    }
+    return out;
+  }
+
   /// Auto প্রশ্নের pool: পুরো বিষয় download না করে database
-  /// থেকে type ধরে কয়েক পেজ (এলোমেলো পেজসহ) এনে cache-এ
-  /// মেশানো হয়; download করা অধ্যায়ের প্রশ্ন আগেই cache-এ
-  /// থাকে। Offline/fail হলে cache দিয়েই চলবে।
-  Future<void> fetchAutoPool({
+  /// থেকে type ধরে কয়েক পেজ এনে সরাসরি ফেরত দেওয়া হয়।
+  ///
+  /// আগে pool cache-এ merge হতো: প্রতিবার Auto চাপলেই পুরো
+  /// in-memory তালিকা rebuild + পুরো বিষয় SharedPreferences-এ
+  /// encode হয়ে লেখা হতো — বড় বিষয়ে (HM2 ~৯ হাজার) সেটাই
+  /// hang/OOM crash-এর কারণ ছিল (akter, ২০২৬-১২-২২)। এখন
+  /// merge/persist নেই, type আর পেজ parallel আসে, আর পুরো
+  /// কাজটার একটা timeout আছে — server ধীর হলেও spinner
+  /// অনন্তকাল ঘুরবে না, cache-এর প্রশ্ন দিয়ে Auto চলবে।
+  Future<List<Question>> fetchAutoPool({
     required int classNo,
     required String division,
     required String subject,
@@ -2579,9 +2639,12 @@ class AuthController extends ChangeNotifier {
   }) async {
     final Set<String> pageSources =
         sources.contains('') ? _defaultPageSources(classNo, subject) : sources;
-    final List<Question> collected = <Question>[];
-    for (final MapEntry<String, int> e in counts.entries) {
-      if (e.value <= 0) continue;
+    try {
+      if (!await _ensurePackSession()) return const <Question>[];
+    } catch (_) {
+      return const <Question>[];
+    }
+    Future<List<Question>> forType(String type, int want) async {
       try {
         final QuestionPageResult first = await fetchQuestionPage(
           classNo: classNo,
@@ -2589,43 +2652,58 @@ class AuthController extends ChangeNotifier {
           subject: subject,
           chapter: chapter,
           sources: pageSources,
-          type: e.key,
+          type: type,
           boards: const <String>{},
           year: '',
           search: '',
           page: 1,
         );
-        collected.addAll(first.questions);
-        final int pages = questionPageCount(first.total);
-        if (pages > 1) {
-          // এলোমেলো আরও কয়েক পেজ: Auto প্রতিবার একই প্রশ্ন নয়।
-          final int seed = DateTime.now().microsecondsSinceEpoch % pages;
-          for (int i = 0; i < 3 && i < pages - 1; i++) {
-            final int pg = 2 + (seed + i * 7) % (pages - 1);
-            final QuestionPageResult more = await fetchQuestionPage(
+        final List<Question> out = List<Question>.of(first.questions);
+        final List<int> pages = autoPoolPages(
+            first.total, want, DateTime.now().microsecondsSinceEpoch);
+        final List<int> rest = pages.where((int pg) => pg != 1).toList();
+        if (rest.isNotEmpty) {
+          final List<QuestionPageResult> more =
+              await Future.wait<QuestionPageResult>(rest.map(
+            (int pg) => fetchQuestionPage(
               classNo: classNo,
               division: division,
               subject: subject,
               chapter: chapter,
               sources: pageSources,
-              type: e.key,
+              type: type,
               boards: const <String>{},
               year: '',
               search: '',
               page: pg,
-            );
-            collected.addAll(more.questions);
+            ).catchError((Object _) => QuestionPageResult(
+                questions: const <Question>[], total: first.total, page: pg)),
+          ));
+          for (final QuestionPageResult r in more) {
+            out.addAll(r.questions);
           }
         }
+        return out;
       } catch (_) {
-        // Offline/session: cache-এর pool দিয়েই Auto চলবে।
+        // Offline/session/server ধীর: এই type cache দিয়েই চলবে।
+        return const <Question>[];
       }
     }
-    if (collected.isNotEmpty) {
-      await Store.instance.mergeRemotePack(
-          collected, Store.instance.tombstoneIds,
-          subjectPack: true);
-      notifyListeners();
+
+    try {
+      final List<List<Question>> parts =
+          await Future.wait<List<Question>>(<Future<List<Question>>>[
+        for (final MapEntry<String, int> e in counts.entries)
+          if (e.value > 0) forType(e.key, e.value),
+      ]).timeout(const Duration(seconds: 25));
+      final Set<String> seenIds = <String>{};
+      return <Question>[
+        for (final List<Question> part in parts)
+          for (final Question q in part)
+            if (seenIds.add(q.id)) q,
+      ];
+    } catch (_) {
+      return const <Question>[];
     }
   }
 

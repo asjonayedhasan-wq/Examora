@@ -2519,8 +2519,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
     );
   }
 
-  /// নিচে pagination: < আগের · নম্বর পেজ … · পরের > · Page Go।
-  /// daricomma-র মতোই, Examelia রঙে।
+  /// নিচে pagination এক লাইনে (akter preview অনুমোদন
+  /// ২০২৬-১২-২২): < যতগুলো নম্বর ধরে ততগুলো … শেষ পেজ >।
+  /// নম্বর কখনো দ্বিতীয় লাইনে নামে না; width অনুযায়ী সংখ্যা
+  /// বাড়ে/কমে। Page+Go চওড়া screen-এ একই সারিতে, সরু
+  /// ফোনে নম্বরের সারির নিচে ছোট করে।
   Widget _paginationBar() {
     final int totalPages = questionPageCount(_displayTotal);
     if (totalPages <= 1) return const SizedBox.shrink();
@@ -2532,37 +2535,23 @@ class _QuestionScreenState extends State<QuestionScreen> {
             backgroundColor: active ? kPrimary : null,
             foregroundColor: active ? kOnPrimary : kPrimary,
             side: BorderSide(color: active ? kPrimary : kBorder),
-            minimumSize: const Size(38, 38),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(30, 38),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           onPressed:
               target == null || _loadingPage ? null : () => _goToPage(target),
-          child:
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+          child: Text(label,
+              maxLines: 1,
+              style: const TextStyle(fontWeight: FontWeight.w800)),
         ),
       );
     }
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 2,
-        runSpacing: 6,
+    Widget jumpBox() {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          pageBtn(tr('< আগের', '< Prev'), _page > 1 ? _page - 1 : null),
-          for (final int? n in paginationWindow(_page, totalPages))
-            if (n == null)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Text('…'),
-              )
-            else
-              pageBtn(numStr(n), n, active: n == _page),
-          pageBtn(
-              tr('পরের >', 'Next >'), _page < totalPages ? _page + 1 : null),
-          const SizedBox(width: 8),
           SizedBox(
             width: 64,
             child: TextField(
@@ -2590,6 +2579,56 @@ class _QuestionScreenState extends State<QuestionScreen> {
             child: const Text('Go'),
           ),
         ],
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 8, 6, 10),
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final bool wide = constraints.maxWidth >= 640;
+          // চওড়া screen-এ Page+Go-র জায়গা বাদ দিয়ে slots।
+          final double numbersWidth =
+              wide ? constraints.maxWidth - 150 : constraints.maxWidth;
+          final int slots = paginationSlotsForWidth(numbersWidth);
+          final Widget numberRow = Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              pageBtn('<', _page > 1 ? _page - 1 : null),
+              for (final int? n
+                  in paginationWindow(_page, totalPages, slots: slots))
+                if (n == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 3),
+                    child: Text('…', maxLines: 1),
+                  )
+                else
+                  pageBtn(numStr(n), n, active: n == _page),
+              pageBtn('>', _page < totalPages ? _page + 1 : null),
+            ],
+          );
+          if (wide) {
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Flexible(child: numberRow),
+                const SizedBox(width: 8),
+                jumpBox(),
+              ],
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              // সরু ফোনেও এক লাইন: FittedBox শুধু নিরাপত্তা,
+              // slots হিসাবেই ধরার কথা।
+              FittedBox(fit: BoxFit.scaleDown, child: numberRow),
+              const SizedBox(height: 6),
+              jumpBox(),
+            ],
+          );
+        },
       ),
     );
   }
@@ -7922,6 +7961,53 @@ List<(String, String, String)> autoSourceOptionsFor(int classNo) {
   return autoSourceOptions;
 }
 
+/// Dropdown-এর নিরাপদ value: value তালিকায় না থাকলে প্রথমটা,
+/// তালিকা ফাঁকা হলে null। আগে ফাঁকা তালিকায় _subject value
+/// দিয়ে Dropdown বানালে Flutter assertion-এ app crash করত
+/// (akter, ২০২৬-১২-২২)।
+String? safeDropdownValue(String value, List<String> items) {
+  if (items.isEmpty) return null;
+  return items.contains(value) ? value : items.first;
+}
+
+/// Auto বাছাই: এক pass-এ reservoir sampling, ধরন ধরে সংখ্যা,
+/// একই লেখা (stem) দুইবার নয়। Pool যত বড়ই হোক (HM2 ~৯
+/// হাজার) শুধু দরকারি কয়টাই থাকে, পুরো pool copy/shuffle নয়।
+/// count pool-এর চেয়ে বেশি চাইলে যা আছে তাই আসে, crash নয়।
+List<Question> autoPickQuestions({
+  required List<Question> pool,
+  required Map<String, int> counts,
+  required bool Function(Question) accept,
+  Random? random,
+}) {
+  final Random rnd = random ?? Random();
+  final Map<String, List<Question>> picked = <String, List<Question>>{
+    for (final String t in counts.keys) t: <Question>[],
+  };
+  final Map<String, int> seen = <String, int>{};
+  final Set<String> seenIds = <String>{};
+  for (final Question q in pool) {
+    final int want = counts[q.type] ?? 0;
+    if (want <= 0 || !seenIds.add(q.id)) continue;
+    if (!accept(q)) continue;
+    final int n = (seen[q.type] ?? 0) + 1;
+    seen[q.type] = n;
+    final List<Question> bucket = picked[q.type]!;
+    if (bucket.length < want) {
+      bucket.add(q);
+    } else {
+      final int j = rnd.nextInt(n);
+      if (j < want) bucket[j] = q;
+    }
+  }
+  final Set<String> stems = <String>{};
+  return <Question>[
+    for (final String t in counts.keys)
+      ...picked[t]!
+          .where((Question q) => stems.add(q.stem.trim().toLowerCase())),
+  ];
+}
+
 /// Auto প্রশ্ন — ধরন অনুযায়ী সংখ্যা দিলে এলোমেলো প্রশ্নে সেট বানায়।
 class AutoQuestionScreen extends StatefulWidget {
   const AutoQuestionScreen({super.key});
@@ -7951,6 +8037,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   List<String> _chapsCache = <String>[];
   final TextEditingController _name = TextEditingController();
   int _genToken = 0;
+  // শেষ generate-এর pool (database + cache): বদলি (swap) এখান
+  // থেকেই হবে, cache-এ merge করা হয় না বলে।
+  List<Question> _lastPool = <Question>[];
   String _poolSig = '';
   Map<String, int> _poolCounts = <String, int>{};
 
@@ -7965,8 +8054,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     if (_generated.isNotEmpty) _generated = <Question>[];
   }
 
-  // পুরো subject shuffle/list copy নয়: এক pass-এ reservoir sampling,
-  // মাঝে মাঝে UI-কে frame ছেড়ে দেওয়া হয়, তাই app hang করে না।
+  // পুরো subject shuffle/list copy নয়: database থেকে সীমিত
+  // পেজ pool + cache, এক pass-এ reservoir sampling। যেকোনো
+  // error-এও _generating আটকে থাকবে না (try/finally), আর
+  // বাতিল বাটনে মাঝপথে থামানো যাবে (akter, ২০২৬-১২-২২)।
   Future<void> _generate() async {
     if (_generating) return;
     final int totalWant = _counts.values.fold(0, (int a, int b) => a + b);
@@ -7985,131 +8076,125 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     final String chapter = _chapter;
     final Set<String> sources = Set<String>.of(_sources);
     final Map<String, int> counts = Map<String, int>.of(_counts);
-    // পুরো বিষয় download নয় (akter, ২০২৬-১২-২২): অধ্যায়
-    // বাছা থাকলে শুধু ওই অধ্যায় download-এর প্রস্তাব
-    // (percentসহ), নাহলে database থেকে পেজ ধরে pool আসবে।
-    if (chapter.isNotEmpty &&
-        !Store.instance.isChapterDownloaded(classNo, subject, chapter)) {
-      final bool? want = await showDialog<bool>(
-        context: context,
-        builder: (BuildContext c) => AlertDialog(
-          title: Text(tr(
-              'অধ্যায়টা download করা নেই', 'This chapter is not downloaded')),
-          content: Text(tr(
-              'শুধু এই অধ্যায়টা download করলে পরে offline-এও প্রশ্ন বানানো যাবে। Download করবা? না করলেও database থেকে প্রশ্ন এসে Auto চলবে।',
-              'Download just this chapter for offline use? Auto also works directly from the database.')),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(c).pop(false),
-              child: Text(tr('না, database দিয়েই বানাও', 'No, use database')),
-            ),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.of(c).pop(true),
-              icon: const Icon(Icons.download_outlined),
-              label: Text(tr('অধ্যায় download', 'Download chapter')),
-            ),
-          ],
-        ),
-      );
-      if (!mounted) return;
-      if (want == true) {
-        await showPackDownloading(
-          context,
-          AuthController.instance
-              .downloadChapter(classNo, subject, chapter, division: division),
-          chapter,
-          retry: () => AuthController.instance
-              .downloadChapter(classNo, subject, chapter, division: division),
+    setState(() => _generating = true);
+    try {
+      // পুরো বিষয় download নয় (akter, ২০২৬-১২-২২): অধ্যায়
+      // বাছা থাকলে শুধু ওই অধ্যায় download-এর প্রস্তাব
+      // (percentসহ), নাহলে database থেকে পেজ ধরে pool আসবে।
+      if (chapter.isNotEmpty &&
+          !Store.instance.isChapterDownloaded(classNo, subject, chapter)) {
+        final bool? want = await showDialog<bool>(
+          context: context,
+          builder: (BuildContext c) => AlertDialog(
+            title: Text(tr('অধ্যায়টা download করা নেই',
+                'This chapter is not downloaded')),
+            content: Text(tr(
+                'শুধু এই অধ্যায়টা download করলে পরে offline-এও প্রশ্ন বানানো যাবে। Download করবা? না করলেও database থেকে প্রশ্ন এসে Auto চলবে।',
+                'Download just this chapter for offline use? Auto also works directly from the database.')),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(c).pop(false),
+                child:
+                    Text(tr('না, database দিয়েই বানাও', 'No, use database')),
+              ),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.of(c).pop(true),
+                icon: const Icon(Icons.download_outlined),
+                label: Text(tr('অধ্যায় download', 'Download chapter')),
+              ),
+            ],
+          ),
         );
         if (!mounted || token != _genToken) return;
-      }
-    }
-    setState(() => _generating = true);
-    // Database থেকে type ধরে কয়েক পেজ pool (download করা
-    // অধ্যায়ের প্রশ্ন cache-এ আগেই আছে)।
-    await AuthController.instance.fetchAutoPool(
-      classNo: classNo,
-      division: division,
-      subject: subject,
-      chapter: chapter,
-      sources: sources,
-      counts: counts,
-    );
-    if (!mounted || token != _genToken) {
-      if (mounted) setState(() => _generating = false);
-      return;
-    }
-    await Future<void>.delayed(Duration.zero);
-    final Random rnd = Random();
-    final Map<String, List<Question>> picked = <String, List<Question>>{
-      for (final String t in counts.keys) t: <Question>[],
-    };
-    final Map<String, int> seen = <String, int>{};
-    final Map<String, bool> divisionOk = <String, bool>{};
-    final List<Question> pool =
-        Store.instance.questionsForSubject(classNo, subject);
-    int i = 0;
-    for (final Question q in pool) {
-      if (++i % 600 == 0) {
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted || token != _genToken) {
-          if (mounted) setState(() => _generating = false);
-          return;
+        if (want == true) {
+          await showPackDownloading(
+            context,
+            AuthController.instance
+                .downloadChapter(classNo, subject, chapter, division: division),
+            chapter,
+            retry: () => AuthController.instance
+                .downloadChapter(classNo, subject, chapter, division: division),
+          );
+          if (!mounted || token != _genToken) return;
         }
       }
-      final int want = counts[q.type] ?? 0;
-      if (want <= 0 || !questionMatchesSubject(q, classNo, subject)) {
-        continue;
+      // Database থেকে type ধরে সীমিত পেজ pool (parallel,
+      // timeoutসহ); download করা অধ্যায়ের প্রশ্ন cache-এ আছে।
+      // Pool cache-এ merge হয় না — merge-এর পুরো-তালিকা
+      // rebuild + বিষয় encode-ই hang/crash করত।
+      final List<Question> fetched =
+          await AuthController.instance.fetchAutoPool(
+        classNo: classNo,
+        division: division,
+        subject: subject,
+        chapter: chapter,
+        sources: sources,
+        counts: counts,
+      );
+      if (!mounted || token != _genToken) return;
+      await Future<void>.delayed(Duration.zero);
+      final Map<String, bool> divisionOk = <String, bool>{};
+      final List<Question> pool = <Question>[
+        ...fetched,
+        ...Store.instance.questionsForSubject(classNo, subject),
+      ];
+      final List<Question> out = autoPickQuestions(
+        pool: pool,
+        counts: counts,
+        accept: (Question q) {
+          if (!questionMatchesSubject(q, classNo, subject)) return false;
+          if (!autoSourcesMatch(sources, q.source)) return false;
+          if (chapter.isNotEmpty && q.chapter != chapter) return false;
+          if (classNo > 8) {
+            final bool ok = divisionOk.putIfAbsent(
+                q.division,
+                () => subjectVisibleInDivision(
+                    classNo, q.subject, q.division, division));
+            if (!ok) return false;
+          }
+          return true;
+        },
+      );
+      if (!mounted || token != _genToken) return;
+      setState(() {
+        _lastPool = pool;
+        _generated = out;
+        _showCount = 15;
+      });
+      if (out.isNotEmpty && out.length < totalWant) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'চেয়েছিলে ${numStr(totalWant)}টি, পাওয়া গেছে ${numStr(out.length)}টি — এই source/অধ্যায়ে আর নেই',
+                'You asked for $totalWant, found ${out.length} — no more in this source/chapter'))));
       }
-      if (!autoSourcesMatch(sources, q.source)) continue;
-      if (chapter.isNotEmpty && q.chapter != chapter) continue;
-      if (classNo > 8) {
-        final bool ok = divisionOk.putIfAbsent(
-            q.division,
-            () => subjectVisibleInDivision(
-                classNo, q.subject, q.division, division));
-        if (!ok) continue;
+      if (out.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(sources.contains('')
+                ? tr(
+                    'প্রশ্ন পাওয়া যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো, অথবা এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
+                    'No questions loaded — check internet and retry, or none exist yet')
+                : tr(
+                    'এই source-এ এই ক্লাস/বিষয়ে প্রশ্ন নেই — অন্য source বাছো',
+                    'No questions from this source in this class/subject — pick another source'))));
       }
-      final int n = (seen[q.type] ?? 0) + 1;
-      seen[q.type] = n;
-      final List<Question> bucket = picked[q.type]!;
-      if (bucket.length < want) {
-        bucket.add(q);
-      } else {
-        final int j = rnd.nextInt(n);
-        if (j < want) bucket[j] = q;
+    } catch (_) {
+      // Raw error নয়, plain বার্তা + আবার চেষ্টা করা যাবে।
+      if (mounted && token == _genToken) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'Auto প্রশ্ন বানানো যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                'Auto questions could not be made — check internet and retry'))));
+      }
+    } finally {
+      if (mounted && token == _genToken && _generating) {
+        setState(() => _generating = false);
       }
     }
-    // একই প্রশ্ন (একই লেখা) দুইবার নয়।
-    final Set<String> stems = <String>{};
-    final List<Question> out = <Question>[
-      for (final String t in counts.keys)
-        ...picked[t]!
-            .where((Question q) => stems.add(q.stem.trim().toLowerCase())),
-    ];
-    if (!mounted || token != _genToken) {
-      if (mounted) setState(() => _generating = false);
-      return;
-    }
-    setState(() {
-      _generated = out;
-      _showCount = 15;
-      _generating = false;
-    });
-    if (out.isNotEmpty && out.length < totalWant) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr(
-              'চেয়েছিলে ${numStr(totalWant)}টি, পাওয়া গেছে ${numStr(out.length)}টি — এই source/অধ্যায়ে আর নেই',
-              'You asked for $totalWant, found ${out.length} — no more in this source/chapter'))));
-    }
-    if (out.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(sources.contains('')
-              ? tr('এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
-                  'No questions in this class/subject yet')
-              : tr('এই source-এ এই ক্লাস/বিষয়ে প্রশ্ন নেই — অন্য source বাছো',
-                  'No questions from this source in this class/subject — pick another source'))));
-    }
+  }
+
+  void _cancelGenerate() {
+    _genToken++;
+    if (_generating) setState(() => _generating = false);
   }
 
   bool _savingSet = false;
@@ -8168,8 +8253,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     final Random rnd = Random();
     Question? pick;
     int seenCount = 0;
-    for (final Question q
-        in Store.instance.questionsForSubject(_classNo, _subject)) {
+    final List<Question> swapPool = _lastPool.isNotEmpty
+        ? _lastPool
+        : Store.instance.questionsForSubject(_classNo, _subject);
+    for (final Question q in swapPool) {
       if (have.contains(q.id) || q.type != old.type) continue;
       if (!questionMatchesSubject(q, _classNo, _subject)) continue;
       if (!autoSourcesMatch(_sources, q.source)) continue;
@@ -8204,9 +8291,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           englishVersion: _englishVersion);
     }
     final List<String> subs = _subsCache;
-    if (subs.isNotEmpty && !subs.contains(_subject)) {
-      _subject = subs.first;
-    }
+    final String? subjectValue = safeDropdownValue(_subject, subs);
+    if (subjectValue != null) _subject = subjectValue;
     final String chapsKey =
         '$_classNo|$_subject|${Store.instance.questions.length}';
     if (_chapsKey != chapsKey) {
@@ -8341,30 +8427,35 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                         }),
                       ),
                       const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        isExpanded: true,
-                        key: ValueKey<String>('auto-subject-$_subject'),
-                        initialValue: _subject,
-                        decoration:
-                            InputDecoration(labelText: tr('বিষয়', 'Subject')),
-                        items: subs
-                            .map((String s) => DropdownMenuItem<String>(
-                                value: s, child: Text(s)))
-                            .toList(),
-                        onChanged: (String? v) {
-                          setState(() {
-                            _subject = v ?? _subject;
-                            _chapter = '';
-                            _clearGenerated();
-                          });
-                          // download জিজ্ঞেস করে generate-এ হবে।
-                        },
-                      ),
+                      if (subjectValue == null)
+                        Text(tr('এই ক্লাস/বিভাগে এখনো বিষয় নেই',
+                            'No subjects in this class/division yet'))
+                      else
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          key: ValueKey<String>('auto-subject-$_subject'),
+                          initialValue: subjectValue,
+                          decoration: InputDecoration(
+                              labelText: tr('বিষয়', 'Subject')),
+                          items: subs
+                              .map((String s) => DropdownMenuItem<String>(
+                                  value: s, child: Text(s)))
+                              .toList(),
+                          onChanged: (String? v) {
+                            setState(() {
+                              _subject = v ?? _subject;
+                              _chapter = '';
+                              _clearGenerated();
+                            });
+                            // download জিজ্ঞেস করে generate-এ হবে।
+                          },
+                        ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
                         isExpanded: true,
                         key: ValueKey<String>('auto-chapter-$_chapter'),
-                        initialValue: _chapter,
+                        initialValue:
+                            chapters.contains(_chapter) ? _chapter : '',
                         decoration: InputDecoration(
                             labelText: tr('অধ্যায়', 'Chapter')),
                         items: <DropdownMenuItem<String>>[
@@ -8462,6 +8553,12 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                             ? tr('বানানো হচ্ছে…', 'Making…')
                             : tr('প্রশ্ন বানাও', 'Make questions')),
                       ),
+                      if (_generating)
+                        TextButton.icon(
+                          onPressed: _cancelGenerate,
+                          icon: const Icon(Icons.close, size: 17),
+                          label: Text(tr('বাতিল করো', 'Cancel')),
+                        ),
                       if (_generated.isNotEmpty)
                         SectionTitle(tr(
                             'বানানো প্রশ্ন (${numStr(_generated.length)}টি) · পূর্ণমান ${numStr(_generated.fold(0, (int a, Question q) => a + (q.type == 'cq' ? 10 : q.type == 'short' ? 2 : 1)))}',
@@ -8637,53 +8734,83 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     }).toList();
   }
 
+  bool _starting = false;
+
   Future<void> _start() async {
-    // পুরো বিষয় download নয়: database থেকে পেজ ধরে pool।
-    await AuthController.instance.fetchAutoPool(
-      classNo: _classNo,
-      division: _division,
-      subject: _subject,
-      chapter: '',
-      sources: const <String>{''},
-      counts: _type.isEmpty
-          ? const <String, int>{'mcq': 10, 'cq': 2, 'short': 5}
-          : <String, int>{_type: _count},
-    );
-    if (!mounted) return;
-    await Future<void>.delayed(Duration.zero);
-    final Random rnd = Random();
-    final List<Question> pool = <Question>[];
-    int seenCount = 0;
-    for (final Question q in _pool) {
-      seenCount++;
-      if (pool.length < _count) {
-        pool.add(q);
-      } else if (_count > 0) {
-        final int j = rnd.nextInt(seenCount);
-        if (j < _count) pool[j] = q;
+    if (_starting) return;
+    _starting = true;
+    try {
+      // পুরো বিষয় download নয়: database থেকে সীমিত পেজ pool
+      // (parallel + timeout, cache-এ merge নয় — merge-ই
+      // hang/crash করত, akter ২০২৬-১২-২২)।
+      final List<Question> fetched =
+          await AuthController.instance.fetchAutoPool(
+        classNo: _classNo,
+        division: _division,
+        subject: _subject,
+        chapter: '',
+        sources: const <String>{''},
+        counts: _type.isEmpty
+            ? const <String, int>{'mcq': 10, 'cq': 2, 'short': 5}
+            : <String, int>{_type: _count},
+      );
+      if (!mounted) return;
+      await Future<void>.delayed(Duration.zero);
+      final Set<String> seenIds = <String>{};
+      final List<Question> candidates = <Question>[
+        for (final Question q in <Question>[...fetched, ..._pool])
+          if (seenIds.add(q.id)) q,
+      ];
+      final Random rnd = Random();
+      final List<Question> pool = <Question>[];
+      int seenCount = 0;
+      for (final Question q in candidates) {
+        if (q.subject != _subject) continue;
+        if (_type.isNotEmpty && q.type != _type) continue;
+        if (_classNo > 8 &&
+            !subjectVisibleInDivision(
+                _classNo, q.subject, q.division, _division)) {
+          continue;
+        }
+        seenCount++;
+        if (pool.length < _count) {
+          pool.add(q);
+        } else if (_count > 0) {
+          final int j = rnd.nextInt(seenCount);
+          if (j < _count) pool[j] = q;
+        }
+        if (seenCount % 700 == 0) {
+          await Future<void>.delayed(Duration.zero);
+          if (!mounted) return;
+        }
       }
-      if (seenCount % 700 == 0) {
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted) return;
+      if (pool.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'প্রশ্ন load হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো, অথবা এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
+                'No questions loaded — check internet and retry, or none exist yet'))));
+        return;
       }
-    }
-    if (pool.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr(
-              'প্রশ্ন load হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো, অথবা এই ক্লাস/বিষয়ে এখনো প্রশ্ন নেই',
-              'No questions loaded — check internet and retry, or none exist yet'))));
-      return;
-    }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => SelfTestScreen(
-          title: '$_subject · Self Test',
-          questions: pool,
-          minutes: _minutes,
-          negative: _negative,
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SelfTestScreen(
+            title: '$_subject · Self Test',
+            questions: pool,
+            minutes: _minutes,
+            negative: _negative,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'Self Test শুরু করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                'Self Test could not start — check internet and retry'))));
+      }
+    } finally {
+      _starting = false;
+    }
   }
 
   @override
@@ -8691,7 +8818,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     final List<String> subs = subjectsForVersion(
         Store.instance.subjectsWithRemote(_classNo, _division),
         englishVersion: _englishVersion);
-    if (!subs.contains(_subject)) _subject = subs.first;
+    final String? subjectValue = safeDropdownValue(_subject, subs);
+    if (subjectValue != null) _subject = subjectValue;
     Widget stepper(String label, IconData icon, int value, String unit,
         void Function(int) set) {
       return Card(
@@ -8766,7 +8894,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       side: BorderSide(color: kBorder),
                       onSelected: (_) {
                         setState(() => _division = d);
-                        AuthController.instance.prefetchClass(_classNo!, d);
+                        AuthController.instance.prefetchClass(_classNo, d);
                       },
                     );
                   }).toList(),
@@ -8782,18 +8910,23 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                 }),
               ),
               const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                isExpanded: true,
-                key: ValueKey<String>('self-subject-$_subject'),
-                initialValue: _subject,
-                decoration: InputDecoration(labelText: tr('বিষয়', 'Subject')),
-                items: subs
-                    .map((String s) =>
-                        DropdownMenuItem<String>(value: s, child: Text(s)))
-                    .toList(),
-                onChanged: (String? v) =>
-                    setState(() => _subject = v ?? _subject),
-              ),
+              if (subjectValue == null)
+                Text(tr('এই ক্লাস/বিভাগে এখনো বিষয় নেই',
+                    'No subjects in this class/division yet'))
+              else
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  key: ValueKey<String>('self-subject-$_subject'),
+                  initialValue: subjectValue,
+                  decoration:
+                      InputDecoration(labelText: tr('বিষয়', 'Subject')),
+                  items: subs
+                      .map((String s) =>
+                          DropdownMenuItem<String>(value: s, child: Text(s)))
+                      .toList(),
+                  onChanged: (String? v) =>
+                      setState(() => _subject = v ?? _subject),
+                ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 6,
