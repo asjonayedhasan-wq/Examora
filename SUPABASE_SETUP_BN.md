@@ -40,9 +40,11 @@
    তোমার verification code: {{ .Token }}
    ```
 
-3. একইভাবে **Reset Password** template-এও ওই লাইনটা যোগ করো
+3. **Magic Link** template-এও একই লাইনটা যোগ করো — Sign up-এর
+   code এই template দিয়েই যায়, এটা বাদ গেলে email গেলেও code থাকবে না।
+4. একইভাবে **Reset Password** template-এও ওই লাইনটা যোগ করো
    (password ভুলে গেলে code লাগবে)।
-4. Save করো।
+5. Save করো।
 
 ## ৫. নিজের Gmail দিয়ে mail পাঠানোর ব্যবস্থা (Custom SMTP) — জরুরি
 

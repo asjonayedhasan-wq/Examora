@@ -5633,6 +5633,14 @@ String friendlyAuthError(Object e) {
     return t('এই email দিয়ে আগেই অ্যাকাউন্ট আছে — Login করো',
         'An account with this email already exists — log in');
   }
+  if (msg.contains('error sending') ||
+      msg.contains('confirmation email') ||
+      msg.contains('unexpected_failure') ||
+      msg.contains('smtp')) {
+    return t(
+        'Verification code-এর email পাঠানো যাচ্ছে না — একটু পরে আবার চেষ্টা করো, অথবা Continue with Google দিয়ে ঢোকো',
+        'The verification email could not be sent — try again later, or continue with Google');
+  }
   if (msg.contains('rate limit') || msg.contains('too many')) {
     return t('অনেকবার চেষ্টা হয়েছে — একটু পরে আবার চেষ্টা করো',
         'Too many attempts — try again in a bit');
