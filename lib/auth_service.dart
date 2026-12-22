@@ -100,6 +100,67 @@ String formulaPackPath(int classNo, String subject) =>
 String passagePackPath(int classNo, String subject) =>
     'passages/$classNo/${storageSlugForSubject(subject)}.json';
 
+/// প্রশ্ন pack (বড় প্রকল্পের পদ্ধতি, akter ২০২৬-১২-২২): বিষয়ের
+/// সব প্রশ্ন আগে থেকে তৈরি একটা file হিসেবে file storage-এ
+/// থাকে (সূত্র/Passage-এর একই public bucket, packs/ folder)।
+/// User download মানে একটা file নামানো — database-এ হাজার
+/// হাজার row query নয়, session/RLS-এর ওপরও নির্ভর নয়
+/// (public read)। Database শুধু pack বানানোর সময় (পরিচালনা)
+/// আর pack না থাকলে fallback-এ ব্যবহৃত হয়।
+/// Path: packs/<classNo>/<slug>.json, তালিকা packs/manifest.json
+String questionPackSubject(int classNo, String subject) =>
+    banglaSubjectForEnglishVersion(subject) ?? canonicalSubject(subject);
+
+String questionPackPath(int classNo, String subject) =>
+    'packs/${normalizeClassNo(classNo)}/'
+    '${storageSlugForSubject(questionPackSubject(classNo, subject))}.json';
+
+const String questionPackManifestPath = 'packs/manifest.json';
+
+/// Manifest থেকে একটা pack-এর entry (count/bytes/version)।
+/// Manifest না থাকলে/ভাঙা হলে null — তখন database fallback।
+Map<String, dynamic>? questionPackManifestEntry(
+    Object? manifest, int classNo, String subject) {
+  if (manifest is! Map) return null;
+  final Object? packs = manifest['packs'];
+  if (packs is! List) return null;
+  final String wantPath = questionPackPath(classNo, subject);
+  for (final Object? e in packs) {
+    if (e is Map && e['path']?.toString() == wantPath) {
+      return Map<String, dynamic>.from(e);
+    }
+  }
+  return null;
+}
+
+/// Pack file-এর JSON থেকে প্রশ্নের row তালিকা। ভাঙা/খালি
+/// pack হলে খালি তালিকা — caller database fallback-এ যাবে,
+/// ভুয়া সফল download দেখাবে না।
+List<Map<String, dynamic>> decodeQuestionPackRows(String raw) {
+  try {
+    final Object? decoded = jsonDecode(raw);
+    final Object? rows =
+        decoded is Map ? decoded['questions'] : decoded;
+    if (rows is! List) return <Map<String, dynamic>>[];
+    return rows
+        .whereType<Map<dynamic, dynamic>>()
+        .map((Map<dynamic, dynamic> r) => Map<String, dynamic>.from(r))
+        .where((Map<String, dynamic> r) =>
+            (r['id'] ?? '').toString().isNotEmpty &&
+            (r['stem'] ?? '').toString().isNotEmpty)
+        .toList();
+  } catch (_) {
+    return <Map<String, dynamic>>[];
+  }
+}
+
+/// Session সত্যিই ব্যবহারযোগ্য কিনা: শুধু session object
+/// থাকলেই নয়, মেয়াদ শেষ হলে refresh লাগবে। মেয়াদ-শেষ
+/// session নিয়ে query করলে RLS চুপচাপ 0 row দেয় (akter,
+/// Build 110-এও Intermediate download fail, ২০২৬-১২-২২)।
+bool packSessionUsable({required bool hasSession, required bool isExpired}) =>
+    hasSession && !isExpired;
+
 /// English 1st Paper Class 6, 7, 8, SSC (9/10) ও HSC (11/12) —
 /// সব ক্লাসেই chapter > lesson (passage আছে এমন lesson) >
 /// passage > অর্থ > word meaning > প্রশ্ন এই সাজ (akter)।
@@ -2327,23 +2388,39 @@ class AuthController extends ChangeNotifier {
   Future<bool> _ensurePackSession({bool forceRefresh = false}) async {
     if (!supabaseConfigured) return false;
     try {
-      if (_db.auth.currentSession != null && !forceRefresh) return true;
-      if (_db.auth.currentSession == null) {
+      Session? session = _db.auth.currentSession;
+      if (session == null) {
         await _recoverSession();
         for (int i = 0; i < 20 && _recovering; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 250));
         }
+        session = _db.auth.currentSession;
       }
-      if (_db.auth.currentSession == null || forceRefresh) {
+      // মেয়াদ-শেষ session object থাকলেও query-তে RLS 0 row
+      // দেয় — আগে শুধু object আছে কিনা দেখা হতো, তাই
+      // refresh-ই হতো না আর generic 'সার্ভার ধীর' বার্তা আসত।
+      final bool usable = packSessionUsable(
+        hasSession: session != null,
+        isExpired: session?.isExpired ?? true,
+      );
+      if (!usable || forceRefresh) {
         try {
           await _db.auth
               .refreshSession()
               .timeout(const Duration(seconds: 10));
         } catch (_) {}
+        session = _db.auth.currentSession;
       }
-      return _db.auth.currentSession != null;
+      return packSessionUsable(
+        hasSession: session != null,
+        isExpired: session?.isExpired ?? true,
+      );
     } catch (_) {
-      return _db.auth.currentSession != null;
+      final Session? session = _db.auth.currentSession;
+      return packSessionUsable(
+        hasSession: session != null,
+        isExpired: session?.isExpired ?? true,
+      );
     }
   }
 
@@ -2396,9 +2473,237 @@ class AuthController extends ChangeNotifier {
     }, attempts: 2);
   }
 
+
+  Map<String, dynamic>? _packManifestCache;
+  int _packManifestAt = 0;
+
+  /// Pack manifest (ছোট file, public): কোন বিষয়ের pack আছে,
+  /// কত প্রশ্ন, কত byte, কোন version। ১০ মিনিট cache।
+  Future<Map<String, dynamic>?> _questionPackManifest() async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (_packManifestCache != null && now - _packManifestAt < 600000) {
+      return _packManifestCache;
+    }
+    try {
+      final http.Response res = await http
+          .get(
+            Uri.parse(
+                '$kSupabaseUrl/storage/v1/object/public/$formulasBucket/$questionPackManifestPath'),
+            headers: <String, String>{'apikey': kSupabaseAnonKey},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) return null;
+      final Object? decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is! Map) return null;
+      _packManifestCache = Map<String, dynamic>.from(decoded);
+      _packManifestAt = now;
+      return _packManifestCache;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// তৈরি pack file থেকে বিষয় download — একটা file, আসল
+  /// percent, database query নয়, session-ও লাগে না (public
+  /// bucket)। Pack না থাকলে/ভাঙা হলে null: caller database
+  /// পথে যাবে। সফল হলে প্রশ্নের সংখ্যা।
+  Future<int?> _tryQuestionPackFile(int classNo, String subject) async {
+    if (!supabaseConfigured) return null;
+    final Map<String, dynamic>? manifest = await _questionPackManifest();
+    final Map<String, dynamic>? entry =
+        questionPackManifestEntry(manifest, classNo, subject);
+    if (entry == null) return null;
+    final int totalCount = (entry['count'] as num?)?.toInt() ?? 0;
+    if (totalCount <= 0) return null;
+    try {
+      final String path = questionPackPath(classNo, subject);
+      final http.Client client = http.Client();
+      final List<int> bytes = <int>[];
+      try {
+        final http.Request request = http.Request(
+          'GET',
+          Uri.parse(
+              '$kSupabaseUrl/storage/v1/object/public/$formulasBucket/$path'),
+        )..headers['apikey'] = kSupabaseAnonKey;
+        final http.StreamedResponse response =
+            await client.send(request).timeout(const Duration(seconds: 20));
+        if (response.statusCode != 200) return null;
+        final int? totalBytes = response.contentLength ??
+            (entry['bytes'] as num?)?.toInt();
+        packProgress.value = (0, totalCount);
+        await for (final List<int> chunk
+            in response.stream.timeout(const Duration(seconds: 60))) {
+          bytes.addAll(chunk);
+          if (totalBytes != null && totalBytes > 0) {
+            final int est =
+                (bytes.length * totalCount ~/ totalBytes).clamp(0, totalCount);
+            packProgress.value = (est, totalCount);
+            packDownloaded.value = est;
+          }
+        }
+      } finally {
+        client.close();
+      }
+      if (bytes.isEmpty) return null;
+      final List<Map<String, dynamic>> rows =
+          decodeQuestionPackRows(utf8.decode(bytes));
+      if (rows.isEmpty) return null;
+      final List<Question> pack = rows.map(_questionFromRow).toList();
+      await Store.instance.mergeRemotePack(
+        pack,
+        const <String>{},
+        subjectPack: true,
+        packComplete: true,
+      );
+      notifyListeners();
+      packProgress.value = (pack.length, pack.length);
+      packDownloaded.value = pack.length;
+      // Stamp: কোন pack version নামানো হলো — নতুন pack এলে
+      // আবার download চাপলেই নতুনটা নামবে।
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        final Map<String, dynamic> stamps = <String, dynamic>{};
+        final String? raw = prefs.getString(_packStampKey);
+        if (raw != null && raw.isNotEmpty) {
+          stamps.addAll(jsonDecode(raw) as Map<String, dynamic>);
+        }
+        stamps['$classNo|$subject'] =
+            DateTime.now().millisecondsSinceEpoch;
+        stamps['packv|$classNo|$subject'] =
+            (entry['version'] ?? '').toString();
+        await prefs.setString(_packStampKey, jsonEncode(stamps));
+      } catch (_) {}
+      return pack.length;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// পরিচালনা (author): সব বিষয়ের প্রশ্ন pack বানিয়ে file
+  /// storage-এ তোলা — বড় প্রকল্পের পদ্ধতি। Database-এর ভারী
+  /// query শুধু এই একবার, author-এর ফোনে; এরপর সব user
+  /// একটা করে তৈরি file নামাবে, database-এ চাপ পড়বে না।
+  /// নতুন প্রশ্ন import-এর পর আবার চালালেই pack নতুন হবে
+  /// (manifest version বদলাবে)। ফেরত: সারসংক্ষেপ লাইন।
+  Future<List<String>> generateQuestionPacks({
+    void Function(int done, int total, String label)? onProgress,
+  }) async {
+    if (!await _ensurePackSession(forceRefresh: true)) {
+      throw StateError(
+          'Login session ঠিক নেই — Logout করে আবার Login করে চেষ্টা করো।');
+    }
+    final Set<String> seen = <String>{};
+    final List<(int, String)> jobs = <(int, String)>[];
+    for (final int classNo in <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13]) {
+      for (final String division in <String>[
+        'সাধারণ',
+        'বিজ্ঞান',
+        'মানবিক',
+        'ব্যবসায় শিক্ষা',
+      ]) {
+        for (final String subject in subjectsFor(classNo, division)) {
+          final String key =
+              '$classNo|${questionPackSubject(classNo, subject)}';
+          if (seen.add(key)) jobs.add((classNo, subject));
+        }
+      }
+    }
+    final int version = DateTime.now().millisecondsSinceEpoch;
+    final List<Map<String, dynamic>> manifestPacks =
+        <Map<String, dynamic>>[];
+    final List<String> failed = <String>[];
+    int done = 0;
+    int totalQuestions = 0;
+    int totalBytes = 0;
+    for (final (int classNo, String subject) in jobs) {
+      done++;
+      onProgress?.call(done, jobs.length,
+          '${classShortName(classNo)} · $subject');
+      try {
+        final List<Map<String, dynamic>> rows =
+            <Map<String, dynamic>>[];
+        String afterId = '';
+        while (true) {
+          final List<dynamic> page = await _fetchPackPage(
+            classNos: visibleClassNos(classNo),
+            subjects: _subjectVariants(subject),
+            divisions: packDivisionsFor(classNo, subject, 'বিজ্ঞান'),
+            chapterFilter: '',
+            afterId: afterId,
+            limit: 500,
+          );
+          if (page.isEmpty) break;
+          for (final dynamic r in page) {
+            rows.add(Map<String, dynamic>.from(r as Map));
+          }
+          afterId = (page.last as Map)['id'].toString();
+          if (page.length < 500) break;
+        }
+        if (rows.isEmpty) continue;
+        final String path = questionPackPath(classNo, subject);
+        final List<int> bytes = utf8.encode(jsonEncode(<String, dynamic>{
+          'version': version,
+          'classNo': classNo,
+          'subject': questionPackSubject(classNo, subject),
+          'count': rows.length,
+          'questions': rows,
+        }));
+        await _db.storage.from(formulasBucket).uploadBinary(
+              path,
+              Uint8List.fromList(bytes),
+              fileOptions: const FileOptions(
+                  upsert: true, contentType: 'application/json'),
+            );
+        manifestPacks.add(<String, dynamic>{
+          'classNo': classNo,
+          'subject': questionPackSubject(classNo, subject),
+          'path': path,
+          'count': rows.length,
+          'bytes': bytes.length,
+          'version': version,
+        });
+        totalQuestions += rows.length;
+        totalBytes += bytes.length;
+      } catch (_) {
+        failed.add('${classShortName(classNo)} · $subject');
+      }
+    }
+    if (manifestPacks.isEmpty) {
+      throw StateError(
+          'একটা pack-ও বানানো যায়নি — session/internet দেখে আবার চেষ্টা করো।');
+    }
+    // Manifest সবার শেষে: অর্ধেক অবস্থায় user পুরনো manifest-ই
+    // দেখবে, ভাঙা pack নামবে না।
+    await _db.storage.from(formulasBucket).uploadBinary(
+          questionPackManifestPath,
+          Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
+            'version': version,
+            'generatedAt': DateTime.now().toIso8601String(),
+            'packs': manifestPacks,
+          }))),
+          fileOptions: const FileOptions(
+              upsert: true, contentType: 'application/json'),
+        );
+    _packManifestCache = null;
+    return <String>[
+      '${manifestPacks.length}টা বিষয়ের pack তৈরি ✓',
+      'মোট $totalQuestionsটি প্রশ্ন, '
+          '${(totalBytes / 1048576).toStringAsFixed(1)} MB file storage-এ',
+      if (failed.isNotEmpty)
+        'হয়নি (${failed.length}টা): ${failed.take(8).join(', ')}'
+            '${failed.length > 8 ? '…' : ''} — আবার চালালে বাকিগুলো হবে',
+      'এখন থেকে user download মানে তৈরি file নামানো, database query নয়।',
+    ];
+  }
+
   Future<int> _downloadPack(int classNo, String subject,
       {String division = '', String chapter = ''}) async {
     await Store.instance.load();
+    // প্রথমে তৈরি pack file (একটা file, session/database query
+    // ছাড়াই)। Pack না থাকলে তবেই database পথ।
+    final int? fromPack = await _tryQuestionPackFile(classNo, subject);
+    if (fromPack != null && fromPack > 0) return fromPack;
     if (!await _ensurePackSession()) {
       _packFailAt['$classNo|$subject'] =
           DateTime.now().millisecondsSinceEpoch;
