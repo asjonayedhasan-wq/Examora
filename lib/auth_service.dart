@@ -657,6 +657,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _clearStoredSession() async {
+    _setupPendingUid = null;
     _hasStoredSession = false;
     _recoverRetryTimer?.cancel();
     _recoverRetryTimer = null;
@@ -666,10 +667,12 @@ class AuthController extends ChangeNotifier {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.remove(_cachedUidKey);
       await prefs.remove(_cachedSignedInKey);
+      await prefs.remove(_setupPendingKey);
       try {
         final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
         await asyncPrefs.remove(_cachedUidKey);
         await asyncPrefs.remove(_cachedSignedInKey);
+        await asyncPrefs.remove(_setupPendingKey);
       } catch (_) {}
     } catch (_) {}
     ExameliaSessionStorage.explicitClear = false;
@@ -680,6 +683,33 @@ class AuthController extends ChangeNotifier {
   /// MyChat-এর মতো signupHold: email code যাচাই + username/password
   /// set শেষ না হওয়া পর্যন্ত session থাকলেও Home-এ যাবে না।
   bool signupHold = false;
+
+  /// Google দিয়ে নতুন account এসে username+password setup বাকি
+  /// থাকলে এই uid মনে থাকে: app বন্ধ করে আবার খুললেও Home নয়,
+  /// setup screen-ই আসবে (akter, ২০২৬-১২-২২)।
+  String? _setupPendingUid;
+  static const String _setupPendingKey = 'examelia_setup_pending_uid_v1';
+  bool get setupPending => _setupPendingUid != null;
+
+  Future<void> _rememberSetupPending(String? uid) async {
+    _setupPendingUid = uid;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (uid == null) {
+        await prefs.remove(_setupPendingKey);
+      } else {
+        await prefs.setString(_setupPendingKey, uid);
+      }
+    } catch (_) {}
+    try {
+      final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
+      if (uid == null) {
+        await asyncPrefs.remove(_setupPendingKey);
+      } else {
+        await asyncPrefs.setString(_setupPendingKey, uid);
+      }
+    } catch (_) {}
+  }
 
   /// আগেরবার login করা থাকলে Home/বই cache থেকে সঙ্গে সঙ্গে
   /// দেখাবে (network-এর অপেক্ষা নয়); session যাচাই background-এ।
@@ -701,6 +731,11 @@ class AuthController extends ChangeNotifier {
   /// বদলালেও notify করত না, তাই loading screen আটকে থাকত।
   void _applyLocalEvidence() {
     if (signupHold || _userSignedOut) return;
+    if (setupPending && phase == AuthPhase.loading) {
+      phase = AuthPhase.needsProfileSetup;
+      notifyListeners();
+      return;
+    }
     if (hasLocalLoginEvidence && phase == AuthPhase.loading) {
       phase = AuthPhase.signedIn;
       notifyListeners();
@@ -724,6 +759,7 @@ class AuthController extends ChangeNotifier {
         cachedSignedIn =
             cachedSignedIn || (prefs.getBool(_cachedSignedInKey) ?? false);
         _cachedUid ??= prefs.getString(_cachedUidKey);
+        _setupPendingUid ??= prefs.getString(_setupPendingKey);
         final String? s1 = prefs.getString(kPersistSessionKey);
         final String? s2 = prefs.getString(_sessionBackupKey);
         _hasStoredSession = _hasStoredSession ||
@@ -740,6 +776,8 @@ class AuthController extends ChangeNotifier {
         anyReadOk = true;
         cachedSignedIn = cachedSignedIn || (flag ?? false);
         _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
+        _setupPendingUid ??=
+            await asyncPrefs.getString(_setupPendingKey);
         final String? s1 = await asyncPrefs.getString(kPersistSessionKey);
         final String? s2 = await asyncPrefs.getString(_sessionBackupKey);
         _hasStoredSession = _hasStoredSession ||
@@ -752,7 +790,10 @@ class AuthController extends ChangeNotifier {
     await Future.wait<void>(<Future<void>>[fromLegacy(), fromAsync()]);
     localAuthChecked = true;
     if (!signupHold && !_userSignedOut && phase == AuthPhase.loading) {
-      if (hasLocalLoginEvidence) {
+      if (setupPending) {
+        phase = AuthPhase.needsProfileSetup;
+        notifyListeners();
+      } else if (hasLocalLoginEvidence) {
         phase = AuthPhase.signedIn;
         notifyListeners();
       } else if (anyReadOk) {
@@ -772,12 +813,14 @@ class AuthController extends ChangeNotifier {
       cachedSignedIn =
           cachedSignedIn || (prefs.getBool(_cachedSignedInKey) ?? false);
       _cachedUid ??= prefs.getString(_cachedUidKey);
+      _setupPendingUid ??= prefs.getString(_setupPendingKey);
     } catch (_) {}
     try {
       final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
       cachedSignedIn = cachedSignedIn ||
           (await asyncPrefs.getBool(_cachedSignedInKey) ?? false);
       _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
+      _setupPendingUid ??= await asyncPrefs.getString(_setupPendingKey);
     } catch (_) {}
     _hasStoredSession =
         _hasStoredSession || (await readStoredSessions()).isNotEmpty;
@@ -843,6 +886,11 @@ class AuthController extends ChangeNotifier {
     try {
       hasSession = _supabaseReady && _db.auth.currentSession != null;
     } catch (_) {}
+    if (setupPending) {
+      phase = AuthPhase.needsProfileSetup;
+      notifyListeners();
+      return;
+    }
     if (hasSession || hasLocalLoginEvidence) {
       phase = AuthPhase.signedIn;
       notifyListeners();
@@ -906,7 +954,9 @@ class AuthController extends ChangeNotifier {
       _initJob = null;
       await loadCachedSignedIn();
       if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
-        phase = AuthPhase.signedIn;
+        phase = setupPending
+            ? AuthPhase.needsProfileSetup
+            : AuthPhase.signedIn;
         notifyListeners();
         _recoverRetryTimer?.cancel();
         _recoverRetryTimer = Timer(const Duration(seconds: 30), () {
@@ -978,7 +1028,9 @@ class AuthController extends ChangeNotifier {
       final bool keepSignedIn = _db.auth.currentSession != null ||
           cachedSignedIn ||
           _hasStoredSession;
-      phase = keepSignedIn ? AuthPhase.signedIn : AuthPhase.signedOut;
+      phase = setupPending
+          ? AuthPhase.needsProfileSetup
+          : (keepSignedIn ? AuthPhase.signedIn : AuthPhase.signedOut);
       notifyListeners();
       if (_db.auth.currentSession == null && keepSignedIn) {
         _scheduleRecoverRetry();
@@ -1023,9 +1075,9 @@ class AuthController extends ChangeNotifier {
           await loadCachedSignedInFast();
         }
         if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
-          // Explicit sign out ছাড়া login page নয়: cached Home-এ
-          // থেকে background-এ recover চলবে।
-          phase = AuthPhase.signedIn;
+          phase = setupPending
+              ? AuthPhase.needsProfileSetup
+              : AuthPhase.signedIn;
           notifyListeners();
           _scheduleRecoverRetry();
           return;
@@ -1045,13 +1097,14 @@ class AuthController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      // Session হাতে পেলেই local প্রমাণ লিখে রাখো (setup-এর
-      // network যাচাইয়ের আগেই): পরেরবার app খুললে প্রথম
-      // frame-এই Home, server ধীর হলেও login flash নয়।
+      // আগের local প্রমাণ session পাওয়ার আগেই ধরে রাখতে হবে:
+      // আগে cachedSignedIn=true লিখে ফেলায় নতুন Google user-কেও
+      // "আগে login করা" ধরে setup বাদ যাচ্ছিল (akter, ২০২৬-১২-২২)।
+      final bool hadLocalEvidenceForUser =
+          cachedSignedIn && _cachedUid == u.id && !setupPending;
       cachedSignedIn = true;
       _cachedUid = u.id;
       localAuthChecked = true;
-      unawaited(_rememberSignedIn(true, uid: u.id));
       final Map<String, dynamic> meta = u.userMetadata ?? <String, dynamic>{};
       profile = UserProfile(
         id: u.id,
@@ -1061,11 +1114,16 @@ class AuthController extends ChangeNotifier {
       );
       // Google দিয়ে প্রথমবার এলে name/username+password setup শেষ না করে
       // Home-এ যাওয়া যাবে না (MyChat-এর মতো নিয়ম, metadata flag দিয়ে)।
-      if (meta['account_setup'] != true && !await _setupAlreadyDone(u.id)) {
+      if (meta['account_setup'] != true &&
+          !await _setupAlreadyDone(u.id,
+              hadLocalEvidence: hadLocalEvidenceForUser)) {
+        await _rememberSetupPending(u.id);
+        await _rememberSignedIn(true, uid: u.id);
         phase = AuthPhase.needsProfileSetup;
         notifyListeners();
         return;
       }
+      await _rememberSetupPending(null);
       unawaited(_rememberSetupDone(u.id));
       await _rememberSignedIn(true, uid: u.id);
       await _loadCachedRole(u.id);
@@ -1075,9 +1133,11 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       // Session handling-এর ভুলে app আটকাবে না, spinner-ও নয়।
       if (phase == AuthPhase.loading) {
-        phase = (session != null || cachedSignedIn || _hasStoredSession)
-            ? AuthPhase.signedIn
-            : AuthPhase.signedOut;
+        phase = setupPending
+            ? AuthPhase.needsProfileSetup
+            : ((session != null || cachedSignedIn || _hasStoredSession)
+                ? AuthPhase.signedIn
+                : AuthPhase.signedOut);
         notifyListeners();
       }
     }
@@ -1096,17 +1156,12 @@ class AuthController extends ChangeNotifier {
   /// পুরনো user-কে আবার নতুন password set করতে বলা হবে না:
   /// এই ফোনে আগে setup শেষ হয়ে থাকলে, বা profiles-এ username
   /// থাকলেই setup শেষ ধরা হয় (flag-টা ফিরিয়ে লিখে দেওয়া হয়)।
-  Future<bool> _setupAlreadyDone(String uid) async {
+  Future<bool> _setupAlreadyDone(String uid,
+      {bool hadLocalEvidence = false}) async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(_setupDoneKey(uid)) == true) return true;
     } catch (_) {}
-    // এই ফোনে এই account-এ আগেই login করে app ব্যবহার হয়ে থাকলে
-    // metadata flag হারালেও আবার setup/login চাইবে না।
-    if (cachedSignedIn && _cachedUid == uid) {
-      unawaited(_rememberSetupDone(uid));
-      return true;
-    }
     try {
       final Map<String, dynamic>? row = await _db
           .from('profiles')
@@ -1115,12 +1170,6 @@ class AuthController extends ChangeNotifier {
           .maybeSingle()
           .timeout(const Duration(seconds: 3));
       final String username = (row?['username'] ?? '').toString().trim();
-      if (row != null && username.isEmpty) {
-        // Profiles row আগেই তৈরি = আগে setup/login হয়ে গেছে;
-        // username ফাঁকা থাকলেও বারবার setup screen নয়।
-        unawaited(_rememberSetupDone(uid));
-        return true;
-      }
       if (username.isNotEmpty) {
         if (profile != null && profile!.username.isEmpty) {
           profile!.username = username;
@@ -1130,12 +1179,15 @@ class AuthController extends ChangeNotifier {
             UserAttributes(data: <String, dynamic>{'account_setup': true})));
         return true;
       }
+      // Profile row থাকলেও username ফাঁকা = setup শেষ হয়নি।
+      // নতুন Google account-কে username+password দিতেই হবে।
+      return false;
     } catch (_) {
-      // Query fail মানেই setup বাকি নয় — এই ফোনে আগে login
-      // হয়ে থাকলে Home-এই যাবে, বারবার setup/login নয়।
-      if (cachedSignedIn) return true;
+      // Query fail (weak internet): এই ফোনে আগে থেকে login করা
+      // complete user-কে আটকানো হবে না; কিন্তু একদম নতুন
+      // Google login-এ প্রমাণ ছাড়া Home-ও নয় — setup আসবে।
+      return hadLocalEvidence;
     }
-    return false;
   }
 
   String _lastAfterLoginUid = '';
@@ -1413,7 +1465,9 @@ class AuthController extends ChangeNotifier {
       // akter-এর নিয়ম: explicit sign out ছাড়া session শেষ নয়।
       // Cached Home চলবে, background-এ retry হবে।
       if (phase == AuthPhase.loading || phase == AuthPhase.signedOut) {
-        phase = AuthPhase.signedIn;
+        phase = setupPending
+            ? AuthPhase.needsProfileSetup
+            : AuthPhase.signedIn;
         notifyListeners();
       }
       _scheduleRecoverRetry();
@@ -1504,7 +1558,9 @@ class AuthController extends ChangeNotifier {
       // Weak internet-এ app-এ ফিরলেও login page নয়।
       if (cachedSignedIn || _hasStoredSession) {
         if (phase == AuthPhase.signedOut || phase == AuthPhase.loading) {
-          phase = AuthPhase.signedIn;
+          phase = setupPending
+              ? AuthPhase.needsProfileSetup
+              : AuthPhase.signedIn;
           notifyListeners();
         }
         unawaited(init());
@@ -1606,6 +1662,8 @@ class AuthController extends ChangeNotifier {
     );
     signupHold = false;
     _userSignedOut = false;
+    await _rememberSetupPending(null);
+    if (u != null) await _rememberSetupDone(u.id);
     await _persistSessionNow(_db.auth.currentSession);
     await _onSession(_db.auth.currentSession);
   }

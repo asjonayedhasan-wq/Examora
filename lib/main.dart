@@ -204,7 +204,8 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               final AuthController auth = AuthController.instance;
               final bool showShell = auth.phase == AuthPhase.signedIn ||
                   (auth.phase == AuthPhase.loading &&
-                      auth.hasLocalLoginEvidence);
+                      auth.hasLocalLoginEvidence &&
+                      !auth.setupPending);
               if (showShell) _shellMounted = true;
               // Shell একবার mount হলে আর unmount হয় না (akter,
               // ২০২৬-১২-২১): background থেকে ফিরে session check-এ
