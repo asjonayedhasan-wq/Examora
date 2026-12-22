@@ -1068,6 +1068,545 @@ List<List<Question>> paperPaginate(List<Question> questionsIn, PaperFormat forma
   return pages;
 }
 
+/// Column পুরো ভরে তারপর পরের column (akter, ২০২৬-১২-২২):
+/// পুরো CQ পরের column-এ ঠেলে দিয়ে আগের column-এর নিচে
+/// ফাঁকা রাখা যাবে না। প্রশ্ন block-এ ভাঙা হয় — উদ্দীপক,
+/// ক/খ/গ/ঘ প্রতিটা আলাদা, option সারি, উত্তর — আর লম্বা
+/// block লাইন ধরে ভাঙে। প্রথম column সম্পূর্ণ ভরবে, তারপর
+/// দ্বিতীয়, সব column ভরলেই পরের পৃষ্ঠা। Preview/PDF একই।
+class PaperBlock {
+  const PaperBlock({
+    required this.qIndex,
+    required this.serial,
+    required this.kind,
+    required this.q,
+    this.text = '',
+    this.letter = '',
+    this.marks = '',
+    this.optionStart = 0,
+    this.optionCount = 0,
+    this.continuation = false,
+    this.lastOfQuestion = false,
+    this.showMarks = true,
+  });
+  final int qIndex;
+  final int serial;
+  final String kind; // heading|main|cq|options|answer
+  final Question q;
+  final String text;
+  final String letter;
+  final String marks;
+  final int optionStart;
+  final int optionCount;
+  final bool continuation;
+  final bool lastOfQuestion;
+  // CQ নম্বর শুধু paper-এ, sub-question-এর শেষ লাইনে
+  // (column-এর ডানদিকে)। Split হলে head-এ নয়, tail-এ।
+  final bool showMarks;
+
+  PaperBlock copyWith({String? text, bool? continuation, bool? lastOfQuestion, bool? showMarks}) =>
+      PaperBlock(
+        qIndex: qIndex,
+        serial: serial,
+        kind: kind,
+        q: q,
+        text: text ?? this.text,
+        letter: letter,
+        marks: marks,
+        optionStart: optionStart,
+        optionCount: optionCount,
+        continuation: continuation ?? this.continuation,
+        lastOfQuestion: lastOfQuestion ?? this.lastOfQuestion,
+        showMarks: showMarks ?? this.showMarks,
+      );
+}
+
+double _paperBlockHeight(PaperBlock b, PaperFormat f,
+    {bool showAnswer = false, bool answerOnly = false}) {
+  final double colW = paperColumnInnerWidth(f);
+  final TextStyle stemStyle =
+      _paperTextStyle(f, w: f.boldStem ? FontWeight.w700 : FontWeight.w400);
+  double h = 0;
+  switch (b.kind) {
+    case 'heading':
+      h = paperSectionHeadingHeight;
+    case 'main':
+      double stemW = colW - 34;
+      if (!b.continuation) {
+        final String tag = paperSourceTag(b.q, f);
+        if (tag.isNotEmpty) {
+          final TextPainter tp = TextPainter(
+            text: TextSpan(
+                text: tag,
+                style: const TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 0.25,
+                    color: Colors.black54,
+                    fontFamily: 'LiberationSerif',
+                    fontFamilyFallback: <String>['SolaimanLipi'])),
+            textDirection: TextDirection.ltr,
+            textScaler: TextScaler.noScaling,
+          )..layout();
+          if (tp.width <= colW * 0.30) {
+            stemW -= tp.width + 10;
+          } else {
+            h += 15;
+          }
+          tp.dispose();
+        }
+      }
+      final bool shortMarks = b.q.type == 'short' && !answerOnly;
+      h += paperTextHeight(b.text, stemStyle, shortMarks ? stemW - 28 : stemW);
+      // Figure-এর জায়গা main block-এই (আগের মাপের মতো)।
+      if (!b.continuation) {
+        final (String _, List<String> figs) =
+            splitFigures(cleanPaperStem(b.q.stem, classNo: b.q.classNo));
+        for (final String fig in figs) {
+          final String s = fig.trim();
+          h += (s.startsWith('http') || s.startsWith('data:image'))
+              ? 196
+              : 176;
+        }
+      }
+    case 'cq':
+      h = 3 +
+          paperTextHeight(
+              b.continuation ? b.text : '${b.letter}. ${b.text}',
+              stemStyle,
+              colW - 34 - 28);
+    case 'options':
+      final double optW = paperOptionWidth(f);
+      final int perRow = paperOptionsPerRow(f);
+      final TextStyle smallStyle =
+          _paperTextStyle(f, fontSize: f.fontSize - 1);
+      final List<String> letters = optionLetters();
+      h = b.continuation ? 0 : 6;
+      for (int r = 0; r < b.optionCount; r += perRow) {
+        double rowH = 0;
+        for (int j = r; j < math.min(r + perRow, b.optionCount); j++) {
+          final int idx = b.optionStart + j;
+          final String letter =
+              idx < letters.length ? letters[idx] : numStr(idx + 1);
+          rowH = math.max(
+              rowH,
+              paperTextHeight(
+                  '$letter. ${b.q.options[idx]}', smallStyle, optW));
+        }
+        h += rowH + (r > 0 ? 4 : 0);
+      }
+    case 'answer':
+      h = 6 +
+          paperTextHeight(
+              b.text,
+              _paperTextStyle(f,
+                  fontSize: f.fontSize - 1, w: FontWeight.w600),
+              colW - 34);
+  }
+  if (b.lastOfQuestion) h += 10;
+  return h * 1.03;
+}
+
+List<PaperBlock> paperQuestionBlocks(
+  Question q,
+  int qIndex,
+  PaperFormat f, {
+  bool showAnswer = false,
+  bool answerOnly = false,
+  bool heading = false,
+}) {
+  final List<PaperBlock> out = <PaperBlock>[];
+  final int serial = qIndex + 1;
+  if (heading) {
+    out.add(PaperBlock(
+        qIndex: qIndex, serial: serial, kind: 'heading', q: q, text: q.type));
+  }
+  final (String clean, List<String> _) =
+      splitFigures(cleanPaperStem(q.stem, classNo: q.classNo));
+  final (String stimulus, List<(String, String, String)> cqParts) =
+      q.type == 'cq' && !answerOnly
+          ? paperCqParts(splitFigures(paperStemKeepMarks(q)).$1)
+          : (clean, const <(String, String, String)>[]);
+  out.add(PaperBlock(
+      qIndex: qIndex,
+      serial: serial,
+      kind: 'main',
+      q: q,
+      text: cqParts.isNotEmpty ? stimulus : clean));
+  for (final (String letter, String body, String marks) in cqParts) {
+    out.add(PaperBlock(
+        qIndex: qIndex,
+        serial: serial,
+        kind: 'cq',
+        q: q,
+        text: body,
+        letter: letter,
+        marks: marks));
+  }
+  if (!answerOnly && q.options.isNotEmpty) {
+    out.add(PaperBlock(
+        qIndex: qIndex,
+        serial: serial,
+        kind: 'options',
+        q: q,
+        optionStart: 0,
+        optionCount: q.options.length));
+  }
+  if (showAnswer && (q.answer.isNotEmpty || answerOnly)) {
+    out.add(PaperBlock(
+        qIndex: qIndex,
+        serial: serial,
+        kind: 'answer',
+        q: q,
+        text: q.answer.isEmpty
+            ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
+            : '${tr('উত্তর', 'Answer')}: ${q.answer}'));
+  }
+  if (out.isNotEmpty) {
+    out[out.length - 1] = out.last.copyWith(lastOfQuestion: true);
+  }
+  return out;
+}
+
+/// Block-কে [maxHeight]-এর মধ্যে ধরার মতো head + বাকি tail-এ
+/// ভাঙে। লাইন ধরে: যত শব্দ ধরে ততটুকু head-এ। এক লাইনও না
+/// ধরলে null (পুরো block পরের column-এ যাবে)।
+(PaperBlock, PaperBlock)? paperSplitBlock(
+    PaperBlock b, double maxHeight, PaperFormat f,
+    {bool showAnswer = false, bool answerOnly = false}) {
+  if (b.kind == 'options') {
+    final int perRow = paperOptionsPerRow(f);
+    for (int count = b.optionCount - perRow; count >= perRow; count -= perRow) {
+      final PaperBlock head = PaperBlock(
+          qIndex: b.qIndex,
+          serial: b.serial,
+          kind: 'options',
+          q: b.q,
+          optionStart: b.optionStart,
+          optionCount: count,
+          continuation: b.continuation);
+      if (_paperBlockHeight(head, f,
+              showAnswer: showAnswer, answerOnly: answerOnly) <=
+          maxHeight) {
+        final PaperBlock tail = PaperBlock(
+            qIndex: b.qIndex,
+            serial: b.serial,
+            kind: 'options',
+            q: b.q,
+            optionStart: b.optionStart + count,
+            optionCount: b.optionCount - count,
+            continuation: true,
+            lastOfQuestion: b.lastOfQuestion);
+        return (head, tail);
+      }
+    }
+    return null;
+  }
+  if (b.kind == 'heading' || b.text.trim().isEmpty) return null;
+  final List<String> words = b.text.trim().split(RegExp(r'\s+'));
+  if (words.length < 2) return null;
+  int lo = 1, hi = words.length - 1, best = 0;
+  while (lo <= hi) {
+    final int mid = (lo + hi) ~/ 2;
+    final PaperBlock head = b.copyWith(
+        text: words.sublist(0, mid).join(' '),
+        lastOfQuestion: false,
+        showMarks: false);
+    if (_paperBlockHeight(head, f,
+            showAnswer: showAnswer, answerOnly: answerOnly) <=
+        maxHeight) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (best == 0) return null;
+  final PaperBlock head = b.copyWith(
+      text: words.sublist(0, best).join(' '),
+      lastOfQuestion: false,
+      showMarks: false);
+  final PaperBlock tail = b.copyWith(
+      text: words.sublist(best).join(' '), continuation: true);
+  return (head, tail);
+}
+
+/// Pages → columns → blocks। Column ধরে ধরে ভরে।
+List<List<List<PaperBlock>>> paperFlowPaginate(
+    List<Question> questionsIn, PaperFormat format,
+    {bool withAnswers = false,
+    bool answerOnly = false,
+    double headerHeight = 0,
+    bool hasFooter = false}) {
+  final List<Question> questions = paperDedupePassages(questionsIn);
+  final int cols = format.columns.clamp(1, 4);
+  final bool mixedTypes =
+      questions.map((Question q) => q.type).toSet().length > 1;
+  final List<PaperBlock> blocks = <PaperBlock>[];
+  String prevType = '';
+  for (int i = 0; i < questions.length; i++) {
+    blocks.addAll(paperQuestionBlocks(questions[i], i, format,
+        showAnswer: withAnswers,
+        answerOnly: answerOnly,
+        heading: mixedTypes && questions[i].type != prevType));
+    prevType = questions[i].type;
+  }
+  final List<List<List<PaperBlock>>> pages = <List<List<PaperBlock>>>[];
+  List<List<PaperBlock>> page = <List<PaperBlock>>[];
+  List<PaperBlock> column = <PaperBlock>[];
+  double used = 0;
+  double usable() => paperUsableHeight(format,
+      firstPage: pages.isEmpty,
+      headerHeight: headerHeight,
+      hasFooter: hasFooter);
+  void nextColumn() {
+    page.add(column);
+    column = <PaperBlock>[];
+    used = 0;
+    if (page.length >= cols) {
+      pages.add(page);
+      page = <List<PaperBlock>>[];
+    }
+  }
+
+  int bi = 0;
+  PaperBlock? pending;
+  while (pending != null || bi < blocks.length) {
+    final PaperBlock b = pending ?? blocks[bi++];
+    pending = null;
+    final double h = _paperBlockHeight(b, format,
+        showAnswer: withAnswers, answerOnly: answerOnly);
+    final double limit = usable();
+    if (used + h <= limit || column.isEmpty && h <= limit) {
+      // Heading একা column-এর নিচে ঝুলবে না।
+      column.add(b);
+      used += h;
+      continue;
+    }
+    if (column.isEmpty) {
+      // এক column-এর চেয়েও বড় block: লাইন ধরে ভেঙে ভরো।
+      final (PaperBlock, PaperBlock)? split = paperSplitBlock(
+          b, limit, format,
+          showAnswer: withAnswers, answerOnly: answerOnly);
+      if (split == null) {
+        column.add(b);
+        used += h;
+        nextColumn();
+      } else {
+        column.add(split.$1);
+        used += _paperBlockHeight(split.$1, format,
+            showAnswer: withAnswers, answerOnly: answerOnly);
+        pending = split.$2;
+        nextColumn();
+      }
+      continue;
+    }
+    // বাকি জায়গায় যতটুকু ধরে ততটুকু এই column-এই থাকবে।
+    final double remaining = limit - used;
+    final (PaperBlock, PaperBlock)? split = b.kind == 'heading'
+        ? null
+        : paperSplitBlock(b, remaining, format,
+            showAnswer: withAnswers, answerOnly: answerOnly);
+    if (split != null) {
+      column.add(split.$1);
+      pending = split.$2;
+    } else {
+      pending = b;
+    }
+    nextColumn();
+  }
+  if (column.isNotEmpty || page.isNotEmpty || pages.isEmpty) {
+    page.add(column);
+    while (page.length < cols) {
+      page.add(<PaperBlock>[]);
+    }
+    pages.add(page);
+  }
+  return pages;
+}
+
+Widget paperBlockWidget(PaperBlock b, PaperFormat f,
+    {bool answerOnly = false}) {
+  const double serialW = 34;
+  final TextStyle stemStyle = TextStyle(
+    fontSize: f.fontSize,
+    color: Colors.black,
+    height: f.lineHeight,
+    fontWeight: f.boldStem ? FontWeight.w700 : FontWeight.w400,
+  );
+  final TextStyle marksStyle = TextStyle(
+    fontSize: f.fontSize,
+    color: Colors.black,
+    height: f.lineHeight,
+    fontFamily: 'LiberationSerif',
+    fontFamilyFallback: const <String>['SolaimanLipi'],
+  );
+  Widget justified(String text, {TextStyle? style}) =>
+      MathText(text, style: style ?? stemStyle, textAlign: TextAlign.justify);
+  final Widget inner = switch (b.kind) {
+    'heading' => Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: Text(
+          paperSectionHeading(b.text),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: f.fontSize + 1,
+            fontWeight: FontWeight.w800,
+            color: Colors.black,
+            fontFamily: 'LiberationSerif',
+            fontFamilyFallback: const <String>['SolaimanLipi'],
+          ),
+        ),
+      ),
+    'cq' => Padding(
+        padding: const EdgeInsets.only(left: serialW, top: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+                child: justified(
+                    b.continuation ? b.text : '${b.letter}. ${b.text}')),
+            SizedBox(
+              width: 28,
+              child: !b.showMarks
+                  ? null
+                  : Text(b.marks,
+                      textAlign: TextAlign.right, style: marksStyle),
+            ),
+          ],
+        ),
+      ),
+    'options' => Padding(
+        padding: EdgeInsets.only(left: serialW, top: b.continuation ? 4 : 6),
+        child: Wrap(
+          spacing: 14,
+          runSpacing: 4,
+          children: List<Widget>.generate(b.optionCount, (int j) {
+            final int idx = b.optionStart + j;
+            final List<String> letters = optionLetters();
+            return SizedBox(
+              width: paperOptionWidth(f),
+              child: MathText(
+                '${idx < letters.length ? letters[idx] : numStr(idx + 1)}. ${b.q.options[idx]}',
+                style: TextStyle(
+                    fontSize: f.fontSize - 1,
+                    color: Colors.black,
+                    height: f.lineHeight),
+                textAlign: TextAlign.justify,
+              ),
+            );
+          }),
+        ),
+      ),
+    'answer' => Padding(
+        padding: const EdgeInsets.only(top: 6, left: serialW),
+        child: MathText(b.text,
+            style: TextStyle(
+                fontSize: f.fontSize - 1,
+                color: Colors.black,
+                fontWeight: FontWeight.w600,
+                height: f.lineHeight),
+            textAlign: TextAlign.justify),
+      ),
+    _ => LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
+        final String tag = b.continuation ? '' : paperSourceTag(b.q, f);
+        final TextStyle tagStyle = const TextStyle(
+            fontSize: 11,
+            letterSpacing: 0.25,
+            color: Colors.black54,
+            fontFamily: 'LiberationSerif',
+            fontFamilyFallback: <String>['SolaimanLipi']);
+        final TextPainter tp = TextPainter(
+          text: TextSpan(text: tag, style: tagStyle),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final bool tagFits =
+            tag.isNotEmpty && tp.width <= paperColumnInnerWidth(f) * 0.30;
+        final Widget row = Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SizedBox(
+              width: serialW,
+              child: b.continuation
+                  ? null
+                  : Text('${numStr(b.serial)}.',
+                      style: TextStyle(
+                        fontSize: f.fontSize,
+                        color: Colors.black,
+                        height: f.lineHeight,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: 'LiberationSerif',
+                        fontFamilyFallback: const <String>['SolaimanLipi'],
+                      )),
+            ),
+            Expanded(child: justified(b.text)),
+            if (b.q.type == 'short' && !answerOnly && !b.continuation)
+              SizedBox(
+                width: 28,
+                child: Text(numStr(2),
+                    textAlign: TextAlign.right, style: marksStyle),
+              ),
+            if (tagFits) ...<Widget>[
+              const SizedBox(width: 10),
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(tag, textAlign: TextAlign.right, style: tagStyle),
+              ),
+            ],
+          ],
+        );
+        if (tag.isEmpty || tagFits) return row;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            row,
+            Text(tag, textAlign: TextAlign.right, style: tagStyle),
+          ],
+        );
+      }),
+  };
+  return Padding(
+    padding: EdgeInsets.only(bottom: b.lastOfQuestion ? 10 : 0),
+    child: inner,
+  );
+}
+
+/// Flow page body: column ধরে ভরা block, মাঝে দাগ।
+Widget paperFlowPageBody({
+  required List<List<PaperBlock>> columns,
+  required PaperFormat f,
+  bool answerOnly = false,
+  double? bodyHeight,
+}) {
+  final List<Widget> children = <Widget>[];
+  for (int c = 0; c < columns.length; c++) {
+    children.add(Expanded(
+        child: Container(
+      padding: EdgeInsets.only(
+          left: c == 0 ? 0 : 5.5,
+          right: c == columns.length - 1 ? 0 : 5.5),
+      decoration: f.columnLine && c < columns.length - 1
+          ? const BoxDecoration(
+              border:
+                  Border(right: BorderSide(color: Color(0xFF9E9E9E), width: 1)))
+          : null,
+      child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (final PaperBlock b in columns[c])
+              paperBlockWidget(b, f, answerOnly: answerOnly),
+          ]),
+    )));
+  }
+  final Widget row = Row(
+    crossAxisAlignment: bodyHeight == null
+        ? CrossAxisAlignment.start
+        : CrossAxisAlignment.stretch,
+    children: children,
+  );
+  return bodyHeight == null ? row : SizedBox(height: bodyHeight, child: row);
+}
+
 /// Header-এর বিষয়/শ্রেণি/পূর্ণমান প্রশ্ন থেকেই — ভুল default নয়।
 Map<String, String> paperHeaderDefaults(List<Question> questions) {
   if (questions.isEmpty) return <String, String>{};
@@ -1214,8 +1753,18 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
 
   /// A4 পৃষ্ঠা অনুযায়ী ভাগ (preview-র মতোই, একটু কম ধারণক্ষমতা
   /// যাতে পৃষ্ঠা উপচে না পড়ে)।
-  late final List<List<Question>> _pages = _computePages();
-  List<List<Question>> _computePages() {
+  late final List<List<Question>> _omrPages = _computeOmrPages();
+  late final List<List<List<PaperBlock>>> _flowPages = widget.omr
+      ? const <List<List<PaperBlock>>>[]
+      : paperFlowPaginate(_list, widget.format,
+          withAnswers: widget.includeAnswers || widget.answerKeyOnly,
+          answerOnly: widget.answerKeyOnly,
+          headerHeight: paperHeaderHeight(widget.header,
+              setLabel: widget.setLabel,
+              answerKeyOnly: widget.answerKeyOnly),
+          hasFooter: (widget.header['footer'] ?? '').isNotEmpty);
+  int get _pageCount => widget.omr ? _omrPages.length : _flowPages.length;
+  List<List<Question>> _computeOmrPages() {
     if (widget.omr) {
       final List<Question> mcqs = widget.questions
           .where((Question q) =>
@@ -1232,15 +1781,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       }
       return omrPages.isEmpty ? <List<Question>>[<Question>[]] : omrPages;
     }
-    return paperPaginate(_list, widget.format,
-        withAnswers: widget.includeAnswers || widget.answerKeyOnly,
-        answerOnly: widget.answerKeyOnly,
-        headerHeight: widget.omr
-            ? 0
-            : paperHeaderHeight(widget.header,
-                setLabel: widget.setLabel,
-                answerKeyOnly: widget.answerKeyOnly),
-        hasFooter: (widget.header['footer'] ?? '').isNotEmpty);
+    return <List<Question>>[<Question>[]];
   }
 
   @override
@@ -1252,7 +1793,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   Future<void> _capture() async {
     try {
       final pw.Document doc = pw.Document(title: widget.title);
-      final int totalPages = _pages.length;
+      final int totalPages = _pageCount;
       for (int pi = 0; pi < totalPages; pi++) {
         if (!mounted) return;
         setState(() => _capturePage = pi);
@@ -1260,8 +1801,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         await WidgetsBinding.instance.endOfFrame;
         // Network figure থাকলে load হওয়ার সময় দাও (offline-এ
         // errorBuilder ফাঁকা রাখবে, PDF আটকাবে না)।
-        final bool hasNetFigure =
-            _pages[pi].any((Question q) => q.stem.contains('[figure:http'));
+        final bool hasNetFigure = widget.omr
+            ? _omrPages[pi].any((Question q) => q.stem.contains('[figure:http'))
+            : _flowPages[pi].expand((List<PaperBlock> c) => c).any(
+                (PaperBlock b) => b.q.stem.contains('[figure:http'));
         await Future<void>.delayed(
             Duration(milliseconds: hasNetFigure ? 900 : 60));
         await WidgetsBinding.instance.endOfFrame;
@@ -1451,11 +1994,12 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<List<Question>> pages = _pages;
-    final int pi = _capturePage.clamp(0, pages.length - 1);
+    final int pi = _capturePage.clamp(0, _pageCount - 1);
     int serial = 0;
-    for (int i = 0; i < pi; i++) {
-      serial += pages[i].length;
+    if (widget.omr) {
+      for (int i = 0; i < pi; i++) {
+        serial += _omrPages[i].length;
+      }
     }
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -1466,7 +2010,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           // দেখালেও ছবি পূর্ণ মাপেই ওঠে।
           Center(
             child: Builder(builder: (BuildContext context) {
-              final List<Question> page = pages[pi];
+              final List<Question> page = widget.omr ? _omrPages[pi] : const <Question>[];
               final int startSerial = serial;
               return FittedBox(
                 fit: BoxFit.scaleDown,
@@ -1496,7 +2040,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
                               if (pi == 0 && !widget.omr) _headerWidget(),
-                              if (page.isEmpty)
+                              if (!widget.omr &&
+                                  _flowPages[pi].every(
+                                      (List<PaperBlock> c) => c.isEmpty))
                                 Text(
                                   tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
                                       'No answers are given in the book for this set’s questions.'),
@@ -1505,23 +2051,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                               if (widget.omr)
                                 _omrWidget(page, startSerial)
                               else
-                                paperPageBody(
-                                  page: page,
-                                  numbers: List<int>.generate(page.length,
-                                      (int i) => startSerial + i + 1),
+                                paperFlowPageBody(
+                                  columns: _flowPages[pi],
                                   f: widget.format,
-                                  showAnswer: widget.includeAnswers ||
-                                      widget.answerKeyOnly,
                                   answerOnly: widget.answerKeyOnly,
-                                  answerNumbers: null,
-                                  showSectionHeadings: widget.questions
-                                          .map((Question q) => q.type)
-                                          .toSet()
-                                          .length >
-                                      1,
-                                  previousType: pi == 0
-                                      ? ''
-                                      : pages[pi - 1].last.type,
                                   bodyHeight: paperUsableHeight(widget.format,
                                       firstPage: pi == 0,
                                       headerHeight: paperHeaderHeight(
@@ -1542,8 +2075,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                         fontSize: 12, color: Colors.black)),
                               if (widget.format.pageNumber)
                                 Text(
-                                  tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',
-                                      'Page ${numStr(pi + 1)} / ${numStr(pages.length)}'),
+                                  tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(_pageCount)}',
+                                      'Page ${numStr(pi + 1)} / ${numStr(_pageCount)}'),
                                   textAlign: TextAlign.center,
                                   style: const TextStyle(
                                       fontSize: 11, color: Colors.black54),
@@ -1572,8 +2105,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                           const CircularProgressIndicator(),
                           const SizedBox(height: 14),
                           Text(tr(
-                              'PDF তৈরি হচ্ছে… পৃষ্ঠা ${numStr(_capturePage + 1)}/${numStr(_pages.length)}',
-                              'Making the PDF… page ${_capturePage + 1}/${_pages.length}')),
+                              'PDF তৈরি হচ্ছে… পৃষ্ঠা ${numStr(_capturePage + 1)}/${numStr(_pageCount)}',
+                              'Making the PDF… page ${_capturePage + 1}/$_pageCount')),
                         ] else ...<Widget>[
                           Text(_error!),
                           const SizedBox(height: 12),

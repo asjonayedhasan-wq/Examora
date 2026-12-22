@@ -72,6 +72,26 @@ String canonicalSubject(String subject) {
   return alias[t] ?? t;
 }
 
+/// অধ্যায়ের নাম মিলবে কিনা। Database-এ অধ্যায়ের পুরো নাম থাকে
+/// ('অধ্যায় ১: গুণ ও ভাগ'), কিন্তু cache ফাঁকা থাকলে অধ্যায়ের
+/// তালিকায় সাধারণ নাম আসে ('অধ্যায় ১') — হুবহু মিল খুঁজলে
+/// সরাসরি অধ্যায়ে ঢুকলেই 'কোনো প্রশ্ন নাই' দেখাত, অথচ
+/// filter বদলে সব অধ্যায় করলে প্রশ্ন আসত (akter, Class Five
+/// গণিত, ২০২৬-১২-২২)। তাই সীমানা (:, ফাঁকা, -) ধরে prefix
+/// মিলও চলবে, দুই দিকেই; 'অধ্যায় ১' কিন্তু 'অধ্যায় ১০'-এর
+/// সঙ্গে মিলবে না (পরের অক্ষর সংখ্যা, সীমানা নয়)।
+bool chapterMatches(String stored, String filter) {
+  final String a = stored.trim();
+  final String b = filter.trim();
+  if (b.isEmpty) return true;
+  if (a == b) return true;
+  bool boundary(String longer, String shorter) =>
+      longer.length > shorter.length &&
+      longer.startsWith(shorter) &&
+      ': -–—।('.contains(longer[shorter.length]);
+  return boundary(a, b) || boundary(b, a);
+}
+
 const List<int> classOptions = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
 
 /// পুরনো ক্লাস ১০ -> SSC (9), ক্লাস ১২ -> HSC (11); বাকি যেমন আছে।
@@ -339,7 +359,8 @@ const Map<String, String> questionTypes = <String, String>{
 // 'extra' = গাইডের বাড়তি প্রশ্ন; পাশে কোনো প্রকাশনীর নাম দেখানো হয় না,
 // শুধু 'এক্সট্রা প্রশ্ন' বিভাগ হিসেবে থাকে (akter, ২০২৬-১২-১৮)।
 const Map<String, String> sourceNames = <String, String>{
-  'general': 'সাধারণ',
+  'general': 'সাধারণ প্রশ্ন',
+  'book': 'বইয়ের প্রশ্ন',
   'textbook': 'টেক্সটবুক প্রশ্ন',
   'board': 'বোর্ড প্রশ্ন',
   'school': 'স্কুল প্রশ্ন',
@@ -368,23 +389,43 @@ List<String> sourcesForSubject(int classNo, String subject) {
       'board',
       'textbook',
       'college',
-      'extra'
+      'extra',
+      'book',
+      'general'
     ];
   }
   if (classNo >= 11 && subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
-    return const <String>['mahbub', 'board', 'textbook', 'college', 'extra'];
+    return const <String>['mahbub', 'board', 'textbook', 'college', 'extra', 'book', 'general'];
   }
   return sourcesForClass(classNo);
 }
 
 List<String> sourcesForClass(int classNo) {
   classNo = normalizeClassNo(classNo);
-  if (classNo <= 8) return const <String>['textbook', 'extra'];
-  if (classNo == 13) return const <String>['general', 'extra'];
-  if (classNo == 9) {
-    return const <String>['textbook', 'board', 'school', 'extra'];
+  if (classNo <= 8) {
+    return const <String>['textbook', 'extra', 'general', 'book'];
   }
-  return const <String>['textbook', 'board', 'college', 'extra'];
+  if (classNo == 13) {
+    return const <String>['general', 'extra', 'book', 'textbook'];
+  }
+  if (classNo == 9) {
+    return const <String>[
+      'textbook',
+      'board',
+      'school',
+      'extra',
+      'general',
+      'book'
+    ];
+  }
+  return const <String>[
+    'textbook',
+    'board',
+    'college',
+    'extra',
+    'general',
+    'book'
+  ];
 }
 
 /// নবম ও দশম শ্রেণির গণিত বইয়ের আসল অধ্যায় (১৭টি)।

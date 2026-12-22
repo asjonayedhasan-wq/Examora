@@ -70,7 +70,16 @@ as $$
     and q.class_no = any (p_classes)
     and q.subject = any (p_subjects)
     and (p_divisions is null or q.division = any (p_divisions))
-    and (coalesce(p_chapter, '') = '' or q.chapter = p_chapter)
+    and (
+      coalesce(p_chapter, '') = ''
+      or q.chapter = p_chapter
+      or (starts_with(q.chapter, p_chapter)
+          and substring(q.chapter from length(p_chapter) + 1 for 1)
+              in (':', ' ', '-', '–', '—', '।', '('))
+      or (q.chapter <> '' and starts_with(p_chapter, q.chapter)
+          and substring(p_chapter from length(q.chapter) + 1 for 1)
+              in (':', ' ', '-', '–', '—', '।', '('))
+    )
     and (coalesce(p_after_id, '') = '' or q.id > p_after_id)
   order by q.id
   limit least(greatest(coalesce(p_limit, 200), 1), 500);

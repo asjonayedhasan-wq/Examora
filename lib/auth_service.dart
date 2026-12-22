@@ -157,6 +157,22 @@ List<Map<String, dynamic>> decodeQuestionPackRows(String raw) {
 /// থাকলেই নয়, মেয়াদ শেষ হলে refresh লাগবে। মেয়াদ-শেষ
 /// session নিয়ে query করলে RLS চুপচাপ 0 row দেয় (akter,
 /// Build 110-এও Intermediate download fail, ২০২৬-১২-২২)।
+/// Server query-তে অধ্যায় filter-এর regex: হুবহু নাম অথবা
+/// সীমানাসহ prefix ('অধ্যায় ১' -> 'অধ্যায় ১: গুণ ও ভাগ'),
+/// কিন্তু 'অধ্যায় ১০' নয়। chapterMatches-এর server রূপ।
+String chapterFilterRegex(String chapter) {
+  final String esc = RegExp.escape(chapter.trim());
+  return '^$esc([: \\-–—।(].*)?\$';
+}
+
+/// পূর্ণ অধ্যায় নাম থেকে সাধারণ prefix ('অধ্যায় ১: গুণ ও ভাগ'
+/// -> 'অধ্যায় ১'), database-এ সাধারণ নামে থাকা row-এর জন্য।
+String? genericChapterPrefix(String chapter) {
+  final RegExpMatch? m =
+      RegExp(r'^(অধ্যায় [০-৯]+)[: ]').firstMatch(chapter.trim());
+  return m?.group(1);
+}
+
 bool packSessionUsable({required bool hasSession, required bool isExpired}) =>
     hasSession && !isExpired;
 
@@ -2501,10 +2517,19 @@ class AuthController extends ChangeNotifier {
             return QuestionPageResult(
                 questions: out, total: first.total, page: wantPage);
           }
-          return QuestionPageResult(
-              questions: out, total: total, page: wantPage);
+          if (total == 0 && chapter.isNotEmpty) {
+            // পুরনো RPC অধ্যায় হুবহু মেলাত: সাধারণ নাম
+            // ('অধ্যায় ১') database-এর পূর্ণ নামের
+            // ('অধ্যায় ১: গুণ ও ভাগ') সঙ্গে মিলত না, সরাসরি
+            // অধ্যায়ে ঢুকলেই ফাঁকা দেখাত। ০ এলে direct
+            // query-তে সীমানা-prefix মিল দিয়ে আবার দেখা হয়।
+          } else {
+            return QuestionPageResult(
+                questions: out, total: total, page: wantPage);
+          }
+        } else {
+          _questionPageRpcUsable = false;
         }
-        _questionPageRpcUsable = false;
       } catch (e) {
         // RPC না থাকলে (SQL না চালানো) fallback; session সমস্যা
         // হলে fallback-ও 0 দেবে — UI plain বার্তা দেখাবে।
@@ -2525,7 +2550,11 @@ class AuthController extends ChangeNotifier {
       if (divisions != null) {
         query = query.inFilter('division', divisions);
       }
-      if (chapter.isNotEmpty) query = query.eq('chapter', chapter);
+      if (chapter.isNotEmpty) {
+        final String? generic = genericChapterPrefix(chapter);
+        query = query.or(
+            'chapter.match."${chapterFilterRegex(chapter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
+      }
       if (includeAdmission) {
         // Admission row-র আসল source যাই হোক আসবে; বাকিদের
         // source filter মিলতে হবে।
@@ -2841,8 +2870,13 @@ class AuthController extends ChangeNotifier {
             'p_limit': limit,
           },
         ).timeout(const Duration(seconds: 25));
-        if (res is List<dynamic>) return res;
-        _packRpcUsable = false;
+        if (res is List<dynamic> &&
+            !(res.isEmpty && chapterFilter.isNotEmpty && afterId.isEmpty)) {
+          return res;
+        }
+        // পুরনো RPC-র হুবহু অধ্যায় মিলে ০ এলে direct query-তে
+        // সীমানা-prefix মিল (সাধারণ অধ্যায় নামের জন্য)।
+        if (res is! List<dynamic>) _packRpcUsable = false;
       } catch (_) {
         _packRpcUsable = false;
       }
@@ -2856,7 +2890,11 @@ class AuthController extends ChangeNotifier {
           .inFilter('class_no', classNos)
           .inFilter('subject', subjects);
       if (divisions != null) q = q.inFilter('division', divisions);
-      if (chapterFilter.isNotEmpty) q = q.eq('chapter', chapterFilter);
+      if (chapterFilter.isNotEmpty) {
+        final String? generic = genericChapterPrefix(chapterFilter);
+        q = q.or(
+            'chapter.match."${chapterFilterRegex(chapterFilter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
+      }
       if (afterId.isNotEmpty) q = q.gt('id', afterId);
       return q.order('id').limit(limit);
     }, attempts: 2);
@@ -5513,16 +5551,16 @@ Future<String?> _downloadPackStreaming(
 }) async {
   if (!supabaseConfigured) return null;
   try {
-    final String token =
-        Supabase.instance.client.auth.currentSession?.accessToken ??
-            kSupabaseAnonKey;
+    // Public bucket: session token নয়, সবসময় anon key।
+    // মেয়াদ-শেষ session token পাঠালে server 401 দেয় আর
+    // সূত্র/Passage কোনোটাই নামে না (akter, ২০২৬-১২-২২)।
     final Uri uri =
         Uri.parse('$kSupabaseUrl/storage/v1/object/examelia-formulas/$path');
     final http.Client client = http.Client();
     try {
       final http.Request request = http.Request('GET', uri)
         ..headers['apikey'] = kSupabaseAnonKey
-        ..headers['Authorization'] = 'Bearer $token';
+        ..headers['Authorization'] = 'Bearer $kSupabaseAnonKey';
       final http.StreamedResponse response =
           await client.send(request).timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
@@ -5543,13 +5581,21 @@ Future<String?> _downloadPackStreaming(
       client.close();
     }
   } catch (_) {
-    // Fallback: আগের পথ (percent ছাড়া, কিন্তু download হবে)।
-    final List<int> bytes = await Supabase.instance.client.storage
-        .from('examelia-formulas')
-        .download(path)
-        .timeout(const Duration(seconds: 25));
-    onProgress?.call(bytes.length, bytes.length);
-    return utf8.decode(bytes);
+    // Fallback: সরাসরি HTTP, anon key-তেই (percent ছাড়া,
+    // কিন্তু download হবে)। Supabase client দিয়ে গেলে
+    // মেয়াদ-শেষ session আবার 401 দিতে পারে।
+    final http.Response res = await http.get(
+      Uri.parse('$kSupabaseUrl/storage/v1/object/examelia-formulas/$path'),
+      headers: <String, String>{
+        'apikey': kSupabaseAnonKey,
+        'Authorization': 'Bearer $kSupabaseAnonKey',
+      },
+    ).timeout(const Duration(seconds: 25));
+    if (res.statusCode != 200 || res.bodyBytes.isEmpty) {
+      throw Exception('pack download ${res.statusCode}');
+    }
+    onProgress?.call(res.bodyBytes.length, res.bodyBytes.length);
+    return utf8.decode(res.bodyBytes);
   }
 }
 
@@ -5577,18 +5623,39 @@ Future<String?> downloadPassagePack(
 /// তখন app আগের জানা তালিকা / ডাউনলোড করা বিষয়ই দেখাবে।
 Future<Set<String>?> uploadedFormulaPackNames(int classNo) async {
   if (!supabaseConfigured) return null;
-  try {
-    // একটা class-এর list আটকালে পুরো সূত্র screen loading-এ
-    // আটকে থাকত — timeout হলে null, আগের জানা তালিকা/Retry।
-    final List<FileObject> files = await Supabase.instance.client.storage
-        .from('examelia-formulas')
-        .list(path: '$classNo')
-        .timeout(const Duration(seconds: 5));
-    return files
-        .map((FileObject f) => f.name)
-        .where((String n) => n.endsWith('.json'))
-        .toSet();
-  } catch (_) {
-    return null;
+  // Public bucket list সরাসরি REST + anon key: session-এর
+  // মেয়াদ শেষ থাকলেও list চলবে। ধীর হলে একবার retry,
+  // তারপর null — তখন আগের জানা তালিকা/built-in সূত্রের
+  // বিষয়ই দেখাবে, সব বিষয় নয়।
+  for (int attempt = 0; attempt < 2; attempt++) {
+    try {
+      final http.Response res = await http
+          .post(
+            Uri.parse(
+                '$kSupabaseUrl/storage/v1/object/list/examelia-formulas'),
+            headers: <String, String>{
+              'apikey': kSupabaseAnonKey,
+              'Authorization': 'Bearer $kSupabaseAnonKey',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(<String, dynamic>{
+              'prefix': '$classNo',
+              'limit': 200,
+              'offset': 0,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) continue;
+      final Object? decoded = jsonDecode(res.body);
+      if (decoded is! List) continue;
+      return decoded
+          .whereType<Map<dynamic, dynamic>>()
+          .map((Map<dynamic, dynamic> f) => '${f['name'] ?? ''}')
+          .where((String n) => n.endsWith('.json'))
+          .toSet();
+    } catch (_) {
+      // retry / null
+    }
   }
+  return null;
 }

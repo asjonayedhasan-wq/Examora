@@ -10,20 +10,19 @@ void main() {
   final String auth = File('lib/auth_service.dart').readAsStringSync();
   final String screens = File('lib/screens.dart').readAsStringSync();
 
-  test('formula list call has short timeout', () {
-    expect(auth, contains(".list(path: '\$classNo')"));
-    expect(auth, contains('timeout(const Duration(seconds: 5))'));
+  // ২০২৬-১২-২২: মেয়াদ-শেষ session token public bucket-এ
+  // গিয়ে 401 দিত, list ব্যর্থ হলে সব বিষয় (বাংলা ১ম পত্রসহ)
+  // দেখাত আর সূত্র আসত না। এখন list/download সবসময় anon
+  // key-তে, আর সূত্রে শুধু সূত্র আছে এমন বিষয়ই থাকে।
+  test('formula list uses anon key with timeout and retry', () {
+    expect(auth, contains('uploadedFormulaPackNames'));
+    expect(auth, contains("'Authorization': 'Bearer \$kSupabaseAnonKey'"));
+    expect(auth, contains('timeout(const Duration(seconds: 15))'));
   });
 
-  test('formula screen has overall loading watchdog', () {
-    expect(screens, contains('timeout(const Duration(seconds: 6),'));
-    expect(screens, contains('onTimeout: () => <void>[]'));
-    expect(screens, contains('_loadingList = false'));
-  });
-
-  test('list failure falls back to downloadable subjects', () {
-    expect(screens, contains('final bool listFallback'));
-    expect(screens, contains('_allSubjects(_classNo)'));
+  test('formula screen shows only subjects with formulas', () {
+    expect(screens, contains('শুধু সূত্র আছে এমন বিষয়'));
+    expect(screens, isNot(contains('final bool listFallback')));
   });
 
   test('pack download percent is real, never faked', () {

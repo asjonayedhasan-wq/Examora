@@ -83,7 +83,16 @@ as $$
       and q.class_no = any (p_classes)
       and q.subject = any (p_subjects)
       and (p_divisions is null or q.division = any (p_divisions))
-      and (coalesce(p_chapter, '') = '' or q.chapter = p_chapter)
+      and (
+        coalesce(p_chapter, '') = ''
+        or q.chapter = p_chapter
+        or (starts_with(q.chapter, p_chapter)
+            and substring(q.chapter from length(p_chapter) + 1 for 1)
+                in (':', ' ', '-', '–', '—', '।', '('))
+        or (q.chapter <> '' and starts_with(p_chapter, q.chapter)
+            and substring(p_chapter from length(q.chapter) + 1 for 1)
+                in (':', ' ', '-', '–', '—', '।', '('))
+      )
       and (
         (coalesce(p_include_admission, false) and q.class_no = 13)
         or p_sources is null
@@ -99,8 +108,8 @@ as $$
       and (
         not coalesce(p_exclude_ev, false)
         or (
-          q.division <> 'English Version'
-          and q.source_label not ilike '%English Version%'
+          coalesce(q.division, '') <> 'English Version'
+          and coalesce(q.source_label, '') not ilike '%English Version%'
         )
       )
       and (coalesce(p_type, '') = '' or q.type = p_type)

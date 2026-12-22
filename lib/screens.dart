@@ -2099,7 +2099,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
         .questionsForSubject(widget.classNo, widget.subject)
         .where((Question q) =>
             questionMatchesSubject(q, widget.classNo, widget.subject) &&
-            (widget.chapter.isEmpty || q.chapter == widget.chapter))
+            chapterMatches(q.chapter, widget.chapter))
         .toList();
     final String title =
         widget.chapter.isEmpty ? widget.subject : widget.chapter;
@@ -2765,7 +2765,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         if (evQ && !_sources.contains('english_version')) return false;
       }
       if (evQ && !_sources.contains('english_version')) return false;
-      if (_chapter.isNotEmpty && e.chapter != _chapter) return false;
+      if (!chapterMatches(e.chapter, _chapter)) return false;
       if (!_sources.contains(isAdmissionInHsc ? 'admission' : e.source)) {
         return false;
       }
@@ -4732,7 +4732,7 @@ class _SortScreenState extends State<SortScreen> {
                               final Question q = shown[i];
                               return CheckboxListTile(
                                 value: picked.contains(q.id),
-                                title: MathText(q.stem,
+                                title: MathText(stripCqMarks(q.stem),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis),
                                 subtitle: Text(<String>[
@@ -5199,7 +5199,7 @@ class _SortScreenState extends State<SortScreen> {
                             ),
                           ),
                           title: MathText(
-                            q.stem,
+                            stripCqMarks(q.stem),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: kInk),
@@ -6587,14 +6587,14 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   /// হিসাব হয়। Header-এর উচ্চতা PDF-এর মতোই ধরা হয়, নাহলে
   /// preview-তে এক পেজ, PDF-তে দুই পেজ হতো।
   String _pagesSig = '';
-  List<List<Question>>? _pagesCache;
+  List<List<List<PaperBlock>>>? _pagesCache;
 
-  List<List<Question>> get _pages {
+  List<List<List<PaperBlock>>> get _pages {
     final String sig =
         '${widget.questions.length}|${widget.questions.isEmpty ? '' : widget.questions.first.id}|${widget.questions.isEmpty ? '' : widget.questions.last.id}|${_fmt.columns}|${_fmt.fontLevel}|${_fmt.lineLevel}|${_fmt.marginLevel}|${_fmt.pageSize}|${_fmt.boardTag}|${_header.values.join('|')}|${_showLine.values.join(',')}';
     if (_pagesCache != null && sig == _pagesSig) return _pagesCache!;
     _pagesSig = sig;
-    return _pagesCache = paperPaginate(widget.questions, _fmt,
+    return _pagesCache = paperFlowPaginate(widget.questions, _fmt,
         headerHeight: paperHeaderHeight(_header, show: _showLine),
         hasFooter: _showLine['footer']! && _header['footer']!.isNotEmpty);
   }
@@ -6622,15 +6622,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<List<Question>> pages = _pages;
-    // পৃষ্ঠার শুরুর নম্বর আগে হিসাব — itemBuilder-এর ভেতরে
-    // serial বাড়ালে scroll/zoom-এ নম্বর ভুল হতো।
-    final List<int> pageOffsets = <int>[];
-    int acc = 0;
-    for (final List<Question> pg in pages) {
-      pageOffsets.add(acc);
-      acc += pg.length;
-    }
+    final List<List<List<PaperBlock>>> pages = _pages;
     return Scaffold(
       appBar: AppBar(
         leading: exameliaBackButton(context),
@@ -6745,8 +6737,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
               padding: const EdgeInsets.symmetric(vertical: 12),
               itemCount: pages.length,
               itemBuilder: (BuildContext context, int pi) {
-                final List<Question> page = pages[pi];
-                final int startSerial = pageOffsets[pi];
+                final List<List<PaperBlock>> page = pages[pi];
                 return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
@@ -6810,21 +6801,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                         if (pi == 0)
                                           paperHeaderWidget(_header,
                                               show: _showLine),
-                                        paperPageBody(
-                                          page: page,
-                                          numbers: List<int>.generate(
-                                              page.length,
-                                              (int i) => startSerial + i + 1),
+                                        paperFlowPageBody(
+                                          columns: page,
                                           f: _fmt,
-                                          showAnswer: false,
-                                          showSectionHeadings: widget.questions
-                                                  .map((Question q) => q.type)
-                                                  .toSet()
-                                                  .length >
-                                              1,
-                                          previousType: pi == 0
-                                              ? ''
-                                              : pages[pi - 1].last.type,
                                           bodyHeight: paperUsableHeight(_fmt,
                                               firstPage: pi == 0,
                                               headerHeight: paperHeaderHeight(
@@ -8144,7 +8123,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         accept: (Question q) {
           if (!questionMatchesSubject(q, classNo, subject)) return false;
           if (!autoSourcesMatch(sources, q.source)) return false;
-          if (chapter.isNotEmpty && q.chapter != chapter) return false;
+          if (!chapterMatches(q.chapter, chapter)) return false;
           if (classNo > 8) {
             final bool ok = divisionOk.putIfAbsent(
                 q.division,
@@ -8260,7 +8239,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       if (have.contains(q.id) || q.type != old.type) continue;
       if (!questionMatchesSubject(q, _classNo, _subject)) continue;
       if (!autoSourcesMatch(_sources, q.source)) continue;
-      if (_chapter.isNotEmpty && q.chapter != _chapter) continue;
+      if (!chapterMatches(q.chapter, _chapter)) continue;
       if (stems.contains(q.stem.trim().toLowerCase())) continue;
       seenCount++;
       if (rnd.nextInt(seenCount) == 0) pick = q;
@@ -8516,7 +8495,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                               continue;
                             }
                             if (!autoSourcesMatch(_sources, q.source)) continue;
-                            if (_chapter.isNotEmpty && q.chapter != _chapter) {
+                            if (!chapterMatches(q.chapter, _chapter)) {
                               continue;
                             }
                             if (_classNo > 8 &&
@@ -10581,6 +10560,71 @@ class _PassageFullscreenReadingScreenState
 ///  "chapters":[{"chapter":"...","formulas":[
 ///   {"title":"...","formula":"v = u + at",
 ///    "symbols":[{"symbol":"v","meaning":"শেষ বেগ"}]}]}]}
+/// যেসব বিষয়ে সত্যিই সূত্র upload আছে (formula pack v7,
+/// ২০২৬-১২-২০)। List আনা না গেলেও সূত্রে শুধু এই বিষয়গুলোই
+/// দেখাবে — বাংলা ১ম পত্রের মতো সূত্রহীন বিষয় কখনো নয়
+/// (akter, ২০২৬-১২-২২)। নতুন pack upload হলে bucket list
+/// থেকে সেটাও যোগ হবে।
+const Map<int, List<String>> kFormulaSubjects = <int, List<String>>{
+  6: <String>['গণিত', 'বিজ্ঞান'],
+  7: <String>['গণিত', 'বিজ্ঞান'],
+  8: <String>['গণিত', 'বিজ্ঞান'],
+  9: <String>[
+    'গণিত',
+    'উচ্চতর গণিত',
+    'পদার্থবিজ্ঞান',
+    'রসায়ন',
+    'জীববিজ্ঞান',
+    'তথ্য ও যোগাযোগ প্রযুক্তি',
+    'হিসাববিজ্ঞান',
+    'ফিন্যান্স ও ব্যাংকিং',
+  ],
+  11: <String>[
+    'উচ্চতর গণিত ১ম পত্র',
+    'উচ্চতর গণিত ২য় পত্র',
+    'পদার্থবিজ্ঞান ১ম পত্র',
+    'পদার্থবিজ্ঞান ২য় পত্র',
+    'রসায়ন ১ম পত্র',
+    'রসায়ন ২য় পত্র',
+    'জীববিজ্ঞান ১ম পত্র',
+    'জীববিজ্ঞান ২য় পত্র',
+    'তথ্য ও যোগাযোগ প্রযুক্তি',
+    'হিসাববিজ্ঞান ১ম পত্র',
+    'হিসাববিজ্ঞান ২য় পত্র',
+    'ফিন্যান্স, ব্যাংকিং ও বীমা ১ম পত্র',
+    'ফিন্যান্স, ব্যাংকিং ও বীমা ২য় পত্র',
+  ],
+  13: <String>['উচ্চতর গণিত', 'পদার্থবিজ্ঞান', 'রসায়ন'],
+};
+
+/// সূত্রে দেখানো বিষয়: built-in সূত্রের বিষয় + bucket-এ
+/// upload থাকা + ফোনে download করা — এর বাইরে কিছু নয়।
+List<String> visibleFormulaSubjects({
+  required int classNo,
+  required List<String> allSubjects,
+  required bool Function(String subject) isUploadedOrCached,
+  required bool englishVersion,
+}) {
+  final List<String> builtin = subjectsForVersion(
+      kFormulaSubjects[classNo] ?? const <String>[],
+      englishVersion: englishVersion);
+  final Set<String> keep = <String>{...builtin};
+  for (final String sub in allSubjects) {
+    if (isUploadedOrCached(sub)) keep.add(sub);
+  }
+  final List<String> out = <String>[
+    for (final String sub in allSubjects)
+      if (keep.contains(sub)) sub,
+    for (final String sub in builtin)
+      if (!allSubjects.contains(sub)) sub,
+  ];
+  return out;
+}
+
+/// অধ্যায় download করে রাখার prefs key।
+String formulaChapterKey(int classNo, String subject, String chapter) =>
+    'formula_chapter_${classNo}_${subject}_$chapter';
+
 class FormulaHomeScreen extends StatefulWidget {
   const FormulaHomeScreen({super.key});
   @override
@@ -10621,14 +10665,21 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
 
   bool _isUploaded(int classNo, String subject) {
     if (_cached.contains(_key(classNo, subject))) return true;
+    if (_cached.any((String k) =>
+        k.startsWith('formula_chapter_${classNo}_${subject}_'))) {
+      return true;
+    }
     final String file = formulaPackPath(classNo, subject).split('/').last;
     return _uploaded[classNo]?.contains(file) ?? false;
   }
 
-  /// শুধু upload করা (বা ফোনে ডাউনলোড করা) বিষয়।
-  List<String> _visibleSubjects(int classNo) => _allSubjects(classNo)
-      .where((String sub) => _isUploaded(classNo, sub))
-      .toList();
+  /// শুধু সূত্র আছে এমন বিষয় — list ব্যর্থ হলেও সব বিষয় নয়।
+  List<String> _visibleSubjects(int classNo) => visibleFormulaSubjects(
+        classNo: classNo,
+        allSubjects: _allSubjects(classNo),
+        isUploadedOrCached: (String sub) => _isUploaded(classNo, sub),
+        englishVersion: _englishVersion,
+      );
 
   List<int> get _visibleClasses =>
       _classes.where((int c) => _visibleSubjects(c).isNotEmpty).toList();
@@ -10650,8 +10701,9 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     setState(() {
       _cached
         ..clear()
-        ..addAll(
-            prefs.getKeys().where((String k) => k.startsWith('formula_pack_')));
+        ..addAll(prefs.getKeys().where((String k) =>
+            k.startsWith('formula_pack_') ||
+            k.startsWith('formula_chapter_')));
       // আগেরবার জানা upload তালিকা — অফলাইনেও বিষয় হারাবে না।
       for (final int c in _classes) {
         final List<String>? known = prefs.getStringList('formula_uploaded_$c');
@@ -10689,7 +10741,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
           await prefs.setStringList(
               'formula_uploaded_$c', names.toList()..sort());
         }
-      })).timeout(const Duration(seconds: 6), onTimeout: () => <void>[]);
+      })).timeout(const Duration(seconds: 20), onTimeout: () => <void>[]);
     } catch (_) {
       // যাই হোক, loading চিরকাল ঘুরবে না।
     } finally {
@@ -10703,42 +10755,70 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     }
   }
 
-  Future<void> _download(String subject, {bool openAfter = true}) async {
+  /// বিষয় খোলা: সরাসরি load হয়ে ভিতরে ঢুকবে, জোর করে
+  /// download নয় (akter, ২০২৬-১২-২২)। Download শুধু
+  /// অধ্যায়ের ভিতরের বাটনে, চাইলে। ফোনে pack/অধ্যায় থাকলে
+  /// অফলাইনেও খুলবে; online-এ নতুনটাই আসবে।
+  Future<void> _openSubject(String subject) async {
     final String key = _key(_classNo, subject);
+    if (_busy.contains(key)) return;
     setState(() => _busy.add(key));
     try {
-      final String? json = mounted
-          ? await showFilePackDownloading<String?>(
-              context,
-              subject,
-              (PackDownloadProgress onProgress) => downloadFormulaPack(
-                  _classNo, subject,
-                  onProgress: onProgress),
-            )
-          : await downloadFormulaPack(_classNo, subject);
+      String? json;
+      try {
+        json = await downloadFormulaPack(_classNo, subject)
+            .timeout(const Duration(seconds: 30));
+        if (json != null && json.isNotEmpty) jsonDecode(json);
+      } catch (_) {
+        json = null;
+      }
+      if (json == null || json.isEmpty) {
+        // অফলাইন: ফোনে থাকা pack, না থাকলে download করা
+        // অধ্যায়গুলো মিলিয়ে।
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        json = prefs.getString(key);
+        if (json == null || json.isEmpty) {
+          final String prefix =
+              'formula_chapter_${_classNo}_${subject}_';
+          final List<Map<String, dynamic>> chapters =
+              <Map<String, dynamic>>[];
+          for (final String k in prefs.getKeys()) {
+            if (!k.startsWith(prefix)) continue;
+            final String? raw = prefs.getString(k);
+            if (raw == null) continue;
+            try {
+              final Object? d = jsonDecode(raw);
+              if (d is Map && d['chapters'] is List) {
+                for (final Object? ch in d['chapters'] as List) {
+                  if (ch is Map) {
+                    chapters.add(Map<String, dynamic>.from(ch));
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+          if (chapters.isNotEmpty) {
+            json = jsonEncode(<String, dynamic>{
+              'classNo': _classNo,
+              'subject': subject,
+              'chapters': chapters,
+            });
+          }
+        }
+      }
       if (json == null || json.isEmpty) throw Exception('empty');
-      jsonDecode(json); // ভাঙা file cache হবে না
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final bool saved = await prefs.setString(key, json);
-      if (!saved) throw Exception('cache save failed');
-      await _loadCached();
-      if (openAfter && mounted) _open(subject, json);
+      if (mounted) _open(subject, json);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(tr(
-                'এই বিষয়ের সূত্র এখনো আপলোড হয়নি / ইন্টারনেট নেই',
-                'Formulas not uploaded yet / no internet'))));
+                'সূত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                'Could not load formulas — check internet and retry'))));
       }
     } finally {
       if (mounted) setState(() => _busy.remove(key));
     }
-  }
-
-  Future<void> _openCached(String subject) async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? json = prefs.getString(_key(_classNo, subject));
-    if (json != null && mounted) _open(subject, json);
   }
 
   void _open(String subject, String json) {
@@ -10748,42 +10828,34 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   }
 
   Widget _subjectCard(String sub) {
-    final bool cached = _cached.contains(_key(_classNo, sub));
+    final bool cached = _isUploaded(_classNo, sub) &&
+        (_cached.contains(_key(_classNo, sub)) ||
+            _cached.any((String k) =>
+                k.startsWith('formula_chapter_${_classNo}_${sub}_')));
     final bool busy = _busy.contains(_key(_classNo, sub));
     return subjectRow(
       subject: sub,
       title: sub,
       subtitle: cached
-          ? tr('পড়ো · অফলাইন', 'Read · offline')
-          : tr('ডাউনলোড করো', 'Download'),
-      onTap: busy ? null : () => cached ? _openCached(sub) : _download(sub),
+          ? tr('পড়ো · অফলাইনও চলবে', 'Read · works offline too')
+          : tr('পড়ো', 'Read'),
+      onTap: busy ? null : () => _openSubject(sub),
       trailing: busy
           ? const SizedBox(
               width: 20,
               height: 20,
               child: CircularProgressIndicator(strokeWidth: 2))
-          : Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
-              if (cached)
-                IconButton(
-                  tooltip: tr('আপডেট', 'Update'),
-                  icon: const Icon(Icons.refresh, size: 18),
-                  onPressed: () => _download(sub, openAfter: false),
-                ),
-              Icon(cached ? Icons.offline_pin : Icons.download,
-                  size: 20, color: cached ? kGood : kMuted),
-            ]),
+          : Icon(cached ? Icons.offline_pin : Icons.chevron_right,
+              size: 20, color: cached ? kGood : kMuted),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    // List আনা না গেলে (ধীর/অফলাইন) screen খালি/loading-এ
-    // আটকে থাকবে না: সব বিষয় download-যোগ্য দেখাবে, tap
-    // করলেই pack নামবে (না থাকলে সহজ message)।
-    final bool listFallback = _listFailed && _visibleClasses.isEmpty;
-    final List<int> visibleClasses = listFallback ? _classes : _visibleClasses;
-    final List<String> subjects =
-        listFallback ? _allSubjects(_classNo) : _visibleSubjects(_classNo);
+    // List আনা না গেলেও সব বিষয় নয় — শুধু সূত্রের বিষয়ই
+    // (built-in তালিকা), বাংলা ১ম পত্র কখনো নয়।
+    final List<int> visibleClasses = _visibleClasses;
+    final List<String> subjects = _visibleSubjects(_classNo);
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -10845,8 +10917,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                                   fontWeight: FontWeight.w900)),
                           const SizedBox(height: 3),
                           Text(
-                              tr('একবার ডাউনলোড করলেই ফোনে থাকবে — পরে ইন্টারনেট ছাড়াই পড়া যাবে।',
-                                  'Download once, read offline.'),
+                              tr('অধ্যায়ে ঢুকে চাইলে download করে রাখা যাবে — পরে ইন্টারনেট ছাড়াই পড়া যাবে।',
+                                  'Open a chapter and download it to read offline.'),
                               style: TextStyle(
                                   color: kOnPrimary.withValues(alpha: 0.9),
                                   fontSize: 12.5,
@@ -11259,6 +11331,79 @@ class FormulaChapterScreen extends StatefulWidget {
 
 class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   int _showCount = 30;
+  bool _downloaded = false;
+  bool _downloading = false;
+
+  String get _chapterKey =>
+      formulaChapterKey(widget.classNo, widget.subject, widget.chapter);
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((SharedPreferences prefs) {
+      if (mounted && prefs.containsKey(_chapterKey)) {
+        setState(() => _downloaded = true);
+      }
+    });
+  }
+
+  /// অধ্যায় download (akter, ২০২৬-১২-২২): প্রশ্নের অধ্যায়ের
+  /// মতোই ভিতরে ওপরে বাটন, percent দেখিয়ে নামবে, তারপর
+  /// offline-এও এই অধ্যায় চলবে। Browsing-এ download জোর নয়।
+  Future<void> _downloadChapter() async {
+    if (_downloading || _downloaded) return;
+    setState(() => _downloading = true);
+    try {
+      final String? json = await showFilePackDownloading<String?>(
+        context,
+        widget.chapter,
+        (PackDownloadProgress onProgress) => downloadFormulaPack(
+            widget.classNo, widget.subject,
+            onProgress: onProgress),
+      );
+      if (json == null || json.isEmpty) throw Exception('empty');
+      final List<_FormulaChapter> chapters = _formulaChapters(json);
+      _FormulaChapter? mine;
+      for (final _FormulaChapter ch in chapters) {
+        if (ch.name == widget.chapter) mine = ch;
+      }
+      final List<Map<dynamic, dynamic>> formulas =
+          mine?.formulas ?? widget.formulas;
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final bool saved = await prefs.setString(
+        _chapterKey,
+        jsonEncode(<String, dynamic>{
+          'classNo': widget.classNo,
+          'subject': widget.subject,
+          'chapters': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'chapter': widget.chapter,
+              'formulas': formulas
+                  .map((Map<dynamic, dynamic> f) =>
+                      Map<String, dynamic>.from(f))
+                  .toList(),
+            },
+          ],
+        }),
+      );
+      if (!saved) throw Exception('save failed');
+      if (mounted) {
+        setState(() => _downloaded = true);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('অধ্যায় download হয়েছে — offline-এও চলবে',
+                'Chapter downloaded — works offline'))));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'Download হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                'Download failed — check internet and retry'))));
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
   @override
   Widget build(BuildContext context) {
     final int classNo = widget.classNo;
@@ -11321,6 +11466,23 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 10),
+              // অধ্যায় download বাটন — তালিকার ওপরে, প্রশ্নের
+              // অধ্যায়ের মতোই। চাইলে download, না চাইলে নয়।
+              Align(
+                alignment: Alignment.centerLeft,
+                child: _downloaded
+                    ? Chip(
+                        avatar: Icon(Icons.offline_pin,
+                            size: 18, color: kGood),
+                        label: Text(tr('Download করা ✓', 'Downloaded ✓')),
+                      )
+                    : FilledButton.icon(
+                        onPressed: _downloading ? null : _downloadChapter,
+                        icon: const Icon(Icons.download, size: 18),
+                        label: Text(tr('অধ্যায় download', 'Download chapter')),
+                      ),
               ),
               const SizedBox(height: 14),
               if (formulas.isEmpty)
