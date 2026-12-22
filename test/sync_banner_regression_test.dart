@@ -15,7 +15,8 @@ void main() {
   });
 
   test('exact-count failure never aborts question fetch', () {
-    expect(auth, isNot(contains('if (Store.instance.remoteCount == 0) rethrow')));
+    expect(
+        auth, isNot(contains('if (Store.instance.remoteCount == 0) rethrow')));
   });
 
   test('banner removed entirely, pull-down refresh stays', () {
@@ -31,15 +32,16 @@ void main() {
     expect(screens, contains('checkNewQuestions()'));
   });
 
-  test('subject download complete persists, percent popup everywhere', () {
+  test('chapter download persists, percent at top of list', () {
+    // Pagination যুগ (২০২৬-১২-২২): বিষয় download নয়,
+    // অধ্যায় download percentসহ তালিকার ওপরে, marker থাকে।
     final String store = File('lib/store.dart').readAsStringSync();
-    expect(store, contains('isSubjectDownloaded'));
-    expect(store, contains('examelia_pack_complete_v1'));
+    expect(store, contains('isChapterDownloaded'));
+    expect(store, contains('examelia_downloaded_chapters_v1'));
     expect(auth, contains('packProgress'));
-    expect(auth, contains('final bool markComplete = chapter.isEmpty && complete;'));
     expect(screens, contains('LinearProgressIndicator'));
-    expect(screens, contains('isSubjectDownloaded(classNo, sub)'));
-    expect(screens, contains('বিষয়টা download করা নেই'));
+    expect(screens, contains('_chapterDownloadBar()'));
+    expect(screens.contains('বিষয়টা download করা নেই'), isFalse);
   });
 
   test('persisted cache string stays small enough for startup', () {

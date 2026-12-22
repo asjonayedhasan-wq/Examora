@@ -14,12 +14,12 @@ void main() {
 
   test('not downloaded chapter never says no questions', () {
     expect(emptyChapterLabel(false), isNot(contains('প্রশ্ন নেই')));
-    expect(emptyChapterLabel(false), contains('Download'));
+    // Pagination যুগে (২০২৬-১২-২২): download না থাকলেও
+    // খুললেই database থেকে প্রশ্ন আসে, তাই label-এ download নয়।
+    expect(emptyChapterLabel(false), contains('খুললেই প্রশ্ন আসবে'));
     expect(emptyChapterLabel(true), contains('প্রশ্ন নেই'));
-    // খালি screen-এ download বাটন, অধ্যায় subtitle-এও একই নিয়ম।
     expect(screens, contains('emptyQuestionsView(context'));
-    expect(screens, contains('emptyChapterLabel(' 'Store.instance'));
-    expect(screens, contains('প্রশ্ন download করো'));
+    expect(screens, contains('অধ্যায় download'));
   });
 
   test('dashboard survives server timeout: cache, retry, per-class', () {

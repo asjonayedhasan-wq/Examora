@@ -34,19 +34,15 @@ void main() {
     expect(packDivisionsFor(9, 'বাংলা ১ম পত্র', 'ব্যবসায় শিক্ষা'),
         containsAll(<String>['সাধারণ', 'বিজ্ঞান', 'মানবিক']));
     // Class 12 এলেও HSC (11) হিসেবেই।
-    expect(packDivisionsFor(12, 'বাংলা ১ম পত্র', 'মানবিক'),
-        contains('সাধারণ'));
+    expect(packDivisionsFor(12, 'বাংলা ১ম পত্র', 'মানবিক'), contains('সাধারণ'));
   });
 
   test('zero questions is a failure, never silent success', () {
-    expect(
-        packZeroIsFailure(fetched: 0, alreadyFetched: 0, hasCache: false),
+    expect(packZeroIsFailure(fetched: 0, alreadyFetched: 0, hasCache: false),
         isTrue);
-    expect(
-        packZeroIsFailure(fetched: 0, alreadyFetched: 0, hasCache: true),
+    expect(packZeroIsFailure(fetched: 0, alreadyFetched: 0, hasCache: true),
         isFalse);
-    expect(
-        packZeroIsFailure(fetched: 5, alreadyFetched: 0, hasCache: false),
+    expect(packZeroIsFailure(fetched: 5, alreadyFetched: 0, hasCache: false),
         isFalse);
     expect(auth, contains('throw PackDownloadException('));
     expect(auth, contains('zeroFailure = true;'));
@@ -63,7 +59,8 @@ void main() {
     expect(auth, contains('_packRpcUsable = false'));
     final String sql =
         File('supabase/examelia-pack-rpc-run-once.sql').readAsStringSync();
-    expect(sql, contains('create or replace function public.examelia_pack_page'));
+    expect(
+        sql, contains('create or replace function public.examelia_pack_page'));
     expect(sql, contains('auth.uid() is not null'));
     expect(sql, contains('questions_speed_pack_chapter_idx'));
   });
@@ -72,17 +69,17 @@ void main() {
     expect(screens, contains('প্রশ্ন download হয়নি'));
     expect(screens, contains('আবার চেষ্টা করো'));
     expect(screens, contains('Future<bool> showPackDownloading'));
-    // একটাও প্রশ্ন না নামলে ফাঁকা অধ্যায়-তালিকায় ঢোকে না।
-    expect(screens, contains('hasSubjectQuestions(classNo, sub)'));
-    expect(screens, contains('hasSubjectQuestions(classNo, subject)'));
+    // Pagination যুগে তালিকা সরাসরি database থেকে আসে;
+    // fail হলে plain বার্তা + retry, ফাঁকা loop নয়।
+    expect(screens, contains('_pageError'));
+    expect(screens, contains('fetchQuestionPage('));
   });
 
   test('dashboard large classes are not silently dropped on timeout', () {
     // SSC/HSC dashboard-এ ০টি দেখাত: ভারী RPC ২০s-এ timeout
     // হয়ে [] ফিরত। এখন sequential + ৫৫s + retry।
     expect(auth, contains('const Duration(seconds: 55)'));
-    final String sql =
-        File('supabase/speed_indexes.sql').readAsStringSync();
+    final String sql = File('supabase/speed_indexes.sql').readAsStringSync();
     expect(sql, contains('p_class = 9 and q.class_no = 10'));
     expect(sql, contains('p_class = 11 and q.class_no = 12'));
   });

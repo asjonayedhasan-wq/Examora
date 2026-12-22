@@ -35,27 +35,27 @@ void main() {
   });
 
   test('complete marker only when truly finished, all name variants', () {
-    expect(auth, contains('final bool markComplete = chapter.isEmpty && complete;'));
+    expect(auth,
+        contains('final bool markComplete = chapter.isEmpty && complete;'));
     expect(auth, contains('flushCollected(markComplete: markComplete)'));
     // সব subject-name variant-এর key-তে marker।
     expect(auth, contains('Store.subjectCacheKey(q.classNo, q.subject)'));
     // Stamp শুধু complete হলেই।
-    expect(auth, contains('if (!markComplete || alreadyFetched + fetched == 0)'));
-  });
-
-  test('subject and chapter show same state, no popup loop after failure',
-      () {
-    expect(auth, contains('bool packRecentlyFailed'));
-    // Subject tile আর chapter — দুই জায়গাতেই একই নিয়ম।
-    expect('packRecentlyFailed(classNo, sub)'.allMatches(screens).length,
-        greaterThanOrEqualTo(1));
     expect(
-        'packRecentlyFailed(classNo, subject)'.allMatches(screens).length,
-        greaterThanOrEqualTo(1));
-    expect(screens, contains('isSubjectDownloaded(classNo, subject)'));
+        auth, contains('if (!markComplete || alreadyFetched + fetched == 0)'));
   });
 
-  test('prefetch resumes partial subjects instead of skipping them', () {
-    expect(auth, contains('isSubjectDownloaded(classNo, sub)) continue;'));
+  test('no subject download popup loop: pagination entry', () {
+    // Pagination যুগে বিষয়/অধ্যায় খুলতে download popup নেই,
+    // তাই fail-এর পর loop-ও নেই।
+    expect(screens.contains('.downloadPack('), isFalse);
+    expect(screens, contains('fetchQuestionPage('));
+    expect(screens, contains('downloadChapter('));
+  });
+
+  test('background subject prefetch is off', () {
+    expect(
+        auth, contains('void prefetchClass(int classNo, String division) {}'));
+    expect(auth, contains('void maybeRefreshPack'));
   });
 }

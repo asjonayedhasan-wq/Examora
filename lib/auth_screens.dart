@@ -229,21 +229,18 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     if (account == null || _isSignup) return const SizedBox.shrink();
     final String title = account.name.isNotEmpty
         ? account.name
-        : (account.username.isNotEmpty
-            ? account.username
-            : account.email);
+        : (account.username.isNotEmpty ? account.username : account.email);
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Card(
         child: ListTile(
           leading: CircleAvatar(
             backgroundColor: kAmber,
-            child: Icon(
-                account.isGoogle ? Icons.g_mobiledata : Icons.person,
+            child: Icon(account.isGoogle ? Icons.g_mobiledata : Icons.person,
                 color: kPrimary),
           ),
-          title: Text(title,
-              style: const TextStyle(fontWeight: FontWeight.w800)),
+          title:
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
           subtitle: Text(account.oneClick
               ? tr('${account.email}\nTap করলেই ঢুকবে',
                   '${account.email}\nTap to sign in')
@@ -1047,7 +1044,10 @@ class ProgressScreen extends StatelessWidget {
   }
 }
 
-/// Offline pack: class+subject ধরে Supabase থেকে download, cache-এ থাকে।
+/// Offline download: শুধু অধ্যায় ধরে (akter, ২০২৬-১২-২২)।
+/// বিষয় ধরে download নেই — প্রশ্ন database থেকে পেজ ধরে
+/// আসে, download চাইলে প্রশ্নের তালিকার ওপরে অধ্যায়
+/// download বাটন। এখানে download করা অধ্যায়ের তালিকা।
 class OfflinePacksScreen extends StatefulWidget {
   const OfflinePacksScreen({super.key});
   @override
@@ -1055,22 +1055,10 @@ class OfflinePacksScreen extends StatefulWidget {
 }
 
 class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
-  String? _busyKey;
-
   @override
   Widget build(BuildContext context) {
-    final Map<String, (int, String, int)> packs =
-        <String, (int, String, int)>{};
-    for (final Question q in Store.instance.questions) {
-      final String key = '${q.classNo}|${q.subject}';
-      final (int, String, int) old = packs[key] ?? (q.classNo, q.subject, 0);
-      packs[key] = (old.$1, old.$2, old.$3 + 1);
-    }
-    final List<(int, String, int)> list = packs.values.toList()
-      ..sort((a, b) {
-        final int c = a.$1.compareTo(b.$1);
-        return c != 0 ? c : a.$2.compareTo(b.$2);
-      });
+    final List<String> chapters = Store.instance.downloadedChapterKeys.toList()
+      ..sort();
     return Scaffold(
       appBar: AppBar(title: const Text('Offline download')),
       body: ListView(
@@ -1098,48 +1086,31 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
                     ),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            tr('বইয়ের প্রশ্ন অ্যাপের ভিতরেই আছে, offline চলবে। নিচের pack ',
-                    'Book questions are inside the app and work offline. Download a pack below ') +
-                tr('download করলে Supabase-এর নতুন প্রশ্নও ফোনে সেভ হয়ে যাবে।',
-                    'to save new Supabase questions on this phone too.'),
-            style: TextStyle(color: kMuted, fontSize: 12.5),
-          ),
           const SizedBox(height: 10),
-          for (final (int classNo, String subject, int count) in list)
+          Text(
+            tr('প্রশ্ন সাধারণত database থেকে পেজ ধরে (একবারে ২৫টা) আসে — পুরো বিষয় download লাগে না। Offline-এর জন্য যেকোনো অধ্যায়ের প্রশ্নের তালিকার ওপরে “অধ্যায় download” চাপলেই শুধু ওই অধ্যায়টা percentসহ নেমে offline-এ থাকবে।',
+                'Questions normally load from the database 25 per page — no whole-subject download. For offline, tap “Download chapter” at the top of any chapter question list.'),
+            style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            tr('Download করা অধ্যায় (${numStr(chapters.length)}টা)',
+                'Downloaded chapters (${chapters.length})'),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          if (chapters.isEmpty)
+            Text(
+              tr('এখনো কোনো অধ্যায় download করা হয়নি।',
+                  'No chapter downloaded yet.'),
+              style: TextStyle(color: kMuted),
+            ),
+          for (final String key in chapters)
             Card(
               child: ListTile(
-                leading: Icon(Icons.menu_book, color: kPrimary),
-                title: Text('${classLabel(classNo)} • $subject'),
-                subtitle: Text(tr(
-                    '${numStr(count)}টি প্রশ্ন', '${numStr(count)} questions')),
-                trailing: _busyKey == '$classNo|$subject'
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : IconButton(
-                        icon: const Icon(Icons.download),
-                        tooltip: 'Download',
-                        onPressed: () async {
-                          setState(() => _busyKey = '$classNo|$subject');
-                          try {
-                            final int n = await AuthController.instance
-                                .downloadPack(classNo, subject);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                                  content: Text(tr(
-                                      '${numStr(n)}টি প্রশ্ন download হয়েছে ✓',
-                                      '${numStr(n)} questions downloaded ✓'))));
-                            }
-                          } catch (e) {
-                            if (mounted) _showError(context, e);
-                          } finally {
-                            if (mounted) setState(() => _busyKey = null);
-                          }
-                        },
-                      ),
+                leading: Icon(Icons.download_done, color: kPrimary),
+                title: Text(key.split('|').skip(1).join(' · ')),
+                subtitle: Text(tr('offline চলবে ✓', 'Works offline ✓')),
               ),
             ),
         ],
@@ -1148,11 +1119,6 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
   }
 }
 
-/// Logout (akter, ২০২৬-১২-২১): Logout চাপলেই সরাসরি logout
-/// নয় — আগে password save করার option। Save করলে পরের বার
-/// account-এ tap করলেই ঢোকা যাবে; save না করলে account থেকে
-/// যাবে, পরের বার শুধু password দিলেই হবে। Google account-এ
-/// password লাগে না, tap করলেই Google দিয়ে ঢুকবে।
 Future<void> showLogoutDialog(BuildContext context) async {
   final AuthController auth = AuthController.instance;
   final bool google = auth.isGoogleUser;
@@ -1166,8 +1132,7 @@ Future<void> showLogoutDialog(BuildContext context) async {
         Future<void> doLogout(bool save) async {
           if (busy) return;
           if (save && !google && password.text.isEmpty) {
-            setD(() => error = tr(
-                'Save করতে বর্তমান password-টা লেখো',
+            setD(() => error = tr('Save করতে বর্তমান password-টা লেখো',
                 'Enter your current password to save it'));
             return;
           }
@@ -1219,8 +1184,7 @@ Future<void> showLogoutDialog(BuildContext context) async {
               ],
               if (error != null) ...<Widget>[
                 const SizedBox(height: 10),
-                Text(error!,
-                    style: TextStyle(color: Colors.red.shade700)),
+                Text(error!, style: TextStyle(color: Colors.red.shade700)),
               ],
             ],
           ),
@@ -1366,8 +1330,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
           // আটকে আছে কিনা বোঝার জন্য (akter, ২০২৬-১২-২১)।
           const ListTile(
             leading: Icon(Icons.info_outline),
-            title: Text(
-                'Build ${const int.fromEnvironment('EXAMELIA_BUILD')}'),
+            title: Text('Build ${const int.fromEnvironment('EXAMELIA_BUILD')}'),
             subtitle: Text('Examelia'),
           ),
           ListTile(

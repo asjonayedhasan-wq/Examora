@@ -136,7 +136,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       // আগের হিসাব দেখানো থাকলে লাল error নয়, শুধু ছোট note।
       if (mounted) {
         setState(() => _dashError = _dash != null
-            ? tr('সার্ভার ধীর — আগের হিসাবই দেখাচ্ছে, একটু পরে নিজে থেকে আবার চেষ্টা হবে।',
+            ? tr(
+                'সার্ভার ধীর — আগের হিসাবই দেখাচ্ছে, একটু পরে নিজে থেকে আবার চেষ্টা হবে।',
                 'Server is slow — showing the last counts; it will retry by itself.')
             : tr('সার্ভার এখন ধীর — একটু পরে আবার চেষ্টা করো।',
                 'Server is slow right now — try again in a moment.'));
@@ -730,97 +731,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     );
   }
 
-  /// সব বিষয়ের প্রশ্ন pack বানানো (author একবার চালাবে,
-  /// নতুন প্রশ্ন import-এর পর আবার): এরপর user download
-  /// মানে তৈরি file নামানো — database-এ চাপ পড়বে না।
-  Future<void> _buildQuestionPacks() async {
-    final bool? go = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext c) => AlertDialog(
-        title: Text(tr('প্রশ্ন pack বানাবে?', 'Build question packs?')),
-        content: Text(tr(
-            'সব class-এর সব বিষয়ের প্রশ্ন একটা করে তৈরি file হিসেবে file storage-এ উঠবে। সময় লাগতে পারে, internet চালু রাখো। এরপর সবার download হবে তৈরি file থেকে — database-এ চাপ পড়বে না, Intermediate-এর বড় বিষয়ও আটকাবে না। নতুন প্রশ্ন import-এর পর আবার চালালেই pack নতুন হবে।',
-            'Every subject becomes a prebuilt file in storage. Keep internet on. Downloads then come from files, not database queries. Run again after importing new questions.')),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(c).pop(false),
-            child: Text(tr('বন্ধ করো', 'Close')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(c).pop(true),
-            child: Text(tr('pack বানাও', 'Build packs')),
-          ),
-        ],
-      ),
-    );
-    if (go != true || !mounted) return;
-    String label = tr('শুরু হচ্ছে…', 'Starting…');
-    int done = 0;
-    int total = 0;
-    StateSetter? setDlg;
-    unawaited(showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext c) => StatefulBuilder(
-        builder: (BuildContext c, StateSetter setState) {
-          setDlg = setState;
-          return AlertDialog(
-            title: Text(tr('প্রশ্ন pack বানানো হচ্ছে…', 'Building packs…')),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                LinearProgressIndicator(
-                    value: total > 0 ? done / total : null),
-                const SizedBox(height: 12),
-                Text(total > 0 ? '$done/$total · $label' : label),
-                const SizedBox(height: 6),
-                Text(
-                  tr('app বন্ধ কোরো না, শেষ হলে জানাবে।',
-                      'Keep the app open until it finishes.'),
-                  style: TextStyle(color: kMuted, fontSize: 12.5),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    ));
-    List<String> lines;
-    try {
-      lines = await AuthController.instance.generateQuestionPacks(
-        onProgress: (int d, int t, String l) {
-          done = d;
-          total = t;
-          label = l;
-          setDlg?.call(() {});
-        },
-      );
-    } catch (e) {
-      lines = <String>[
-        e is StateError
-            ? e.message
-            : tr('pack বানানো যায়নি — internet/session দেখে আবার চেষ্টা করো।',
-                'Could not build packs — check internet/session and retry.'),
-      ];
-    }
-    if (!mounted) return;
-    Navigator.of(context, rootNavigator: true).pop();
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext c) => AlertDialog(
-        title: Text(tr('প্রশ্ন pack', 'Question packs')),
-        content: Text(lines.join('\n')),
-        actions: <Widget>[
-          FilledButton(
-            onPressed: () => Navigator.of(c).pop(),
-            child: Text(tr('ঠিক আছে', 'OK')),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     // সব কাজ সামনে: প্রথমেই action grid, scroll করে নিচে যেতে হয় না।
@@ -925,13 +835,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         modeColor(
                             const Color(0xFF6E6390), const Color(0xFFC4B8E8)),
                         () => push(const AuthorFileStorageUploadScreen())),
-                    action(
-                        Icons.inventory_2_outlined,
-                        tr('প্রশ্ন pack বানাও', 'Build question packs'),
-                        tr('সব বিষয়ের তৈরি pack file storage-এ — download দ্রুত হবে',
-                            'Prebuilt packs for fast download'),
-                        kPrimary,
-                        _buildQuestionPacks),
                     action(
                         Icons.edit_note,
                         tr('নতুন প্রশ্ন যোগ', 'Add a question'),
@@ -1098,8 +1001,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   List<(String, int)> _options(String field, String except) {
     if (field == 'subject') {
       return _optionsRaw(field, except)
-          .where(((String, int) e) => subjectInVersion(e.$1,
-              englishVersion: _englishVersion))
+          .where(((String, int) e) =>
+              subjectInVersion(e.$1, englishVersion: _englishVersion))
           .toList();
     }
     return _optionsRaw(field, except);

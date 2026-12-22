@@ -139,8 +139,7 @@ Map<String, dynamic>? questionPackManifestEntry(
 List<Map<String, dynamic>> decodeQuestionPackRows(String raw) {
   try {
     final Object? decoded = jsonDecode(raw);
-    final Object? rows =
-        decoded is Map ? decoded['questions'] : decoded;
+    final Object? rows = decoded is Map ? decoded['questions'] : decoded;
     if (rows is! List) return <Map<String, dynamic>>[];
     return rows
         .whereType<Map<dynamic, dynamic>>()
@@ -232,8 +231,11 @@ List<String>? packDivisionsFor(int classNo, String subject, String division) {
     ...?sharedSubjectDivisions['$classNo|$subject'],
     // SSC/HSC/Admission: সব বিভাগের row-ই pack-এ আসবে
     // (Admission বাংলা মানবিক/বিজ্ঞান/ব্যবসায় সব নামেই আছে)।
-    if (classNo == 9 || classNo == 11 || classNo == 13)
-      ...const <String>['বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
+    if (classNo == 9 || classNo == 11 || classNo == 13) ...const <String>[
+      'বিজ্ঞান',
+      'মানবিক',
+      'ব্যবসায় শিক্ষা'
+    ],
   }.toList();
 }
 
@@ -243,6 +245,54 @@ bool packZeroIsFailure({
   required bool hasCache,
 }) =>
     fetched + alreadyFetched == 0 && !hasCache;
+
+/// daricomma ধাঁচে pagination (akter, ২০২৬-১২-২২): একবারে
+/// ২৫টা প্রশ্ন database থেকে, নিচে Next/আগের/নম্বর পেজ।
+/// পুরো বিষয় download করে তালিকা দেখানো নয়।
+const int kQuestionsPerPage = 25;
+
+int questionPageCount(int total, {int perPage = kQuestionsPerPage}) =>
+    total <= 0 ? 1 : (total + perPage - 1) ~/ perPage;
+
+int clampQuestionPage(int page, int total, {int perPage = kQuestionsPerPage}) {
+  final int pages = questionPageCount(total, perPage: perPage);
+  if (page < 1) return 1;
+  if (page > pages) return pages;
+  return page;
+}
+
+/// নম্বর পেজের সারি: daricomma-র মতো < 1 2 … শেষ >।
+/// null মানে ellipsis (…).
+List<int?> paginationWindow(int current, int totalPages) {
+  if (totalPages <= 9) {
+    return List<int?>.generate(totalPages, (int i) => i + 1);
+  }
+  final Set<int> keep = <int>{1, 2, totalPages - 1, totalPages};
+  for (int i = current - 2; i <= current + 2; i++) {
+    if (i >= 1 && i <= totalPages) keep.add(i);
+  }
+  final List<int> sorted = keep.toList()..sort();
+  final List<int?> out = <int?>[];
+  int prev = 0;
+  for (final int n in sorted) {
+    if (prev != 0 && n - prev > 1) out.add(null);
+    out.add(n);
+    prev = n;
+  }
+  return out;
+}
+
+/// এক পেজ প্রশ্ন + মোট সংখ্যা (server pagination-এর ফল)।
+class QuestionPageResult {
+  const QuestionPageResult({
+    required this.questions,
+    required this.total,
+    required this.page,
+  });
+  final List<Question> questions;
+  final int total;
+  final int page;
+}
 
 const String _envSupabaseUrl = String.fromEnvironment('EXAMELIA_SUPABASE_URL');
 const String _envSupabaseAnonKey =
@@ -343,7 +393,6 @@ class SavedAccount {
   }
 }
 
-
 /// Session storage যা package নিজে মুছতে পারে না।
 /// supabase_flutter-এর SupabaseAuth signedOut event পেলেই
 /// removePersistedSession() ডাকে — token refresh-এর সাময়িক
@@ -413,6 +462,7 @@ class AuthController extends ChangeNotifier {
   String? lastSyncError;
   DateTime? lastQuestionSyncAt;
   int? serverQuestionCount;
+
   /// সত্যিই নতুন প্রশ্ন আছে কিনা (server count > শেষ দেখা count)।
   /// না থাকলে Home-এ কোনো pill/icon/text-ই নয় (akter)।
   bool hasNewQuestions = false;
@@ -420,8 +470,6 @@ class AuthController extends ChangeNotifier {
   int? serverSubjectCount;
   int? serverChapterCount;
   Future<bool>? _refreshJob;
-  final Set<String> prefetchingClasses = <String>{};
-  final Map<String, Future<void>> _prefetchJobs = <String, Future<void>>{};
   StreamSubscription<AuthState>? _sub;
   Timer? _pushTimer;
   String _lastPushedHash = '';
@@ -509,6 +557,7 @@ class AuthController extends ChangeNotifier {
       await asyncPrefs.setString(_sessionBackupKey, encoded);
     } catch (_) {}
   }
+
   static const String _cachedUidKey = 'examelia_cached_uid_v1';
   String? _cachedUid;
   bool _hasStoredSession = false;
@@ -655,8 +704,8 @@ class AuthController extends ChangeNotifier {
     } catch (_) {}
     try {
       final SharedPreferencesAsync asyncPrefs = SharedPreferencesAsync();
-      cachedSignedIn =
-          cachedSignedIn || (await asyncPrefs.getBool(_cachedSignedInKey) ?? false);
+      cachedSignedIn = cachedSignedIn ||
+          (await asyncPrefs.getBool(_cachedSignedInKey) ?? false);
       _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
     } catch (_) {}
     _hasStoredSession =
@@ -1322,8 +1371,8 @@ class AuthController extends ChangeNotifier {
       {required bool google}) async {
     if (email.isEmpty) return;
     final SavedAccount? prev = savedAccount;
-    final bool same = prev != null &&
-        prev.email.toLowerCase() == email.toLowerCase();
+    final bool same =
+        prev != null && prev.email.toLowerCase() == email.toLowerCase();
     if (!same) {
       try {
         await _secureStorage.delete(key: _savedPasswordKey);
@@ -1371,8 +1420,7 @@ class AuthController extends ChangeNotifier {
     );
     await _persistSessionNow(r.session ?? _db.auth.currentSession);
     await _onSession(r.session ?? _db.auth.currentSession);
-    await _rememberAccountIdentity(
-        (user?.email ?? acc.email).trim(),
+    await _rememberAccountIdentity((user?.email ?? acc.email).trim(),
         google: true);
   }
 
@@ -1519,8 +1567,7 @@ class AuthController extends ChangeNotifier {
     // login পুরনো password দিয়ে fail করত।
     if (savedAccount?.hasSavedPassword ?? false) {
       try {
-        await _secureStorage.write(
-            key: _savedPasswordKey, value: newPassword);
+        await _secureStorage.write(key: _savedPasswordKey, value: newPassword);
       } catch (_) {}
     }
     await signOut();
@@ -1854,11 +1901,11 @@ class AuthController extends ChangeNotifier {
   /// Internet না থাকলে চুপচাপ কিছুই দেখায় না, banner নয়।
   Future<void> checkNewQuestions() async {
     try {
-      final int total = await _exactCountRetry('questions',
-          equals: const <String, Object>{
-            'is_published': true,
-            'is_deleted': false,
-          });
+      final int total =
+          await _exactCountRetry('questions', equals: const <String, Object>{
+        'is_published': true,
+        'is_deleted': false,
+      });
       serverQuestionCount = total;
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final int? seen = prefs.getInt(_seenCountKey);
@@ -2314,6 +2361,7 @@ class AuthController extends ChangeNotifier {
   /// (সাধারণ বিষয় যাতে বাদ না পড়ে; দেখানোর filter client-এই)।
   /// Download চলছে কিনা + কত প্রশ্ন এসেছে (UI spinner-এর জন্য)।
   final ValueNotifier<int> packDownloaded = ValueNotifier<int>(0);
+
   /// (এসেছে, মোট) — download popup-এ percent দেখানোর জন্য।
   final ValueNotifier<(int, int)> packProgress =
       ValueNotifier<(int, int)>((0, 0));
@@ -2321,6 +2369,272 @@ class AuthController extends ChangeNotifier {
       _packJobs.keys.any((String k) =>
           k.startsWith('${normalizeClassNo(classNo)}|') &&
           k.contains('|$subject|'));
+
+  bool _questionPageRpcUsable = true;
+
+  /// Server pagination: এক পেজে ২৫টা প্রশ্ন সরাসরি database
+  /// থেকে (daricomma ধাঁচে, akter ২০২৬-১২-২২)। পুরো বিষয়
+  /// download নয়। আগে RPC examelia_question_page
+  /// (supabase/examelia-pagination-run-once.sql), SQL না চালানো
+  /// থাকলে সরাসরি table query range+count fallback।
+  /// Filter: chapter/source/type/board/year/search server-এই।
+  /// 'admission' source = HSC-তে Admission (13) প্রশ্ন;
+  /// 'english_version' source = EV প্রশ্ন। Reaction/priority/
+  /// rating ফোনের marks — ওগুলো UI local filter-এ থাকে।
+  Future<QuestionPageResult> fetchQuestionPage({
+    required int classNo,
+    required String division,
+    required String subject,
+    required String chapter,
+    required Set<String> sources,
+    required String type,
+    required Set<String> boards,
+    required String year,
+    required String search,
+    required int page,
+  }) async {
+    classNo = normalizeClassNo(classNo);
+    final int wantPage = page < 1 ? 1 : page;
+    if (!await _ensurePackSession()) {
+      throw const PackDownloadException('session');
+    }
+    final bool includeAdmission =
+        classNo == 11 && sources.contains('admission');
+    final List<int> classNos = visibleClassNos(classNo)
+        .where((int c) => c != 13 || includeAdmission || classNo == 13)
+        .toList();
+    List<String> subjects = _subjectVariants(subject);
+    final List<String>? divisions =
+        packDivisionsFor(classNo, subject, division);
+    final List<String> realSources = sources
+        .where((String s) => s != 'admission' && s != 'english_version')
+        .toList();
+    final bool evSubject = isEnglishVersionSubject(subject);
+    final bool onlyEv = evSubject;
+    final bool excludeEv = !evSubject && !sources.contains('english_version');
+    if (excludeEv) {
+      final String? evName = englishVersionName(subject);
+      if (evName != null) {
+        subjects = subjects.where((String x) => x != evName).toList();
+      }
+    }
+    final String q = search.trim();
+    final int offset = (wantPage - 1) * kQuestionsPerPage;
+
+    if (_questionPageRpcUsable) {
+      try {
+        final dynamic res = await _db.rpc<dynamic>(
+          'examelia_question_page',
+          params: <String, dynamic>{
+            'p_classes': classNos,
+            'p_subjects': subjects,
+            'p_divisions': divisions,
+            'p_chapter': chapter,
+            'p_sources': realSources,
+            'p_include_admission': includeAdmission,
+            'p_only_ev': onlyEv,
+            'p_exclude_ev': excludeEv,
+            'p_ev_subject': evSubject ? subject : '',
+            'p_type': type,
+            'p_boards': boards.toList(),
+            'p_year': year,
+            'p_search': q,
+            'p_offset': offset,
+            'p_limit': kQuestionsPerPage,
+          },
+        ).timeout(const Duration(seconds: 25));
+        if (res is List<dynamic>) {
+          int total = 0;
+          final List<Question> out = <Question>[];
+          for (final dynamic r in res) {
+            final Map<String, dynamic> row =
+                Map<String, dynamic>.from(r as Map);
+            total = (row['total_count'] as num?)?.toInt() ?? total;
+            out.add(_questionFromRow(row));
+          }
+          if (out.isEmpty && wantPage > 1) {
+            // শেষ পেজ পেরিয়ে গেলে মোট জানতে প্রথম পেজের count।
+            final QuestionPageResult first = await fetchQuestionPage(
+              classNo: classNo,
+              division: division,
+              subject: subject,
+              chapter: chapter,
+              sources: sources,
+              type: type,
+              boards: boards,
+              year: year,
+              search: search,
+              page: 1,
+            );
+            return QuestionPageResult(
+                questions: out, total: first.total, page: wantPage);
+          }
+          return QuestionPageResult(
+              questions: out, total: total, page: wantPage);
+        }
+        _questionPageRpcUsable = false;
+      } catch (e) {
+        // RPC না থাকলে (SQL না চালানো) fallback; session সমস্যা
+        // হলে fallback-ও 0 দেবে — UI plain বার্তা দেখাবে।
+        _questionPageRpcUsable = false;
+      }
+    }
+
+    // Direct fallback: একই filter, range দিয়ে ২৫টা + exact count।
+    dynamic buildQuery({required bool countOnly}) {
+      dynamic query = countOnly
+          ? _db.from('questions').count(CountOption.exact)
+          : _db.from('questions').select(_qCols);
+      query = query
+          .eq('is_published', true)
+          .eq('is_deleted', false)
+          .inFilter('class_no', classNos)
+          .inFilter('subject', subjects);
+      if (divisions != null) {
+        query = query.inFilter('division', divisions);
+      }
+      if (chapter.isNotEmpty) query = query.eq('chapter', chapter);
+      if (includeAdmission) {
+        // Admission row-র আসল source যাই হোক আসবে; বাকিদের
+        // source filter মিলতে হবে।
+        if (realSources.isNotEmpty) {
+          query =
+              query.or('class_no.eq.13,source.in.(${realSources.join(',')})');
+        }
+      } else if (realSources.isNotEmpty) {
+        query = query.inFilter('source', realSources);
+      }
+      if (onlyEv) {
+        query = query.or(
+            'division.eq.English Version,source_label.ilike.%English Version%,subject.eq.$subject');
+      } else if (excludeEv) {
+        query = query
+            .neq('division', 'English Version')
+            .not('source_label', 'ilike', '%English Version%');
+        final String? evName = englishVersionName(subject);
+        if (evName != null) query = query.neq('subject', evName);
+      }
+      if (type.isNotEmpty) query = query.eq('type', type);
+      if (boards.isNotEmpty) {
+        query = query.eq('source', 'board').inFilter('board', boards.toList());
+      }
+      if (year.isNotEmpty) query = query.eq('year', year);
+      if (q.isNotEmpty) {
+        query = query.ilike(
+            'stem', '%${q.replaceAll('%', '').replaceAll('_', '')}%');
+      }
+      return query;
+    }
+
+    final int total = await (buildQuery(countOnly: true) as Future<int>)
+        .timeout(const Duration(seconds: 25));
+    if (total == 0) {
+      return QuestionPageResult(
+          questions: const <Question>[], total: 0, page: wantPage);
+    }
+    final List<dynamic> rows = await _fetchPage(
+      () => buildQuery(countOnly: false)
+          .order('id')
+          .range(offset, offset + kQuestionsPerPage - 1),
+      attempts: 2,
+    );
+    return QuestionPageResult(
+      questions: rows
+          .map((dynamic r) =>
+              _questionFromRow(Map<String, dynamic>.from(r as Map)))
+          .toList(),
+      total: total,
+      page: wantPage,
+    );
+  }
+
+  /// অধ্যায় download (শুধু অধ্যায় ধরে, বিষয় ধরে নয় —
+  /// akter ২০২৬-১২-২২): percent packProgress-এ আসে,
+  /// শেষ হলে অধ্যায় offline marker বসে।
+  Future<int> downloadChapter(
+    int classNo,
+    String subject,
+    String chapter, {
+    String division = '',
+  }) async {
+    final int n = await downloadPack(classNo, subject,
+        division: division, chapter: chapter);
+    if (n > 0 || Store.instance.hasSubjectQuestions(classNo, subject)) {
+      await Store.instance.markChapterDownloaded(classNo, subject, chapter);
+    }
+    return n;
+  }
+
+  /// Auto প্রশ্নের pool: পুরো বিষয় download না করে database
+  /// থেকে type ধরে কয়েক পেজ (এলোমেলো পেজসহ) এনে cache-এ
+  /// মেশানো হয়; download করা অধ্যায়ের প্রশ্ন আগেই cache-এ
+  /// থাকে। Offline/fail হলে cache দিয়েই চলবে।
+  Future<void> fetchAutoPool({
+    required int classNo,
+    required String division,
+    required String subject,
+    required String chapter,
+    required Set<String> sources,
+    required Map<String, int> counts,
+  }) async {
+    final Set<String> pageSources =
+        sources.contains('') ? _defaultPageSources(classNo, subject) : sources;
+    final List<Question> collected = <Question>[];
+    for (final MapEntry<String, int> e in counts.entries) {
+      if (e.value <= 0) continue;
+      try {
+        final QuestionPageResult first = await fetchQuestionPage(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          chapter: chapter,
+          sources: pageSources,
+          type: e.key,
+          boards: const <String>{},
+          year: '',
+          search: '',
+          page: 1,
+        );
+        collected.addAll(first.questions);
+        final int pages = questionPageCount(first.total);
+        if (pages > 1) {
+          // এলোমেলো আরও কয়েক পেজ: Auto প্রতিবার একই প্রশ্ন নয়।
+          final int seed = DateTime.now().microsecondsSinceEpoch % pages;
+          for (int i = 0; i < 3 && i < pages - 1; i++) {
+            final int pg = 2 + (seed + i * 7) % (pages - 1);
+            final QuestionPageResult more = await fetchQuestionPage(
+              classNo: classNo,
+              division: division,
+              subject: subject,
+              chapter: chapter,
+              sources: pageSources,
+              type: e.key,
+              boards: const <String>{},
+              year: '',
+              search: '',
+              page: pg,
+            );
+            collected.addAll(more.questions);
+          }
+        }
+      } catch (_) {
+        // Offline/session: cache-এর pool দিয়েই Auto চলবে।
+      }
+    }
+    if (collected.isNotEmpty) {
+      await Store.instance.mergeRemotePack(
+          collected, Store.instance.tombstoneIds,
+          subjectPack: true);
+      notifyListeners();
+    }
+  }
+
+  Set<String> _defaultPageSources(int classNo, String subject) {
+    final Set<String> out = Set<String>.of(sourcesForSubject(classNo, subject));
+    if (normalizeClassNo(classNo) == 11) out.add('admission');
+    if (isEnglishVersionSubject(subject)) out.add('english_version');
+    return out;
+  }
 
   Future<int> downloadPack(int classNo, String subject,
       {String division = '', String chapter = ''}) {
@@ -2350,8 +2664,7 @@ class AuthController extends ChangeNotifier {
   /// অধ্যায়ে tap করলেই আবার blocking popup নয়, cache-এর প্রশ্ন
   /// খুলবে আর বাকিটা background-এ আসবে।
   bool packRecentlyFailed(int classNo, String subject) {
-    final int at =
-        _packFailAt['${normalizeClassNo(classNo)}|$subject'] ?? 0;
+    final int at = _packFailAt['${normalizeClassNo(classNo)}|$subject'] ?? 0;
     return DateTime.now().millisecondsSinceEpoch - at <
         const Duration(minutes: 2).inMilliseconds;
   }
@@ -2405,9 +2718,7 @@ class AuthController extends ChangeNotifier {
       );
       if (!usable || forceRefresh) {
         try {
-          await _db.auth
-              .refreshSession()
-              .timeout(const Duration(seconds: 10));
+          await _db.auth.refreshSession().timeout(const Duration(seconds: 10));
         } catch (_) {}
         session = _db.auth.currentSession;
       }
@@ -2473,7 +2784,6 @@ class AuthController extends ChangeNotifier {
     }, attempts: 2);
   }
 
-
   Map<String, dynamic>? _packManifestCache;
   int _packManifestAt = 0;
 
@@ -2485,13 +2795,11 @@ class AuthController extends ChangeNotifier {
       return _packManifestCache;
     }
     try {
-      final http.Response res = await http
-          .get(
-            Uri.parse(
-                '$kSupabaseUrl/storage/v1/object/public/$formulasBucket/$questionPackManifestPath'),
-            headers: <String, String>{'apikey': kSupabaseAnonKey},
-          )
-          .timeout(const Duration(seconds: 10));
+      final http.Response res = await http.get(
+        Uri.parse(
+            '$kSupabaseUrl/storage/v1/object/public/$formulasBucket/$questionPackManifestPath'),
+        headers: <String, String>{'apikey': kSupabaseAnonKey},
+      ).timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) return null;
       final Object? decoded = jsonDecode(utf8.decode(res.bodyBytes));
       if (decoded is! Map) return null;
@@ -2528,8 +2836,8 @@ class AuthController extends ChangeNotifier {
         final http.StreamedResponse response =
             await client.send(request).timeout(const Duration(seconds: 20));
         if (response.statusCode != 200) return null;
-        final int? totalBytes = response.contentLength ??
-            (entry['bytes'] as num?)?.toInt();
+        final int? totalBytes =
+            response.contentLength ?? (entry['bytes'] as num?)?.toInt();
         packProgress.value = (0, totalCount);
         await for (final List<int> chunk
             in response.stream.timeout(const Duration(seconds: 60))) {
@@ -2561,17 +2869,14 @@ class AuthController extends ChangeNotifier {
       // Stamp: কোন pack version নামানো হলো — নতুন pack এলে
       // আবার download চাপলেই নতুনটা নামবে।
       try {
-        final SharedPreferences prefs =
-            await SharedPreferences.getInstance();
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
         final Map<String, dynamic> stamps = <String, dynamic>{};
         final String? raw = prefs.getString(_packStampKey);
         if (raw != null && raw.isNotEmpty) {
           stamps.addAll(jsonDecode(raw) as Map<String, dynamic>);
         }
-        stamps['$classNo|$subject'] =
-            DateTime.now().millisecondsSinceEpoch;
-        stamps['packv|$classNo|$subject'] =
-            (entry['version'] ?? '').toString();
+        stamps['$classNo|$subject'] = DateTime.now().millisecondsSinceEpoch;
+        stamps['packv|$classNo|$subject'] = (entry['version'] ?? '').toString();
         await prefs.setString(_packStampKey, jsonEncode(stamps));
       } catch (_) {}
       return pack.length;
@@ -2610,19 +2915,17 @@ class AuthController extends ChangeNotifier {
       }
     }
     final int version = DateTime.now().millisecondsSinceEpoch;
-    final List<Map<String, dynamic>> manifestPacks =
-        <Map<String, dynamic>>[];
+    final List<Map<String, dynamic>> manifestPacks = <Map<String, dynamic>>[];
     final List<String> failed = <String>[];
     int done = 0;
     int totalQuestions = 0;
     int totalBytes = 0;
     for (final (int classNo, String subject) in jobs) {
       done++;
-      onProgress?.call(done, jobs.length,
-          '${classShortName(classNo)} · $subject');
+      onProgress?.call(
+          done, jobs.length, '${classShortName(classNo)} · $subject');
       try {
-        final List<Map<String, dynamic>> rows =
-            <Map<String, dynamic>>[];
+        final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
         String afterId = '';
         while (true) {
           final List<dynamic> page = await _fetchPackPage(
@@ -2682,8 +2985,8 @@ class AuthController extends ChangeNotifier {
             'generatedAt': DateTime.now().toIso8601String(),
             'packs': manifestPacks,
           }))),
-          fileOptions: const FileOptions(
-              upsert: true, contentType: 'application/json'),
+          fileOptions:
+              const FileOptions(upsert: true, contentType: 'application/json'),
         );
     _packManifestCache = null;
     return <String>[
@@ -2700,13 +3003,16 @@ class AuthController extends ChangeNotifier {
   Future<int> _downloadPack(int classNo, String subject,
       {String division = '', String chapter = ''}) async {
     await Store.instance.load();
-    // প্রথমে তৈরি pack file (একটা file, session/database query
-    // ছাড়াই)। Pack না থাকলে তবেই database পথ।
-    final int? fromPack = await _tryQuestionPackFile(classNo, subject);
-    if (fromPack != null && fromPack > 0) return fromPack;
+    // অধ্যায় download-এ পুরো বিষয়ের pack file নয় — শুধু ওই
+    // অধ্যায় database থেকে (akter, ২০২৬-১২-২২: download
+    // অধ্যায় ধরে ধরে, বিষয় ধরে কখনোই নয়)। Pack file শুধু
+    // পুরনো internal পথে থাকে, user-facing download নয়।
+    if (chapter.isEmpty) {
+      final int? fromPack = await _tryQuestionPackFile(classNo, subject);
+      if (fromPack != null && fromPack > 0) return fromPack;
+    }
     if (!await _ensurePackSession()) {
-      _packFailAt['$classNo|$subject'] =
-          DateTime.now().millisecondsSinceEpoch;
+      _packFailAt['$classNo|$subject'] = DateTime.now().millisecondsSinceEpoch;
       throw const PackDownloadException('session');
     }
     // পুরনো class_no 10/12 row থাকলেও SSC/HSC pack-এ আসবে;
@@ -2791,11 +3097,10 @@ class AuthController extends ChangeNotifier {
     final List<String> knownChapters = chapter.isEmpty
         ? Store.instance.chaptersWithRemote(subject, classNo)
         : <String>[];
-    final List<int> stageSeq = (chapter.isEmpty &&
-            alreadyFetched == 0 &&
-            knownChapters.isNotEmpty)
-        ? <int>[2, 0, 1]
-        : <int>[0, 1, 2];
+    final List<int> stageSeq =
+        (chapter.isEmpty && alreadyFetched == 0 && knownChapters.isNotEmpty)
+            ? <int>[2, 0, 1]
+            : <int>[0, 1, 2];
     int stagePos = 0;
     int stage = stageSeq.first;
     String chapterFilter = chapter;
@@ -2847,6 +3152,7 @@ class AuthController extends ChangeNotifier {
       complete = true;
       return false;
     }
+
     final List<Question> collected = <Question>[];
     int sincePersist = 0;
 
@@ -2879,8 +3185,8 @@ class AuthController extends ChangeNotifier {
         notifyListeners();
       }
       if (chapter.isEmpty && stage != 2) {
-        await _savePackCursor(prefs, cursorKey,
-            markComplete ? '' : lastId, alreadyFetched + fetched);
+        await _savePackCursor(prefs, cursorKey, markComplete ? '' : lastId,
+            alreadyFetched + fetched);
       }
     }
 
@@ -2982,20 +3288,18 @@ class AuthController extends ChangeNotifier {
       // একটাও প্রশ্ন না এলে চুপচাপ ফাঁকা খোলা নয়: plain
       // বার্তা + retry (UI PackDownloadException ধরবে)।
       await flushCollected(markComplete: false);
-      _packFailAt['$classNo|$subject'] =
-          DateTime.now().millisecondsSinceEpoch;
+      _packFailAt['$classNo|$subject'] = DateTime.now().millisecondsSinceEpoch;
       packProgress.value = (alreadyFetched + fetched, packTotal);
       if (packZeroIsFailure(
         fetched: fetched,
         alreadyFetched: alreadyFetched,
         hasCache: Store.instance.hasSubjectQuestions(classNo, subject),
       )) {
-        throw PackDownloadException(
-            _db.auth.currentSession == null
-                ? 'session'
-                : (zeroFailure && countKnown && packTotal == 0
-                    ? 'empty'
-                    : 'network'));
+        throw PackDownloadException(_db.auth.currentSession == null
+            ? 'session'
+            : (zeroFailure && countKnown && packTotal == 0
+                ? 'empty'
+                : 'network'));
       }
       return fetched;
     }
@@ -3061,119 +3365,17 @@ class AuthController extends ChangeNotifier {
   /// বিষয় খুললে background-এ pack টাটকা করে (UI আটকায় না)।
   /// Cache-এ প্রশ্ন থাকলে সঙ্গে সঙ্গে দেখায়, নতুনগুলো এলে মিশে যায়।
   /// ৩০ মিনিটের মধ্যে টানা থাকলে আবার টানে না।
-  void maybeRefreshPack(int classNo, String subject, {String division = ''}) {
-    if (user == null || subject.isEmpty) return;
-    // Download করা বিষয় আবার টানা নয় — শুধু সত্যি নতুন প্রশ্ন
-    // থাকলেই background-এ টাটকা হয়।
-    if (Store.instance.isSubjectDownloaded(classNo, subject) &&
-        !hasNewQuestions) {
-      return;
-    }
-    unawaited(() async {
-      try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        final String? raw = prefs.getString(_packStampKey);
-        if (raw != null && raw.isNotEmpty) {
-          final Map<String, dynamic> stamps =
-              jsonDecode(raw) as Map<String, dynamic>;
-          final int at =
-              (stamps['${normalizeClassNo(classNo)}|$subject'] as num?)
-                      ?.toInt() ??
-                  0;
-          // Cache থাকলে ৬ ঘণ্টার মধ্যে আবার পুরো pack টানা নয়:
-          // আগে ২ মিনিট পরপরই chapter খুললেই পুরো বিষয় আবার
-          // download+merge হতো, app আটকে যেত। নতুন প্রশ্ন
-          // cursor sync-এ এমনিতেই আসে।
-          // আংশিক download (complete marker নেই) stamp-এর
-          // কারণে আটকাবে না — বাকিটা resume হতেই হবে।
-          if (Store.instance.isSubjectDownloaded(classNo, subject) &&
-              Store.instance.hasSubjectQuestions(classNo, subject) &&
-              DateTime.now().millisecondsSinceEpoch - at <
-                  const Duration(hours: 6).inMilliseconds) {
-            return;
-          }
-        }
-        // Navigation/chapter খোলার মুহূর্তে network কাজ নয়:
-        // cache-এর প্রশ্ন আগে দেখাক, refresh একটু পরে।
-        if (Store.instance.hasSubjectQuestions(classNo, subject)) {
-          await Future<void>.delayed(const Duration(seconds: 4));
-        }
-        await downloadPack(classNo, subject, division: division);
-      } catch (_) {
-        // Background কাজ: fail হলে cache-এর প্রশ্নই দেখাবে।
-      }
-    }());
-  }
+  /// আগের background পুরো-বিষয় refresh বন্ধ (akter,
+  /// ২০২৬-১২-২২): প্রশ্ন database থেকে পেজ ধরে আসে,
+  /// download শুধু অধ্যায় ধরে user চাইলে। পুরনো call site
+  /// থাকলেও এটা আর কিছু টানে না।
+  void maybeRefreshPack(int classNo, String subject, {String division = ''}) {}
 
-  /// ক্লাসে tap করলেই ওই ক্লাসের বিষয়গুলোর pack background-এ
-  /// টানা শুরু হয় — বিষয়ের তাক খুলতে খুলতে প্রশ্ন এসে যায়,
-  /// তাই 'Coming' দেখায় না, সরাসরি ঢোকা যায়। Cache-এ যেই
-  /// বিষয়ের প্রশ্ন আছেই সেটা আবার টানা হয় না; ৩০ মিনিটের মধ্যে
-  /// টানা (কিন্তু সত্যিই ফাঁকা) বিষয়ও আবার টানা হয় না।
-  /// একসাথে সর্বোচ্চ ৩টা pack (server-এ চাপ না দিয়ে দ্রুত)।
-  void prefetchClass(int classNo, String division) {
-    if (user == null) return;
-    classNo = normalizeClassNo(classNo);
-    final String key = '$classNo|$division';
-    if (_prefetchJobs.containsKey(key)) return;
-    final Future<void> job = _prefetchClass(classNo, division);
-    _prefetchJobs[key] = job;
-    unawaited(job.whenComplete(() => _prefetchJobs.remove(key)));
-  }
+  /// আগের class prefetch (সব বিষয় background download) বন্ধ:
+  /// বিষয় খুললেই পেজ ধরে প্রশ্ন আসে, আগাম download নয়।
+  void prefetchClass(int classNo, String division) {}
 
-  bool isPrefetchingClass(int classNo, String division) =>
-      prefetchingClasses.contains('${normalizeClassNo(classNo)}|$division');
-
-  Future<void> _prefetchClass(int classNo, String division) async {
-    final String key = '$classNo|$division';
-    prefetchingClasses.add(key);
-    notifyListeners();
-    try {
-      Map<String, dynamic> stamps = <String, dynamic>{};
-      try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        final String? raw = prefs.getString(_packStampKey);
-        if (raw != null && raw.isNotEmpty) {
-          stamps = jsonDecode(raw) as Map<String, dynamic>;
-        }
-      } catch (_) {}
-      final int now = DateTime.now().millisecondsSinceEpoch;
-      final List<String> todo = <String>[];
-      for (final String sub
-          in Store.instance.subjectsWithRemote(classNo, division)) {
-        // English Version tile-এর pack আলাদা টানা নয়: বাংলা
-        // বইয়ের pack-এই EV প্রশ্ন আসে (দ্বিগুণ download নয়)।
-        if (isEnglishVersionSubject(sub)) continue;
-        // পুরো download থাকলেই বাদ; আংশিক থাকলে resume হবে
-        // (আগে কিছু প্রশ্ন থাকলেই বাদ পড়ত, অর্ধেক download
-        // কখনো শেষ হতো না)।
-        if (Store.instance.isSubjectDownloaded(classNo, sub)) continue;
-        final bool has = Store.instance.hasSubjectQuestions(classNo, sub);
-        final int at = (stamps['$classNo|$sub'] as num?)?.toInt() ?? 0;
-        if (has &&
-            now - at < const Duration(hours: 6).inMilliseconds &&
-            !packRecentlyFailed(classNo, sub)) {
-          continue;
-        }
-        todo.add(sub);
-      }
-      for (int i = 0; i < todo.length; i += 3) {
-        final List<String> batch =
-            todo.sublist(i, i + 3 > todo.length ? todo.length : i + 3);
-        await Future.wait(batch.map((String sub) async {
-          try {
-            await downloadPack(classNo, sub, division: division);
-          } catch (_) {
-            // একটা বিষয় fail হলে বাকিগুলো চলবে; ওই বিষয়ে
-            // tap করলে আবার চেষ্টা হবে।
-          }
-        }));
-      }
-    } finally {
-      prefetchingClasses.remove(key);
-      notifyListeners();
-    }
-  }
+  bool isPrefetchingClass(int classNo, String division) => false;
 
   /// সার্ভারে প্রশ্ন খোঁজা (cache-এ সব প্রশ্ন না থাকলেও পাওয়া যায়):
   /// stem-এ ilike, সর্বোচ্চ ২০০টা, cache-এ merge হয়ে তালিকায় আসে।
@@ -3233,12 +3435,11 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       // Server timeout: আগের সেভ করা হিসাবই দেখাও, error নয়।
       try {
-        final SharedPreferences prefs =
-            await SharedPreferences.getInstance();
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
         final String? raw = prefs.getString(_authorCountsCacheKey);
         if (raw != null && raw.isNotEmpty) {
-          return (jsonDecode(raw) as Map<String, dynamic>)
-              .map((String k, dynamic v) =>
+          return (jsonDecode(raw) as Map<String, dynamic>).map(
+              (String k, dynamic v) =>
                   MapEntry<String, int>(k, (v as num).toInt()));
         }
       } catch (_) {}
@@ -3268,9 +3469,8 @@ class AuthController extends ChangeNotifier {
       'deleted': r[2],
       'users': r[3],
     };
-    unawaited(SharedPreferences.getInstance().then(
-        (SharedPreferences prefs) =>
-            prefs.setString(_authorCountsCacheKey, jsonEncode(counts))));
+    unawaited(SharedPreferences.getInstance().then((SharedPreferences prefs) =>
+        prefs.setString(_authorCountsCacheKey, jsonEncode(counts))));
     return counts;
   }
 
@@ -3319,8 +3519,7 @@ class AuthController extends ChangeNotifier {
   static const String _dashCacheKey = 'examelia_dashboard_cache_v1';
 
   /// আগের সেভ করা dashboard (থাকলে) — screen খুললেই দেখানোর জন্য।
-  Future<List<DashboardRow>?> cachedDashboardRows() =>
-      _loadDashboardCache();
+  Future<List<DashboardRow>?> cachedDashboardRows() => _loadDashboardCache();
 
   Future<List<DashboardRow>> _dashboardRpcOnce() async {
     final dynamic res = await _db
@@ -3346,8 +3545,9 @@ class AuthController extends ChangeNotifier {
         try {
           final dynamic res = await _db.rpc<dynamic>(
               'examelia_dashboard_counts_class',
-              params: <String, dynamic>{'p_class': c}).timeout(
-              const Duration(seconds: 55));
+              params: <String, dynamic>{
+                'p_class': c
+              }).timeout(const Duration(seconds: 55));
           rows = _dashboardRowsFromRpc(res);
         } catch (_) {
           if (attempt == 0) {
@@ -5238,24 +5438,23 @@ Future<String?> _downloadPackStreaming(
     final String token =
         Supabase.instance.client.auth.currentSession?.accessToken ??
             kSupabaseAnonKey;
-    final Uri uri = Uri.parse(
-        '$kSupabaseUrl/storage/v1/object/examelia-formulas/$path');
+    final Uri uri =
+        Uri.parse('$kSupabaseUrl/storage/v1/object/examelia-formulas/$path');
     final http.Client client = http.Client();
     try {
       final http.Request request = http.Request('GET', uri)
         ..headers['apikey'] = kSupabaseAnonKey
         ..headers['Authorization'] = 'Bearer $token';
-      final http.StreamedResponse response = await client
-          .send(request)
-          .timeout(const Duration(seconds: 20));
+      final http.StreamedResponse response =
+          await client.send(request).timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         throw Exception('pack download ${response.statusCode}');
       }
       final int? total = response.contentLength;
       final List<int> bytes = <int>[];
       onProgress?.call(0, total);
-      await for (final List<int> chunk in response.stream
-          .timeout(const Duration(seconds: 30))) {
+      await for (final List<int> chunk
+          in response.stream.timeout(const Duration(seconds: 30))) {
         bytes.addAll(chunk);
         onProgress?.call(bytes.length, total);
       }
