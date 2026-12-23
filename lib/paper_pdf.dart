@@ -38,6 +38,8 @@ class PaperFormat {
   int optionsPerRow = 2;
   int marginLevel = 1;
   bool boldStem = false;
+  bool italicStem = false;
+  bool underlineStem = false;
   bool pageNumber = true;
   bool boardTag = true;
 
@@ -74,6 +76,8 @@ class PaperFormat {
         f.optionsPerRow = (j['optionsPerRow'] as num?)?.toInt() ?? 2;
         f.marginLevel = (j['marginLevel'] as num?)?.toInt() ?? 1;
         f.boldStem = j['boldStem'] == true;
+        f.italicStem = j['italicStem'] == true;
+        f.underlineStem = j['underlineStem'] == true;
         f.pageNumber = j['pageNumber'] != false;
         f.boardTag = j['boardTag'] != false;
       }
@@ -95,6 +99,8 @@ class PaperFormat {
         'optionsPerRow': optionsPerRow,
         'marginLevel': marginLevel,
         'boldStem': boldStem,
+        'italicStem': italicStem,
+        'underlineStem': underlineStem,
         'pageNumber': pageNumber,
         'boardTag': boardTag,
       }),
@@ -148,7 +154,13 @@ double paperColumnInnerWidth(PaperFormat f) {
   return content / f.columns.clamp(1, 4) - 11;
 }
 
-TextStyle _paperTextStyle(PaperFormat f, {double? fontSize, FontWeight? w}) {
+/// প্রশ্নপত্রের normal লেখা: Word-এর সাধারণ লেখার মতো সামান্য
+/// গাঢ় (w500), পুরোপুরি bold নয়। Bold চালু হলে w700।
+const FontWeight paperNormalWeight = FontWeight.w500;
+const FontWeight paperBoldWeight = FontWeight.w700;
+
+TextStyle _paperTextStyle(PaperFormat f,
+    {double? fontSize, FontWeight? w, bool? italic, bool? underline}) {
   return TextStyle(
     // MathText DefaultTextStyle merge করে letterSpacing 0.25 পায়;
     // মাপেও সেটা না থাকলে line wrap মিলত না, পেজ উপচে পড়ত।
@@ -156,7 +168,18 @@ TextStyle _paperTextStyle(PaperFormat f, {double? fontSize, FontWeight? w}) {
     fontSize: fontSize ?? f.fontSize,
     color: Colors.black,
     height: f.lineHeight,
-    fontWeight: w ?? FontWeight.w400,
+    fontWeight: w ?? paperNormalWeight,
+    fontStyle: (italic ?? false) ? FontStyle.italic : FontStyle.normal,
+    decoration:
+        (underline ?? false) ? TextDecoration.underline : TextDecoration.none,
+    // SolaimanLipi-তে একটাই weight: normal (w500) লেখা Word-এর
+    // মতো সামান্য গাঢ় দেখাতে হালকা ink-shadow, layout/height
+    // বদলায় না বলে pagination আগের মতোই থাকে। Bold-এ লাগে না।
+    shadows: (w ?? paperNormalWeight) == paperNormalWeight
+        ? const <Shadow>[
+            Shadow(color: Color(0x73000000), blurRadius: 0.55)
+          ]
+        : null,
     fontFamily: 'LiberationSerif',
     fontFamilyFallback: const <String>[
       'SolaimanLipi',
@@ -164,6 +187,56 @@ TextStyle _paperTextStyle(PaperFormat f, {double? fontSize, FontWeight? w}) {
       'Noto Serif Bengali',
       'Noto Sans Bengali',
       'serif',
+    ],
+  );
+}
+
+/// প্রশ্নের মূল লেখার style (preview/PDF/height মাপ — সব একই)।
+TextStyle paperStemStyle(PaperFormat f) => _paperTextStyle(f,
+    w: f.boldStem ? paperBoldWeight : paperNormalWeight,
+    italic: f.italicStem,
+    underline: f.underlineStem);
+
+/// MCQ অপশনের style: normal গাঢ়, Italic/Underline toggle মানে।
+TextStyle paperOptionStyle(PaperFormat f) => _paperTextStyle(f,
+    fontSize: f.fontSize - 1,
+    italic: f.italicStem,
+    underline: f.underlineStem);
+
+/// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন: গোল বৃত্তের ভেতরে ক/খ/গ/ঘ
+/// বা A/B/C/D — "ক." ফোঁটা-স্টাইল নয়।
+double paperOptionCircleSize(PaperFormat f) => f.fontSize + 4;
+
+Widget paperOptionWidget(String letter, String text, PaperFormat f) {
+  final double d = paperOptionCircleSize(f);
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Container(
+        width: d,
+        height: d,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.black, width: 1.1),
+        ),
+        child: Text(letter,
+            style: TextStyle(
+              fontSize: f.fontSize - 3.5,
+              height: 1,
+              color: Colors.black,
+              fontWeight: FontWeight.w600,
+              fontFamily: 'LiberationSerif',
+              fontFamilyFallback: const <String>['SolaimanLipi'],
+            )),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: MathText(text,
+            style: paperOptionStyle(f),
+            textAlign: TextAlign.justify,
+            exactStyle: true),
+      ),
     ],
   );
 }
@@ -292,7 +365,7 @@ PlaceholderDimensions _placeholderFor(WidgetSpan span, TextStyle style) {
 double paperTextHeight(String text, TextStyle style, double width) {
   if (text.trim().isEmpty || width <= 0) return 0;
   final String key =
-      '${width.round()}|${style.fontSize}|${style.height}|${style.fontWeight?.value}|$text';
+      '${width.round()}|${style.fontSize}|${style.height}|${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|$text';
   final double? hit = _paperTextHeightCache.remove(key);
   if (hit != null) {
     _paperTextHeightCache[key] = hit;
@@ -315,7 +388,9 @@ double paperTextHeight(String text, TextStyle style, double width) {
     }
     if (part.trim().isEmpty) continue;
     final String display = formatCqStem(part.trim());
-    final List<InlineSpan> spans = mathSpans(display, style);
+    final String plain =
+        markupSegments(display).map((MarkupSegment e) => e.text).join();
+    final List<InlineSpan> spans = mathSpans(plain, style);
     final List<WidgetSpan> widgets = <WidgetSpan>[];
     for (final InlineSpan e in spans) {
       _collectWidgetSpans(e, widgets);
@@ -423,8 +498,8 @@ double paperQuestionHeight(Question q, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final double colW = paperColumnInnerWidth(f);
   final TextStyle stemStyle =
-      _paperTextStyle(f, w: f.boldStem ? FontWeight.w700 : FontWeight.w400);
-  final TextStyle smallStyle = _paperTextStyle(f, fontSize: f.fontSize - 1);
+      paperStemStyle(f);
+  final TextStyle smallStyle = paperOptionStyle(f);
   // Serial "১২. " জায়গা নেয়; tag একই line-এ বসলে stem সরু হয়,
   // না বসলে tag আলাদা line নেয় (widget-এর নিয়ম হুবহু)।
   double stemW = colW - 34; // serial-এর fixed জায়গা (widget-এর মতো)
@@ -479,17 +554,16 @@ double paperQuestionHeight(Question q, PaperFormat f,
   if (!answerOnly && q.options.isNotEmpty) {
     final double optW = paperOptionWidth(f);
     final int perRow = paperOptionsPerRow(f);
-    final List<String> letters = optionLetters();
     h += 6;
     for (int r = 0; r < q.options.length; r += perRow) {
       double rowH = 0;
       for (int j = r; j < math.min(r + perRow, q.options.length); j++) {
-        final String letter =
-            j < letters.length ? letters[j] : numStr(j + 1);
         rowH = math.max(
             rowH,
-            paperTextHeight(
-                '$letter. ${q.options[j]}', smallStyle, optW));
+            math.max(
+                paperOptionCircleSize(f),
+                paperTextHeight(q.options[j], smallStyle,
+                    optW - paperOptionCircleSize(f) - 6)));
       }
       h += rowH + (r > 0 ? 4 : 0);
     }
@@ -543,8 +617,9 @@ Widget paperHeaderWidget(Map<String, String> h,
       (show == null || show[k] != false) && (h[k] ?? '').isNotEmpty;
   const TextStyle black = TextStyle(
     color: Colors.black,
+    fontWeight: paperNormalWeight,
     fontFamily: 'LiberationSerif',
-    fontFamilyFallback: <String>['SolaimanLipi'],
+    fontFamilyFallback: <String>['SolaimanLipi', 'HindSiliguri'],
   );
   final String subjectClass = <String>[
     if (visible('subject')) h['subject']!,
@@ -679,12 +754,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final List<String> letters = optionLetters();
   final double optW = paperOptionWidth(f);
-  final TextStyle stemStyle = TextStyle(
-    fontSize: f.fontSize,
-    color: Colors.black,
-    height: f.lineHeight,
-    fontWeight: f.boldStem ? FontWeight.w700 : FontWeight.w400,
-  );
+  final TextStyle stemStyle = paperStemStyle(f);
   final TextStyle marksStyle = TextStyle(
     fontSize: f.fontSize,
     color: Colors.black,
@@ -713,6 +783,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
         text,
         style: style ?? stemStyle,
         textAlign: TextAlign.justify,
+        exactStyle: true,
       );
 
   final (String stimulus, List<(String, String, String)> cqParts) =
@@ -806,14 +877,10 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                 q.options.length,
                 (int j) => SizedBox(
                   width: optW,
-                  child: MathText(
-                    '${j < letters.length ? letters[j] : numStr(j + 1)}. ${q.options[j]}',
-                    style: TextStyle(
-                        fontSize: f.fontSize - 1,
-                        color: Colors.black,
-                        height: f.lineHeight),
-                    textAlign: TextAlign.justify,
-                  ),
+                  child: paperOptionWidget(
+                      j < letters.length ? letters[j] : numStr(j + 1),
+                      q.options[j],
+                      f),
                 ),
               ),
             ),
@@ -831,7 +898,8 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                     color: Colors.black,
                     fontWeight: FontWeight.w600,
                     height: f.lineHeight),
-                textAlign: TextAlign.justify),
+                textAlign: TextAlign.justify,
+                exactStyle: true),
           ),
       ],
     ),
@@ -1125,7 +1193,7 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final double colW = paperColumnInnerWidth(f);
   final TextStyle stemStyle =
-      _paperTextStyle(f, w: f.boldStem ? FontWeight.w700 : FontWeight.w400);
+      paperStemStyle(f);
   double h = 0;
   switch (b.kind) {
     case 'heading':
@@ -1177,20 +1245,18 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
     case 'options':
       final double optW = paperOptionWidth(f);
       final int perRow = paperOptionsPerRow(f);
-      final TextStyle smallStyle =
-          _paperTextStyle(f, fontSize: f.fontSize - 1);
-      final List<String> letters = optionLetters();
+      final TextStyle smallStyle = paperOptionStyle(f);
       h = b.continuation ? 0 : 6;
       for (int r = 0; r < b.optionCount; r += perRow) {
         double rowH = 0;
         for (int j = r; j < math.min(r + perRow, b.optionCount); j++) {
           final int idx = b.optionStart + j;
-          final String letter =
-              idx < letters.length ? letters[idx] : numStr(idx + 1);
           rowH = math.max(
               rowH,
-              paperTextHeight(
-                  '$letter. ${b.q.options[idx]}', smallStyle, optW));
+              math.max(
+                  paperOptionCircleSize(f),
+                  paperTextHeight(b.q.options[idx], smallStyle,
+                      optW - paperOptionCircleSize(f) - 6)));
         }
         h += rowH + (r > 0 ? 4 : 0);
       }
@@ -1427,12 +1493,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
 Widget paperBlockWidget(PaperBlock b, PaperFormat f,
     {bool answerOnly = false}) {
   const double serialW = 34;
-  final TextStyle stemStyle = TextStyle(
-    fontSize: f.fontSize,
-    color: Colors.black,
-    height: f.lineHeight,
-    fontWeight: f.boldStem ? FontWeight.w700 : FontWeight.w400,
-  );
+  final TextStyle stemStyle = paperStemStyle(f);
   final TextStyle marksStyle = TextStyle(
     fontSize: f.fontSize,
     color: Colors.black,
@@ -1440,8 +1501,10 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
     fontFamily: 'LiberationSerif',
     fontFamilyFallback: const <String>['SolaimanLipi'],
   );
-  Widget justified(String text, {TextStyle? style}) =>
-      MathText(text, style: style ?? stemStyle, textAlign: TextAlign.justify);
+  Widget justified(String text, {TextStyle? style}) => MathText(text,
+      style: style ?? stemStyle,
+      textAlign: TextAlign.justify,
+      exactStyle: true);
   final Widget inner = switch (b.kind) {
     'heading' => Padding(
         padding: const EdgeInsets.only(top: 4, bottom: 8),
@@ -1485,14 +1548,10 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
             final List<String> letters = optionLetters();
             return SizedBox(
               width: paperOptionWidth(f),
-              child: MathText(
-                '${idx < letters.length ? letters[idx] : numStr(idx + 1)}. ${b.q.options[idx]}',
-                style: TextStyle(
-                    fontSize: f.fontSize - 1,
-                    color: Colors.black,
-                    height: f.lineHeight),
-                textAlign: TextAlign.justify,
-              ),
+              child: paperOptionWidget(
+                  idx < letters.length ? letters[idx] : numStr(idx + 1),
+                  b.q.options[idx],
+                  f),
             );
           }),
         ),
@@ -1505,7 +1564,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
                 color: Colors.black,
                 fontWeight: FontWeight.w600,
                 height: f.lineHeight),
-            textAlign: TextAlign.justify),
+            textAlign: TextAlign.justify,
+            exactStyle: true),
       ),
     _ => LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
         final String tag = b.continuation ? '' : paperSourceTag(b.q, f);

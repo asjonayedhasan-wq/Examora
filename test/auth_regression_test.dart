@@ -51,7 +51,7 @@ void main() {
     // Recover fail (weak internet) হলে login page নয়, retry হয়।
     expect(src, contains('_scheduleRecoverRetry'));
     expect(src, contains('SharedPreferencesAsync'));
-    expect(src, contains('candidates.take(1)'));
+    expect(src, contains('candidates.toSet()'));
     // পুরনো session নতুনটাকে overwrite করতে পারে না।
     expect(src, contains('_expiresOf(existing.first)'));
     // একই account আগে এই ফোনে ঢুকে থাকলে setup gate আবার নয়।

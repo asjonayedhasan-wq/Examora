@@ -24,6 +24,8 @@ class MathText extends StatelessWidget {
     this.maxLines,
     this.overflow,
     this.textAlign,
+    this.formula = false,
+    this.exactStyle = false,
   });
 
   final String text;
@@ -31,6 +33,15 @@ class MathText extends StatelessWidget {
   final int? maxLines;
   final TextOverflow? overflow;
   final TextAlign? textAlign;
+
+  /// সূত্র card: পুরো লেখাটাই সূত্র, তাই = না থাকলেও বাংলা
+  /// অনুপাত (চলতি সম্পদ/চলতি দায়) stacked ভগ্নাংশ হবে।
+  final bool formula;
+
+  /// প্রশ্নপত্র: দেওয়া weight/style হুবহু থাকবে — normal সামান্য
+  /// গাঢ় (w500), Bold পুরোপুরি bold (w700), Italic/Underline
+  /// কাটা যাবে না। App-এর তালিকায় আগের মতোই হালকা cap থাকে।
+  final bool exactStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +54,7 @@ class MathText extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           if (clean.isNotEmpty)
-            MathText(clean, style: style, textAlign: textAlign),
+            MathText(clean, style: style, textAlign: textAlign, exactStyle: exactStyle),
           for (final String f in figs) QuestionFigure(f),
         ],
       );
@@ -92,7 +103,7 @@ class MathText extends StatelessWidget {
           ));
         } else if (part.trim().isNotEmpty) {
           children.add(MathText(part.trim(),
-              style: style, textAlign: textAlign));
+              style: style, textAlign: textAlign, exactStyle: exactStyle));
         }
       }
       return Column(
@@ -112,7 +123,7 @@ class MathText extends StatelessWidget {
     // fallback-এ SolaimanLipi। স্বাভাবিক ওজন, line height বেশি।
     final FontWeight w = base.fontWeight ?? FontWeight.normal;
     final effective = base.copyWith(
-      fontStyle: FontStyle.normal,
+      fontStyle: exactStyle ? (base.fontStyle ?? FontStyle.normal) : FontStyle.normal,
       fontSize: fontSize,
       fontFamily: 'LiberationSerif',
       fontFamilyFallback: const <String>[
@@ -122,13 +133,26 @@ class MathText extends StatelessWidget {
         'Noto Sans Bengali',
         'serif',
       ],
-      fontWeight: w.value > FontWeight.w500.value ? FontWeight.w500 : w,
+      fontWeight: exactStyle
+          ? w
+          : (w.value > FontWeight.w500.value ? FontWeight.w500 : w),
       height: base.height ?? 1.55,
       color: base.color ?? Theme.of(context).colorScheme.onSurface,
     );
     return RichText(
-      text: TextSpan(
-          style: effective, children: mathSpans(displayText, effective)),
+      text: TextSpan(style: effective, children: <InlineSpan>[
+        for (final MarkupSegment seg in markupSegments(displayText))
+          ...mathSpans(
+            seg.text,
+            effective.copyWith(
+              fontWeight: seg.bold ? FontWeight.w700 : effective.fontWeight,
+              fontStyle: seg.italic ? FontStyle.italic : effective.fontStyle,
+              decoration:
+                  seg.underline ? TextDecoration.underline : effective.decoration,
+            ),
+            equationContext: formula ? true : null,
+          ),
+      ]),
       maxLines: maxLines,
       overflow: overflow ?? TextOverflow.clip,
       textAlign: textAlign ?? TextAlign.start,
@@ -136,6 +160,62 @@ class MathText extends StatelessWidget {
       textScaler: TextScaler.noScaling,
     );
   }
+}
+
+
+/// Edit-এ B/I/U বাটনে বসানো চিহ্ন: **bold**, *italic*, __underline__।
+/// নির্দিষ্ট প্রশ্ন/লেখার অংশেই কাজ করে। গুণের * (2*3*4, a*b*c)
+/// চিহ্ন ধরা হয় না — italic-এর ভেতরে অন্তত ২ অক্ষরের লেখা লাগবে
+/// আর শুধু সংখ্যা/চিহ্ন হলে সাধারণ লেখাই থাকবে।
+class MarkupSegment {
+  const MarkupSegment(this.text,
+      {this.bold = false, this.italic = false, this.underline = false});
+  final String text;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+}
+
+List<MarkupSegment> markupSegments(String text) {
+  final RegExp re = RegExp(
+      r'\*\*([^*\n]+)\*\*|__([^_\n]+)__|(?<!\*)\*([^*\n]+)\*(?!\*)');
+  final List<MarkupSegment> out = <MarkupSegment>[];
+  int last = 0;
+  for (final RegExpMatch m in re.allMatches(text)) {
+    final bool isBold = m.group(1) != null;
+    final bool isUnderline = m.group(2) != null;
+    final String inner = m.group(1) ?? m.group(2) ?? m.group(3)!;
+    final bool italicOk = inner.trim().length >= 2 &&
+        RegExp(r'[\u0980-\u09FEA-Za-z]').hasMatch(inner);
+    if (!isBold && !isUnderline && !italicOk) continue;
+    if (m.start > last) out.add(MarkupSegment(text.substring(last, m.start)));
+    out.add(MarkupSegment(inner,
+        bold: isBold, underline: isUnderline, italic: !isBold && !isUnderline));
+    last = m.end;
+  }
+  if (last < text.length) out.add(MarkupSegment(text.substring(last)));
+  if (out.isEmpty) out.add(MarkupSegment(text));
+  return out;
+}
+
+/// Edit form-এর B/I/U বাটন: select করা লেখা চিহ্নে মুড়ে দেয়,
+/// select না থাকলে মাঝখানে লেখার জায়গাসহ বসায়।
+void wrapSelectionWithMarkup(
+    TextEditingController controller, String marker, String placeholder) {
+  final TextSelection sel = controller.selection;
+  final String text = controller.text;
+  final int start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+  final int end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+  final String inner =
+      end > start ? text.substring(start, end) : placeholder;
+  final String next =
+      '${text.substring(0, start)}$marker$inner$marker${text.substring(end)}';
+  controller.value = TextEditingValue(
+    text: next,
+    selection: TextSelection(
+        baseOffset: start + marker.length,
+        extentOffset: start + marker.length + inner.length),
+  );
 }
 
 /// CQ (সৃজনশীল) stem formatting: the উদ্দীপক stays as the first
@@ -218,9 +298,11 @@ final Map<String, List<InlineSpan>> _mathSpanCache =
     <String, List<InlineSpan>>{};
 const int _mathSpanCacheMax = 400;
 
-List<InlineSpan> mathSpans(String text, TextStyle style) {
+List<InlineSpan> mathSpans(String text, TextStyle style,
+    {bool? equationContext}) {
   final String key = '${style.fontSize}|${style.color?.toARGB32()}|'
-      '${style.fontWeight?.value}|${style.fontFamily}|${style.height}|$text';
+      '${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|'
+      '${style.fontFamily}|${style.height}|$equationContext|$text';
   final List<InlineSpan>? hit = _mathSpanCache.remove(key);
   if (hit != null) {
     _mathSpanCache[key] = hit; // সবচেয়ে নতুন হিসেবে রাখা
@@ -228,7 +310,7 @@ List<InlineSpan> mathSpans(String text, TextStyle style) {
   }
   List<InlineSpan> spans;
   try {
-    spans = _Parser(text, style).parse();
+    spans = _Parser(text, style, equationContext: equationContext).parse();
   } catch (_) {
     // Never throw on weird input — plain text is always acceptable.
     spans = [TextSpan(text: text, style: style)];
@@ -262,14 +344,21 @@ class _Item {
 }
 
 class _Parser {
-  _Parser(this.s, TextStyle style)
-      : plainStyle = style.copyWith(fontSize: style.fontSize ?? 14),
+  _Parser(this.s, TextStyle style, {bool? equationContext})
+      : equationContext =
+            equationContext ?? (s.contains('=') || s.contains('%')),
+        plainStyle = style.copyWith(fontSize: style.fontSize ?? 14),
         fontSize = style.fontSize ?? 14 {
     mathStyle = _mathStyle(plainStyle);
     mathVarStyle = mathStyle.copyWith(fontStyle: FontStyle.normal);
   }
 
   final String s;
+
+  /// Equation context (= / % আছে): বাংলা শব্দের ভগ্নাংশও
+  /// (লম্ব/অতিভুজ) stacked হবে। Bracket-এর ভেতরেও এই
+  /// context থাকে, নইলে (লাভ/ক্রয়মূল্য) slash থেকে যেত।
+  final bool equationContext;
   final TextStyle plainStyle;
   final double fontSize;
   late final TextStyle mathStyle;
@@ -303,7 +392,7 @@ class _Parser {
     while (i < s.length) {
       final c = s[i];
       if (c == '/' || c == '⁄' || c == '∕') {
-        if (!_tryFraction(items)) {
+        if (!_tryFraction(items) && !_tryBengaliFraction(items)) {
           items.add(_Item(
             TextSpan(text: c, style: plainStyle),
             _Kind.operator,
@@ -323,6 +412,8 @@ class _Parser {
           ));
           i++;
         }
+      } else if (_tryLim(items) || _tryBinomial(items)) {
+        // lim / binomial item যোগ হয়েছে।
       } else {
         items.add(_nextItem(items));
       }
@@ -363,7 +454,11 @@ class _Parser {
       return _Item(TextSpan(text: c, style: plainStyle), _Kind.text, c);
     }
 
-    if (c == '|' && (previous.isEmpty || previous.last.kind != _Kind.operand)) {
+    if (c == '|' &&
+        (previous.isEmpty ||
+            previous.last.kind != _Kind.operand ||
+            previous.last.raw == 'Σ' ||
+            previous.last.raw == '∫')) {
       final group = _tryBarGroup();
       if (group != null) return group;
     }
@@ -388,7 +483,11 @@ class _Parser {
       i++;
       _absorbCombiningMarks();
       final raw = s.substring(start, i);
-      return _Item(TextSpan(text: raw, style: mathStyle), _Kind.operand, raw);
+      // ∫ / Σ বইয়ের মতো একটু বড়।
+      final TextStyle st = (c == '∫' || c == '∮' || c == 'Σ')
+          ? mathStyle.copyWith(fontSize: fontSize * 1.18, height: 1.0)
+          : mathStyle;
+      return _Item(TextSpan(text: raw, style: st), _Kind.operand, raw);
     }
 
     if (c == '!') {
@@ -515,7 +614,12 @@ class _Parser {
     if (end == null) return null;
     final innerRaw = s.substring(start + 1, end);
     i = end + 1;
-    final inner = _Parser(innerRaw, plainStyle).parse();
+    // Matrix: [a b; c d] / (a b; c d) — সারি ; দিয়ে, কলাম
+    // space দিয়ে; এক লাইনে নয়, bracket-এর ভেতরে সারি-কলাম
+    // আকারে (akter, ২০২৬-১২-২৩)।
+    final _Item? matrix = _matrixItem(innerRaw, '|', start);
+    if (matrix != null) return matrix;
+    final inner = _Parser(innerRaw, plainStyle, equationContext: equationContext).parse();
     return _Item(
       TextSpan(
         style: mathStyle,
@@ -538,7 +642,12 @@ class _Parser {
     if (end <= start + 1) return null;
     final innerRaw = s.substring(start + 1, end);
     i = end + 1;
-    final inner = _Parser(innerRaw, plainStyle).parse();
+    // Matrix: [a b; c d] / (a b; c d) — সারি ; দিয়ে, কলাম
+    // space দিয়ে; এক লাইনে নয়, bracket-এর ভেতরে সারি-কলাম
+    // আকারে (akter, ২০২৬-১২-২৩)।
+    final _Item? matrix = _matrixItem(innerRaw, '|', start);
+    if (matrix != null) return matrix;
+    final inner = _Parser(innerRaw, plainStyle, equationContext: equationContext).parse();
     return _Item(
       TextSpan(
         style: mathStyle,
@@ -569,6 +678,266 @@ class _Parser {
       }
     }
     return null;
+  }
+
+
+  bool _hasBengali(String t) =>
+      t.codeUnits.any((int u) => u >= 0x0980 && u <= 0x09FE);
+
+  /// বাংলা শব্দের ভগ্নাংশ: sinθ=লম্ব/অতিভুজ, (লাভ/ক্রয়মূল্য)×100%,
+  /// গড়=যোগফল/সংখ্যা — slash নয়, ওপরে-নিচে stacked।
+  /// শুধু equation context-এ, যাতে সাধারণ লেখার তেল/চর্বি
+  /// জাতীয় slash ভগ্নাংশ না হয়ে যায়।
+  bool _tryBengaliFraction(List<_Item> items) {
+    if (!equationContext) return false;
+    // রাসায়নিক বিক্রিয়া (তেল/চর্বি+NaOH→...) ভগ্নাংশ নয়।
+    if (s.contains('→') && !s.contains('=') && !s.contains('%')) {
+      return false;
+    }
+    final int slash = i;
+    var j = slash + 1;
+    while (j < s.length && s[j] == ' ') {
+      j++;
+    }
+    if (j >= s.length) return false;
+    // Denominator: বাংলা/সংখ্যা/Latin মেশানো phrase, থামবে
+    // ) × = , ; — ÷ + এ।
+    var k = j;
+    String denominatorRaw;
+    if (s[j] == '(' || s[j] == '[') {
+      final int? close = _matchingClose(j);
+      if (close == null) return false;
+      denominatorRaw = s.substring(j + 1, close).trim();
+      k = close + 1;
+    } else {
+      while (k < s.length && !')×=,;—÷+'.contains(s[k])) {
+        k++;
+      }
+      denominatorRaw = s.substring(j, k).trim();
+    }
+    if (denominatorRaw.isEmpty) return false;
+    // Numerator: slash-এর ঠিক আগের phrase (operator-এ থামে)।
+    var end = items.length;
+    while (end > 0 && items[end - 1].kind == _Kind.space) {
+      end--;
+    }
+    var begin = end;
+    while (begin > 0 &&
+        items[begin - 1].kind != _Kind.operator) {
+      begin--;
+    }
+    if (begin == end) return false;
+    final List<_Item> numeratorItems = items.sublist(begin, end);
+    final String numeratorRaw = numeratorItems.length == 1
+        ? (numeratorItems.single.innerRaw ?? numeratorItems.single.raw)
+        : numeratorItems.map((_Item e) => e.raw).join().trim();
+    final bool numBn = _hasBengali(numeratorRaw);
+    final bool denBn = _hasBengali(denominatorRaw);
+    if (!numBn && !denBn) return false;
+    if (!denBn &&
+        denominatorRaw.length > 2 &&
+        !RegExp(r'^[0-9০-৯]+$').hasMatch(denominatorRaw) &&
+        !RegExp(r'^[A-Za-z]+$').hasMatch(denominatorRaw)) {
+      return false;
+    }
+    // 365/প্রাপ্য আবর্তন, EBIT/সুদ ব্যয় — numerator সংখ্যা/Latin
+    // হলেও denominator বাংলা হলে ভগ্নাংশ।
+    if (!numBn &&
+        !RegExp(r'^[0-9০-৯A-Za-z().\-− ]+$').hasMatch(numeratorRaw)) {
+      return false;
+    }
+    // Denominator-এর শেষে বন্ধনীর ব্যাখ্যা থাকলে (সময় (মিনিট))
+    // সেটা ভগ্নাংশের ভেতরেই থাকবে — বইয়েও তাই।
+    i = k;
+    final InlineSpan fraction =
+        _fractionSpan(numeratorRaw.trim(), denominatorRaw);
+    items.removeRange(begin, items.length);
+    items.add(_Item(fraction, _Kind.operand, s.substring(0, i)));
+    return true;
+  }
+
+  /// lim(x→0) — lim-এর নিচে ছোট করে (x→0), বইয়ের মতো।
+  bool _tryLim(List<_Item> items) {
+    if (!s.startsWith('lim', i)) return false;
+    var j = i + 3;
+    while (j < s.length && s[j] == ' ') {
+      j++;
+    }
+    if (j >= s.length || s[j] != '(') return false;
+    final int? end = _matchingClose(j);
+    if (end == null) return false;
+    final String inner = s.substring(j + 1, end);
+    if (!inner.contains('→')) return false;
+    final int start = i;
+    i = end + 1;
+    final TextStyle small = plainStyle.copyWith(
+        fontSize: fontSize * 0.62, height: 1.0);
+    items.add(_Item(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text('lim',
+                style: mathStyle.copyWith(height: 1.0),
+                textScaler: TextScaler.noScaling),
+            RichText(
+              text: TextSpan(
+                style: small,
+                children: _Parser(inner, small, equationContext: true)
+                    .parse(),
+              ),
+              softWrap: false,
+              textScaler: TextScaler.noScaling,
+            ),
+          ],
+        ),
+      ),
+      _Kind.text,
+      s.substring(start, i),
+    ));
+    return true;
+  }
+
+  /// ⁿCᵣ — binomial coefficient বইয়ের মতো বন্ধনীতে ওপরে n,
+  /// নিচে r (C ছাড়া)।
+  bool _tryBinomial(List<_Item> items) {
+    if (i + 2 >= s.length) return false;
+    final String? top = _superscripts[s[i]];
+    if (top == null || s[i + 1] != 'C') return false;
+    final String? bottom = _subscripts[s[i + 2]];
+    if (bottom == null) return false;
+    final int start = i;
+    i += 3;
+    // ⁿCₙ₋ᵣ জাতীয় লম্বা subscript পুরোটা নাও।
+    final StringBuffer b = StringBuffer(bottom);
+    while (i < s.length && _subscripts.containsKey(s[i])) {
+      b.write(_subscripts[s[i]]);
+      i++;
+    }
+    final TextStyle cell = plainStyle.copyWith(
+        fontSize: fontSize * 0.8, height: 1.05);
+    Widget part(String raw) => RichText(
+          text: TextSpan(
+              style: cell,
+              children:
+                  _Parser(raw, cell, equationContext: true).parse()),
+          softWrap: false,
+          textScaler: TextScaler.noScaling,
+        );
+    items.add(_Item(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            Text('(',
+                style: mathStyle.copyWith(
+                    fontSize: fontSize * 1.5, height: 1.0),
+                textScaler: TextScaler.noScaling),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[part(top), part(b.toString())],
+            ),
+            Text(')',
+                style: mathStyle.copyWith(
+                    fontSize: fontSize * 1.5, height: 1.0),
+                textScaler: TextScaler.noScaling),
+          ],
+        ),
+      ),
+      _Kind.operand,
+      s.substring(start, i),
+    ));
+    return true;
+  }
+
+  /// Matrix/determinant: rows ';' দিয়ে, columns space দিয়ে।
+  /// [a b; c d], (a b; c d), |a b; c d| — bracket-এর ভেতরে
+  /// সারি-কলাম আকারে, এক লাইনে নয়।
+  _Item? _matrixItem(String innerRaw, String open, int start) {
+    if (!innerRaw.contains(';')) return null;
+    final List<List<String>> rows = innerRaw
+        .split(';')
+        .map((String r) =>
+            r.trim().split(RegExp(r'\s+')).where((String c) => c.isNotEmpty).toList())
+        .toList();
+    if (rows.length < 2 || rows.any((List<String> r) => r.isEmpty)) {
+      return null;
+    }
+    final int cols = rows.first.length;
+    if (cols < 2 || rows.any((List<String> r) => r.length != cols)) {
+      return null;
+    }
+    final TextStyle cellStyle = plainStyle.copyWith(
+        fontSize: fontSize * 0.88, height: 1.15);
+    Widget cell(String raw) => Padding(
+          padding: EdgeInsets.symmetric(
+              horizontal: fontSize * 0.32, vertical: fontSize * 0.08),
+          child: RichText(
+            text: TextSpan(
+              style: cellStyle,
+              children: _Parser(raw, cellStyle, equationContext: true)
+                  .parse(),
+            ),
+            softWrap: false,
+            textScaler: TextScaler.noScaling,
+          ),
+        );
+    final double thickness = (fontSize * 0.05).clamp(1.2, 2.4);
+    Widget bracket({required bool left}) {
+      if (open == '(') {
+        return Text(left ? '(' : ')',
+            style: mathStyle.copyWith(
+                fontSize: fontSize * rows.length * 0.95, height: 1.0),
+            textScaler: TextScaler.noScaling);
+      }
+      final BorderSide side =
+          BorderSide(width: thickness, color: _barColor);
+      return Container(
+        width: fontSize * 0.28,
+        decoration: BoxDecoration(
+          border: Border(
+            left: left ? side : BorderSide.none,
+            right: left ? BorderSide.none : side,
+            top: open == '[' ? side : BorderSide.none,
+            bottom: open == '[' ? side : BorderSide.none,
+          ),
+        ),
+      );
+    }
+
+    return _Item(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: IntrinsicHeight(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              bracket(left: true),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (final List<String> row in rows)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (final String c in row) cell(c),
+                      ],
+                    ),
+                ],
+              ),
+              bracket(left: false),
+            ],
+          ),
+        ),
+      ),
+      _Kind.operand,
+      s.substring(start, i),
+      innerRaw: innerRaw,
+    );
   }
 
   // --- roots ----------------------------------------------------------------
@@ -615,7 +984,7 @@ class _Parser {
             child: RichText(
               text: TextSpan(
                 style: radicandStyle,
-                children: _Parser(radicandRaw, radicandStyle).parse(),
+                children: _Parser(radicandRaw, radicandStyle, equationContext: equationContext).parse(),
               ),
               softWrap: false,
               textScaler: TextScaler.noScaling,
@@ -705,7 +1074,7 @@ class _Parser {
         child: RichText(
           text: TextSpan(
             style: scriptStyle,
-            children: _Parser(content, scriptStyle).parse(),
+            children: _Parser(content, scriptStyle, equationContext: equationContext).parse(),
           ),
           softWrap: false,
           textScaler: TextScaler.noScaling,
@@ -783,6 +1152,17 @@ class _Parser {
     // before, only `sin` was taken and the `A` was left dangling after
     // the fraction. Chains work too: `a/2 sin A`.
     var lastPulled = first;
+    // Glued denominator product: a/bc, h/mₑc — space ছাড়া
+    // পরের অক্ষরও denominator-এর।
+    while (i < s.length &&
+        _isLatin(s[i]) &&
+        lastPulled.kind == _Kind.operand) {
+      final _Item? extra = _parsePrimary();
+      if (extra == null) break;
+      denominatorItems.add(extra);
+      denominatorItems.addAll(_attachedScripts());
+      lastPulled = extra;
+    }
     while (_isPlainNumber(lastPulled.raw) ||
         _functions.contains(lastPulled.raw.toLowerCase())) {
       var k = i;
@@ -918,8 +1298,9 @@ class _Parser {
       final wordPair = numeratorRaw.length >= 3 && denominatorWord.length >= 2;
       if (bothAcronyms || wordPair) return true;
       // Units: km/h, m/s, kg/m …
-      if (_units.contains(numeratorRaw.toLowerCase()) &&
-          _units.contains(denominatorWord.toLowerCase())) {
+      if (!equationContext &&
+          _units.contains(numeratorRaw) &&
+          _units.contains(denominatorWord)) {
         return true;
       }
     }
@@ -940,7 +1321,7 @@ class _Parser {
           child: RichText(
             text: TextSpan(
               style: fractionStyle,
-              children: _Parser(raw, fractionStyle).parse(),
+              children: _Parser(raw, fractionStyle, equationContext: true).parse(),
             ),
             softWrap: false,
             textScaler: TextScaler.noScaling,
@@ -1207,6 +1588,15 @@ class _Parser {
     '⇔',
     '′',
     '″',
+    '∫',
+    '∮',
+    '∂',
+    '∇',
+    '∝',
+    '⊕',
+    '⇌',
+    'ℝ',
+    '∘',
   };
 
   static const _functions = {
@@ -1276,6 +1666,20 @@ class _Parser {
     'ᵐ': 'm',
     'ᵖ': 'p',
     'ᵗ': 't',
+    'ʳ': 'r',
+    'ᵍ': 'g',
+    'ʰ': 'h',
+    'ʲ': 'j',
+    'ˡ': 'l',
+    'ᵒ': 'o',
+    'ˢ': 's',
+    'ᵘ': 'u',
+    'ᵛ': 'v',
+    'ʷ': 'w',
+    'ʸ': 'y',
+    'ᶻ': 'z',
+    'ᵠ': 'φ',
+    'ᵡ': 'χ',
   };
 
   static const _subscripts = {
@@ -1311,6 +1715,9 @@ class _Parser {
     'ᵤ': 'u',
     'ᵥ': 'v',
     'ₓ': 'x',
+    '꜀': 'c',
+    'ᵦ': 'b',
+    'ₔ': 'e',
   };
 }
 

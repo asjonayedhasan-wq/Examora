@@ -374,9 +374,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       _msg(tr('Username-এ space থাকবে না', 'No spaces in username'));
       return;
     }
-    if (_password.text.length < 6) {
-      _msg(tr('Password কমপক্ষে ৬ অক্ষরের দাও',
-          'Password must be at least 6 characters'));
+    final String? policy = passwordPolicyError(_password.text);
+    if (policy != null) {
+      _msg(policy);
       return;
     }
     if (_password.text != _password2.text) {
@@ -418,10 +418,17 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   Widget _busyOr(String label) => _busy
-      ? const SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2))
+      ? Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 10),
+            Text(tr('অপেক্ষা করো…', 'Please wait…')),
+          ],
+        )
       : Text(label);
 
   Widget _verifyForm() {
@@ -722,6 +729,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               onPressed: _busy
                   ? null
                   : () async {
+                      final String? policy =
+                          passwordPolicyError(_password.text);
+                      if (policy != null) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(SnackBar(content: Text(policy)));
+                        return;
+                      }
                       if (_password.text != _password2.text) {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                             content: Text(tr(
@@ -741,6 +755,29 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       }
                     },
               child: Text(tr('Password বদলে ফেলো', 'Change password')),
+            ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      try {
+                        await AuthController.instance
+                            .sendPasswordResetCode(_email.text);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content: Text(tr(
+                                      'নতুন code পাঠানো হয়েছে — email দেখো',
+                                      'A new code was sent — check your email'))));
+                        }
+                      } catch (e) {
+                        if (mounted) _showError(context, e);
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    },
+              child: Text(tr('আবার code পাঠাও', 'Resend code')),
             ),
           ],
           TextButton(
@@ -798,6 +835,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           const SizedBox(height: 16),
           TextField(
             controller: _username,
+            enabled: !_busy,
             decoration: const InputDecoration(
               labelText: 'Username',
               prefixIcon: Icon(Icons.alternate_email),
@@ -807,6 +845,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           TextField(
             controller: _password,
             obscureText: true,
+            enabled: !_busy,
             decoration: InputDecoration(
               labelText: tr('নতুন Password', 'New password'),
               prefixIcon: const Icon(Icons.lock_outline),
@@ -816,6 +855,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           TextField(
             controller: _password2,
             obscureText: true,
+            enabled: !_busy,
             decoration: InputDecoration(
               labelText: tr('আবার নতুন Password', 'Confirm new password'),
               prefixIcon: const Icon(Icons.lock_outline),
@@ -840,10 +880,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                               'Username: at least 3 characters, no spaces'))));
                       return;
                     }
-                    if (_password.text.length < 6) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(tr('Password কমপক্ষে ৬ অক্ষরের দাও',
-                              'Password must be at least 6 characters'))));
+                    final String? policy =
+                        passwordPolicyError(_password.text);
+                    if (policy != null) {
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text(policy)));
                       return;
                     }
                     setState(() => _busy = true);
@@ -858,10 +899,29 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       if (mounted) setState(() => _busy = false);
                     }
                   },
-            child: Text(tr('শেষ করো, অ্যাপে ঢোকো', 'Finish and enter the app')),
+            // Submit চললে spinner + লেখা স্পষ্ট দেখাবে, button
+            // বন্ধ থাকবে — নীরব আটকে থাকা screen নয় (akter,
+            // ২০২৬-১২-২৩)।
+            child: _busy
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child:
+                              CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 10),
+                      Text(tr('অ্যাকাউন্ট তৈরি হচ্ছে…',
+                          'Creating your account…')),
+                    ],
+                  )
+                : Text(
+                    tr('শেষ করো, অ্যাপে ঢোকো', 'Finish and enter the app')),
           ),
           TextButton(
-            onPressed: () => AuthController.instance.signOut(),
+            onPressed:
+                _busy ? null : () => AuthController.instance.signOut(),
             child: Text(tr('বাতিল / Sign out', 'Cancel / Sign out')),
           ),
         ],
