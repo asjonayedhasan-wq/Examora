@@ -31,12 +31,20 @@ import 'store.dart';
 /// Settings থেকে (Store.watermarkEnabled), এখানে/কাগজে নয়।
 class PaperFormat {
   int fontLevel = 1; // 0 ছোট 1 মাঝারি 2 বড়
-  int lineLevel = 1;
+  int lineLevel = 1; // 0 ঘন 1 স্বাভাবিক 2 ফাঁকা 3 Custom (সংখ্যা)
+  double lineSpacingCustom = 1.42;
   int columns = 2; // default ২ কলাম (১/২/৩/৪ বাছাই করা যায়)
   bool columnLine = true; // কলামের মাঝখানে খাড়া দাগ (Word-এর মতো on/off)
   String pageSize = 'A4'; // A4 (default) / A5 / Letter / Legal
   int optionsPerRow = 2;
+  // Margin (inch): 0 কম 0.4, 1 স্বাভাবিক 0.5 (default, সবদিকে),
+  // 2 বেশি 0.7, 3 Custom — Word-এর মতো top/bottom/left/right
+  // আলাদা করে দেওয়া যায়। লেখা কখনো পেজের কিনারায় যাবে না।
   int marginLevel = 1;
+  double marginTopIn = 0.5;
+  double marginBottomIn = 0.5;
+  double marginLeftIn = 0.5;
+  double marginRightIn = 0.5;
   bool boldStem = false;
   bool italicStem = false;
   bool underlineStem = false;
@@ -47,8 +55,30 @@ class PaperFormat {
   set watermark(String v) {} // কাগজ থেকে বদলানো যায় না (Settings-only)
 
   double get fontSize => <double>[12.5, 13.5, 15][fontLevel.clamp(0, 2)]; // বোর্ড প্রশ্নের মতো ঘন, পেজ ভরে
-  double get lineHeight => <double>[1.3, 1.42, 1.6][lineLevel.clamp(0, 2)];
-  double get previewMargin => <double>[28, 38, 52][marginLevel.clamp(0, 2)];
+  bool get customLineSpacing => lineLevel == 3;
+  double get lineHeight => customLineSpacing
+      ? lineSpacingCustom.clamp(1.0, 2.5)
+      : <double>[1.3, 1.42, 1.6][lineLevel.clamp(0, 2)];
+  double get _presetMarginIn =>
+      <double>[0.4, 0.5, 0.7][marginLevel.clamp(0, 2)];
+  bool get customMargin => marginLevel == 3;
+  double get marginTop => customMargin ? marginTopIn.clamp(0.2, 2.0) : _presetMarginIn;
+  double get marginBottom =>
+      customMargin ? marginBottomIn.clamp(0.2, 2.0) : _presetMarginIn;
+  double get marginLeft =>
+      customMargin ? marginLeftIn.clamp(0.2, 2.0) : _presetMarginIn;
+  double get marginRight =>
+      customMargin ? marginRightIn.clamp(0.2, 2.0) : _presetMarginIn;
+  // Preview-র px: 1 inch = 72pt, preview A4-তে 794px চওড়া
+  // বলে 0.5 inch = 48px।
+  double get _pxPerInch => 72 * previewWidth / pdfFormat.width;
+  double get marginTopPx => marginTop * _pxPerInch;
+  double get marginBottomPx => marginBottom * _pxPerInch;
+  double get marginLeftPx => marginLeft * _pxPerInch;
+  double get marginRightPx => marginRight * _pxPerInch;
+  double get previewMargin => marginLeftPx;
+  EdgeInsets get pagePadding => EdgeInsets.fromLTRB(
+      marginLeftPx, marginTopPx, marginRightPx, marginBottomPx);
   PdfPageFormat get pdfFormat => switch (pageSize) {
         'A5' => PdfPageFormat.a5,
         'Letter' => PdfPageFormat.letter,
@@ -66,7 +96,10 @@ class PaperFormat {
       if (raw != null && raw.isNotEmpty) {
         final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
         f.fontLevel = (j['fontLevel'] as num?)?.toInt() ?? 1;
-        f.lineLevel = (j['lineLevel'] as num?)?.toInt() ?? 1;
+        f.lineLevel = ((j['lineLevel'] as num?)?.toInt() ?? 1).clamp(0, 3);
+        f.lineSpacingCustom =
+            ((j['lineSpacingCustom'] as num?)?.toDouble() ?? 1.42)
+                .clamp(1.0, 2.5);
         f.columns = (j['columnsV2'] == true
                 ? ((j['columns'] as num?)?.toInt() ?? 2)
                 : 2)
@@ -74,7 +107,15 @@ class PaperFormat {
         f.columnLine = j['columnLine'] != false;
         f.pageSize = (j['pageSize'] as String?) ?? 'A4';
         f.optionsPerRow = (j['optionsPerRow'] as num?)?.toInt() ?? 2;
-        f.marginLevel = (j['marginLevel'] as num?)?.toInt() ?? 1;
+        f.marginLevel = ((j['marginLevel'] as num?)?.toInt() ?? 1).clamp(0, 3);
+        f.marginTopIn = ((j['marginTopIn'] as num?)?.toDouble() ?? 0.5)
+            .clamp(0.2, 2.0);
+        f.marginBottomIn =
+            ((j['marginBottomIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
+        f.marginLeftIn =
+            ((j['marginLeftIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
+        f.marginRightIn =
+            ((j['marginRightIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
         f.boldStem = j['boldStem'] == true;
         f.italicStem = j['italicStem'] == true;
         f.underlineStem = j['underlineStem'] == true;
@@ -92,12 +133,17 @@ class PaperFormat {
       jsonEncode(<String, dynamic>{
         'fontLevel': fontLevel,
         'lineLevel': lineLevel,
+        'lineSpacingCustom': lineSpacingCustom,
         'columns': columns,
         'columnsV2': true,
         'columnLine': columnLine,
         'pageSize': pageSize,
         'optionsPerRow': optionsPerRow,
         'marginLevel': marginLevel,
+        'marginTopIn': marginTopIn,
+        'marginBottomIn': marginBottomIn,
+        'marginLeftIn': marginLeftIn,
+        'marginRightIn': marginRightIn,
         'boldStem': boldStem,
         'italicStem': italicStem,
         'underlineStem': underlineStem,
@@ -106,6 +152,41 @@ class PaperFormat {
       }),
     );
   }
+}
+
+/// প্রশ্ন ধরে spacing (Word-এর paragraph spacing-এর মতো):
+/// preview-তে প্রশ্নে tap করে আগের/পরের ফাঁক বদলানো যায়,
+/// লেখা বদলায় না। Question id ধরে সেভ থাকে, PDF-ও একই পায়।
+/// মান: [আগের ফাঁক, পরের ফাঁক] pt-তে (preview px-এই)।
+const String paperSpacingPrefsKey = 'examelia_question_spacing_v1';
+
+Future<Map<String, List<double>>> loadPaperSpacing() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? raw = prefs.getString(paperSpacingPrefsKey);
+    if (raw == null || raw.isEmpty) return <String, List<double>>{};
+    final Map<String, dynamic> j =
+        jsonDecode(raw) as Map<String, dynamic>;
+    return <String, List<double>>{
+      for (final MapEntry<String, dynamic> e in j.entries)
+        if (e.value is List && (e.value as List).length >= 2)
+          e.key: <double>[
+            ((e.value as List)[0] as num).toDouble().clamp(0, 80),
+            ((e.value as List)[1] as num).toDouble().clamp(0, 80),
+          ],
+    };
+  } catch (_) {
+    return <String, List<double>>{};
+  }
+}
+
+Future<void> savePaperSpacing(Map<String, List<double>> spacing) async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  final Map<String, List<double>> clean = <String, List<double>>{
+    for (final MapEntry<String, List<double>> e in spacing.entries)
+      if (e.value[0] > 0 || e.value[1] > 0) e.key: e.value,
+  };
+  await prefs.setString(paperSpacingPrefsKey, jsonEncode(clean));
 }
 
 /// Word-এর fit-page-এর মতো: পুরো A4 পেজটা (794x1123 অনুপাত)
@@ -146,7 +227,8 @@ Widget paperWatermark(String text) {
 /// কাগজের এক কলামের ভেতরের প্রস্থ (preview/PDF দুটোতেই একই
 /// padding: দুই পাশে previewMargin, কলামের padding 11+11)।
 double paperColumnInnerWidth(PaperFormat f) {
-  final double content = f.previewWidth - 2 * f.previewMargin;
+  final double content =
+      f.previewWidth - f.marginLeftPx - f.marginRightPx;
   // কলামের padding: প্রথম কলামে বামে 0, শেষ কলামে ডানে 0,
   // মাঝে 11+11 — প্রতি কলামের ভেতরের প্রস্থ সমান (content/cols-11)।
   // আগে প্রথম কলাম চওড়া ছিল বলে tag-fit সিদ্ধান্ত মাপের সঙ্গে
@@ -253,40 +335,13 @@ void _collectWidgetSpans(InlineSpan span, List<WidgetSpan> out) {
   }
 }
 
-/// Widget গাছের ভেতরের RichText/Text গুলো (ক্রম ঠিক রেখে)।
-void _collectTexts(Widget w, List<(InlineSpan, TextStyle?)> out) {
-  if (w is RichText) {
-    out.add((w.text, null));
-  } else if (w is Text) {
-    out.add((TextSpan(text: w.data ?? ''), w.style));
-  } else if (w is Transform) {
-    if (w.child != null) _collectTexts(w.child!, out);
-  } else if (w is IntrinsicWidth) {
-    if (w.child != null) _collectTexts(w.child!, out);
-  } else if (w is Center) {
-    if (w.child != null) _collectTexts(w.child!, out);
-  } else if (w is Padding) {
-    if (w.child != null) _collectTexts(w.child!, out);
-  } else if (w is Container) {
-    if (w.child != null) _collectTexts(w.child!, out);
-  } else if (w is Column) {
-    for (final Widget c in w.children) {
-      _collectTexts(c, out);
-    }
-  } else if (w is Row) {
-    for (final Widget c in w.children) {
-      _collectTexts(c, out);
-    }
-  }
-}
-
 /// একটা span এক লাইনে আসলে কতটা জায়গা নেবে (ভেতরের math
 /// widget-সহ, recursion-এ)।
 Size _spanSize(InlineSpan span, TextStyle style) {
   final List<WidgetSpan> widgets = <WidgetSpan>[];
   _collectWidgetSpans(span, widgets);
   final TextPainter tp = TextPainter(
-    text: span,
+    text: TextSpan(style: style, children: <InlineSpan>[span]),
     textDirection: TextDirection.ltr,
     textScaler: TextScaler.noScaling,
   );
@@ -301,35 +356,96 @@ Size _spanSize(InlineSpan span, TextStyle style) {
   return size;
 }
 
-/// Math widget-এর আসল মাপ। আগে সব widget-কেই একই বড় বাক্স
-/// (fs×1.7 চওড়া, fs×1.85 উঁচু) ধরা হতো — superscript/subscript-ও।
-/// Math-ভরা CQ-তে তাই মাপা height আসলের চেয়ে অনেক বেশি হতো,
-/// পেজ অর্ধেক ফাঁকা রেখেই পরের পেজে চলে যেত (akter-এর PDF,
-/// ২০২৬-১২-২১: ১১ CQ-র মাত্র ৮টা প্রথম পেজে)। এখন script,
-/// ভগ্নাংশ আর root — প্রতিটা তার আসল মাপে।
-PlaceholderDimensions _placeholderFor(WidgetSpan span, TextStyle style) {
+/// Math widget-এর আসল মাপ — widget গাছটা হুবহু মেপে (Row পাশাপাশি
+/// যোগ, Column ওপরে-নিচে যোগ, Padding/Container-এর জায়গাসহ)।
+/// আগে IntrinsicHeight-ওয়ালা matrix এই মাপে ধরা পড়ত না: সব
+/// matrix-কেই একই ছোট বাক্স (fs×1.7 × fs×1.85) ধরা হতো, তাই
+/// ৩ সারির matrix-ভরা CQ-তে মাপা height আসলের চেয়ে অনেক কম
+/// হতো, কলাম উপচে Q10-এর গ আর Q11 পেজের নিচে কেটে যেত
+/// (akter-এর screenshot, ২০২৬-১২-২৩)। এখন matrix, ভগ্নাংশ,
+/// root, lim, binomial, script — প্রতিটা তার আসল মাপে।
+Size _widgetSize(Widget w, TextStyle style) {
   final double fs = style.fontSize ?? 14;
-  final Widget child = span.child;
-  final List<(InlineSpan, TextStyle?)> texts = <(InlineSpan, TextStyle?)>[];
-  _collectTexts(child, texts);
-  if (texts.isEmpty) {
-    return PlaceholderDimensions(
-      size: Size(fs * 1.7, fs * 1.85),
-      alignment: PlaceholderAlignment.middle,
-    );
+  if (w is RichText) return _spanSize(w.text, style);
+  if (w is Text) {
+    return _spanSize(
+        TextSpan(text: w.data ?? '', style: w.style), style);
   }
-  final List<Size> sizes = <Size>[
-    for (final (InlineSpan s, TextStyle? st) in texts)
-      _spanSize(
-          s,
-          st == null
-              ? style
-              : style.copyWith(
-                  fontSize: st.fontSize ?? fs, height: st.height ?? 1.0)),
-  ];
+  if (w is Transform) {
+    return w.child == null ? Size.zero : _widgetSize(w.child!, style);
+  }
+  if (w is IntrinsicWidth) {
+    return w.child == null ? Size.zero : _widgetSize(w.child!, style);
+  }
+  if (w is IntrinsicHeight) {
+    return w.child == null ? Size.zero : _widgetSize(w.child!, style);
+  }
+  if (w is Center) {
+    return w.child == null ? Size.zero : _widgetSize(w.child!, style);
+  }
+  if (w is FittedBox) {
+    // আসল মাপই ধরা হয়; সরু কলামে render ছোট হলে মাপা height
+    // আসলের চেয়ে বেশি থাকে — নিরাপদ, উপচাবে না।
+    return w.child == null ? Size.zero : _widgetSize(w.child!, style);
+  }
+  if (w is Padding) {
+    final Size c =
+        w.child == null ? Size.zero : _widgetSize(w.child!, style);
+    return Size(c.width + w.padding.horizontal,
+        c.height + w.padding.vertical);
+  }
+  if (w is Container) {
+    Size c = w.child == null ? Size.zero : _widgetSize(w.child!, style);
+    if (w.padding != null) {
+      c = Size(c.width + w.padding!.horizontal,
+          c.height + w.padding!.vertical);
+    }
+    // Matrix-এর bracket (শুধু width) আর ভগ্নাংশের দাগ (শুধু
+    // height) — Container-এর নিজের মাপটাই আসল।
+    final BoxConstraints? box = w.constraints;
+    if (box != null) {
+      c = Size(math.max(c.width, box.minWidth.isFinite ? box.minWidth : 0),
+          math.max(c.height, box.minHeight.isFinite ? box.minHeight : 0));
+    }
+    if (w.margin != null) {
+      c = Size(
+          c.width + w.margin!.horizontal, c.height + w.margin!.vertical);
+    }
+    return c;
+  }
+  if (w is SizedBox) {
+    final Size c =
+        w.child == null ? Size.zero : _widgetSize(w.child!, style);
+    return Size(w.width ?? c.width, w.height ?? c.height);
+  }
+  if (w is Column) {
+    double width = 0;
+    double height = 0;
+    for (final Widget child in w.children) {
+      final Size c = _widgetSize(child, style);
+      width = math.max(width, c.width);
+      height += c.height;
+    }
+    return Size(width, height);
+  }
+  if (w is Row) {
+    double width = 0;
+    double height = 0;
+    for (final Widget child in w.children) {
+      final Size c = _widgetSize(child, style);
+      width += c.width;
+      height = math.max(height, c.height);
+    }
+    return Size(width, height);
+  }
+  return Size(fs * 1.7, fs * 1.85);
+}
+
+PlaceholderDimensions _placeholderFor(WidgetSpan span, TextStyle style) {
+  final Widget child = span.child;
+  final Size size = _widgetSize(child, style);
   if (child is Transform) {
     // Superscript/subscript: ছোট লেখাটাই আসল মাপ, baseline-এ বসে।
-    final Size size = sizes.first;
     return PlaceholderDimensions(
       size: size,
       alignment: PlaceholderAlignment.baseline,
@@ -337,23 +453,8 @@ PlaceholderDimensions _placeholderFor(WidgetSpan span, TextStyle style) {
       baselineOffset: size.height * 0.8,
     );
   }
-  if (child is IntrinsicWidth) {
-    // Stacked ভগ্নাংশ: লব/হর উপরে-নিচে, মাঝে দাগ, পাশে padding।
-    final double w =
-        sizes.map((Size s) => s.width).reduce(math.max) + fs * 0.36;
-    final double h = sizes.fold(0.0, (double a, Size s) => a + s.height) +
-        4 +
-        (fs * 0.045).clamp(1.0, 2.0);
-    return PlaceholderDimensions(
-      size: Size(w, h),
-      alignment: PlaceholderAlignment.middle,
-    );
-  }
-  // Root (√): চিহ্ন আর ভেতরের লেখা পাশাপাশি, উপরে দাগের padding।
-  final double w = sizes.fold(0.0, (double a, Size s) => a + s.width) + 3;
-  final double h = sizes.map((Size s) => s.height).reduce(math.max) + 2;
   return PlaceholderDimensions(
-    size: Size(w, h),
+    size: size,
     alignment: PlaceholderAlignment.middle,
   );
 }
@@ -388,9 +489,20 @@ double paperTextHeight(String text, TextStyle style, double width) {
     }
     if (part.trim().isEmpty) continue;
     final String display = formatCqStem(part.trim());
-    final String plain =
-        markupSegments(display).map((MarkupSegment e) => e.text).join();
-    final List<InlineSpan> spans = mathSpans(plain, style);
+    // B/I/U অংশ render-এর মতোই মাপা — bold লেখা চওড়া বলে
+    // plain ধরে মাপলে লাইন কম ধরা পড়ত, কলাম উপচে যেত।
+    final List<InlineSpan> spans = <InlineSpan>[
+      for (final MarkupSegment seg in markupSegments(display))
+        ...mathSpans(
+          seg.text,
+          style.copyWith(
+            fontWeight: seg.bold ? FontWeight.w700 : style.fontWeight,
+            fontStyle: seg.italic ? FontStyle.italic : style.fontStyle,
+            decoration:
+                seg.underline ? TextDecoration.underline : style.decoration,
+          ),
+        ),
+    ];
     final List<WidgetSpan> widgets = <WidgetSpan>[];
     for (final InlineSpan e in spans) {
       _collectWidgetSpans(e, widgets);
@@ -439,8 +551,19 @@ String paperSourceTag(Question q, PaperFormat f) {
 /// অপশন সারিতে কয়টা: কলাম ২+ হলে বোর্ডের মতো ২টা করে
 /// (K L / M N), ১ কলামে user-এর বাছাই। Width কলামের ঠিক
 /// ভাগ — আগের fixed width-এ ডানদিক ragged থাকত।
-int paperOptionsPerRow(PaperFormat f) =>
-    f.columns >= 2 ? (f.optionsPerRow == 1 ? 1 : 2) : f.optionsPerRow.clamp(1, 4);
+int paperOptionsPerRow(PaperFormat f) {
+  int perRow =
+      f.columns >= 2 ? (f.optionsPerRow == 1 ? 1 : 2) : f.optionsPerRow.clamp(1, 4);
+  // সরু কলামে (A5 + ৪ কলাম + বড় margin) অপশনের জায়গা বৃত্তের
+  // চেয়েও ছোট হয়ে ডানদিকে উপচে যেত — তখন এক সারিতে কম অপশন।
+  while (perRow > 1) {
+    final double colW = paperColumnInnerWidth(f) - 34;
+    final double optW = (colW - (perRow - 1) * 14) / perRow - 1;
+    if (optW >= paperOptionCircleSize(f) + 6 + 24) break;
+    perRow--;
+  }
+  return perRow;
+}
 
 double paperOptionWidth(PaperFormat f) {
   final int perRow = paperOptionsPerRow(f);
@@ -687,8 +810,8 @@ double paperFooterReserve(PaperFormat f, {bool hasFooter = false}) =>
 double paperUsableHeight(PaperFormat f,
     {required bool firstPage, double headerHeight = 0, bool hasFooter = false}) {
   return f.previewHeight -
-      36 -
-      30 -
+      f.marginTopPx -
+      f.marginBottomPx -
       paperFooterReserve(f, hasFooter: hasFooter) -
       (firstPage ? headerHeight : 0);
 }
@@ -1156,6 +1279,8 @@ class PaperBlock {
     this.continuation = false,
     this.lastOfQuestion = false,
     this.showMarks = true,
+    this.spaceBefore = 0,
+    this.spaceAfter = 0,
   });
   final int qIndex;
   final int serial;
@@ -1171,8 +1296,17 @@ class PaperBlock {
   // CQ নম্বর শুধু paper-এ, sub-question-এর শেষ লাইনে
   // (column-এর ডানদিকে)। Split হলে head-এ নয়, tail-এ।
   final bool showMarks;
+  // Tap-spacing: প্রথম block-এর আগে / শেষ block-এর পরে ফাঁক।
+  final double spaceBefore;
+  final double spaceAfter;
 
-  PaperBlock copyWith({String? text, bool? continuation, bool? lastOfQuestion, bool? showMarks}) =>
+  PaperBlock copyWith(
+          {String? text,
+          bool? continuation,
+          bool? lastOfQuestion,
+          bool? showMarks,
+          double? spaceBefore,
+          double? spaceAfter}) =>
       PaperBlock(
         qIndex: qIndex,
         serial: serial,
@@ -1186,6 +1320,8 @@ class PaperBlock {
         continuation: continuation ?? this.continuation,
         lastOfQuestion: lastOfQuestion ?? this.lastOfQuestion,
         showMarks: showMarks ?? this.showMarks,
+        spaceBefore: spaceBefore ?? this.spaceBefore,
+        spaceAfter: spaceAfter ?? this.spaceAfter,
       );
 }
 
@@ -1269,7 +1405,7 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
               colW - 34);
   }
   if (b.lastOfQuestion) h += 10;
-  return h * 1.03;
+  return h * 1.03 + b.spaceBefore + b.spaceAfter;
 }
 
 List<PaperBlock> paperQuestionBlocks(
@@ -1279,6 +1415,7 @@ List<PaperBlock> paperQuestionBlocks(
   bool showAnswer = false,
   bool answerOnly = false,
   bool heading = false,
+  List<double>? spacing,
 }) {
   final List<PaperBlock> out = <PaperBlock>[];
   final int serial = qIndex + 1;
@@ -1328,7 +1465,12 @@ List<PaperBlock> paperQuestionBlocks(
             : '${tr('উত্তর', 'Answer')}: ${q.answer}'));
   }
   if (out.isNotEmpty) {
-    out[out.length - 1] = out.last.copyWith(lastOfQuestion: true);
+    out[out.length - 1] = out.last.copyWith(
+        lastOfQuestion: true,
+        spaceAfter: spacing != null && spacing.length > 1 ? spacing[1] : 0);
+    // Heading থাকলে ফাঁক heading-এর আগেই, নইলে প্রশ্নের আগে।
+    out[0] = out[0].copyWith(
+        spaceBefore: spacing != null && spacing.isNotEmpty ? spacing[0] : 0);
   }
   return out;
 }
@@ -1370,17 +1512,35 @@ List<PaperBlock> paperQuestionBlocks(
   if (b.kind == 'heading' || b.text.trim().isEmpty) return null;
   final List<String> words = b.text.trim().split(RegExp(r'\s+'));
   if (words.length < 2) return null;
-  int lo = 1, hi = words.length - 1, best = 0;
+  // Matrix/bracket-এর মাঝখানে কাটা যাবে না: [[a + b, c]; [d, e]]
+  // বা |a b; c d| অর্ধেক এক কলামে, বাকি পরের কলামে গেলে দুটোই
+  // raw লেখা হয়ে যেত আর মাপও মিলত না (Q6/Q11, ২০২৬-১২-২৩)।
+  // শুধু bracket depth 0 আর |...|-এর বাইরের শব্দ-সীমানায় কাটা।
+  final List<int> cuts = <int>[];
+  int depth = 0;
+  bool inBar = false;
+  for (int w = 0; w < words.length - 1; w++) {
+    for (final int unit in words[w].codeUnits) {
+      final String c = String.fromCharCode(unit);
+      if (c == '(' || c == '[' || c == '{') depth++;
+      if (c == ')' || c == ']' || c == '}') depth--;
+      if (c == '|') inBar = !inBar;
+    }
+    if (depth <= 0 && !inBar) cuts.add(w + 1);
+  }
+  if (cuts.isEmpty) return null;
+  int lo = 0, hi = cuts.length - 1, best = 0;
   while (lo <= hi) {
     final int mid = (lo + hi) ~/ 2;
     final PaperBlock head = b.copyWith(
-        text: words.sublist(0, mid).join(' '),
+        text: words.sublist(0, cuts[mid]).join(' '),
         lastOfQuestion: false,
-        showMarks: false);
+        showMarks: false,
+        spaceAfter: 0);
     if (_paperBlockHeight(head, f,
             showAnswer: showAnswer, answerOnly: answerOnly) <=
         maxHeight) {
-      best = mid;
+      best = cuts[mid];
       lo = mid + 1;
     } else {
       hi = mid - 1;
@@ -1390,9 +1550,12 @@ List<PaperBlock> paperQuestionBlocks(
   final PaperBlock head = b.copyWith(
       text: words.sublist(0, best).join(' '),
       lastOfQuestion: false,
-      showMarks: false);
+      showMarks: false,
+      spaceAfter: 0);
   final PaperBlock tail = b.copyWith(
-      text: words.sublist(best).join(' '), continuation: true);
+      text: words.sublist(best).join(' '),
+      continuation: true,
+      spaceBefore: 0);
   return (head, tail);
 }
 
@@ -1402,7 +1565,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     {bool withAnswers = false,
     bool answerOnly = false,
     double headerHeight = 0,
-    bool hasFooter = false}) {
+    bool hasFooter = false,
+    Map<String, List<double>> spacing = const <String, List<double>>{}}) {
   final List<Question> questions = paperDedupePassages(questionsIn);
   final int cols = format.columns.clamp(1, 4);
   final bool mixedTypes =
@@ -1413,7 +1577,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     blocks.addAll(paperQuestionBlocks(questions[i], i, format,
         showAnswer: withAnswers,
         answerOnly: answerOnly,
-        heading: mixedTypes && questions[i].type != prevType));
+        heading: mixedTypes && questions[i].type != prevType,
+        spacing: spacing[questions[i].id]));
     prevType = questions[i].type;
   }
   final List<List<List<PaperBlock>>> pages = <List<List<PaperBlock>>>[];
@@ -1625,7 +1790,9 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
       }),
   };
   return Padding(
-    padding: EdgeInsets.only(bottom: b.lastOfQuestion ? 10 : 0),
+    padding: EdgeInsets.only(
+        top: b.spaceBefore,
+        bottom: (b.lastOfQuestion ? 10 : 0) + b.spaceAfter),
     child: inner,
   );
 }
@@ -1636,6 +1803,7 @@ Widget paperFlowPageBody({
   required PaperFormat f,
   bool answerOnly = false,
   double? bodyHeight,
+  void Function(PaperBlock)? onBlockTap,
 }) {
   final List<Widget> children = <Widget>[];
   for (int c = 0; c < columns.length; c++) {
@@ -1654,7 +1822,14 @@ Widget paperFlowPageBody({
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             for (final PaperBlock b in columns[c])
-              paperBlockWidget(b, f, answerOnly: answerOnly),
+              if (onBlockTap == null)
+                paperBlockWidget(b, f, answerOnly: answerOnly)
+              else
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onBlockTap(b),
+                  child: paperBlockWidget(b, f, answerOnly: answerOnly),
+                ),
           ]),
     )));
   }
@@ -1814,15 +1989,19 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   /// A4 পৃষ্ঠা অনুযায়ী ভাগ (preview-র মতোই, একটু কম ধারণক্ষমতা
   /// যাতে পৃষ্ঠা উপচে না পড়ে)।
   late final List<List<Question>> _omrPages = _computeOmrPages();
-  late final List<List<List<PaperBlock>>> _flowPages = widget.omr
-      ? const <List<List<PaperBlock>>>[]
-      : paperFlowPaginate(_list, widget.format,
-          withAnswers: widget.includeAnswers || widget.answerKeyOnly,
-          answerOnly: widget.answerKeyOnly,
-          headerHeight: paperHeaderHeight(widget.header,
-              setLabel: widget.setLabel,
-              answerKeyOnly: widget.answerKeyOnly),
-          hasFooter: (widget.header['footer'] ?? '').isNotEmpty);
+  // Tap-spacing preview-র মতোই PDF-তে — একবার load হয়।
+  Map<String, List<double>> _spacing = const <String, List<double>>{};
+  List<List<List<PaperBlock>>>? _flowPagesCache;
+  List<List<List<PaperBlock>>> get _flowPages {
+    if (widget.omr) return const <List<List<PaperBlock>>>[];
+    return _flowPagesCache ??= paperFlowPaginate(_list, widget.format,
+        withAnswers: widget.includeAnswers || widget.answerKeyOnly,
+        answerOnly: widget.answerKeyOnly,
+        headerHeight: paperHeaderHeight(widget.header,
+            setLabel: widget.setLabel, answerKeyOnly: widget.answerKeyOnly),
+        hasFooter: (widget.header['footer'] ?? '').isNotEmpty,
+        spacing: _spacing);
+  }
   int get _pageCount => widget.omr ? _omrPages.length : _flowPages.length;
   List<List<Question>> _computeOmrPages() {
     if (widget.omr) {
@@ -1847,7 +2026,11 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _capture());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _spacing = await loadPaperSpacing();
+      _flowPagesCache = null;
+      if (mounted) await _capture();
+    });
   }
 
   Future<void> _capture() async {
@@ -2086,11 +2269,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                       color: Colors.white,
                       // Preview-র padding হুবহু — নাহলে PDF-এর
                       // কলাম সরু হয়ে page break মিলত না।
-                      padding: EdgeInsets.fromLTRB(
-                          widget.format.previewMargin,
-                          36,
-                          widget.format.previewMargin,
-                          30),
+                      padding: widget.format.pagePadding,
                       child: Stack(
                         children: <Widget>[
                           if (widget.format.watermark.isNotEmpty)

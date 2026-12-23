@@ -2237,6 +2237,19 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
 /// এক স্ক্রিনে filter + প্রশ্নের তালিকা (daricomma ধাঁচে, Examelia রঙে)।
 /// Desktop-এ বামে filter sidebar, মোবাইলে filter sheet।
 /// সিলেক্ট করা প্রশ্ন filter বদলালেও থেকে যায়।
+/// Download popup/top bar-এর অবস্থা: '' = কিছু নয়,
+/// 'new' = download করা নেই, 'update' = download করা আছে কিন্তু
+/// server-এ নতুন প্রশ্ন এসেছে।
+String chapterDownloadState({
+  required bool downloaded,
+  required int serverTotal,
+  required int localCount,
+}) {
+  if (!downloaded) return 'new';
+  if (serverTotal > 0 && localCount < serverTotal) return 'update';
+  return '';
+}
+
 class QuestionScreen extends StatefulWidget {
   const QuestionScreen({
     super.key,
@@ -2295,6 +2308,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
   final ScrollController _listScroll = ScrollController();
   final TextEditingController _pageJumpCtl = TextEditingController();
   bool _downloadingChapter = false;
+  // Download popup: বিষয়/অধ্যায়ে ১০ সেকেন্ড থাকার পর একবারই,
+  // 'পরে করব' দিলে ৩ দিন আর নয় (একই অবস্থায়)। Timer ছাড়া
+  // আর কোনো কাজ নেই বলে slow হয় না।
+  Timer? _downloadPromptTimer;
+  int _downloadPromptTries = 0;
+  int _chapterServerTotal = 0;
+  int _localChapterCount = -1;
+  String _localChapterCountSig = '';
 
   bool get _marksFilterActive =>
       _reaction.isNotEmpty || _priority.isNotEmpty || _minRating > 0;
@@ -2391,6 +2412,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
             result.questions, Store.instance.tombstoneIds,
             subjectPack: true));
       }
+      if (_type.isEmpty &&
+          _search.isEmpty &&
+          _boardsSel.isEmpty &&
+          _year.isEmpty) {
+        _chapterServerTotal = result.total;
+      }
       setState(() {
         _page = result.page;
         _pageQuestions = result.questions;
@@ -2422,6 +2449,108 @@ class _QuestionScreenState extends State<QuestionScreen> {
       _listScroll.jumpTo(0);
     }
     unawaited(_loadPage(target));
+  }
+
+  int _localCountForChapter() {
+    final String sig =
+        '$_classNo|$_subject|$_chapter|${Store.instance.dataVersion.value}';
+    if (_localChapterCount >= 0 && sig == _localChapterCountSig) {
+      return _localChapterCount;
+    }
+    int n = 0;
+    for (final Question q
+        in Store.instance.questionsForSubject(_classNo, _subject)) {
+      if (questionMatchesSubject(q, _classNo, _subject) &&
+          chapterMatches(q.chapter, _chapter)) {
+        n++;
+      }
+    }
+    _localChapterCount = n;
+    _localChapterCountSig = sig;
+    return n;
+  }
+
+  void _scheduleDownloadPrompt() {
+    _downloadPromptTimer?.cancel();
+    _downloadPromptTimer =
+        Timer(const Duration(seconds: 10), _maybeShowDownloadPrompt);
+  }
+
+  Future<void> _maybeShowDownloadPrompt() async {
+    if (!mounted || _chapter.isEmpty || _downloadingChapter) return;
+    if (_pageError.isNotEmpty) return; // offline-এ popup নয়
+    final bool downloaded =
+        Store.instance.isChapterDownloaded(_classNo, _subject, _chapter);
+    if (downloaded && _chapterServerTotal == 0) {
+      // Update আছে কিনা এখনো জানা যায়নি — আর দুবার দেখো।
+      if (_downloadPromptTries < 2) {
+        _downloadPromptTries++;
+        _scheduleDownloadPrompt();
+      }
+      return;
+    }
+    final String state = chapterDownloadState(
+      downloaded: downloaded,
+      serverTotal: _chapterServerTotal,
+      localCount: downloaded ? _localCountForChapter() : 0,
+    );
+    if (state.isEmpty || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final String dismissKey =
+        'examelia_dl_prompt_v1_$_classNo|$_subject|$_chapter|$state|$_chapterServerTotal';
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final int last = prefs.getInt(dismissKey) ?? 0;
+      if (DateTime.now().millisecondsSinceEpoch - last <
+          const Duration(days: 3).inMilliseconds) {
+        return;
+      }
+    } catch (_) {}
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final bool update = state == 'update';
+    final bool? go = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        icon: Icon(
+            update ? Icons.system_update_alt : Icons.download_outlined,
+            size: 36,
+            color: kPrimary),
+        title: Text(update
+            ? tr('প্রশ্ন আপডেট করা হয়েছে, আবার ডাউনলোড করে নিন',
+                'Questions have been updated, download them again')
+            : tr('অফলাইনে দেখতে হলে ডাউনলোড করুন',
+                'Download to view offline')),
+        content: Text(update
+            ? tr('এই অধ্যায়ে নতুন প্রশ্ন এসেছে। ডাউনলোড করলে শুধু নতুনগুলো আগেরগুলোর সঙ্গে মিশে যাবে, পুরনোগুলো থাকবে।',
+                'New questions were added to this chapter. Downloading merges only the new ones with what you already have.')
+            : tr('এই অধ্যায়টা ডাউনলোড করে রাখলে ইন্টারনেট ছাড়াও সব প্রশ্ন দেখতে পারবে।',
+                'Download this chapter and every question will work without internet.')),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(tr('পরে করব', 'Later')),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            icon: const Icon(Icons.download_outlined, size: 18),
+            label: Text(update
+                ? tr('আপডেট ডাউনলোড করুন', 'Download update')
+                : tr('ডাউনলোড করুন', 'Download')),
+          ),
+        ],
+      ),
+    );
+    if (go == true) {
+      await _downloadChapter();
+    } else {
+      // 'পরে করব'/বাইরে tap — ৩ দিন আর বিরক্ত নয়।
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setInt(
+            dismissKey, DateTime.now().millisecondsSinceEpoch);
+      } catch (_) {}
+    }
   }
 
   /// অধ্যায় download: তালিকার ওপরের বাটন, percentসহ।
@@ -2478,17 +2607,25 @@ class _QuestionScreenState extends State<QuestionScreen> {
     }
     final bool downloaded =
         Store.instance.isChapterDownloaded(_classNo, _subject, _chapter);
+    final String dlState = chapterDownloadState(
+      downloaded: downloaded,
+      serverTotal: _chapterServerTotal,
+      localCount: downloaded ? _localCountForChapter() : 0,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Row(
         children: <Widget>[
           Expanded(
             child: Text(
-              downloaded
-                  ? tr('এই অধ্যায় download করা ✓ · offline চলবে',
-                      'This chapter is downloaded ✓ · works offline')
-                  : tr('এই অধ্যায়টা download করলে offline-এও চলবে',
-                      'Download this chapter to use it offline'),
+              dlState == 'update'
+                  ? tr('প্রশ্ন আপডেট করা হয়েছে — নতুন প্রশ্ন ডাউনলোড করে নিন',
+                      'Questions updated — download the new ones')
+                  : downloaded
+                      ? tr('এই অধ্যায় download করা ✓ · offline চলবে',
+                          'This chapter is downloaded ✓ · works offline')
+                      : tr('অফলাইনে দেখতে হলে ডাউনলোড করুন',
+                          'Download to view offline'),
               style: TextStyle(color: kMuted, fontSize: 12.5),
             ),
           ),
@@ -2529,9 +2666,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       ? Icons.download_done_outlined
                       : Icons.download_outlined,
                   size: 18),
-              label: Text(downloaded
-                  ? tr('আবার download', 'Download again')
-                  : tr('অধ্যায় download', 'Download chapter')),
+              label: Text(dlState == 'update'
+                  ? tr('আপডেট ডাউনলোড করুন', 'Download update')
+                  : tr('ডাউনলোড করুন', 'Download')),
             ),
         ],
       ),
@@ -2663,6 +2800,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   @override
   void dispose() {
     _searchTimer?.cancel();
+    _downloadPromptTimer?.cancel();
     _searchCtl.dispose();
     _listScroll.dispose();
     _pageJumpCtl.dispose();
@@ -2682,6 +2820,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadPage(1));
     });
+    _scheduleDownloadPrompt();
   }
 
   /// উৎসের তালিকা: data.dart-এর উৎস + এই বিষয়ের প্রশ্নে থাকা
@@ -6282,6 +6421,45 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   final Map<String, TextEditingController> _headerCtrls =
       <String, TextEditingController>{};
   PaperFormat _fmt = PaperFormat();
+  // Tap-spacing (প্রশ্ন ধরে আগের/পরের ফাঁক) — একবার load হয়,
+  // বদলালে debounce করে সেভ হয়, pagination cache-ই ব্যবহার হয়
+  // বলে প্রশ্ন বানানো slow হয় না।
+  Map<String, List<double>> _spacing = <String, List<double>>{};
+  String _spacingSig = '';
+  Timer? _spacingSaveTimer;
+  Timer? _fmtSaveTimer;
+
+  void _refreshSpacingSig() {
+    _spacingSig = <String>[
+      for (final Question q in widget.questions)
+        if (_spacing.containsKey(q.id))
+          '${q.id}:${_spacing[q.id]![0]},${_spacing[q.id]![1]}',
+    ].join('|');
+  }
+
+  void _saveSpacingDebounced() {
+    _spacingSaveTimer?.cancel();
+    _spacingSaveTimer = Timer(const Duration(milliseconds: 400), () {
+      savePaperSpacing(_spacing);
+    });
+  }
+
+  void _saveFmtDebounced() {
+    _fmtSaveTimer?.cancel();
+    _fmtSaveTimer = Timer(const Duration(milliseconds: 400), () {
+      _fmt.save();
+    });
+  }
+
+  @override
+  void dispose() {
+    _spacingSaveTimer?.cancel();
+    _fmtSaveTimer?.cancel();
+    // শেষ বদলটা যেন হারিয়ে না যায়।
+    savePaperSpacing(_spacing);
+    _fmt.save();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -6295,11 +6473,173 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     PaperFormat.load().then((PaperFormat f) {
       if (mounted) setState(() => _fmt = f);
     });
+    loadPaperSpacing().then((Map<String, List<double>> m) {
+      if (!mounted || m.isEmpty) return;
+      setState(() {
+        _spacing = m;
+        _refreshSpacingSig();
+      });
+    });
+  }
+
+  /// Preview-তে প্রশ্নে tap: শুধু ওই প্রশ্নের আগের/পরের ফাঁক
+  /// (Word-এর paragraph spacing), প্রশ্নের লেখা বদলায় না।
+  Future<void> _editQuestionSpacing(PaperBlock block) async {
+    final Question q = block.q;
+    List<double> cur = List<double>.from(
+        _spacing[q.id] ?? const <double>[0, 0]);
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (BuildContext sheetContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setSheet) {
+            void apply(int idx, double v) {
+              cur[idx] = v.clamp(0, 80);
+              setSheet(() {});
+              setState(() {
+                if (cur[0] == 0 && cur[1] == 0) {
+                  _spacing.remove(q.id);
+                } else {
+                  _spacing[q.id] = List<double>.from(cur);
+                }
+                _refreshSpacingSig();
+              });
+              _saveSpacingDebounced();
+            }
+
+            Widget row(String label, int idx) {
+              return Row(
+                children: <Widget>[
+                  SizedBox(width: 92, child: Text(label)),
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline),
+                    onPressed: () => apply(idx, cur[idx] - 2),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: cur[idx].clamp(0, 60),
+                      min: 0,
+                      max: 60,
+                      divisions: 30,
+                      label: '${cur[idx].round()}',
+                      onChanged: (double v) => apply(idx, v),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline),
+                    onPressed: () => apply(idx, cur[idx] + 2),
+                  ),
+                  SizedBox(
+                      width: 44,
+                      child: Text('${cur[idx].round()} pt',
+                          textAlign: TextAlign.right)),
+                ],
+              );
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                        tr('প্রশ্ন ${numStr(block.serial)}-এর spacing',
+                            'Spacing for question ${block.serial}'),
+                        style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: kPrimary)),
+                    const SizedBox(height: 4),
+                    Text(
+                        tr('শুধু এই প্রশ্নের আগের/পরের ফাঁক বদলাবে, লেখা নয়। PDF-তেও একই থাকবে।',
+                            'Only the space before/after this question changes, not its text. The PDF keeps it too.'),
+                        style: TextStyle(fontSize: 12, color: kMuted)),
+                    const SizedBox(height: 10),
+                    row(tr('আগের ফাঁক', 'Before'), 0),
+                    row(tr('পরের ফাঁক', 'After'), 1),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        TextButton(
+                          onPressed: () {
+                            apply(0, 0);
+                            apply(1, 0);
+                          },
+                          child: Text(tr('আগের মতো করো', 'Reset')),
+                        ),
+                        ElevatedButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: Text(tr('হয়েছে', 'Done')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    _spacingSaveTimer?.cancel();
+    await savePaperSpacing(_spacing);
+  }
+
+  /// Custom Margin-এর একটা ঘর (inch)। বাংলা সংখ্যাও চলবে
+  /// (০.৫), দশমিকের জায়গায় কমা হলেও চলবে।
+  Timer? _numericTimer;
+
+  Widget _marginField(TextEditingController ctrl, String label,
+      void Function(double) onValue, void Function(VoidCallback) change,
+      {double min = 0.2, double max = 2.0, String suffix = 'inch'}) {
+    return TextField(
+      controller: ctrl,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      decoration: InputDecoration(
+        labelText: label,
+        suffixText: suffix,
+        isDense: true,
+        border: const OutlineInputBorder(),
+      ),
+      onChanged: (String raw) {
+        const String bn = '০১২৩৪৫৬৭৮৯';
+        String t = raw.trim().replaceAll(',', '.');
+        for (int d = 0; d < 10; d++) {
+          t = t.replaceAll(bn[d], '$d');
+        }
+        final double? v = double.tryParse(t);
+        if (v == null) return;
+        // টাইপের প্রতিটা অক্ষরে pagination আবার হিসাব নয় —
+        // একটু থামলেই apply হয়, তাই slow লাগে না।
+        _numericTimer?.cancel();
+        _numericTimer = Timer(const Duration(milliseconds: 350), () {
+          if (mounted) change(() => onValue(v.clamp(min, max)));
+        });
+      },
+    );
   }
 
   /// Word-এর মতো ফরম্যাট: ফন্ট, লাইন স্পেসিং, কলাম, অপশন, মার্জিন ইত্যাদি।
   /// বদলালেই preview বদলায় আর ফোনে সেভ হয় (PDF-ও একই ফরম্যাটে হয়)।
   Future<void> _editFormat() async {
+    // Custom Margin-এর ঘর (inch) — controller sheet-এর বাইরে,
+    // নইলে প্রতিটা rebuild-এ লেখা/কার্সর হারিয়ে যেত।
+    String inchText(double v) =>
+        v.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
+    final TextEditingController lineSpacingCtrl =
+        TextEditingController(text: inchText(_fmt.lineSpacingCustom));
+    final Map<String, TextEditingController> marginCtrls =
+        <String, TextEditingController>{
+      'top': TextEditingController(text: inchText(_fmt.marginTopIn)),
+      'bottom': TextEditingController(text: inchText(_fmt.marginBottomIn)),
+      'left': TextEditingController(text: inchText(_fmt.marginLeftIn)),
+      'right': TextEditingController(text: inchText(_fmt.marginRightIn)),
+    };
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -6313,7 +6653,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
               fn();
               setSheet(() {});
               setState(() {});
-              _fmt.save();
+              _saveFmtDebounced();
             }
 
             Widget seg<T>(String title, T value, Map<T, String> options,
@@ -6392,8 +6732,33 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                     0: tr('ঘন', 'Tight'),
                                     1: tr('স্বাভাবিক', 'Normal'),
                                     2: tr('ফাঁকা', 'Wide'),
+                                    3: tr('Custom', 'Custom'),
                                   },
                                   (int v) => _fmt.lineLevel = v),
+                              if (_fmt.customLineSpacing)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.only(bottom: 14),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: _marginField(
+                                            lineSpacingCtrl,
+                                            tr('লাইন স্পেসিং (সংখ্যা)',
+                                                'Line spacing (number)'),
+                                            (double v) =>
+                                                _fmt.lineSpacingCustom = v,
+                                            change,
+                                            min: 1.0,
+                                            max: 2.5,
+                                            suffix: ''),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(tr('১.০–২.৫, স্বাভাবিক ১.৪২',
+                                          '1.0-2.5, normal 1.42')),
+                                    ],
+                                  ),
+                                ),
                               seg<String>(
                                   tr('পৃষ্ঠার সাইজ', 'Page size'),
                                   _fmt.pageSize,
@@ -6434,14 +6799,79 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                   },
                                   (int v) => _fmt.optionsPerRow = v),
                               seg<int>(
-                                  tr('মার্জিন', 'Margins'),
+                                  tr('মার্জিন (inch)', 'Margins (inch)'),
                                   _fmt.marginLevel,
                                   <int, String>{
-                                    0: tr('কম', 'Narrow'),
-                                    1: tr('স্বাভাবিক', 'Normal'),
-                                    2: tr('বেশি', 'Wide'),
+                                    0: tr('কম ০.৪', 'Narrow 0.4'),
+                                    1: tr('স্বাভাবিক ০.৫', 'Normal 0.5'),
+                                    2: tr('বেশি ০.৭', 'Wide 0.7'),
+                                    3: tr('Custom', 'Custom'),
                                   },
                                   (int v) => _fmt.marginLevel = v),
+                              if (_fmt.customMargin)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.only(bottom: 14),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                          tr('Custom Margin (inch) — Word-এর মতো',
+                                              'Custom Margin (inch) — like Word'),
+                                          style: TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: kPrimary)),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: <Widget>[
+                                          Expanded(
+                                              child: _marginField(
+                                                  marginCtrls['top']!,
+                                                  tr('উপরে (Top)', 'Top'),
+                                                  (double v) =>
+                                                      _fmt.marginTopIn = v,
+                                                  change)),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                              child: _marginField(
+                                                  marginCtrls['bottom']!,
+                                                  tr('নিচে (Bottom)',
+                                                      'Bottom'),
+                                                  (double v) => _fmt
+                                                      .marginBottomIn = v,
+                                                  change)),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Row(
+                                        children: <Widget>[
+                                          Expanded(
+                                              child: _marginField(
+                                                  marginCtrls['left']!,
+                                                  tr('বামে (Left)', 'Left'),
+                                                  (double v) =>
+                                                      _fmt.marginLeftIn = v,
+                                                  change)),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                              child: _marginField(
+                                                  marginCtrls['right']!,
+                                                  tr('ডানে (Right)', 'Right'),
+                                                  (double v) => _fmt
+                                                      .marginRightIn = v,
+                                                  change)),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                          tr('০.২ থেকে ২ inch পর্যন্ত। লেখা পেজের কিনারায় যাবে না।',
+                                              'Between 0.2 and 2 inches. Text never touches the page edge.'),
+                                          style: TextStyle(
+                                              fontSize: 12, color: kMuted)),
+                                    ],
+                                  ),
+                                ),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
                                 activeThumbColor: kPrimary,
@@ -6521,6 +6951,12 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
         );
       },
     );
+    for (final TextEditingController c in marginCtrls.values) {
+      c.dispose();
+    }
+    lineSpacingCtrl.dispose();
+    _fmtSaveTimer?.cancel();
+    await _fmt.save();
   }
 
   Future<void> _loadHeader() async {
@@ -6727,12 +7163,13 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
 
   List<List<List<PaperBlock>>> get _pages {
     final String sig =
-        '${widget.questions.length}|${widget.questions.isEmpty ? '' : widget.questions.first.id}|${widget.questions.isEmpty ? '' : widget.questions.last.id}|${_fmt.columns}|${_fmt.fontLevel}|${_fmt.lineLevel}|${_fmt.marginLevel}|${_fmt.pageSize}|${_fmt.boardTag}|${_fmt.boldStem}|${_fmt.italicStem}|${_fmt.underlineStem}|${_fmt.optionsPerRow}|${_fmt.columnLine}|${_header.values.join('|')}|${_showLine.values.join(',')}';
+        '${widget.questions.length}|${widget.questions.isEmpty ? '' : widget.questions.first.id}|${widget.questions.isEmpty ? '' : widget.questions.last.id}|${_fmt.columns}|${_fmt.fontLevel}|${_fmt.lineLevel}|${_fmt.marginLevel}|${_fmt.marginTopIn}|${_fmt.marginBottomIn}|${_fmt.marginLeftIn}|${_fmt.marginRightIn}|${_fmt.pageSize}|${_fmt.boardTag}|${_fmt.boldStem}|${_fmt.italicStem}|${_fmt.underlineStem}|${_fmt.optionsPerRow}|${_fmt.columnLine}|${_fmt.lineSpacingCustom}|${_header.values.join('|')}|${_showLine.values.join(',')}|$_spacingSig';
     if (_pagesCache != null && sig == _pagesSig) return _pagesCache!;
     _pagesSig = sig;
     return _pagesCache = paperFlowPaginate(widget.questions, _fmt,
         headerHeight: paperHeaderHeight(_header, show: _showLine),
-        hasFooter: _showLine['footer']! && _header['footer']!.isNotEmpty);
+        hasFooter: _showLine['footer']! && _header['footer']!.isNotEmpty,
+        spacing: _spacing);
   }
 
   Future<void> _download(
@@ -6892,8 +7329,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               width: _fmt.previewWidth,
                               height: _fmt.previewHeight,
                               child: Container(
-                                padding: EdgeInsets.fromLTRB(_fmt.previewMargin,
-                                    36, _fmt.previewMargin, 30),
+                                padding: _fmt.pagePadding,
                                 decoration: const BoxDecoration(
                                   color: Colors.white,
                                   borderRadius:
@@ -6940,6 +7376,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                         paperFlowPageBody(
                                           columns: page,
                                           f: _fmt,
+                                          onBlockTap: _editingHeader
+                                              ? null
+                                              : _editQuestionSpacing,
                                           bodyHeight: paperUsableHeight(_fmt,
                                               firstPage: pi == 0,
                                               headerHeight: paperHeaderHeight(

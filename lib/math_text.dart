@@ -617,7 +617,7 @@ class _Parser {
     // Matrix: [a b; c d] / (a b; c d) — সারি ; দিয়ে, কলাম
     // space দিয়ে; এক লাইনে নয়, bracket-এর ভেতরে সারি-কলাম
     // আকারে (akter, ২০২৬-১২-২৩)।
-    final _Item? matrix = _matrixItem(innerRaw, '|', start);
+    final _Item? matrix = _matrixItem(innerRaw, open, start);
     if (matrix != null) return matrix;
     final inner = _Parser(innerRaw, plainStyle, equationContext: equationContext).parse();
     return _Item(
@@ -853,23 +853,103 @@ class _Parser {
     return true;
   }
 
-  /// Matrix/determinant: rows ';' দিয়ে, columns space দিয়ে।
-  /// [a b; c d], (a b; c d), |a b; c d| — bracket-এর ভেতরে
-  /// সারি-কলাম আকারে, এক লাইনে নয়।
-  _Item? _matrixItem(String innerRaw, String open, int start) {
-    if (!innerRaw.contains(';')) return null;
-    final List<List<String>> rows = innerRaw
-        .split(';')
-        .map((String r) =>
-            r.trim().split(RegExp(r'\s+')).where((String c) => c.isNotEmpty).toList())
-        .toList();
+  /// Matrix/determinant-এর সারি-কলাম বের করে। যেসব আকার ডেটায়
+  /// আছে সবগুলোই: [a b; c d], (a b; c d), |a b; c d|,
+  /// [a, b; c, d], [[a, b]; [c, d]], [[a, b], [c, d]],
+  /// |[a, b]; [c, d]|, column vector [[6]; [1]] / [[x]; [y]]।
+  /// Cell-এর ভেতরের comma ((a+b)x+(b+c)y-তে নেই, কিন্তু
+  /// f(x, y) জাতীয়) bracket depth দেখে আলাদা করা হয়।
+  /// Interval [0, 1] বা সাধারণ তালিকা matrix নয়।
+  List<List<String>>? _matrixRows(String innerRaw) {
+    List<String> cellsOf(String row) {
+      final String r = row.trim();
+      if (r.isEmpty) return const <String>[];
+      // Top-level comma থাকলে cell comma দিয়ে (cell-এ space
+      // থাকতে পারে: -a + 1), নইলে space দিয়ে।
+      final List<String> byComma = <String>[];
+      int depth = 0;
+      int from = 0;
+      for (int j = 0; j < r.length; j++) {
+        final String c = r[j];
+        if (c == '(' || c == '[' || c == '{') depth++;
+        if (c == ')' || c == ']' || c == '}') depth--;
+        if (c == ',' && depth == 0) {
+          byComma.add(r.substring(from, j).trim());
+          from = j + 1;
+        }
+      }
+      if (byComma.isNotEmpty) {
+        byComma.add(r.substring(from).trim());
+        return byComma.where((String c) => c.isNotEmpty).toList();
+      }
+      return r
+          .split(RegExp(r'\s+'))
+          .map((String c) => c.replaceAll(RegExp(r',$'), ''))
+          .where((String c) => c.isNotEmpty)
+          .toList();
+    }
+
+    final String inner = innerRaw.trim();
+    List<List<String>> rows;
+    if (inner.startsWith('[')) {
+      // [[সারি]; [সারি]] / [[সারি], [সারি]] — প্রতিটা সারি
+      // নিজের bracket-এ। পুরো লেখাটাই এমন সারি হতে হবে।
+      rows = <List<String>>[];
+      int j = 0;
+      while (j < inner.length) {
+        while (j < inner.length && ' \t\n'.contains(inner[j])) {
+          j++;
+        }
+        if (j >= inner.length) break;
+        if (inner[j] != '[') return null;
+        int depth = 0;
+        int end = -1;
+        for (int k = j; k < inner.length; k++) {
+          if (inner[k] == '[') depth++;
+          if (inner[k] == ']') {
+            depth--;
+            if (depth == 0) {
+              end = k;
+              break;
+            }
+          }
+        }
+        if (end < 0) return null;
+        rows.add(cellsOf(inner.substring(j + 1, end)));
+        j = end + 1;
+        while (j < inner.length && ' \t\n'.contains(inner[j])) {
+          j++;
+        }
+        if (j < inner.length) {
+          if (inner[j] != ';' && inner[j] != ',') return null;
+          j++;
+        }
+      }
+    } else {
+      if (!inner.contains(';')) return null;
+      rows = inner.split(';').map(cellsOf).toList();
+    }
     if (rows.length < 2 || rows.any((List<String> r) => r.isEmpty)) {
       return null;
     }
     final int cols = rows.first.length;
-    if (cols < 2 || rows.any((List<String> r) => r.length != cols)) {
+    if (rows.any((List<String> r) => r.length != cols)) return null;
+    // এক কলামের column vector শুধু গণিতের cell হলেই — বাংলা
+    // বাক্যের [ক; খ] জাতীয় তালিকা matrix হয়ে যাবে না।
+    if (cols < 2 &&
+        rows.any((List<String> r) => _hasBengali(r.first))) {
       return null;
     }
+    return rows;
+  }
+
+  /// Matrix/determinant: bracket-এর ভেতরে সারি-কলাম আকারে,
+  /// এক লাইনে নয়, raw [[...];[...]]-ও নয়।
+  _Item? _matrixItem(String innerRaw, String open, int start) {
+    if (open == '{') return null;
+    final List<List<String>>? parsed = _matrixRows(innerRaw);
+    if (parsed == null) return null;
+    final List<List<String>> rows = parsed;
     final TextStyle cellStyle = plainStyle.copyWith(
         fontSize: fontSize * 0.88, height: 1.15);
     Widget cell(String raw) => Padding(
@@ -911,7 +991,12 @@ class _Parser {
     return _Item(
       WidgetSpan(
         alignment: PlaceholderAlignment.middle,
-        child: IntrinsicHeight(
+        // সরু কলামে (৩/৪ কলাম) বড় matrix কলামের চেয়ে চওড়া
+        // হলে ডানদিকে উপচে কেটে যেত — এখন অনুপাতে ছোট হয়ে
+        // কলামের ভেতরেই থাকে।
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: IntrinsicHeight(
           child: Row(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -931,6 +1016,7 @@ class _Parser {
               ),
               bracket(left: false),
             ],
+          ),
           ),
         ),
       ),
@@ -1000,7 +1086,15 @@ class _Parser {
 
   /// Parses `^...` / `_...` at [i] when it follows an operand.
   _Item? _tryScript(List<_Item> previous, {required bool superscript}) {
-    if (previous.isEmpty || previous.last.kind != _Kind.operand) return null;
+    // 2xyzs^3: xyzs গুণফল (লম্বা বলে plain text ধরা), তবু ^3
+    // শেষ অক্ষর s-এর superscript হবে, raw ^ থেকে যাবে না।
+    final bool latinProduct = previous.isNotEmpty &&
+        previous.last.kind == _Kind.text &&
+        RegExp(r'^[A-Za-z]+$').hasMatch(previous.last.raw);
+    if (previous.isEmpty ||
+        (previous.last.kind != _Kind.operand && !latinProduct)) {
+      return null;
+    }
     final start = i;
     i++; // consume ^ or _
     final content = _scriptContentRaw();
