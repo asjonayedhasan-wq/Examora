@@ -1902,11 +1902,18 @@ class _SubjectScreenState extends State<SubjectScreen> {
 /// অধ্যায়ের তালিকা: ছোট icon + নামের row (আগের filter ধরন)।
 /// সিলেক্ট করা থাকলে যেকোনো screen থেকে সেট বানানো যাবে —
 /// passage/chapter screen-এ সিলেকশন আটকে থাকবে না।
-Widget selectionCreateBar(BuildContext context) {
+Widget selectionCreateBar(BuildContext context,
+    {int? classNo, String? subject}) {
   return ValueListenableBuilder<int>(
     valueListenable: Store.instance.selectionVersion,
     builder: (BuildContext context, int _, Widget? child) {
-      final int n = Store.instance.selectedIds.length;
+      // শুধু এই class+subject draft-এর count — অন্য ক্লাসের
+      // সিলেকশন এখানে দেখাবে না (akter ২০২৬-১২-২৪)।
+      final int n = (classNo != null && subject != null)
+          ? Store.instance.selectedCountFor(classNo, subject)
+          : Store.instance
+              .selectedIdsForScopeKey(Store.instance.activeSelectionScope())
+              .length;
       if (n == 0) return const SizedBox.shrink();
       return SafeArea(
         child: Container(
@@ -1932,7 +1939,9 @@ Widget selectionCreateBar(BuildContext context) {
                   minimumSize: const Size(0, 44),
                 ),
                 onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SortScreen()),
+                  MaterialPageRoute<void>(
+                      builder: (_) =>
+                          SortScreen(classNo: classNo, subject: subject)),
                 ),
                 child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
               ),
@@ -2004,7 +2013,9 @@ class ChapterShelfScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      bottomNavigationBar: makeMode ? selectionCreateBar(context) : null,
+      bottomNavigationBar: makeMode
+          ? selectionCreateBar(context, classNo: classNo, subject: subject)
+          : null,
       appBar: AppBar(
         leading: exameliaBackButton(context),
         title: Text(subject),
@@ -3601,15 +3612,18 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       Checkbox(
                         // selected সংখ্যা তালিকার চেয়ে কম হলে পুরো
                         // তালিকা scan না করেই false (instant)।
-                        value:
-                            Store.instance.selectedIds.length >= list.length &&
-                                list.every((Question q) =>
-                                    Store.instance.selectedIds.contains(q.id)),
+                        value: Store.instance
+                                    .selectedCountFor(_classNo, _subject) >=
+                                list.length &&
+                            list.every((Question q) =>
+                                Store.instance.selectedIds.contains(q.id)),
                         activeColor: kPrimary,
                         onChanged: (bool? v) {
                           if (v == true) {
-                            Store.instance
-                                .selectAll(list.map((Question q) => q.id));
+                            Store.instance.selectAll(
+                                list.map((Question q) => q.id),
+                                classNo: _classNo,
+                                subject: _subject);
                           } else {
                             Store.instance
                                 .deselectAll(list.map((Question q) => q.id));
@@ -3660,6 +3674,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                   number:
                                       (_page - 1) * kQuestionsPerPage + i + 1,
                                   selectable: widget.makeMode,
+                                  selectionClassNo: _classNo,
+                                  selectionSubject: _subject,
                                 ),
                               );
                             },
@@ -3673,7 +3689,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ValueListenableBuilder<int>(
                 valueListenable: Store.instance.selectionVersion,
                 builder: (BuildContext context, int _, Widget? child) {
-                  final int selectedCount = Store.instance.selectedIds.length;
+                  final int selectedCount =
+                      Store.instance.selectedCountFor(_classNo, _subject);
                   return Container(
                     margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                     padding: const EdgeInsets.symmetric(
@@ -3698,7 +3715,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             tooltip: tr('সিলেকশন মুছো', 'Clear selection'),
                             icon:
                                 Icon(Icons.delete_outline, color: Colors.white),
-                            onPressed: () => Store.instance.clearSelected(),
+                            onPressed: () => Store.instance.clearSelected(
+                                classNo: _classNo, subject: _subject),
                           ),
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(
@@ -3711,7 +3729,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                               : () {
                                   Navigator.of(context).push(
                                     MaterialPageRoute<void>(
-                                      builder: (_) => const SortScreen(),
+                                      builder: (_) => SortScreen(
+                                          classNo: _classNo, subject: _subject),
                                     ),
                                   );
                                 },
@@ -3907,10 +3926,17 @@ class QuestionCard extends StatefulWidget {
     required this.number,
     this.selectable = false,
     this.showAnswer = true,
+    this.selectionClassNo,
+    this.selectionSubject,
   });
   final Question question;
   final int number;
   final bool selectable;
+
+  /// কোন class+subject draft-এ সিলেক্ট যাবে (screen-এর scope)।
+  /// না দিলে প্রশ্নের নিজের class+subject।
+  final int? selectionClassNo;
+  final String? selectionSubject;
 
   /// উত্তর/ব্যাখ্যা শুধু Practice-এ। প্রশ্ন বানানো/Auto/সেট দেখায়
   /// false — ব্যাখ্যা Practice-only (standing rule)।
@@ -3934,7 +3960,11 @@ class _QuestionCardState extends State<QuestionCard> {
       // প্রশ্ন বানানো (selectable) mode-এ পুরো কার্ডে tap = select/deselect।
       // Practice mode-এ selectable false, তাই আগের মতোই।
       child: InkWell(
-        onTap: selectable ? () => Store.instance.toggleSelected(q.id) : null,
+        onTap: selectable
+            ? () => Store.instance.toggleSelected(q.id,
+                classNo: widget.selectionClassNo ?? q.classNo,
+                subject: widget.selectionSubject ?? q.subject)
+            : null,
         child: Padding(
           padding: const EdgeInsets.all(13),
           child: Column(
@@ -3952,7 +3982,9 @@ class _QuestionCardState extends State<QuestionCard> {
                       builder:
                           (BuildContext context, bool selected, Widget? child) {
                         return InkWell(
-                          onTap: () => Store.instance.toggleSelected(q.id),
+                          onTap: () => Store.instance.toggleSelected(q.id,
+                              classNo: widget.selectionClassNo ?? q.classNo,
+                              subject: widget.selectionSubject ?? q.subject),
                           child: Container(
                             width: 24,
                             height: 24,
@@ -4099,7 +4131,9 @@ class _QuestionCardState extends State<QuestionCard> {
                     return InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: selectable
-                          ? () => Store.instance.toggleSelected(q.id)
+                          ? () => Store.instance.toggleSelected(q.id,
+                              classNo: widget.selectionClassNo ?? q.classNo,
+                              subject: widget.selectionSubject ?? q.subject)
                           : () {
                               setState(() => _picked = i);
                               // Practice করলেই progress বাড়বে (আলাদা mark নয়)।
@@ -4204,7 +4238,7 @@ class _QuestionCardState extends State<QuestionCard> {
               ],
               if (!selectable &&
                   widget.showAnswer &&
-                  (q.answer.isNotEmpty || q.type == 'cq'))
+                  (q.answer.isNotEmpty || q.type == 'cq' || q.type == 'short'))
                 AnswerToggle(
                     answer: q.answer, explanation: q.explanation, question: q),
               QuestionMarks(question: q),
@@ -4681,13 +4715,20 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
 
 /// সিলেক্ট করা প্রশ্ন সাজানো + নাম দিয়ে সেট সেভ করা।
 class SortScreen extends StatefulWidget {
-  const SortScreen({super.key});
+  const SortScreen({super.key, this.classNo, this.subject});
+
+  /// কোন class+subject draft সাজানো হবে। না দিলে সবশেষে
+  /// ছোঁয়া draft — অন্য ক্লাসের প্রশ্ন এখানে মিশবে না।
+  final int? classNo;
+  final String? subject;
   @override
   State<SortScreen> createState() => _SortScreenState();
 }
 
 class _SortScreenState extends State<SortScreen> {
   late List<Question> _list;
+  int? _scopeClass;
+  String? _scopeSubject;
   final TextEditingController _name = TextEditingController();
 
   /// নাম লিখলেই পুরো screen (তালিকাসহ) rebuild নয় — শুধু
@@ -4800,7 +4841,8 @@ class _SortScreenState extends State<SortScreen> {
   }
 
   void _syncOrder() =>
-      Store.instance.setSelectedOrder(_list.map((Question q) => q.id).toList());
+      Store.instance.setSelectedOrder(_list.map((Question q) => q.id).toList(),
+          classNo: _scopeClass, subject: _scopeSubject);
 
   void _addQuestions(List<Question> qs) {
     // একই প্রশ্ন (একই লেখা, আলাদা id) দুইবার ঢুকবে না।
@@ -4815,7 +4857,8 @@ class _SortScreenState extends State<SortScreen> {
               'Duplicate questions were kept only once'))));
     }
     setState(() => _list.addAll(fresh));
-    Store.instance.selectAll(fresh.map((Question q) => q.id));
+    Store.instance.selectAll(fresh.map((Question q) => q.id),
+        classNo: _scopeClass, subject: _scopeSubject);
     _syncOrder();
   }
 
@@ -5046,7 +5089,8 @@ class _SortScreenState extends State<SortScreen> {
     final String oldId = _list[i].id;
     setState(() => _list[i] = pool.first);
     Store.instance.deselect(oldId);
-    Store.instance.selectAll(<String>[pool.first.id]);
+    Store.instance.selectAll(<String>[pool.first.id],
+        classNo: _scopeClass, subject: _scopeSubject);
     _syncOrder();
   }
 
@@ -5218,9 +5262,23 @@ class _SortScreenState extends State<SortScreen> {
   @override
   void initState() {
     super.initState();
-    Store.instance.pruneSelected();
+    // Draft scope ঠিক করো: screen থেকে এলে ওই class+subject,
+    // নাহলে সবশেষে ছোঁয়া draft। অন্য draft ছোঁয়া হয় না।
+    if (widget.classNo != null && widget.subject != null) {
+      _scopeClass = widget.classNo;
+      _scopeSubject = widget.subject;
+    } else {
+      final (int, String)? parts = Store.instance
+          .selectionScopeParts(Store.instance.activeSelectionScope());
+      _scopeClass = parts?.$1;
+      _scopeSubject = parts?.$2;
+    }
+    Store.instance.pruneSelected(classNo: _scopeClass, subject: _scopeSubject);
     _list = <Question>[];
-    for (final String id in Store.instance.selectedIds) {
+    final List<String> draftIds = (_scopeClass != null && _scopeSubject != null)
+        ? Store.instance.selectedIdsFor(_scopeClass!, _scopeSubject!)
+        : Store.instance.selectedIds.toList();
+    for (final String id in draftIds) {
       final Question? q = Store.instance.questionById(id);
       if (q != null) _list.add(q);
     }
@@ -5285,7 +5343,7 @@ class _SortScreenState extends State<SortScreen> {
       }
       return;
     }
-    Store.instance.clearSelected();
+    Store.instance.clearSelected(classNo: _scopeClass, subject: _scopeSubject);
     exameliaTab.value = 3;
     if (mounted) {
       final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
@@ -6314,7 +6372,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                     ),
                                   ),
                                 ),
-                              if (q.answer.isNotEmpty || q.type == 'cq')
+                              if (q.answer.isNotEmpty ||
+                                  q.type == 'cq' ||
+                                  q.type == 'short')
                                 AnswerToggle(
                                     answer: q.answer,
                                     explanation: q.explanation,
@@ -6356,7 +6416,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
     if (!_show &&
         _answer.isEmpty &&
         widget.question != null &&
-        widget.question!.type == 'cq') {
+        (widget.question!.type == 'cq' || widget.question!.type == 'short')) {
       setState(() => _loading = true);
       await fillCqAnswersFromPack(<Question>[widget.question!]);
       if (!mounted) return;
@@ -6947,18 +7007,6 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                 value: _fmt.boardTag,
                                 onChanged: (bool v) =>
                                     change(() => _fmt.boardTag = v),
-                              ),
-                              const SizedBox(height: 6),
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading:
-                                    Icon(Icons.lock_outline, color: kPrimary),
-                                title: Text(tr(
-                                    'Examelia watermark ${Store.instance.watermarkEnabled ? 'চালু' : 'বন্ধ'}',
-                                    'Examelia watermark ${Store.instance.watermarkEnabled ? 'on' : 'off'}')),
-                                subtitle: Text(tr(
-                                    'এটা শুধু Settings থেকে বদলানো যায়, এখান থেকে নয়।',
-                                    'Change this only in Settings, not here.')),
                               ),
                             ],
                           ),
@@ -8443,8 +8491,10 @@ class _SearchScreenState extends State<SearchScreen> {
                   ValueListenableBuilder<int>(
                     valueListenable: Store.instance.selectionVersion,
                     builder: (BuildContext context, int _, Widget? child) {
-                      final int selectedCount =
-                          Store.instance.selectedIds.length;
+                      final int selectedCount = Store.instance
+                          .selectedIdsForScopeKey(
+                              Store.instance.activeSelectionScope())
+                          .length;
                       if (selectedCount == 0) {
                         return const SizedBox.shrink();
                       }
@@ -8675,7 +8725,11 @@ List<Question> autoPickQuestions({
 
 /// Auto প্রশ্ন — ধরন অনুযায়ী সংখ্যা দিলে এলোমেলো প্রশ্নে সেট বানায়।
 class AutoQuestionScreen extends StatefulWidget {
-  const AutoQuestionScreen({super.key});
+  const AutoQuestionScreen({super.key, this.pickForExam = false});
+
+  /// Live Exam থেকে এলে: বানানো প্রশ্ন সেট সেভ না করে
+  /// "পরীক্ষায় যোগ করো" চাপলে প্রশ্নগুলো ফেরত যায়।
+  final bool pickForExam;
   @override
   State<AutoQuestionScreen> createState() => _AutoQuestionScreenState();
 }
@@ -9283,7 +9337,17 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                               'আরো দেখাও (${numStr(_generated.length - _showCount)}টি বাকি)',
                               'Show more (${_generated.length - _showCount} left)')),
                         ),
-                      if (_generated.isNotEmpty) ...<Widget>[
+                      if (_generated.isNotEmpty && widget.pickForExam)
+                        ElevatedButton.icon(
+                          onPressed: () => Navigator.of(context)
+                              .pop(List<Question>.of(_generated)),
+                          icon: const Icon(Icons.add_task),
+                          label: Text(tr(
+                              'পরীক্ষায় যোগ করো (${numStr(_generated.length)}টি)',
+                              'Add to exam (${_generated.length})')),
+                        ),
+                      if (_generated.isNotEmpty &&
+                          !widget.pickForExam) ...<Widget>[
                         TextField(
                           controller: _name,
                           // নাম লিখলে rebuild নয়
@@ -10916,7 +10980,8 @@ class LiveExamCreateScreen extends StatefulWidget {
 class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
   final TextEditingController _title = TextEditingController();
   final TextEditingController _code = TextEditingController();
-  String _source = 'set'; // set | selected
+  String _source = 'set'; // set | selected | auto
+  List<Question> _autoQuestions = <Question>[];
   QuestionSet? _set;
   int _minutes = 10;
   bool _minutesManual = false;
@@ -10925,12 +10990,14 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
   String? _codeState; // ok | taken | bad
 
   List<Question> get _selectedQuestions => <Question>[
-        for (final String id in Store.instance.selectedIds)
+        for (final String id in Store.instance
+            .selectedIdsForScopeKey(Store.instance.activeSelectionScope()))
           if (Store.instance.questionById(id) != null)
             Store.instance.questionById(id)!,
       ];
 
   List<Question> get _questions {
+    if (_source == 'auto') return _autoQuestions;
     if (_source == 'selected') return _selectedQuestions;
     final QuestionSet? set = _set;
     if (set == null) return <Question>[];
@@ -10963,6 +11030,24 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
     if (!_minutesManual) {
       _minutes = _questions.length.clamp(1, 600);
     }
+  }
+
+  Future<void> _pickAuto() async {
+    final List<Question>? picked =
+        await Navigator.of(context).push<List<Question>>(
+      MaterialPageRoute<List<Question>>(
+        builder: (_) => const AutoQuestionScreen(pickForExam: true),
+      ),
+    );
+    if (!mounted || picked == null || picked.isEmpty) return;
+    setState(() {
+      _autoQuestions = picked;
+      _source = 'auto';
+      if (_title.text.trim().isEmpty) {
+        _title.text = '${picked.first.subject} ${tr('পরীক্ষা', 'exam')}';
+      }
+      _syncMinutes();
+    });
   }
 
   Future<void> _checkCode() async {
@@ -11115,8 +11200,56 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
                           _syncMinutes();
                         }),
               ),
+              ChoiceChip(
+                label: Text(tr(
+                    'Auto প্রশ্ন${_autoQuestions.isEmpty ? '' : ' (${numStr(_autoQuestions.length)})'}',
+                    'Auto questions${_autoQuestions.isEmpty ? '' : ' (${_autoQuestions.length})'}')),
+                selected: _source == 'auto',
+                onSelected: (_) {
+                  if (_autoQuestions.isEmpty) {
+                    _pickAuto();
+                  } else {
+                    setState(() {
+                      _source = 'auto';
+                      _syncMinutes();
+                    });
+                  }
+                },
+              ),
             ],
           ),
+          if (_source == 'auto') ...<Widget>[
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _pickAuto,
+                    icon: const Icon(Icons.auto_awesome),
+                    label: Text(_autoQuestions.isEmpty
+                        ? tr('Auto প্রশ্ন বানাও', 'Make auto questions')
+                        : tr('আবার Auto বানাও', 'Remake auto questions')),
+                  ),
+                ),
+                if (_autoQuestions.isNotEmpty)
+                  IconButton(
+                    tooltip: tr('Auto প্রশ্ন মুছো', 'Clear auto questions'),
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => setState(() {
+                      _autoQuestions = <Question>[];
+                      _syncMinutes();
+                    }),
+                  ),
+              ],
+            ),
+            if (_autoQuestions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                    '${_autoQuestions.first.subject} · ${classLabel(_autoQuestions.first.classNo)}',
+                    style: TextStyle(color: kMuted, fontSize: 12.5)),
+              ),
+          ],
           if (_source == 'set' && sets.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
             DropdownButtonFormField<QuestionSet>(
@@ -11137,7 +11270,7 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
               }),
             ),
           ],
-          if (sets.isEmpty && _selectedQuestions.isEmpty)
+          if (sets.isEmpty && _selectedQuestions.isEmpty && _source != 'auto')
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Text(tr(
@@ -12685,7 +12818,8 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
       ));
     }
     final bool wasSelected = Store.instance.selectedIds.contains(id);
-    Store.instance.toggleSelected(id);
+    Store.instance
+        .toggleSelected(id, classNo: widget.classNo, subject: widget.subject);
     if (wasSelected &&
         Store.instance.isLocalQuestion(id) &&
         !Store.instance.sets
@@ -12758,7 +12892,10 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
 
     return Scaffold(
       backgroundColor: kBg,
-      bottomNavigationBar: widget.makeMode ? selectionCreateBar(context) : null,
+      bottomNavigationBar: widget.makeMode
+          ? selectionCreateBar(context,
+              classNo: widget.classNo, subject: widget.subject)
+          : null,
       appBar: AppBar(
         leading: exameliaBackButton(context),
         title: Text(head.isEmpty ? 'Passage' : head,

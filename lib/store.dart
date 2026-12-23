@@ -712,7 +712,65 @@ class Store extends ChangeNotifier {
 
   /// সিলেক্ট করা প্রশ্নের id — filter বদলালেও থেকে যায়,
   /// তাই আলাদা অধ্যায়/source/type মিলিয়ে এক সেট বানানো যায়।
+  /// তবে draft আলাদা প্রতি class+subject-এ (akter ২০২৬-১২-২৪):
+  /// Intermediate Higher Math সিলেক্ট করে Class 3-তে গেলে সেগুলো
+  /// ওখানে দেখাবে না/মিশবে না; ফিরে এলে আগের draft-ই ফিরবে।
+  /// selectedIds সব draft-এর union, _selectionScopes বলে কোন id
+  /// কোন class+subject draft-এর।
   final Set<String> selectedIds = <String>{};
+  final Map<String, String> _selectionScopes = <String, String>{};
+  String? _lastSelectionScope;
+
+  static String selectionScopeKey(int classNo, String subject) =>
+      '${normalizeClassNo(classNo)}|${canonicalSubject(subject.trim())}';
+
+  String? _scopeOf(String id) {
+    final String? known = _selectionScopes[id];
+    if (known != null && known.isNotEmpty) return known;
+    final Question? q = questionById(id);
+    if (q == null) return null;
+    // পুরনো (scope ছাড়া) সিলেকশন: প্রশ্ন থেকেই draft চেনা যায়।
+    final String key = selectionScopeKey(q.classNo, q.subject);
+    _selectionScopes[id] = key;
+    return key;
+  }
+
+  /// এই class+subject draft-এর id, সিলেক্টের ক্রমে।
+  List<String> selectedIdsFor(int classNo, String subject) {
+    final String key = selectionScopeKey(classNo, subject);
+    return selectedIds.where((String id) => _scopeOf(id) == key).toList();
+  }
+
+  int selectedCountFor(int classNo, String subject) =>
+      selectedIdsFor(classNo, subject).length;
+
+  /// সবশেষে ছোঁয়া draft (Search/Live Exam-এর মতো scope-ছাড়া
+  /// জায়গায়): ওই draft খালি হলে প্রথম draft-টাই।
+  String? activeSelectionScope() {
+    final String? last = _lastSelectionScope;
+    if (last != null && selectedIds.any((String id) => _scopeOf(id) == last)) {
+      return last;
+    }
+    for (final String id in selectedIds) {
+      final String? k = _scopeOf(id);
+      if (k != null) return k;
+    }
+    return null;
+  }
+
+  List<String> selectedIdsForScopeKey(String? key) {
+    if (key == null) return <String>[];
+    return selectedIds.where((String id) => _scopeOf(id) == key).toList();
+  }
+
+  (int, String)? selectionScopeParts(String? key) {
+    if (key == null) return null;
+    final int i = key.indexOf('|');
+    if (i <= 0) return null;
+    final int? c = int.tryParse(key.substring(0, i));
+    if (c == null) return null;
+    return (c, key.substring(i + 1));
+  }
 
   Future<void>? _loadJob;
   bool cacheLoaded = false;
@@ -873,6 +931,19 @@ class Store extends ChangeNotifier {
           ..clear()
           ..addAll(selRaw.map(remapQuestionId));
       }
+      final String? scopeRaw = prefs.getString('examelia_selected_scopes_v1');
+      if (scopeRaw != null && scopeRaw.isNotEmpty) {
+        final dynamic decoded = jsonDecode(scopeRaw);
+        if (decoded is Map) {
+          decoded.forEach((dynamic k, dynamic v) {
+            final String id = remapQuestionId(k.toString());
+            if (selectedIds.contains(id)) {
+              _selectionScopes[id] = v.toString();
+            }
+          });
+        }
+      }
+      _lastSelectionScope = prefs.getString('examelia_selected_scope_last_v1');
     } catch (_) {}
     final String? stRaw = prefs.getString(_selfTestKey);
     if (stRaw != null && stRaw.isNotEmpty) {
@@ -953,6 +1024,7 @@ class Store extends ChangeNotifier {
   Future<void> deleteQuestion(String id) async {
     _localQuestions.removeWhere((Question e) => e.id == id);
     if (selectedIds.remove(id)) {
+      _selectionScopes.remove(id);
       _syncSelectionNotifier(id);
       _bumpSelection();
       _persistSelection();
@@ -1069,15 +1141,40 @@ class Store extends ChangeNotifier {
         final SharedPreferences prefs = await SharedPreferences.getInstance();
         await prefs.setStringList(
             'examelia_selected_ids_v1', selectedIds.toList());
+        await prefs.setString(
+            'examelia_selected_scopes_v1',
+            jsonEncode(<String, String>{
+              for (final String id in selectedIds)
+                if (_scopeOf(id) != null) id: _scopeOf(id)!,
+            }));
+        final String? last = _lastSelectionScope;
+        if (last == null) {
+          await prefs.remove('examelia_selected_scope_last_v1');
+        } else {
+          await prefs.setString('examelia_selected_scope_last_v1', last);
+        }
       } catch (_) {}
     }());
   }
 
-  void toggleSelected(String id) {
+  void _recordScope(String id, int? classNo, String? subject) {
+    if (classNo != null && subject != null && subject.trim().isNotEmpty) {
+      final String key = selectionScopeKey(classNo, subject);
+      _selectionScopes[id] = key;
+      _lastSelectionScope = key;
+    } else {
+      final String? k = _scopeOf(id);
+      if (k != null) _lastSelectionScope = k;
+    }
+  }
+
+  void toggleSelected(String id, {int? classNo, String? subject}) {
     if (selectedIds.contains(id)) {
       selectedIds.remove(id);
+      _selectionScopes.remove(id);
     } else {
       selectedIds.add(id);
+      _recordScope(id, classNo, subject);
     }
     _syncSelectionNotifier(id);
     _bumpSelection();
@@ -1089,54 +1186,91 @@ class Store extends ChangeNotifier {
   /// screen-এর checkbox/count পুরনো থাকত।
   void deselect(String id) {
     if (!selectedIds.remove(id)) return;
+    _selectionScopes.remove(id);
     _syncSelectionNotifier(id);
     _bumpSelection();
     _persistSelection();
   }
 
   /// সিলেকশনের ক্রম বসাও (Sort-এ সাজানো ক্রম): Back গিয়ে আবার
-  /// ঢুকলেও একই ক্রম থাকবে, app restart-এর পরেও।
-  void setSelectedOrder(List<String> ids) {
+  /// ঢুকলেও একই ক্রম থাকবে, app restart-এর পরেও। Scope দিলে
+  /// শুধু ওই draft-এর জায়গাগুলোতেই নতুন ক্রম বসে, অন্য
+  /// class+subject-এর draft একদম ছোঁয়া হয় না।
+  void setSelectedOrder(List<String> ids, {int? classNo, String? subject}) {
     final List<String> keep = ids.where(selectedIds.contains).toList();
-    final List<String> rest =
-        selectedIds.where((String id) => !keep.contains(id)).toList();
-    selectedIds
-      ..clear()
-      ..addAll(keep)
-      ..addAll(rest);
+    if (classNo == null || subject == null) {
+      final List<String> rest =
+          selectedIds.where((String id) => !keep.contains(id)).toList();
+      selectedIds
+        ..clear()
+        ..addAll(keep)
+        ..addAll(rest);
+    } else {
+      final String key = selectionScopeKey(classNo, subject);
+      final List<String> scoped =
+          keep.where((String id) => _scopeOf(id) == key).toList();
+      int next = 0;
+      final List<String> merged = <String>[
+        for (final String id in selectedIds)
+          if (_scopeOf(id) == key)
+            (next < scoped.length ? scoped[next++] : id)
+          else
+            id,
+      ];
+      // Sort-এ যোগ হওয়া নতুন id (আগে draft-এ ছিল না) শেষে।
+      for (final String id in scoped) {
+        if (!merged.contains(id)) merged.add(id);
+      }
+      selectedIds
+        ..clear()
+        ..addAll(merged);
+    }
     _persistSelection();
   }
 
   /// যেসব id-র প্রশ্ন এখন আর নেই, সিলেকশন থেকে ফেলে দাও —
-  /// count আর আসল তালিকা মিলবে।
-  void pruneSelected() {
-    final List<String> gone =
-        selectedIds.where((String id) => questionById(id) == null).toList();
-    if (gone.isEmpty) return;
-    // প্রশ্ন এখনো load-ই হয়নি হলে সিলেকশন মুছবে না।
+  /// count আর আসল তালিকা মিলবে। Scope দিলে শুধু ওই draft
+  /// prune হয়; অন্য draft-এর প্রশ্ন load না থাকলেও মুছবে না।
+  void pruneSelected({int? classNo, String? subject}) {
     if (questions.isEmpty) return;
+    final String? key = (classNo != null && subject != null)
+        ? selectionScopeKey(classNo, subject)
+        : null;
+    final List<String> gone = selectedIds
+        .where((String id) =>
+            (key == null || _scopeOf(id) == key) && questionById(id) == null)
+        .toList();
+    if (gone.isEmpty) return;
     for (final String id in gone) {
       selectedIds.remove(id);
+      _selectionScopes.remove(id);
       _syncSelectionNotifier(id);
     }
     _bumpSelection();
     _persistSelection();
   }
 
-  void clearSelected() {
-    if (selectedIds.isEmpty) return;
-    final List<String> old = selectedIds.toList();
-    selectedIds.clear();
+  /// Scope দিলে শুধু ওই class+subject draft মোছে (সেট সেভের
+  /// পর অন্য draft থেকে যায়); scope ছাড়া সব।
+  void clearSelected({int? classNo, String? subject}) {
+    final List<String> old = (classNo != null && subject != null)
+        ? selectedIdsFor(classNo, subject)
+        : selectedIds.toList();
+    if (old.isEmpty) return;
     for (final String id in old) {
+      selectedIds.remove(id);
+      _selectionScopes.remove(id);
       _syncSelectionNotifier(id);
     }
     _bumpSelection();
     _persistSelection();
   }
 
-  void selectAll(Iterable<String> ids) {
-    selectedIds.addAll(ids);
-    for (final String id in ids) {
+  void selectAll(Iterable<String> ids, {int? classNo, String? subject}) {
+    final List<String> list = ids.toList();
+    selectedIds.addAll(list);
+    for (final String id in list) {
+      _recordScope(id, classNo, subject);
       _syncSelectionNotifier(id);
     }
     _bumpSelection();
@@ -1144,8 +1278,10 @@ class Store extends ChangeNotifier {
   }
 
   void deselectAll(Iterable<String> ids) {
-    selectedIds.removeAll(ids);
-    for (final String id in ids) {
+    final List<String> list = ids.toList();
+    selectedIds.removeAll(list);
+    for (final String id in list) {
+      _selectionScopes.remove(id);
       _syncSelectionNotifier(id);
     }
     _bumpSelection();

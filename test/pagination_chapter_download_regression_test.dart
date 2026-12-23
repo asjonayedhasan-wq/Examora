@@ -91,7 +91,7 @@ void main() {
       expect(screens.contains('_filterSig != _loadedSig'), isTrue);
       expect(screens.contains('_page = 1;'), isTrue);
       // Selection Store-এ id ধরে, পেজ বদলালে মুছে না।
-      expect(screens.contains('clearSelected()'), isTrue);
+      expect(screens.contains('clearSelected('), isTrue);
       final int q = screens.indexOf('class _QuestionScreenState');
       final int end = screens.indexOf('class QuestionCard', q);
       final String qScreen = screens.substring(q, end);

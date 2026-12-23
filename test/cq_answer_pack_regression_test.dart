@@ -62,4 +62,13 @@ void main() {
       'type': 'formulas', 'packs': <dynamic>[],
     }), isEmpty);
   });
+
+  test('short answers fill from pack too, MCQ untouched, class 2 allowed', () {
+    final String s = File('lib/auth_service.dart').readAsStringSync();
+    expect(s, contains("q.type == 'cq' || q.type == 'short'"));
+    expect(s, isNot(contains("q.type == 'mcq' && q.answer")));
+    // Class 1-5 packs must upload too (Class 2 বাংলা short pack).
+    expect(s, contains('classOptions.contains(normalizeClassNo(c))'));
+    expect(cqAnswerPackPath(2, 'বাংলা'), startsWith('answers/2/'));
+  });
 }

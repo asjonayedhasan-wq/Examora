@@ -5181,7 +5181,7 @@ class AuthController extends ChangeNotifier {
             0;
         final String sub = canonicalSubject('${raw['subject'] ?? ''}');
         final Map<String, String> answers = parseCqAnswerPack(raw);
-        if (!const <int>[6, 7, 8, 9, 11, 13].contains(normalizeClassNo(c)) ||
+        if (!classOptions.contains(normalizeClassNo(c)) ||
             sub.isEmpty ||
             answers.isEmpty) {
           throw StateError('CQ উত্তর pack চেনা গেল না (classNo + subject + '
@@ -6047,12 +6047,15 @@ Future<Map<String, String>> loadCqAnswers(
   return answers;
 }
 
-/// যেসব CQ-র উত্তর database-এ নেই, file storage pack থেকে বসাও।
-/// ফেরত: কয়টার উত্তর বসল। MCQ/short ছোঁয়া হয় না।
+/// যেসব CQ/short-এর উত্তর database-এ নেই, file storage pack
+/// থেকে বসাও (akter: সব উত্তর file storage-এ)। ফেরত: কয়টার
+/// উত্তর বসল। MCQ উত্তর database-এই থাকে (checking-এর জন্য),
+/// MCQ ছোঁয়া হয় না।
 Future<int> fillCqAnswersFromPack(List<Question> questions) async {
   final Set<String> keys = <String>{};
   for (final Question q in questions) {
-    if (q.type == 'cq' && q.answer.trim().isEmpty) {
+    if ((q.type == 'cq' || q.type == 'short') &&
+        q.answer.trim().isEmpty) {
       keys.add('${q.classNo}|${q.subject}');
     }
   }
@@ -6063,7 +6066,8 @@ Future<int> fillCqAnswersFromPack(List<Question> questions) async {
         await loadCqAnswers(int.tryParse(parts[0]) ?? 0, parts[1]);
     if (answers.isEmpty) continue;
     for (final Question q in questions) {
-      if (q.type == 'cq' && q.answer.trim().isEmpty) {
+      if ((q.type == 'cq' || q.type == 'short') &&
+          q.answer.trim().isEmpty) {
         final String? ans = answers[q.id];
         if (ans != null && ans.isNotEmpty) {
           q.answer = ans;
