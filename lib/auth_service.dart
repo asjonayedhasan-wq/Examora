@@ -112,6 +112,31 @@ String cqAnswerPackPath(int classNo, String subject) =>
 
 /// CQ উত্তর pack JSON থেকে id→উত্তর map। ভাঙা/অন্য format হলে
 /// খালি map — app আগের মতোই চলবে, crash নয়।
+/// Upload JSON থেকে CQ pack তালিকা: single, cq_answers_multi
+/// ({packs:[...]}), সরাসরি array — তিনটাই। সূত্রের packs-এর
+/// সাথে গুলিয়ে ফেলা যাবে না বলে type মিলিয়ে দেখা হয়।
+List<dynamic> cqPacksFromDecoded(Object? decoded) {
+  String typeOf(Object? m) =>
+      m is Map ? '${m['type'] ?? ''}'.trim().toLowerCase() : '';
+  if (decoded is Map &&
+      typeOf(decoded) == 'cq_answers_multi' &&
+      decoded['packs'] is List) {
+    return List<dynamic>.from(decoded['packs'] as List<dynamic>);
+  }
+  if (decoded is List &&
+      decoded.isNotEmpty &&
+      decoded.every((dynamic e) =>
+          typeOf(e) == 'cq_answers' && (e as Map)['answers'] is Map)) {
+    return List<dynamic>.from(decoded);
+  }
+  if (decoded is Map &&
+      typeOf(decoded) == 'cq_answers' &&
+      decoded['answers'] is Map) {
+    return <dynamic>[decoded];
+  }
+  return <dynamic>[];
+}
+
 Map<String, String> parseCqAnswerPack(Object? decoded) {
   final Map<String, String> out = <String, String>{};
   if (decoded is Map && decoded['answers'] is Map) {
@@ -514,6 +539,7 @@ class AuthController extends ChangeNotifier {
   AuthPhase phase = AuthPhase.loading;
   UserProfile? profile;
   bool isAuthor = false;
+  String _authorUid = '';
   Future<void>? _roleRefreshJob;
   DateTime? _lastRoleAttemptAt;
   String _roleAttemptUid = '';
@@ -683,6 +709,7 @@ class AuthController extends ChangeNotifier {
   /// MyChat-এর মতো signupHold: email code যাচাই + username/password
   /// set শেষ না হওয়া পর্যন্ত session থাকলেও Home-এ যাবে না।
   bool signupHold = false;
+  String? _recoveryVerifiedEmail;
 
   /// Google দিয়ে নতুন account এসে username+password setup বাকি
   /// থাকলে এই uid মনে থাকে: app বন্ধ করে আবার খুললেও Home নয়,
@@ -1115,6 +1142,7 @@ class AuthController extends ChangeNotifier {
       // Google দিয়ে প্রথমবার এলে name/username+password setup শেষ না করে
       // Home-এ যাওয়া যাবে না (MyChat-এর মতো নিয়ম, metadata flag দিয়ে)।
       if (meta['account_setup'] != true &&
+          (meta['username'] ?? '').toString().trim().isEmpty &&
           !await _setupAlreadyDone(u.id,
               hadLocalEvidence: hadLocalEvidenceForUser)) {
         await _rememberSetupPending(u.id);
@@ -1126,6 +1154,12 @@ class AuthController extends ChangeNotifier {
       await _rememberSetupPending(null);
       unawaited(_rememberSetupDone(u.id));
       await _rememberSignedIn(true, uid: u.id);
+      // User বদলালে আগের author flag থাকবে না: ordinary user
+      // পরিচালনা দেখবে না (server যাচাই শেষ হওয়ার আগেও)।
+      if (_authorUid != u.id) {
+        isAuthor = false;
+        _authorUid = u.id;
+      }
       await _loadCachedRole(u.id);
       phase = AuthPhase.signedIn;
       notifyListeners();
@@ -1171,13 +1205,15 @@ class AuthController extends ChangeNotifier {
           .timeout(const Duration(seconds: 3));
       final String username = (row?['username'] ?? '').toString().trim();
       if (username.isNotEmpty) {
+        // শুধু profiles-এ username থাকলেই setup শেষ নয়:
+        // weak password fail হলেও আগে profile লেখা হয়ে যেত,
+        // তখন password ছাড়াই Home, logout-এর পর lockout
+        // (login audit, ২০২৬-১২-২৩)। Username prefill করে
+        // setup screen-এ পাঠানো হবে, শক্ত password দিলেই শেষ।
         if (profile != null && profile!.username.isEmpty) {
           profile!.username = username;
         }
-        unawaited(_rememberSetupDone(uid));
-        unawaited(_db.auth.updateUser(
-            UserAttributes(data: <String, dynamic>{'account_setup': true})));
-        return true;
+        return false;
       }
       // Profile row থাকলেও username ফাঁকা = setup শেষ হয়নি।
       // নতুন Google account-কে username+password দিতেই হবে।
@@ -1345,10 +1381,12 @@ class AuthController extends ChangeNotifier {
     await init();
     signupHold = true;
     try {
-      await _db.auth.signInWithOtp(
-        email: email.trim(),
-        shouldCreateUser: true,
-      );
+      await _db.auth
+          .signInWithOtp(
+            email: email.trim(),
+            shouldCreateUser: true,
+          )
+          .timeout(const Duration(seconds: 25));
     } catch (_) {
       signupHold = false;
       rethrow;
@@ -1361,19 +1399,26 @@ class AuthController extends ChangeNotifier {
   Future<bool> verifySignupCode(String email, String code) async {
     await init();
     signupHold = true;
-    final AuthResponse r = await _db.auth.verifyOTP(
-      email: email.trim(),
-      token: code.trim(),
-      type: OtpType.email,
-    );
+    final AuthResponse r = await _db.auth
+        .verifyOTP(
+          email: email.trim(),
+          token: code.trim(),
+          type: OtpType.email,
+        )
+        .timeout(const Duration(seconds: 25));
     final User? u = r.user ?? _db.auth.currentUser;
     if (u == null) {
       signupHold = false;
       throw const AuthException('Verification failed');
     }
-    final Duration age =
-        DateTime.now().toUtc().difference(DateTime.parse(u.createdAt).toUtc());
-    if (age > const Duration(minutes: 15)) {
+    // আগের account কিনা বয়স দিয়ে নয়, setup শেষের flag দিয়ে:
+    // code পাঠালেই account তৈরি হয়, mail দেরি হলে ১৫ মিনিটের
+    // বয়স-নিয়মে নতুন user চিরতরে আটকে যেত — password set
+    // হয়নি অথচ login করতে বলত (login audit, ২০২৬-১২-২৩)।
+    // Setup শেষ (account_setup) থাকলেই existing; নইলে বয়স
+    // যাই হোক setup-এ যাবে (OTP প্রমাণ আছে)।
+    final Map<String, dynamic> meta = u.userMetadata ?? <String, dynamic>{};
+    if (meta['account_setup'] == true) {
       signupHold = false;
       _userSignedOut = true;
       await _clearStoredSession();
@@ -1386,10 +1431,12 @@ class AuthController extends ChangeNotifier {
 
   Future<void> resendSignupCode(String email) async {
     await init();
-    await _db.auth.signInWithOtp(
-      email: email.trim(),
-      shouldCreateUser: true,
-    );
+    await _db.auth
+        .signInWithOtp(
+          email: email.trim(),
+          shouldCreateUser: true,
+        )
+        .timeout(const Duration(seconds: 25));
   }
 
   /// Signup বাতিল: session ফেলে আবার signup tab-এ।
@@ -1432,7 +1479,7 @@ class AuthController extends ChangeNotifier {
       _hasStoredSession = _hasStoredSession || candidates.isNotEmpty;
       localAuthChecked = true;
       Object? lastError;
-      for (final String stored in candidates.take(1)) {
+      for (final String stored in candidates.toSet()) {
         try {
           final AuthResponse r = await _db.auth
               .recoverSession(stored)
@@ -1480,10 +1527,12 @@ class AuthController extends ChangeNotifier {
     await init();
     signupHold = false;
     _userSignedOut = false;
-    final AuthResponse r = await _db.auth.signInWithPassword(
-      email: email.trim(),
-      password: password,
-    );
+    final AuthResponse r = await _db.auth
+        .signInWithPassword(
+          email: email.trim(),
+          password: password,
+        )
+        .timeout(const Duration(seconds: 25));
     await _persistSessionNow(r.session ?? _db.auth.currentSession);
     await _onSession(r.session ?? _db.auth.currentSession);
     await _rememberAccountIdentity(email.trim(), google: false);
@@ -1584,10 +1633,12 @@ class AuthController extends ChangeNotifier {
 
   Future<void> sendPasswordResetCode(String email) async {
     await init();
-    await _db.auth.resetPasswordForEmail(
-      email.trim(),
-      redirectTo: _redirectTo,
-    );
+    await _db.auth
+        .resetPasswordForEmail(
+          email.trim(),
+          redirectTo: _redirectTo,
+        )
+        .timeout(const Duration(seconds: 25));
   }
 
   Future<void> resetPasswordWithCode(
@@ -1595,23 +1646,38 @@ class AuthController extends ChangeNotifier {
     String code,
     String newPassword,
   ) async {
+    // Password নিয়ম আগে: weak password-এ code যাচাই হয়ে
+    // code পুড়ে যেত, তারপর session recover হয়ে password
+    // না বদলেই Home-এ ঢুকে যেত (login audit, ২০২৬-১২-২৩)।
+    final String? policy = passwordPolicyError(newPassword);
+    if (policy != null) throw AuthException('weak_password: $policy');
     await init();
     signupHold = true;
     try {
-      await _db.auth.verifyOTP(
-        email: email.trim(),
-        token: code.trim(),
-        type: OtpType.recovery,
-      );
-      await _db.auth.updateUser(UserAttributes(password: newPassword));
+      // একবার code যাচাই হয়ে গেলে retry-তে শুধু update:
+      // একই code দ্বিতীয়বার চলে না।
+      if (_recoveryVerifiedEmail != email.trim().toLowerCase()) {
+        await _db.auth
+            .verifyOTP(
+              email: email.trim(),
+              token: code.trim(),
+              type: OtpType.recovery,
+            )
+            .timeout(const Duration(seconds: 25));
+        _recoveryVerifiedEmail = email.trim().toLowerCase();
+      }
+      await _db.auth
+          .updateUser(UserAttributes(password: newPassword))
+          .timeout(const Duration(seconds: 25));
     } catch (_) {
-      try {
-        await _db.auth.signOut();
-      } catch (_) {}
+      // Code যাচাই হয়ে থাকলে session ধরে রাখা হবে যাতে
+      // শক্ত password দিয়ে আবার চেষ্টা করা যায়; Home-এ
+      // ঢোকানো হবে না (signupHold true থাকে)।
+      if (_recoveryVerifiedEmail == null) signupHold = false;
       rethrow;
-    } finally {
-      signupHold = false;
     }
+    _recoveryVerifiedEmail = null;
+    signupHold = false;
     _userSignedOut = true;
     // Password বদলে গেছে — save করা পুরনোটা আর চলবে না।
     try {
@@ -1639,33 +1705,127 @@ class AuthController extends ChangeNotifier {
   }) async {
     final String keepName =
         name.trim().isNotEmpty ? name.trim() : (profile?.name ?? '');
+    final String? policy = passwordPolicyError(password);
+    if (policy != null) throw AuthException('weak_password: $policy');
     final User? u = user;
-    if (u != null) {
-      // আগে profile (username duplicate হলে এখানেই fail),
-      // তারপর metadata flag — উল্টো হলে flag বসে username ফাঁকা থাকে।
+    if (u == null) {
+      // Session নেই: setup screen-এ আটকে না থেকে login-এ ফেরত।
+      _setupPendingUid = null;
+      phase = AuthPhase.signedOut;
+      notifyListeners();
+      throw const AuthException('invalid login credentials');
+    }
+    // আগে username অন্য কেউ নিয়েছে কিনা দেখা, তারপর password
+    // + flag একসাথে, শেষে profile। আগে profile লিখে weak
+    // password fail হলে password ছাড়াই Home হয়ে যেত, পরে
+    // logout করলে আর ঢোকা যেত না (login audit, ২০২৬-১২-২৩)।
+    try {
+      final List<dynamic> taken = await _db
+          .from('profiles')
+          .select('id')
+          .eq('username', username.trim())
+          .neq('id', u.id)
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
+      if (taken.isNotEmpty) {
+        throw const AuthException('duplicate username unique 23505');
+      }
+    } on AuthException {
+      rethrow;
+    } catch (_) {
+      // Check fail (weak net) হলেও setup আটকাবে না; profile
+      // upsert-এর unique নিয়ম শেষ রক্ষা।
+    }
+    try {
+      await _db.auth
+          .updateUser(
+            UserAttributes(
+              password: password,
+              data: <String, dynamic>{
+                'name': keepName,
+                'username': username.trim(),
+                'account_setup': true,
+              },
+            ),
+          )
+          .timeout(const Duration(seconds: 25));
+    } on TimeoutException {
+      // Response হারিয়ে গেলেও server-এ কাজ হয়ে যেতে পারে
+      // (২০২৬-১২-২৩: screen আটকে ছিল, reopen-এ Home)।
+      // Server থেকে যাচাই: account_setup বসে থাকলে সফল ধরা
+      // হবে, না বসলে timeout error — ভুয়া সফল নয়।
+      bool doneOnServer = false;
+      try {
+        final UserResponse r =
+            await _db.auth.getUser().timeout(const Duration(seconds: 10));
+        final Map<String, dynamic> meta =
+            r.user?.userMetadata ?? <String, dynamic>{};
+        doneOnServer = meta['account_setup'] == true &&
+            (meta['username'] ?? '').toString() == username.trim();
+      } catch (_) {}
+      if (!doneOnServer) rethrow;
+    } on AuthException catch (e) {
+      // Password আগেই set (আগের চেষ্টায় হয়ে গেছে): শুধু
+      // metadata flag বসিয়ে এগিয়ে যাওয়া, weak বলা নয়।
+      final String m = e.toString().toLowerCase();
+      if (!m.contains('same_password') &&
+          !m.contains('same as the old password')) {
+        rethrow;
+      }
+      await _db.auth
+          .updateUser(UserAttributes(data: <String, dynamic>{
+            'name': keepName,
+            'username': username.trim(),
+            'account_setup': true,
+          }))
+          .timeout(const Duration(seconds: 25));
+    }
+    // Profile শেষে (best-effort): fail হলে metadata থেকে
+    // _refreshProfileAndRole আবার তৈরি করে।
+    try {
       await _db.from('profiles').upsert(<String, dynamic>{
         'id': u.id,
         'email': u.email ?? '',
         'name': keepName,
         'username': username.trim(),
-      });
-    }
-    await _db.auth.updateUser(
-      UserAttributes(
-        password: password,
-        data: <String, dynamic>{
-          'name': keepName,
-          'username': username.trim(),
-          'account_setup': true,
-        },
-      ),
-    );
+      }).timeout(const Duration(seconds: 20));
+    } catch (_) {}
     signupHold = false;
     _userSignedOut = false;
-    await _rememberSetupPending(null);
-    if (u != null) await _rememberSetupDone(u.id);
-    await _persistSessionNow(_db.auth.currentSession);
-    await _onSession(_db.auth.currentSession);
+    // সফল হলে সঙ্গে সঙ্গে Home: আগে _onSession-এর queue-র
+    // পেছনে অপেক্ষা করতে হতো — auth-state event-এর handler
+    // ধীর/আটকে থাকলে setup screen-ই থেকে যেত, reopen ছাড়া
+    // Home আসত না (akter, ২০২৬-১২-২৩)। Setup শেষ জানা
+    // আছে বলেই phase সরাসরি signedIn; বাকি local লেখা আর
+    // role refresh background-এ, Home আটকে নয়।
+    profile = UserProfile(
+      id: u.id,
+      email: u.email ?? '',
+      name: keepName,
+      username: username.trim(),
+    );
+    cachedSignedIn = true;
+    _cachedUid = u.id;
+    localAuthChecked = true;
+    _setupPendingUid = null;
+    // Local লেখা Home-এর আগেই (ছোট timeout): ঠিক এই মুহূর্তে
+    // app বন্ধ হলে reopen-এ আবার setup আসত।
+    try {
+      await Future.wait<void>(<Future<void>>[
+        _rememberSetupPending(null),
+        _rememberSetupDone(u.id),
+        _rememberSignedIn(true, uid: u.id),
+      ]).timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    phase = AuthPhase.signedIn;
+    notifyListeners();
+    unawaited(() async {
+      try {
+        await _loadCachedRole(u.id);
+        await _persistSessionNow(_db.auth.currentSession);
+      } catch (_) {}
+      unawaited(_afterLogin());
+    }());
   }
 
   /// বর্তমান password ঠিক কিনা যাচাই (email+password দিয়ে আবার
@@ -1909,9 +2069,13 @@ class AuthController extends ChangeNotifier {
     }
     try {
       await signIn(account.email, password);
-    } catch (_) {
-      // Save করা password আর চলছে না (বদলে গেছে): মুছে দাও,
-      // UI শুধু password চেয়ে আবার চেষ্টা করবে।
+    } catch (e) {
+      // শুধু password সত্যিই ভুল হলেই save করা password
+      // মোছা হবে; network/timeout-এ নয় (weak net-এ মুছে
+      // গেলে one-click চিরতরে হারাত)।
+      if (!e.toString().toLowerCase().contains('invalid login credentials')) {
+        rethrow;
+      }
       try {
         await _secureStorage.delete(key: _savedPasswordKey);
       } catch (_) {}
@@ -1933,18 +2097,27 @@ class AuthController extends ChangeNotifier {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.remove('examelia_shell_nav_v1');
     } catch (_) {}
-    await _clearStoredSession();
-    await _rememberSignedIn(false);
-    ExameliaSessionStorage.explicitClear = true;
     try {
-      await _db.auth.signOut();
+      await _clearStoredSession();
+      await _rememberSignedIn(false);
+      ExameliaSessionStorage.explicitClear = true;
+      try {
+        await _db.auth.signOut().timeout(const Duration(seconds: 15));
+      } finally {
+        ExameliaSessionStorage.explicitClear = false;
+      }
+    } catch (_) {
+      // Server signOut fail হলেও local logout হবেই: বাতিল
+      // বাটন মৃত থাকবে না।
     } finally {
-      ExameliaSessionStorage.explicitClear = false;
+      profile = null;
+      isAuthor = false;
+      _authorUid = '';
+      _setupPendingUid = null;
+      signupHold = false;
+      phase = AuthPhase.signedOut;
+      notifyListeners();
     }
-    profile = null;
-    isAuthor = false;
-    phase = AuthPhase.signedOut;
-    notifyListeners();
   }
 
   // ---------- Sync: sets + marks + questions ----------
@@ -4984,56 +5157,95 @@ class AuthController extends ChangeNotifier {
     }
     final List<String> lines = <String>[];
     // ── CQ উত্তর pack: শুধু সৃজনশীলের পূর্ণ উত্তর file storage-এ
-    // (akter, ২০২৬-১২-২২)। MCQ উত্তর database-এই থাকে। ──
-    if (decoded is Map &&
-        decoded['type'] == 'cq_answers' &&
-        decoded['answers'] is Map) {
-      final int c = (decoded['classNo'] as num?)?.toInt() ??
-          int.tryParse('${decoded['classNo']}') ??
-          0;
-      final String sub = canonicalSubject('${decoded['subject'] ?? ''}');
-      final Map<String, String> answers = parseCqAnswerPack(decoded);
-      if (!const <int>[6, 7, 8, 9, 11, 13].contains(normalizeClassNo(c)) ||
-          sub.isEmpty ||
-          answers.isEmpty) {
-        throw StateError('CQ উত্তর pack চেনা গেল না (classNo + subject + '
-            'answers লাগবে)।');
+    // (akter, ২০২৬-১২-২২)। MCQ উত্তর database-এই থাকে।
+    // এক ফাইলে অনেক বিষয়ও চলবে (akter, ২০২৬-১২-২৩): ছোট ছোট
+    // ১১টা ফাইলের বদলে একটা বড় combined JSON —
+    // {type:"cq_answers_multi", packs:[pack, pack, ...]} অথবা
+    // সরাসরি [pack, pack, ...] array। প্রতি বিষয়ে আলাদা
+    // path-এ ওঠে, merge প্রতি বিষয়ে আলাদাভাবে প্রযোজ্য। ──
+    final List<dynamic> cqPacks = cqPacksFromDecoded(decoded);
+    if (cqPacks.isNotEmpty) {
+      // আগে সব pack যাচাই: একটা ভুল থাকলে কোনোটাই উঠবে না,
+      // অর্ধেক উঠে অর্ধেক বাকি থাকবে না।
+      final List<({int classNo, String subject, Map<String, String> answers})>
+          parsed = <({int classNo, String subject, Map<String, String> answers})>[];
+      for (final dynamic raw in cqPacks) {
+        if (raw is! Map ||
+            raw['type'] != 'cq_answers' ||
+            raw['answers'] is! Map) {
+          throw StateError('CQ উত্তর pack চেনা গেল না (প্রতি pack-এ '
+              'type:cq_answers + classNo + subject + answers লাগবে)।');
+        }
+        final int c = (raw['classNo'] as num?)?.toInt() ??
+            int.tryParse('${raw['classNo']}') ??
+            0;
+        final String sub = canonicalSubject('${raw['subject'] ?? ''}');
+        final Map<String, String> answers = parseCqAnswerPack(raw);
+        if (!const <int>[6, 7, 8, 9, 11, 13].contains(normalizeClassNo(c)) ||
+            sub.isEmpty ||
+            answers.isEmpty) {
+          throw StateError('CQ উত্তর pack চেনা গেল না (classNo + subject + '
+              'answers লাগবে): $sub');
+        }
+        parsed.add((
+          classNo: normalizeClassNo(c),
+          subject: sub,
+          answers: answers,
+        ));
       }
-      final String path = cqAnswerPackPath(c, sub);
-      Map<String, String> outAnswers = answers;
-      if (merge) {
-        try {
-          final List<int> bytes =
-              await _db.storage.from(formulasBucket).download(path);
-          final Map<String, String> old =
-              parseCqAnswerPack(jsonDecode(utf8.decode(bytes)));
-          outAnswers = <String, String>{...old, ...answers};
-        } catch (e) {
-          final String msg = e.toString().toLowerCase();
-          if (!msg.contains('not found') &&
-              !msg.contains('404') &&
-              !msg.contains('no such')) {
-            throw StateError('আগের CQ উত্তর pack পড়া যায়নি — merge বন্ধ, '
-                'পুরনো pack অক্ষত আছে। আবার চেষ্টা করো।');
+      final List<String> cqLines = <String>[];
+      int totalAnswers = 0;
+      for (int pi = 0; pi < parsed.length; pi++) {
+        final ({int classNo, String subject, Map<String, String> answers})
+            pack = parsed[pi];
+        final String path = cqAnswerPackPath(pack.classNo, pack.subject);
+        onProgress?.call(pi, parsed.length, path);
+        Map<String, String> outAnswers = pack.answers;
+        if (merge) {
+          try {
+            final List<int> bytes =
+                await _db.storage.from(formulasBucket).download(path);
+            final Map<String, String> old =
+                parseCqAnswerPack(jsonDecode(utf8.decode(bytes)));
+            outAnswers = <String, String>{...old, ...pack.answers};
+          } catch (e) {
+            final String msg = e.toString().toLowerCase();
+            if (!msg.contains('not found') &&
+                !msg.contains('404') &&
+                !msg.contains('no such')) {
+              throw StateError('আগের CQ উত্তর pack পড়া যায়নি — merge বন্ধ, '
+                  'পুরনো pack অক্ষত আছে। আবার চেষ্টা করো। ($path)');
+            }
           }
         }
+        await _db.storage.from(formulasBucket).uploadBinary(
+              path,
+              Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
+                'type': 'cq_answers',
+                'classNo': pack.classNo,
+                'subject': pack.subject,
+                'version': 1,
+                'answers': outAnswers,
+              }))),
+              fileOptions: const FileOptions(
+                  upsert: true, contentType: 'application/json'),
+            );
+        _cqAnswerCache.remove(path);
+        totalAnswers += outAnswers.length;
+        cqLines.add(
+            '${pack.subject}: CQ উত্তর ${outAnswers.length}টি → $path ✓');
+        onProgress?.call(pi + 1, parsed.length, path);
       }
-      await _db.storage.from(formulasBucket).uploadBinary(
-            path,
-            Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
-              'type': 'cq_answers',
-              'classNo': normalizeClassNo(c),
-              'subject': sub,
-              'version': 1,
-              'answers': outAnswers,
-            }))),
-            fileOptions: const FileOptions(
-                upsert: true, contentType: 'application/json'),
-          );
-      _cqAnswerCache.remove(path);
-      onProgress?.call(1, 1, path);
+      if (parsed.length == 1) {
+        return <String>[
+          'CQ উত্তর $totalAnswersটি → file storage '
+              '${cqAnswerPackPath(parsed.single.classNo, parsed.single.subject)} ✓'
+        ];
+      }
       return <String>[
-        'CQ উত্তর ${outAnswers.length}টি → file storage $path ✓'
+        'CQ উত্তর মোট $totalAnswersটি, ${parsed.length}টা বিষয়ের pack '
+            'file storage-এ উঠেছে ✓',
+        ...cqLines,
       ];
     }
     // ── Passage pack আগে: ভেতরে questions থাকলেও এটা প্রশ্ন
@@ -5594,6 +5806,23 @@ String importErrorDetail(Object e) {
       : hint.trim();
 }
 
+/// নতুন password-এর নিয়ম submit-এর আগেই যাচাই: server
+/// (Supabase) সহজ password নেয় না — UI ৬ অক্ষর বললে user
+/// ঠিকমতো দিয়েও fail হতো (login audit, ২০২৬-১২-২৩)।
+/// নিয়ম না মিললে Bengali কারণ, মিললে null।
+String? passwordPolicyError(String password) {
+  final bool ok = password.length >= 8 &&
+      password.contains(RegExp(r'[A-Z]')) &&
+      password.contains(RegExp(r'[a-z]')) &&
+      password.contains(RegExp(r'[0-9]')) &&
+      password.contains(RegExp(r'[^A-Za-z0-9]'));
+  if (ok) return null;
+  final bool en = Store.instance.language == 'en';
+  return en
+      ? 'Use a stronger password: uppercase + lowercase letters, numbers and symbols (!@#), at least 8 characters'
+      : 'Password-টা সহজ হয়ে গেছে — শক্ত password দাও: বড় হাতের + ছোট হাতের অক্ষর, সংখ্যা আর চিহ্ন (!@#) মিশিয়ে, কমপক্ষে ৮ অক্ষর';
+}
+
 String friendlyAuthError(Object e) {
   final bool en = Store.instance.language == 'en';
   String t(String bn, String english) => en ? english : bn;
@@ -5645,9 +5874,36 @@ String friendlyAuthError(Object e) {
     return t('অনেকবার চেষ্টা হয়েছে — একটু পরে আবার চেষ্টা করো',
         'Too many attempts — try again in a bit');
   }
+  if (msg.contains('weak_password') ||
+      msg.contains('weak password') ||
+      msg.contains('known to be weak') ||
+      msg.contains('leaked') ||
+      msg.contains('pwned') ||
+      msg.contains('password should contain') ||
+      msg.contains('password must contain') ||
+      msg.contains('character requirement') ||
+      msg.contains('same_password') ||
+      msg.contains('same as the old password') ||
+      (msg.contains('password') &&
+          (msg.contains('uppercase') ||
+              msg.contains('lowercase') ||
+              msg.contains('digit') ||
+              msg.contains('symbol')))) {
+    // Server সহজ/ফাঁস হওয়া password নেয় না — আসল কারণটাই
+    // বলতে হবে, generic "কিছু একটা সমস্যা" নয় (akter,
+    // ২০২৬-১২-২৩: সহজ password-এ দুইবার generic এসেছিল)।
+    return t(
+        'Password-টা সহজ হয়ে গেছে — শক্ত password দাও: বড় হাতের + ছোট হাতের অক্ষর, সংখ্যা আর চিহ্ন (!@#) মিশিয়ে, কমপক্ষে ৮ অক্ষর',
+        'That password is too weak — use a stronger one: uppercase + lowercase letters, numbers and symbols (!@#), at least 8 characters');
+  }
   if (msg.contains('password') && msg.contains('least')) {
-    return t('Password আরেকটু বড় দাও (কমপক্ষে ৬ অক্ষর)',
-        'Use a longer password (at least 6 characters)');
+    return t(
+        'Password আরেকটু বড় দাও — বড়-ছোট হাতের অক্ষর, সংখ্যা আর চিহ্ন মিশিয়ে কমপক্ষে ৮ অক্ষর',
+        'Use a longer password — uppercase + lowercase, numbers and symbols, at least 8 characters');
+  }
+  if (msg.contains('timeoutexception') || msg.contains('timed out')) {
+    return t('ইন্টারনেট ধীর — একটু পরে আবার চেষ্টা করো',
+        'Slow internet — please try again in a bit');
   }
   if (msg.contains('socket') ||
       msg.contains('network') ||

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:examelia/auth_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,5 +26,40 @@ void main() {
     expect(parseCqAnswerPack(null), isEmpty);
     expect(parseCqAnswerPack('x'), isEmpty);
     expect(parseCqAnswerPack(<String, dynamic>{'answers': 3}), isEmpty);
+  });
+
+  test('combined multi-subject CQ pack uploads per subject', () {
+    final String s = File('lib/auth_service.dart').readAsStringSync();
+    expect(s, contains("cqPacksFromDecoded(decoded)"));
+    // Array form: [pack, pack, ...]
+
+    // Per-pack progress + per-subject result lines, merge per subject.
+    expect(s, contains('onProgress?.call(pi + 1, parsed.length, path)'));
+    expect(s, contains('টা বিষয়ের pack'));
+    // Single pack result unchanged.
+    expect(s, contains('CQ উত্তর \$totalAnswersটি → file storage '));
+  });
+
+  test('cq_answers_multi decoded yields every subject pack', () {
+    final List<dynamic> packs = cqPacksFromDecoded(<String, dynamic>{
+      'type': 'cq_answers_multi',
+      'classNo': 6,
+      'version': 1,
+      'packs': <dynamic>[
+        <String, dynamic>{
+          'type': 'cq_answers', 'classNo': 6, 'subject': 'গণিত',
+          'answers': <String, String>{'a': 'উত্তর'},
+        },
+        <String, dynamic>{
+          'type': 'cq_answers', 'classNo': 6, 'subject': 'বিজ্ঞান',
+          'answers': <String, String>{'b': 'উত্তর'},
+        },
+      ],
+    });
+    expect(packs.length, 2);
+    // Formula packs must not be mistaken for CQ answers.
+    expect(cqPacksFromDecoded(<String, dynamic>{
+      'type': 'formulas', 'packs': <dynamic>[],
+    }), isEmpty);
   });
 }

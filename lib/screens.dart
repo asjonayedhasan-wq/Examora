@@ -2164,9 +2164,22 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                         q.options.length,
                                         (int j) => SizedBox(
                                           width: 260,
-                                          child: MathText(
-                                              '${j < optionLetters().length ? optionLetters()[j] : numStr(j + 1)}. ${q.options[j]}',
-                                              style: TextStyle(color: kInk)),
+                                          child: Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              optionCircleLetter(j <
+                                                      optionLetters().length
+                                                  ? optionLetters()[j]
+                                                  : numStr(j + 1)),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: MathText(q.options[j],
+                                                    style:
+                                                        TextStyle(color: kInk)),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -3644,6 +3657,62 @@ String questionSourceTag(Question q) {
   return q.year.isEmpty ? name : '$name · ${q.year}';
 }
 
+/// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন (তালিকা/Practice/Self Test):
+/// গোল বৃত্তের ভেতরে ক/খ/গ/ঘ বা A/B/C/D, "ক." স্টাইল নয়।
+Widget optionCircleLetter(String letter, {bool filled = false}) {
+  return Container(
+    width: 24,
+    height: 24,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: filled ? kPrimary : Colors.transparent,
+      border: Border.all(color: filled ? kPrimary : kMuted, width: 1.4),
+    ),
+    child: Text(letter,
+        style: TextStyle(
+            fontSize: 12.5,
+            height: 1,
+            fontWeight: FontWeight.w700,
+            color: filled ? kOnPrimary : kInk)),
+  );
+}
+
+/// Edit form-এ Bold/Italic/Underline বাটন — select করা লেখায়
+/// চিহ্ন বসে, প্রশ্নপত্রে/তালিকায় সেই অংশটাই বদলায়।
+Widget markupToolbar(TextEditingController controller) {
+  Widget btn(String label, String marker, String placeholder, TextStyle style) {
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+          minimumSize: const Size(44, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 10)),
+      onPressed: () =>
+          wrapSelectionWithMarkup(controller, marker, placeholder),
+      child: Text(label, style: style),
+    );
+  }
+
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(children: <Widget>[
+      btn('B', '**', tr('লেখা', 'text'),
+          const TextStyle(fontWeight: FontWeight.w800)),
+      const SizedBox(width: 8),
+      btn('I', '*', tr('লেখা', 'text'),
+          const TextStyle(fontStyle: FontStyle.italic)),
+      const SizedBox(width: 8),
+      btn('U', '__', tr('লেখা', 'text'),
+          const TextStyle(decoration: TextDecoration.underline)),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(
+            tr('লেখা select করে B/I/U চাপো', 'Select text, then tap B/I/U'),
+            style: TextStyle(fontSize: 12, color: kMuted)),
+      ),
+    ]),
+  );
+}
+
 Widget questionStemBlock(int number, Question q, TextStyle style) {
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -3914,9 +3983,11 @@ class _QuestionCardState extends State<QuestionCard> {
                           ),
                         ),
                         child: Row(children: <Widget>[
+                          optionCircleLetter(letter, filled: _picked == i),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: MathText(
-                              '$letter. ${q.options[i]}',
+                              q.options[i],
                               style: TextStyle(
                                 fontSize: 14.5,
                                 color: kInk,
@@ -4417,6 +4488,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             }).toList(),
           ),
           SectionTitle(tr('প্রশ্ন', 'Question')),
+          markupToolbar(_stem),
           TextField(
             controller: _stem,
             minLines: 2,
@@ -5996,9 +6068,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                           ),
                                           child: Row(
                                             children: <Widget>[
+                                              optionCircleLetter(letter,
+                                                  filled: on),
+                                              const SizedBox(width: 8),
                                               Expanded(
                                                 child: MathText(
-                                                  '$letter. ${q.options[j]}',
+                                                  q.options[j],
                                                   style: TextStyle(
                                                     fontSize: 13,
                                                     color: kInk,
@@ -6379,6 +6454,24 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
                                 activeThumbColor: kPrimary,
+                                title: Text(tr(
+                                    'প্রশ্ন Italic করো', 'Italic questions')),
+                                value: _fmt.italicStem,
+                                onChanged: (bool v) =>
+                                    change(() => _fmt.italicStem = v),
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                activeThumbColor: kPrimary,
+                                title: Text(tr('প্রশ্ন Underline করো',
+                                    'Underline questions')),
+                                value: _fmt.underlineStem,
+                                onChanged: (bool v) =>
+                                    change(() => _fmt.underlineStem = v),
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                activeThumbColor: kPrimary,
                                 title: Text(tr('পৃষ্ঠা নম্বর', 'Page numbers')),
                                 value: _fmt.pageNumber,
                                 onChanged: (bool v) =>
@@ -6388,7 +6481,10 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                 contentPadding: EdgeInsets.zero,
                                 activeThumbColor: kPrimary,
                                 title: Text(tr(
-                                    'বোর্ড ও সাল দেখাও', 'Show board & year')),
+                                    'বোর্ড দেখাও', 'Show board')),
+                                subtitle: Text(tr(
+                                    'বন্ধ করলে প্রশ্নের পাশে বোর্ড ও সালের label আসবে না',
+                                    'Off hides the board & year label beside questions')),
                                 value: _fmt.boardTag,
                                 onChanged: (bool v) =>
                                     change(() => _fmt.boardTag = v),
@@ -6631,7 +6727,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
 
   List<List<List<PaperBlock>>> get _pages {
     final String sig =
-        '${widget.questions.length}|${widget.questions.isEmpty ? '' : widget.questions.first.id}|${widget.questions.isEmpty ? '' : widget.questions.last.id}|${_fmt.columns}|${_fmt.fontLevel}|${_fmt.lineLevel}|${_fmt.marginLevel}|${_fmt.pageSize}|${_fmt.boardTag}|${_header.values.join('|')}|${_showLine.values.join(',')}';
+        '${widget.questions.length}|${widget.questions.isEmpty ? '' : widget.questions.first.id}|${widget.questions.isEmpty ? '' : widget.questions.last.id}|${_fmt.columns}|${_fmt.fontLevel}|${_fmt.lineLevel}|${_fmt.marginLevel}|${_fmt.pageSize}|${_fmt.boardTag}|${_fmt.boldStem}|${_fmt.italicStem}|${_fmt.underlineStem}|${_fmt.optionsPerRow}|${_fmt.columnLine}|${_header.values.join('|')}|${_showLine.values.join(',')}';
     if (_pagesCache != null && sig == _pagesSig) return _pagesCache!;
     _pagesSig = sig;
     return _pagesCache = paperFlowPaginate(widget.questions, _fmt,
@@ -8746,6 +8842,11 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   int _classNo = 9;
   String _division = divisions.first;
   String _subject = 'গণিত';
+  // অধ্যায়: '' = সব অধ্যায়। নির্দিষ্ট অধ্যায় বাছলে শুধু ওই
+  // অধ্যায়ের প্রশ্ন; download করা না থাকলে শুরুতে percent
+  // দেখিয়ে ওই অধ্যায়টাই download হয়ে তারপর পরীক্ষা খুলবে
+  // (akter, ২০২৬-১২-২৩)।
+  String _chapter = '';
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
   String _type = '';
@@ -8763,17 +8864,42 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         return false;
       }
       if (e.subject != _subject) return false;
+      if (_chapter.isNotEmpty && !chapterMatches(e.chapter, _chapter))
+        return false;
       if (_type.isNotEmpty && e.type != _type) return false;
       return true;
     }).toList();
   }
 
   bool _starting = false;
+  bool _downloadingChapter = false;
 
   Future<void> _start() async {
     if (_starting) return;
-    _starting = true;
+    setState(() => _starting = true);
     try {
+      // বাছা অধ্যায় download করা না থাকলে আগে ওই অধ্যায়টাই
+      // download (percent বাটনের নিচে দেখাবে), তারপর পরীক্ষা।
+      // শুধু আগে load করা প্রশ্ন দিয়ে ফাঁকা পরীক্ষা নয়।
+      if (_chapter.isNotEmpty &&
+          !Store.instance
+              .isChapterDownloaded(_classNo, _subject, _chapter)) {
+        setState(() => _downloadingChapter = true);
+        try {
+          await AuthController.instance.downloadChapter(
+            _classNo,
+            _subject,
+            _chapter,
+            division: _division,
+          );
+        } catch (_) {
+          // Download fail হলেও database থেকে সরাসরি load
+          // করে পরীক্ষা চলবে (fetchAutoPool নিচে)।
+        } finally {
+          if (mounted) setState(() => _downloadingChapter = false);
+        }
+        if (!mounted) return;
+      }
       // পুরো বিষয় download নয়: database থেকে সীমিত পেজ pool
       // (parallel + timeout, cache-এ merge নয় — merge-ই
       // hang/crash করত, akter ২০২৬-১২-২২)।
@@ -8782,7 +8908,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         classNo: _classNo,
         division: _division,
         subject: _subject,
-        chapter: '',
+        chapter: _chapter,
         sources: const <String>{''},
         counts: _type.isEmpty
             ? const <String, int>{'mcq': 10, 'cq': 2, 'short': 5}
@@ -8800,6 +8926,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
       int seenCount = 0;
       for (final Question q in candidates) {
         if (q.subject != _subject) continue;
+        if (_chapter.isNotEmpty && !chapterMatches(q.chapter, _chapter))
+          continue;
         if (_type.isNotEmpty && q.type != _type) continue;
         if (_classNo > 8 &&
             !subjectVisibleInDivision(
@@ -8828,7 +8956,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => SelfTestScreen(
-            title: '$_subject · Self Test',
+            title: _chapter.isEmpty
+                ? '$_subject · Self Test'
+                : '$_subject · $_chapter · Self Test',
             questions: pool,
             minutes: _minutes,
             negative: _negative,
@@ -8843,7 +8973,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                 'Self Test could not start — check internet and retry'))));
       }
     } finally {
-      _starting = false;
+      if (mounted) setState(() => _starting = false);
     }
   }
 
@@ -8906,7 +9036,10 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                           color: _classNo == c ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
-                      onSelected: (_) => setState(() => _classNo = c),
+                      onSelected: (_) => setState(() {
+                        _classNo = c;
+                        _chapter = '';
+                      }),
                     ),
                 ],
               ),
@@ -8958,8 +9091,45 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       .map((String s) =>
                           DropdownMenuItem<String>(value: s, child: Text(s)))
                       .toList(),
-                  onChanged: (String? v) =>
-                      setState(() => _subject = v ?? _subject),
+                  onChanged: (String? v) => setState(() {
+                    _subject = v ?? _subject;
+                    _chapter = '';
+                  }),
+                ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                key: ValueKey<String>(
+                    'self-chapter-$_classNo-$_subject-$_chapter'),
+                initialValue: _chapter,
+                decoration:
+                    InputDecoration(labelText: tr('অধ্যায়', 'Chapter')),
+                items: <DropdownMenuItem<String>>[
+                  DropdownMenuItem<String>(
+                      value: '',
+                      child: Text(tr('সব অধ্যায়', 'All chapters'))),
+                  for (final String ch in Store.instance
+                      .chaptersWithRemote(_subject, _classNo))
+                    DropdownMenuItem<String>(
+                        value: ch,
+                        child: Text(
+                            Store.instance.isChapterDownloaded(
+                                    _classNo, _subject, ch)
+                                ? '$ch ✓'
+                                : ch)),
+                ],
+                onChanged: (String? v) =>
+                    setState(() => _chapter = v ?? ''),
+              ),
+              if (_chapter.isNotEmpty &&
+                  !Store.instance
+                      .isChapterDownloaded(_classNo, _subject, _chapter))
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                      tr('এই অধ্যায় download করা নেই — পরীক্ষা শুরু করলে আগে অধ্যায়টা download হয়ে তারপর খুলবে।',
+                          'This chapter is not downloaded — starting will download it first, then open the test.'),
+                      style: TextStyle(fontSize: 12, color: kMuted)),
                 ),
               const SizedBox(height: 10),
               Wrap(
@@ -9006,8 +9176,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
-                    tr('এই বিষয়ে মোট ${numStr(_pool.length)}টি প্রশ্ন আছে',
-                        'This subject has ${numStr(_pool.length)} questions in total'),
+                    tr('এখন load করা আছে ${numStr(_pool.length)}টি — শুরু করলে database থেকে বাছা অনুযায়ী প্রশ্ন আসবে',
+                        '${_pool.length} loaded now — starting loads matching questions from the database'),
                     style: TextStyle(color: kMuted)),
               ),
               SectionTitle(tr('Negative marks', 'Negative marks')),
@@ -9039,10 +9209,55 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
               ),
               const SizedBox(height: 12),
               ElevatedButton.icon(
-                onPressed: _start,
-                icon: const Icon(Icons.play_arrow),
-                label: Text(tr('পরীক্ষা শুরু করো', 'Start exam')),
+                onPressed: _starting ? null : _start,
+                icon: _starting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.play_arrow),
+                label: Text(_starting
+                    ? tr(
+                        _downloadingChapter
+                            ? 'অধ্যায় download হচ্ছে…'
+                            : 'প্রশ্ন load হচ্ছে…',
+                        _downloadingChapter
+                            ? 'Downloading chapter…'
+                            : 'Loading questions…')
+                    : tr('পরীক্ষা শুরু করো', 'Start exam')),
               ),
+              if (_downloadingChapter)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: ValueListenableBuilder<(int, int)>(
+                    valueListenable: AuthController.instance.packProgress,
+                    builder: (BuildContext c, (int, int) pr, Widget? _) {
+                      final int pct = pr.$2 > 0
+                          ? (pr.$1 * 100 ~/ pr.$2).clamp(0, 100)
+                          : 0;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          LinearProgressIndicator(
+                              value: pr.$2 > 0 ? pct / 100 : null,
+                              minHeight: 8),
+                          const SizedBox(height: 6),
+                          Text(
+                            pr.$2 > 0
+                                ? tr(
+                                    'অধ্যায় download: ${numStr(pct)}% · ${numStr(pr.$1)}/${numStr(pr.$2)}টি প্রশ্ন',
+                                    'Chapter download: $pct% · ${pr.$1}/${pr.$2} questions')
+                                : tr('অধ্যায় download হচ্ছে…',
+                                    'Downloading chapter…'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 13),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
               if (Store.instance.selfTestHistory.isNotEmpty) ...<Widget>[
                 SectionTitle(tr('আমার পরীক্ষার ইতিহাস', 'My exam history')),
                 ...Store.instance.selfTestHistory.take(10).map(
@@ -9359,9 +9574,15 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                       ),
                                       child: Row(
                                         children: <Widget>[
+                                          optionCircleLetter(
+                                              j < letters.length
+                                                  ? letters[j]
+                                                  : numStr(j + 1),
+                                              filled: on),
+                                          const SizedBox(width: 8),
                                           Expanded(
                                             child: MathText(
-                                              '${j < letters.length ? letters[j] : numStr(j + 1)}. ${q.options[j]}',
+                                              q.options[j],
                                               style: TextStyle(
                                                   fontSize: 13.5, color: kInk),
                                             ),
@@ -9495,9 +9716,9 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
           padding: const EdgeInsets.symmetric(horizontal: 10),
           visualDensity: VisualDensity.compact,
         ),
-        onPressed: () => reloadPage(),
+        onPressed: () => forceWebUpdate(),
         icon: const Icon(Icons.system_update_alt, size: 16),
-        label: Text('Update',
+        label: Text(tr('আপডেট', 'Update'),
             style: TextStyle(color: kOnPrimary, fontWeight: FontWeight.w900)),
       ),
     );
@@ -10412,9 +10633,17 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                                   ? kBad
                                   : kBorder),
                     ),
-                    child: Text(
-                        '${i < optionLetters().length ? optionLetters()[i] : numStr(i + 1)}. ${options[i]}',
-                        style: TextStyle(color: kInk, fontSize: 15)),
+                    child: Row(children: <Widget>[
+                      optionCircleLetter(
+                          i < optionLetters().length
+                              ? optionLetters()[i]
+                              : numStr(i + 1),
+                          filled: picked == i),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          child: Text(options[i],
+                              style: TextStyle(color: kInk, fontSize: 15))),
+                    ]),
                   ),
                 ),
             ],
@@ -11482,6 +11711,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
           child: ListView(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
             children: <Widget>[
               Container(
@@ -11553,11 +11783,17 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
               else
                 // সব formula card একবারে নয়: ৩০টা করে।
                 for (int fi = 0; fi < min(_showCount, formulas.length); fi++)
-                  _formulaCard(context, formulas[fi],
-                      classNo: classNo,
-                      subject: subject,
-                      chapter: chapter,
-                      index: fi),
+                  // RepaintBoundary: scroll-এর সময় প্রতিটা card
+                  // আলাদা layer-এ paint হয় — web-এ পুরো screen
+                  // বারবার repaint হয়ে কালো ঝলক (flicker) কমে
+                  // (akter, ২০২৬-১২-২৩)।
+                  RepaintBoundary(
+                    child: _formulaCard(context, formulas[fi],
+                        classNo: classNo,
+                        subject: subject,
+                        chapter: chapter,
+                        index: fi),
+                  ),
               if (_showCount < formulas.length)
                 OutlinedButton(
                   onPressed: () => setState(() => _showCount += 30),
@@ -11677,6 +11913,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: MathText('${f['formula'] ?? ''}',
+                        formula: true,
                         style: TextStyle(
                             color: kInk,
                             fontSize: 36,

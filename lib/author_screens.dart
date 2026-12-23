@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'auth_service.dart';
 import 'data.dart';
 import 'i18n.dart';
+import 'math_text.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -2052,6 +2053,37 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
             const SizedBox(width: 10),
             Expanded(child: _field(_year, tr('সাল', 'Year'))),
           ]),
+          // Bold/Italic/Underline: লেখা select করে বাটন চাপলে
+          // সেই অংশটাই প্রশ্নপত্রে বদলায়।
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: <Widget>[
+              OutlinedButton(
+                  onPressed: () =>
+                      wrapSelectionWithMarkup(_stem, '**', tr('লেখা', 'text')),
+                  child: const Text('B',
+                      style: TextStyle(fontWeight: FontWeight.w800))),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                  onPressed: () =>
+                      wrapSelectionWithMarkup(_stem, '*', tr('লেখা', 'text')),
+                  child: const Text('I',
+                      style: TextStyle(fontStyle: FontStyle.italic))),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                  onPressed: () =>
+                      wrapSelectionWithMarkup(_stem, '__', tr('লেখা', 'text')),
+                  child: const Text('U',
+                      style:
+                          TextStyle(decoration: TextDecoration.underline))),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(
+                      tr('লেখা select করে B/I/U চাপো',
+                          'Select text, then tap B/I/U'),
+                      style: TextStyle(fontSize: 12, color: kMuted))),
+            ]),
+          ),
           _field(_stem, tr('প্রশ্ন', 'Question'), lines: 3),
           _field(_options,
               tr('MCQ অপশন (প্রতি লাইনে একটা)', 'MCQ options (one per line)'),
@@ -3094,15 +3126,19 @@ class _AuthorFileStorageUploadScreenState
                     'পূর্ণ উত্তর file storage-এ উঠবে, উত্তর দেখার '
                     'সময় সেখান থেকে load হবে। merge OFF = ওই '
                     'subject-এর আগের CQ উত্তর pack বদলে যাবে, '
-                    'merge ON = আগের উত্তরের সাথে মিলিয়ে যোগ হবে।\n'
+                    'merge ON = আগের উত্তরের সাথে মিলিয়ে যোগ হবে। '
+                    'এক ফাইলে অনেক বিষয়ও চলবে '
+                    '(type: cq_answers_multi, packs: [...]) — '
+                    'প্রতি বিষয়ে আলাদা pack উঠবে।\n'
                     '• অনিশ্চিত/ভুল প্রশ্নের JSON: অনিশ্চিত bucket-এ '
                     'যাবে, ভুল/লুকানো তালিকায় দেখাবে।\n'
                     '• নিশ্চিত প্রশ্ন এখানে নয় — সেগুলো প্রশ্ন '
                     'import দিয়ে দাও।',
                 'Upload directly from here — no need to open '
                     'supabase.com. Formula JSON is split by '
-                    'class+subject into packs; uncertain-question '
-                    'JSON goes to the uncertain bucket.'),
+                    'class+subject into packs; CQ answers: '
+                    'cq_answers / cq_answers_multi combined JSON; '
+                    'uncertain-question JSON goes to the uncertain bucket.'),
             style: TextStyle(color: kMuted, height: 1.45),
           ),
           const SizedBox(height: 12),
@@ -3133,7 +3169,7 @@ class _AuthorFileStorageUploadScreenState
             controller: _json,
             maxLines: 8,
             decoration: const InputDecoration(
-              hintText: '{"type":"formulas"} / {"type":"cq_answers",…}',
+              hintText: '{"type":"formulas"} / {"type":"cq_answers_multi","packs":[…]}',
             ),
           ),
           const SizedBox(height: 12),
