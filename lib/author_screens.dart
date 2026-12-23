@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
@@ -36,6 +36,12 @@ List<int> visibleClassNos(int wantClassNo) {
   if (want == 13) return const <int>[13]; // Admission: শুধু Admission
   return <int>[want];
 }
+
+/// বড় import JSON (৪-৫ MB) main thread-এ decode করলে
+/// পরিচালনার পর্দা আটকে যেত (ANR audit ২০২৬-১২-২৩) —
+/// isolate-এ decode (web-এ compute একই thread-এ চললেও
+/// progress আগে দেখিয়ে তারপর কাজ শুরু হয়)।
+Object? _decodeImportJson(String clean) => jsonDecode(clean);
 
 /// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
 /// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
@@ -2074,8 +2080,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                   onPressed: () =>
                       wrapSelectionWithMarkup(_stem, '__', tr('লেখা', 'text')),
                   child: const Text('U',
-                      style:
-                          TextStyle(decoration: TextDecoration.underline))),
+                      style: TextStyle(decoration: TextDecoration.underline))),
               const SizedBox(width: 10),
               Expanded(
                   child: Text(
@@ -2294,7 +2299,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     try {
       // Auto split: নিশ্চিত → database, অনিশ্চিত/ভুল → file storage।
       final String clean = text.replaceFirst('\uFEFF', '').trim();
-      final dynamic decoded = jsonDecode(clean);
+      final dynamic decoded = await compute(_decodeImportJson, clean);
       final dynamic list = decoded is List
           ? decoded
           : (decoded is Map ? decoded['questions'] : null);
@@ -2306,6 +2311,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       final bool allUncertain = label.toLowerCase().contains('uncertain');
       final List<Question> questions = <Question>[];
       final List<Map<String, dynamic>> uncertain = <Map<String, dynamic>>[];
+      int converted = 0;
       for (final dynamic e in list) {
         if (e is! Map) continue;
         final Map<String, dynamic> raw = Map<String, dynamic>.from(e);
@@ -2314,6 +2320,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         } else {
           final Question q = Question.fromJson(raw);
           if (q.id.isNotEmpty && q.stem.isNotEmpty) questions.add(q);
+        }
+        // হাজার হাজার প্রশ্ন একটানা convert নয় — মাঝে UI-কে
+        // নিঃশ্বাস নিতে দাও (progress/spinner চলবে)।
+        if (++converted % 500 == 0) {
+          await Future<void>.delayed(Duration.zero);
         }
       }
       if (questions.isEmpty && uncertain.isEmpty) {
@@ -3006,8 +3017,8 @@ class _AuthorFileStorageUploadScreenState
 
   Future<void> _uploadText(String name, String text) async {
     try {
-      final dynamic decoded =
-          jsonDecode(text.replaceFirst('\uFEFF', '').trim());
+      final dynamic decoded = await compute(
+          _decodeImportJson, text.replaceFirst('\uFEFF', '').trim());
       final List<String> lines =
           await AuthController.instance.authorUploadFileStorageJson(
         decoded,
@@ -3169,7 +3180,8 @@ class _AuthorFileStorageUploadScreenState
             controller: _json,
             maxLines: 8,
             decoration: const InputDecoration(
-              hintText: '{"type":"formulas"} / {"type":"cq_answers_multi","packs":[…]}',
+              hintText:
+                  '{"type":"formulas"} / {"type":"cq_answers_multi","packs":[…]}',
             ),
           ),
           const SizedBox(height: 12),

@@ -8,6 +8,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -2168,10 +2170,10 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: <Widget>[
-                                              optionCircleLetter(j <
-                                                      optionLetters().length
-                                                  ? optionLetters()[j]
-                                                  : numStr(j + 1)),
+                                              optionCircleLetter(
+                                                  j < optionLetters().length
+                                                      ? optionLetters()[j]
+                                                      : numStr(j + 1)),
                                               const SizedBox(width: 8),
                                               Expanded(
                                                 child: MathText(q.options[j],
@@ -2189,6 +2191,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                     if (open)
                                       MathText(
                                           '${tr('উত্তর', 'Answer')}: ${q.answer}',
+                                          answerSteps: true,
                                           style: TextStyle(
                                               color: kPrimary,
                                               fontWeight: FontWeight.w700,
@@ -2511,19 +2514,18 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final bool? go = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
-        icon: Icon(
-            update ? Icons.system_update_alt : Icons.download_outlined,
-            size: 36,
-            color: kPrimary),
+        icon: Icon(update ? Icons.system_update_alt : Icons.download_outlined,
+            size: 36, color: kPrimary),
         title: Text(update
             ? tr('প্রশ্ন আপডেট করা হয়েছে, আবার ডাউনলোড করে নিন',
                 'Questions have been updated, download them again')
-            : tr('অফলাইনে দেখতে হলে ডাউনলোড করুন',
-                'Download to view offline')),
+            : tr('অফলাইনে দেখতে হলে ডাউনলোড করুন', 'Download to view offline')),
         content: Text(update
-            ? tr('এই অধ্যায়ে নতুন প্রশ্ন এসেছে। ডাউনলোড করলে শুধু নতুনগুলো আগেরগুলোর সঙ্গে মিশে যাবে, পুরনোগুলো থাকবে।',
+            ? tr(
+                'এই অধ্যায়ে নতুন প্রশ্ন এসেছে। ডাউনলোড করলে শুধু নতুনগুলো আগেরগুলোর সঙ্গে মিশে যাবে, পুরনোগুলো থাকবে।',
                 'New questions were added to this chapter. Downloading merges only the new ones with what you already have.')
-            : tr('এই অধ্যায়টা ডাউনলোড করে রাখলে ইন্টারনেট ছাড়াও সব প্রশ্ন দেখতে পারবে।',
+            : tr(
+                'এই অধ্যায়টা ডাউনলোড করে রাখলে ইন্টারনেট ছাড়াও সব প্রশ্ন দেখতে পারবে।',
                 'Download this chapter and every question will work without internet.')),
         actions: <Widget>[
           TextButton(
@@ -2545,10 +2547,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
     } else {
       // 'পরে করব'/বাইরে tap — ৩ দিন আর বিরক্ত নয়।
       try {
-        final SharedPreferences prefs =
-            await SharedPreferences.getInstance();
-        await prefs.setInt(
-            dismissKey, DateTime.now().millisecondsSinceEpoch);
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(dismissKey, DateTime.now().millisecondsSinceEpoch);
       } catch (_) {}
     }
   }
@@ -2698,8 +2698,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           onPressed:
               target == null || _loadingPage ? null : () => _goToPage(target),
           child: Text(label,
-              maxLines: 1,
-              style: const TextStyle(fontWeight: FontWeight.w800)),
+              maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w800)),
         ),
       );
     }
@@ -2796,6 +2795,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
   String _cachedFilteredSig = '';
   List<String>? _cachedSources;
   String _cachedSourcesSig = '';
+  // Filter panel-এর বোর্ড/সাল/অধ্যায় count cache: panel-এর
+  // প্রতি chip tap-এ পুরো বিষয় আবার scan হতো (বড় বিষয়ে
+  // ~৯ হাজার প্রশ্ন) — প্রশ্ন বানানোতে filter-ই স্লো লাগত।
+  String _filterCountsSig = '';
+  Map<String, int> _boardCountCache = <String, int>{};
+  Map<String, int> _yearCountCache = <String, int>{};
+  Map<String, int> _chapterCountCache = <String, int>{};
 
   @override
   void dispose() {
@@ -2943,7 +2949,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (_minRating > 0 && (Store.instance.ratings[e.id] ?? 0) < _minRating) {
         return false;
       }
-      if (q.isNotEmpty && !e.stem.toLowerCase().contains(q)) return false;
+      if (q.isNotEmpty && !containsFolded(e.stem, q)) return false;
       return true;
     }).toList();
   }
@@ -3035,28 +3041,39 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final List<String> subs = _versionSubjects;
     final List<String> chapters =
         Store.instance.chaptersWithRemote(_subject, _classNo);
-    // একবার scan করে বোর্ড/সাল/অধ্যায়ের সংখ্যা।
-    final Map<String, int> boardCount = <String, int>{};
-    final Map<String, int> yearCount = <String, int>{};
-    final Map<String, int> chapterCount = <String, int>{};
-    for (final Question e
-        in Store.instance.questionsForSubject(_classNo, _subject)) {
-      if (e.subject != _subject) continue;
-      if (_classNo > 8 &&
-          !subjectVisibleInDivision(
-              _classNo, e.subject, e.division, _division)) {
-        continue;
-      }
-      chapterCount[e.chapter] = (chapterCount[e.chapter] ?? 0) + 1;
-      if (e.source == 'board') {
-        if (e.board.isNotEmpty) {
-          boardCount[e.board] = (boardCount[e.board] ?? 0) + 1;
+    // বোর্ড/সাল/অধ্যায়ের সংখ্যা একবার scan করে cache — chip
+    // tap-এ panel rebuild হলেও আবার scan নয়; class/division/
+    // subject/data বদলালেই নতুন হিসাব।
+    final String countsSig =
+        '$_classNo|$_division|$_subject|${Store.instance.dataVersion.value}';
+    if (countsSig != _filterCountsSig) {
+      _filterCountsSig = countsSig;
+      _boardCountCache = <String, int>{};
+      _yearCountCache = <String, int>{};
+      _chapterCountCache = <String, int>{};
+      for (final Question e
+          in Store.instance.questionsForSubject(_classNo, _subject)) {
+        if (e.subject != _subject) continue;
+        if (_classNo > 8 &&
+            !subjectVisibleInDivision(
+                _classNo, e.subject, e.division, _division)) {
+          continue;
         }
-        if (e.year.isNotEmpty) {
-          yearCount[e.year] = (yearCount[e.year] ?? 0) + 1;
+        _chapterCountCache[e.chapter] =
+            (_chapterCountCache[e.chapter] ?? 0) + 1;
+        if (e.source == 'board') {
+          if (e.board.isNotEmpty) {
+            _boardCountCache[e.board] = (_boardCountCache[e.board] ?? 0) + 1;
+          }
+          if (e.year.isNotEmpty) {
+            _yearCountCache[e.year] = (_yearCountCache[e.year] ?? 0) + 1;
+          }
         }
       }
     }
+    final Map<String, int> boardCount = _boardCountCache;
+    final Map<String, int> yearCount = _yearCountCache;
+    final Map<String, int> chapterCount = _chapterCountCache;
     final List<String> years = yearCount.keys.toList()
       ..sort((String a, String b) => b.compareTo(a));
 
@@ -3825,8 +3842,7 @@ Widget markupToolbar(TextEditingController controller) {
       style: OutlinedButton.styleFrom(
           minimumSize: const Size(44, 36),
           padding: const EdgeInsets.symmetric(horizontal: 10)),
-      onPressed: () =>
-          wrapSelectionWithMarkup(controller, marker, placeholder),
+      onPressed: () => wrapSelectionWithMarkup(controller, marker, placeholder),
       child: Text(label, style: style),
     );
   }
@@ -4904,16 +4920,26 @@ class _SortScreenState extends State<SortScreen> {
     final List<Question> pool = _pool();
     final Set<String> picked = <String>{};
     String query = '';
+    Timer? searchTimer;
+    String matchedQuery = '\u0000';
+    List<Question> matchedCache = pool;
     final bool? ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext c) => StatefulBuilder(
         builder: (BuildContext c, StateSetter setD) {
-          final List<Question> matched = pool
-              .where((Question q) =>
-                  query.isEmpty ||
-                  q.stem.toLowerCase().contains(query.toLowerCase()))
-              .toList();
+          // খোঁজার ফল cache: checkbox tap-এ sheet rebuild
+          // হলেও পুরো pool আবার scan নয়; query বদলালেই হিসাব।
+          if (query != matchedQuery) {
+            matchedQuery = query;
+            final String q = query.toLowerCase();
+            matchedCache = q.isEmpty
+                ? pool
+                : pool
+                    .where((Question e) => containsFolded(e.stem, q))
+                    .toList();
+          }
+          final List<Question> matched = matchedCache;
           final List<Question> shown = matched.take(80).toList();
           return SafeArea(
             child: SizedBox(
@@ -4928,7 +4954,14 @@ class _SortScreenState extends State<SortScreen> {
                             tr('+আরো প্রশ্ন খুঁজো', 'Search more questions'),
                         prefixIcon: const Icon(Icons.search),
                       ),
-                      onChanged: (String v) => setD(() => query = v.trim()),
+                      onChanged: (String v) {
+                        // প্রতি অক্ষরে পুরো pool scan নয়।
+                        searchTimer?.cancel();
+                        searchTimer =
+                            Timer(const Duration(milliseconds: 250), () {
+                          setD(() => query = v.trim());
+                        });
+                      },
                     ),
                   ),
                   if (matched.length > shown.length)
@@ -6158,8 +6191,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                     q.options.length,
                                     (int j) {
                                       final bool on = _answers[q.id] == j;
-                                      final int? correct =
-                                          correctOptionIndex(q);
+                                      final int? correct = _correct[q.id];
                                       final bool answered =
                                           _answers.containsKey(q.id);
                                       final bool isCorrectOpt =
@@ -6264,11 +6296,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                 ),
                               ],
                               if (_answers.containsKey(q.id) &&
-                                  correctOptionIndex(q) != null)
+                                  _correct[q.id] != null)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 8),
                                   child: Text(
-                                    _answers[q.id] == correctOptionIndex(q)
+                                    _answers[q.id] == _correct[q.id]
                                         ? tr('✓ সঠিক উত্তর!',
                                             '✓ Correct answer!')
                                         : tr(
@@ -6276,8 +6308,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                             '✗ Wrong — the correct one is shown in green.'),
                                     style: TextStyle(
                                       fontWeight: FontWeight.w700,
-                                      color: _answers[q.id] ==
-                                              correctOptionIndex(q)
+                                      color: _answers[q.id] == _correct[q.id]
                                           ? kGood
                                           : kBad,
                                     ),
@@ -6336,6 +6367,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
     }
     if (mounted) setState(() => _show = !_show);
   }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -6369,6 +6401,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
                 child: MathText(
                     '${tr('উত্তর', 'Answer')}: ${_answer.isEmpty ? tr('এই প্রশ্নের উত্তর এখনো যোগ হয়নি।', 'Answer not added yet.') : _answer}'
                     '${widget.explanation.isEmpty ? '' : '\n${tr('ব্যাখ্যা', 'Explanation')}: ${widget.explanation}'}',
+                    answerSteps: true,
                     style: TextStyle(color: kInk, height: 1.45)),
               ),
             ),
@@ -6486,8 +6519,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   /// (Word-এর paragraph spacing), প্রশ্নের লেখা বদলায় না।
   Future<void> _editQuestionSpacing(PaperBlock block) async {
     final Question q = block.q;
-    List<double> cur = List<double>.from(
-        _spacing[q.id] ?? const <double>[0, 0]);
+    List<double> cur =
+        List<double>.from(_spacing[q.id] ?? const <double>[0, 0]);
     await showModalBottomSheet<void>(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -6737,8 +6770,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                   (int v) => _fmt.lineLevel = v),
                               if (_fmt.customLineSpacing)
                                 Padding(
-                                  padding:
-                                      const EdgeInsets.only(bottom: 14),
+                                  padding: const EdgeInsets.only(bottom: 14),
                                   child: Row(
                                     children: <Widget>[
                                       Expanded(
@@ -6810,8 +6842,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                   (int v) => _fmt.marginLevel = v),
                               if (_fmt.customMargin)
                                 Padding(
-                                  padding:
-                                      const EdgeInsets.only(bottom: 14),
+                                  padding: const EdgeInsets.only(bottom: 14),
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -6836,10 +6867,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                           Expanded(
                                               child: _marginField(
                                                   marginCtrls['bottom']!,
-                                                  tr('নিচে (Bottom)',
-                                                      'Bottom'),
-                                                  (double v) => _fmt
-                                                      .marginBottomIn = v,
+                                                  tr('নিচে (Bottom)', 'Bottom'),
+                                                  (double v) =>
+                                                      _fmt.marginBottomIn = v,
                                                   change)),
                                         ],
                                       ),
@@ -6858,8 +6888,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                               child: _marginField(
                                                   marginCtrls['right']!,
                                                   tr('ডানে (Right)', 'Right'),
-                                                  (double v) => _fmt
-                                                      .marginRightIn = v,
+                                                  (double v) =>
+                                                      _fmt.marginRightIn = v,
                                                   change)),
                                         ],
                                       ),
@@ -6910,8 +6940,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
                                 activeThumbColor: kPrimary,
-                                title: Text(tr(
-                                    'বোর্ড দেখাও', 'Show board')),
+                                title: Text(tr('বোর্ড দেখাও', 'Show board')),
                                 subtitle: Text(tr(
                                     'বন্ধ করলে প্রশ্নের পাশে বোর্ড ও সালের label আসবে না',
                                     'Off hides the board & year label beside questions')),
@@ -7513,6 +7542,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                             q.answer.isEmpty
                                 ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
                                 : '${tr('উত্তর', 'Answer')}: ${q.answer}',
+                            answerSteps: true,
                             style: TextStyle(
                                 color: kInk,
                                 fontWeight: FontWeight.w700,
@@ -7590,6 +7620,9 @@ class QuickActions extends StatelessWidget {
               const AutoQuestionScreen()),
           const SizedBox(width: 8),
           item(Icons.timer, 'Self Test', kAmber, const SelfTestSetupScreen()),
+          const SizedBox(width: 8),
+          item(
+              Icons.live_tv, 'Live Exam', kPrimary, const LiveExamHomeScreen()),
         ],
       ),
     );
@@ -8197,8 +8230,8 @@ class _SearchScreenState extends State<SearchScreen> {
         if (_subject.isNotEmpty && e.subject != _subject) return false;
         if (_type.isNotEmpty && e.type != _type) return false;
         if (q.isNotEmpty &&
-            !e.stem.toLowerCase().contains(q) &&
-            !e.options.any((String o) => o.toLowerCase().contains(q))) {
+            !containsFolded(e.stem, q) &&
+            !e.options.any((String o) => containsFolded(o, q))) {
           return false;
         }
         return true;
@@ -8503,11 +8536,74 @@ bool autoSourceMatches(String selected, String questionSource) {
     // বইয়ের প্রশ্ন নানা নামে থাকে: textbook / অক্ষরপত্র /
     // মাহবুবুর রহমান / general — সবই টেক্সটবুক group।
     return questionSource == 'textbook' ||
+        questionSource == 'book' ||
         questionSource == 'akkharpatra' ||
         questionSource == 'mahbub' ||
         questionSource == 'general';
   }
   return questionSource == selected;
+}
+
+/// বাছা source group-কে server query-র আসল source মানে ভাঙা:
+/// 'school_college' database-এ কোনো source নয় (school/college
+/// আলাদা), 'textbook' group-এর প্রশ্ন book/akkharpatra/
+/// mahbub/general নামেও থাকে। আগে group নামটাই server-এ
+/// যেত বলে স্কুল/কলেজ বাছলে server থেকে ০ প্রশ্ন আসত, শুধু
+/// download করা pool-ই চলত (ANR/source audit ২০২৬-১২-২৩)।
+/// '' (সব) থাকলে আগের মতোই {''} — default source server-এ।
+Set<String> expandSourcesForServer(Set<String> selected) {
+  if (selected.isEmpty || selected.contains('')) return <String>{''};
+  final Set<String> out = <String>{};
+  for (final String v in selected) {
+    switch (v) {
+      case 'school_college':
+        out.addAll(const <String>['school', 'college']);
+      case 'textbook':
+        out.addAll(const <String>[
+          'textbook',
+          'book',
+          'akkharpatra',
+          'mahbub',
+          'general',
+        ]);
+      default:
+        out.add(v);
+    }
+  }
+  return out;
+}
+
+/// Self Test-এ শুধু MCQ আর সংক্ষিপ্ত (Short) — সৃজনশীল/CQ
+/// Self Test থেকে পুরোপুরি বাদ (akter, ২০২৬-১২-২৩):
+/// setup-এর ধরন বাছাই, load আর পরীক্ষা — কোথাও CQ নয়।
+/// '' = MCQ + Short দুটোই।
+const List<String> selfTestTypes = <String>['mcq', 'short'];
+
+bool selfTestTypeAllowed(String type) => selfTestTypes.contains(type);
+
+/// Self Test-এর default সময়: MCQ-ও ১ মিনিট/প্রশ্ন, Short-ও
+/// ১ মিনিট/প্রশ্ন (akter, ২০২৬-১২-২৩; ৫০ প্রশ্ন = ৫০ মিনিট)।
+/// User নিজে সময় বদলালে সেটাই থাকবে — count বদলালে manual
+/// সময় overwrite হবে না (setup-এ _minutesManual flag)।
+int selfTestDefaultMinutes(int count) => count.clamp(1, 300);
+
+/// খোঁজা: query-তে ইংরেজি অক্ষর না থাকলে (বাংলা/সংখ্যা)
+/// stem-এর পুরো copy lowercase না করেই সরাসরি মিল —
+/// প্রতি প্রশ্নে toLowerCase() allocation-ই বড় subject/all
+/// search-এ UI আটকাত (ANR audit ২০২৬-১২-২৩)।
+/// [needleLower] আগেই lowercase করা query।
+bool containsFolded(String haystack, String needleLower) {
+  if (needleLower.isEmpty) return true;
+  bool hasLatin = false;
+  for (final int u in needleLower.codeUnits) {
+    if (u >= 0x61 && u <= 0x7A) {
+      hasLatin = true;
+      break;
+    }
+  }
+  return hasLatin
+      ? haystack.toLowerCase().contains(needleLower)
+      : haystack.contains(needleLower);
 }
 
 /// ক্লাস অনুযায়ী Auto source chip: ক্লাস ১-৮-এ বোর্ড/স্কুল chip
@@ -8697,7 +8793,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         division: division,
         subject: subject,
         chapter: chapter,
-        sources: sources,
+        sources: expandSourcesForServer(sources),
         counts: counts,
       );
       if (!mounted || token != _genToken) return;
@@ -9270,6 +9366,32 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   }
 }
 
+/// Self Test চলমান পরীক্ষার session (akter, ২০২৬-১২-২৩):
+/// শুরু হলে শেষের সময় (endAt) ফোনে save থাকে — app বন্ধ/
+/// background-এ গেলেও সময় চলতেই থাকে, ফিরলে বাকি সময়
+/// দেখায়, সময় পেরিয়ে গেলে auto-submit হয়। প্রশ্নগুলোও
+/// session-এ থাকে (server pool থেকে আসা প্রশ্ন cache-এ
+/// নাও থাকতে পারে), দেওয়া উত্তরসহ — MCQ উত্তর lock থাকে।
+const String selfTestSessionKey = 'examelia_selftest_session_v1';
+
+Future<Map<String, dynamic>?> loadSelfTestSession() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? raw = prefs.getString(selfTestSessionKey);
+    if (raw == null || raw.isEmpty) return null;
+    final dynamic decoded = jsonDecode(raw);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  } catch (_) {}
+  return null;
+}
+
+Future<void> clearSelfTestSession() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove(selfTestSessionKey);
+  } catch (_) {}
+}
+
 /// Self Test setup — প্রশ্ন সংখ্যা, সময়, তারপর টাইমারসহ পরীক্ষা।
 class SelfTestSetupScreen extends StatefulWidget {
   const SelfTestSetupScreen({super.key});
@@ -9278,6 +9400,54 @@ class SelfTestSetupScreen extends StatefulWidget {
 }
 
 class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
+  Map<String, dynamic>? _resume;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadResume();
+  }
+
+  Future<void> _loadResume() async {
+    final Map<String, dynamic>? session = await loadSelfTestSession();
+    if (mounted) setState(() => _resume = session);
+  }
+
+  Future<void> _openResume() async {
+    final Map<String, dynamic>? session = _resume;
+    if (session == null) return;
+    final List<Question> qs =
+        ((session['questions'] as List<dynamic>?) ?? <dynamic>[])
+            .whereType<Map<dynamic, dynamic>>()
+            .map((Map<dynamic, dynamic> e) =>
+                Question.fromJson(Map<String, dynamic>.from(e)))
+            .where((Question q) => selfTestTypeAllowed(q.type))
+            .toList();
+    if (qs.isEmpty) {
+      await clearSelfTestSession();
+      if (mounted) setState(() => _resume = null);
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SelfTestScreen(
+        title: (session['title'] ?? 'Self Test').toString(),
+        questions: qs,
+        minutes: (session['minutes'] as num?)?.toInt() ?? qs.length,
+        negative: (session['negative'] as num?)?.toDouble() ?? 0,
+        endAtMs: (session['endAtMs'] as num?)?.toInt(),
+        restoredAnswers: ((session['answers'] as Map<dynamic, dynamic>?) ??
+                <dynamic, dynamic>{})
+            .map((dynamic k, dynamic v) =>
+                MapEntry<String, int>(k.toString(), (v as num).toInt())),
+        restoredWritten: ((session['written'] as Map<dynamic, dynamic>?) ??
+                <dynamic, dynamic>{})
+            .map((dynamic k, dynamic v) =>
+                MapEntry<String, String>(k.toString(), v.toString())),
+      ),
+    ));
+    if (mounted) _loadResume();
+  }
+
   int _classNo = 9;
   String _division = divisions.first;
   String _subject = 'গণিত';
@@ -9288,27 +9458,63 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   String _chapter = '';
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
+  // ধরন: '' = MCQ + সংক্ষিপ্ত দুটোই; সৃজনশীল/CQ Self Test-এ
+  // নেই (akter, ২০২৬-১২-২৩) — বাছাই/load/পরীক্ষা সবখানেই বাদ।
   String _type = '';
+  // উৎস বাছাই Auto-র মতোই: '' = সব, একাধিক একসঙ্গে
+  // (বোর্ড/বই/স্কুল-কলেজ/Extra) — server + download করা
+  // pool দুটোতেই সত্যিই filter হয় (akter, ২০২৬-১২-২৩)।
+  Set<String> _sources = <String>{''};
   int _count = 10;
-  int _minutes = 15;
+  // Default সময় = প্রশ্নের সংখ্যার সমান মিনিট (MCQ/Short
+  // দুটোতেই ১ মিনিট/প্রশ্ন); user নিজে বদলালে manual —
+  // তারপর count বদলালেও সময় overwrite হবে না।
+  int _minutes = selfTestDefaultMinutes(10);
+  bool _minutesManual = false;
   double _negative = 0;
 
-  List<Question> get _pool {
-    return Store.instance
-        .questionsForSubject(_classNo, _subject)
-        .where((Question e) {
-      if (_classNo > 8 &&
-          !subjectVisibleInDivision(
-              _classNo, e.subject, e.division, _division)) {
-        return false;
-      }
-      if (e.subject != _subject) return false;
-      if (_chapter.isNotEmpty && !chapterMatches(e.chapter, _chapter))
-        return false;
-      if (_type.isNotEmpty && e.type != _type) return false;
-      return true;
-    }).toList();
+  // Download করা/cache pool-এর count cache: আগে build-এর
+  // প্রতি setState-এ (stepper/chip tap) পুরো বিষয় scan হয়ে
+  // _pool.length বের হতো — Self Test setup-ই আটকে যেত
+  // (ANR, akter ২০২৬-১২-২৩)। এখন বাছাই/data বদলালেই
+  // একবার হিসাব, বাকি build-এ cache।
+  String _poolCountSig = '';
+  int _poolCount = 0;
+
+  bool _matches(Question e) {
+    if (!selfTestTypeAllowed(e.type)) return false;
+    if (_type.isNotEmpty && e.type != _type) return false;
+    if (!autoSourcesMatch(_sources, e.source)) return false;
+    if (_classNo > 8 &&
+        !subjectVisibleInDivision(_classNo, e.subject, e.division, _division)) {
+      return false;
+    }
+    if (!questionMatchesSubject(e, _classNo, _subject)) return false;
+    if (_chapter.isNotEmpty && !chapterMatches(e.chapter, _chapter)) {
+      return false;
+    }
+    return true;
   }
+
+  int get _loadedCount {
+    final String sig =
+        '$_classNo|$_division|$_subject|$_chapter|$_type|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
+    if (sig == _poolCountSig) return _poolCount;
+    int n = 0;
+    for (final Question e
+        in Store.instance.questionsForSubject(_classNo, _subject)) {
+      if (_matches(e)) n++;
+    }
+    _poolCountSig = sig;
+    _poolCount = n;
+    return n;
+  }
+
+  // Subjects/chapters তালিকাও build-এ বারবার নয় (cache)।
+  String _subsKey = '';
+  List<String> _subsCache = <String>[];
+  String _chapsKey = '';
+  List<String> _chapsCache = <String>[];
 
   bool _starting = false;
   bool _downloadingChapter = false;
@@ -9321,8 +9527,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
       // download (percent বাটনের নিচে দেখাবে), তারপর পরীক্ষা।
       // শুধু আগে load করা প্রশ্ন দিয়ে ফাঁকা পরীক্ষা নয়।
       if (_chapter.isNotEmpty &&
-          !Store.instance
-              .isChapterDownloaded(_classNo, _subject, _chapter)) {
+          !Store.instance.isChapterDownloaded(_classNo, _subject, _chapter)) {
         setState(() => _downloadingChapter = true);
         try {
           await AuthController.instance.downloadChapter(
@@ -9348,31 +9553,32 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         division: _division,
         subject: _subject,
         chapter: _chapter,
-        sources: const <String>{''},
+        sources: expandSourcesForServer(_sources),
+        // CQ কখনোই নয়; সব ধরনে MCQ + Short দুটোই আসবে।
         counts: _type.isEmpty
-            ? const <String, int>{'mcq': 10, 'cq': 2, 'short': 5}
+            ? <String, int>{'mcq': _count, 'short': _count}
             : <String, int>{_type: _count},
       );
       if (!mounted) return;
       await Future<void>.delayed(Duration.zero);
+      // Server pool + download করা pool এক pass-এ: পুরো বিষয়ের
+      // copy list বানানো নয়, মিললেই reservoir-এ।
       final Set<String> seenIds = <String>{};
-      final List<Question> candidates = <Question>[
-        for (final Question q in <Question>[...fetched, ..._pool])
-          if (seenIds.add(q.id)) q,
-      ];
+      Iterable<Question> candidates() sync* {
+        for (final Question q in fetched) {
+          if (seenIds.add(q.id)) yield q;
+        }
+        for (final Question q
+            in Store.instance.questionsForSubject(_classNo, _subject)) {
+          if (seenIds.add(q.id)) yield q;
+        }
+      }
+
       final Random rnd = Random();
       final List<Question> pool = <Question>[];
       int seenCount = 0;
-      for (final Question q in candidates) {
-        if (q.subject != _subject) continue;
-        if (_chapter.isNotEmpty && !chapterMatches(q.chapter, _chapter))
-          continue;
-        if (_type.isNotEmpty && q.type != _type) continue;
-        if (_classNo > 8 &&
-            !subjectVisibleInDivision(
-                _classNo, q.subject, q.division, _division)) {
-          continue;
-        }
+      for (final Question q in candidates()) {
+        if (!_matches(q)) continue;
         seenCount++;
         if (pool.length < _count) {
           pool.add(q);
@@ -9418,11 +9624,24 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> subs = subjectsForVersion(
-        Store.instance.subjectsWithRemote(_classNo, _division),
-        englishVersion: _englishVersion);
+    final String subsKey =
+        '$_classNo|$_division|$_englishVersion|${Store.instance.dataVersion.value}';
+    if (_subsKey != subsKey) {
+      _subsKey = subsKey;
+      _subsCache = subjectsForVersion(
+          Store.instance.subjectsWithRemote(_classNo, _division),
+          englishVersion: _englishVersion);
+    }
+    final List<String> subs = _subsCache;
     final String? subjectValue = safeDropdownValue(_subject, subs);
     if (subjectValue != null) _subject = subjectValue;
+    final String chapsKey =
+        '$_classNo|$_subject|${Store.instance.dataVersion.value}';
+    if (_chapsKey != chapsKey) {
+      _chapsKey = chapsKey;
+      _chapsCache = Store.instance.chaptersWithRemote(_subject, _classNo);
+    }
+    final List<String> chapters = _chapsCache;
     Widget stepper(String label, IconData icon, int value, String unit,
         void Function(int) set) {
       return Card(
@@ -9461,6 +9680,38 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
             padding: EdgeInsets.fromLTRB(
                 16, 16, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
             children: <Widget>[
+              if (_resume != null) ...<Widget>[
+                Card(
+                  color: kAmberSoft,
+                  child: ListTile(
+                    leading: Icon(Icons.timer, color: kPrimary),
+                    title: Text(
+                        tr('চলমান পরীক্ষা আছে', 'An exam is in progress'),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, color: kInk)),
+                    subtitle: Text(() {
+                      final int endAt =
+                          (_resume!['endAtMs'] as num?)?.toInt() ?? 0;
+                      final int leftMs =
+                          endAt - DateTime.now().millisecondsSinceEpoch;
+                      if (leftMs <= 0) {
+                        return tr(
+                            'সময় শেষ হয়ে গেছে — ঢুকলেই auto-submit হয়ে ফল দেখাবে। নতুন পরীক্ষা শুরু করলে আগেরটা বাদ যাবে।',
+                            'Time is over — opening it will auto-submit and show the result. Starting a new exam replaces it.');
+                      }
+                      final int leftMin = (leftMs / 60000).ceil();
+                      return tr(
+                          'বাকি সময় প্রায় ${numStr(leftMin)} মিনিট — app বন্ধ থাকলেও সময় চলেছে। নতুন পরীক্ষা শুরু করলে আগেরটা বাদ যাবে।',
+                          'About $leftMin minutes left — time kept running while the app was closed. Starting a new exam replaces it.');
+                    }()),
+                    trailing: ElevatedButton(
+                      onPressed: _openResume,
+                      child: Text(tr('আবার ঢোকো', 'Resume')),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               SectionTitle(tr('ক্লাস ও বিভাগ', 'Class and division')),
               Wrap(
                 spacing: 6,
@@ -9545,20 +9796,16 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                     InputDecoration(labelText: tr('অধ্যায়', 'Chapter')),
                 items: <DropdownMenuItem<String>>[
                   DropdownMenuItem<String>(
-                      value: '',
-                      child: Text(tr('সব অধ্যায়', 'All chapters'))),
-                  for (final String ch in Store.instance
-                      .chaptersWithRemote(_subject, _classNo))
+                      value: '', child: Text(tr('সব অধ্যায়', 'All chapters'))),
+                  for (final String ch in chapters)
                     DropdownMenuItem<String>(
                         value: ch,
-                        child: Text(
-                            Store.instance.isChapterDownloaded(
-                                    _classNo, _subject, ch)
-                                ? '$ch ✓'
-                                : ch)),
+                        child: Text(Store.instance
+                                .isChapterDownloaded(_classNo, _subject, ch)
+                            ? '$ch ✓'
+                            : ch)),
                 ],
-                onChanged: (String? v) =>
-                    setState(() => _chapter = v ?? ''),
+                onChanged: (String? v) => setState(() => _chapter = v ?? ''),
               ),
               if (_chapter.isNotEmpty &&
                   !Store.instance
@@ -9585,38 +9832,62 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                     side: BorderSide(color: kBorder),
                     onSelected: (_) => setState(() => _type = ''),
                   ),
-                  ...questionTypes.entries.map(
-                    (MapEntry<String, String> e) => ChoiceChip(
-                      label: Text(typeLabel(e.key)),
-                      selected: _type == e.key,
+                  // সৃজনশীল/CQ Self Test-এ নেই — শুধু MCQ + সংক্ষিপ্ত।
+                  for (final String t in selfTestTypes)
+                    ChoiceChip(
+                      label: Text(typeLabel(t)),
+                      selected: _type == t,
                       selectedColor: kPrimary,
-                      labelStyle: TextStyle(
-                          color: _type == e.key ? kOnPrimary : kPrimary),
+                      labelStyle:
+                          TextStyle(color: _type == t ? kOnPrimary : kPrimary),
                       backgroundColor: kSurface,
                       side: BorderSide(color: kBorder),
-                      onSelected: (_) => setState(() => _type = e.key),
+                      onSelected: (_) => setState(() => _type = t),
                     ),
-                  ),
+                ],
+              ),
+              SectionTitle(
+                  tr('কোন উৎস থেকে প্রশ্ন', 'Which source to take from')),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  for (final (String value, String bn, String en)
+                      in autoSourceOptionsFor(_classNo))
+                    ChoiceChip(
+                      label: Text(tr(bn, en)),
+                      selected: _sources.contains(value),
+                      selectedColor: kPrimary,
+                      labelStyle: TextStyle(
+                          color:
+                              _sources.contains(value) ? kOnPrimary : kPrimary),
+                      backgroundColor: kSurface,
+                      side: BorderSide(color: kBorder),
+                      onSelected: (_) => setState(
+                          () => _sources = toggleAutoSource(_sources, value)),
+                    ),
                 ],
               ),
               SectionTitle(tr('পরীক্ষার সেটিং', 'Exam settings')),
-              stepper(
-                  tr('প্রশ্নের সংখ্যা', 'Number of questions'),
-                  Icons.quiz,
-                  _count,
-                  tr('টি', 'questions'),
-                  (int v) => _count = v.clamp(1, 100)),
-              stepper(
-                  tr('সময়', 'Time'),
-                  Icons.timer,
-                  _minutes,
-                  tr('মিনিট', 'minutes'),
-                  (int v) => _minutes = v.clamp(1, 300)),
+              stepper(tr('প্রশ্নের সংখ্যা', 'Number of questions'), Icons.quiz,
+                  _count, tr('টি', 'questions'), (int v) {
+                _count = v.clamp(1, 100);
+                // Default সময় = প্রশ্নের সংখ্যা মিনিট; নিজে
+                // বদলে থাকলে (manual) আর overwrite নয়।
+                if (!_minutesManual) {
+                  _minutes = selfTestDefaultMinutes(_count);
+                }
+              }),
+              stepper(tr('সময়', 'Time'), Icons.timer, _minutes,
+                  tr('মিনিট', 'minutes'), (int v) {
+                _minutes = v.clamp(1, 300);
+                _minutesManual = true;
+              }),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
-                    tr('এখন load করা আছে ${numStr(_pool.length)}টি — শুরু করলে database থেকে বাছা অনুযায়ী প্রশ্ন আসবে',
-                        '${_pool.length} loaded now — starting loads matching questions from the database'),
+                    tr('এখন load করা আছে ${numStr(_loadedCount)}টি — শুরু করলে database থেকে বাছা অনুযায়ী প্রশ্ন আসবে',
+                        '$_loadedCount loaded now — starting loads matching questions from the database'),
                     style: TextStyle(color: kMuted)),
               ),
               SectionTitle(tr('Negative marks', 'Negative marks')),
@@ -9671,9 +9942,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                   child: ValueListenableBuilder<(int, int)>(
                     valueListenable: AuthController.instance.packProgress,
                     builder: (BuildContext c, (int, int) pr, Widget? _) {
-                      final int pct = pr.$2 > 0
-                          ? (pr.$1 * 100 ~/ pr.$2).clamp(0, 100)
-                          : 0;
+                      final int pct =
+                          pr.$2 > 0 ? (pr.$1 * 100 ~/ pr.$2).clamp(0, 100) : 0;
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
@@ -9724,6 +9994,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                                       .map((dynamic id) => Store.instance
                                           .questionById(id.toString()))
                                       .whereType<Question>()
+                                      .where((Question q) =>
+                                          selfTestTypeAllowed(q.type))
                                       .toList();
                                   if (qs.isEmpty) return;
                                   Navigator.of(context).push(
@@ -9732,7 +10004,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                                         title: tr('শুধু ভুলগুলো আবার',
                                             'Wrong ones again'),
                                         questions: qs,
-                                        minutes: qs.length,
+                                        minutes:
+                                            selfTestDefaultMinutes(qs.length),
                                         negative: _negative,
                                       ),
                                     ),
@@ -9754,6 +10027,10 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 }
 
 /// Self Test পরীক্ষা — টাইমার, submit, উত্তর জানা থাকলে score।
+/// শুধু MCQ + সংক্ষিপ্ত (Short); সৃজনশীল/CQ Self Test-এ নেই
+/// (akter, ২০২৬-১২-২৩) — পুরনো history থেকে এলেও বাদ।
+/// Short-এ মোবাইলে উত্তর লেখা যায়, submit-এর পর সঠিক উত্তর
+/// দেখে নিজে ঠিক/ভুল mark করা যায় (self-mark)।
 class SelfTestScreen extends StatefulWidget {
   const SelfTestScreen({
     super.key,
@@ -9761,40 +10038,171 @@ class SelfTestScreen extends StatefulWidget {
     required this.questions,
     required this.minutes,
     this.negative = 0,
+    this.endAtMs,
+    this.restoredAnswers = const <String, int>{},
+    this.restoredWritten = const <String, String>{},
   });
   final String title;
   final List<Question> questions;
   final int minutes;
   final double negative;
+
+  /// চলমান পরীক্ষা resume হলে আগের শেষের সময় (epoch ms) —
+  /// app বন্ধ থাকলেও সময় চলেছে, বাকিটাই পাওয়া যাবে।
+  final int? endAtMs;
+  final Map<String, int> restoredAnswers;
+  final Map<String, String> restoredWritten;
   @override
   State<SelfTestScreen> createState() => _SelfTestScreenState();
 }
 
 class _SelfTestScreenState extends State<SelfTestScreen> {
+  // CQ কোনোভাবেই পরীক্ষায় ঢুকবে না (পুরনো history-র ভুল
+  // প্রশ্ন থেকেও নয়)।
+  late final List<Question> _questions = widget.questions
+      .where((Question q) => selfTestTypeAllowed(q.type))
+      .toList();
   final Map<String, int> _answers = <String, int>{};
-  final Set<String> _done = <String>{};
-  late int _secondsLeft;
+  // Short: মোবাইলে লেখা উত্তর + submit-এর পর নিজের mark
+  // (true = ঠিক, false = ভুল; না থাকলে এখনো mark হয়নি)।
+  final Map<String, TextEditingController> _written =
+      <String, TextEditingController>{};
+  final Map<String, bool> _selfMark = <String, bool>{};
+  // সঠিক উত্তর cache: build-এ প্রতি কার্ডে আবার হিসাব নয়।
+  late final Map<String, int?> _correct = <String, int?>{
+    for (final Question q in _questions) q.id: correctOptionIndex(q),
+  };
+  // Timer শুধু এই notifier বদলায় — আগে প্রতি সেকেন্ডে
+  // setState-এ পুরো প্রশ্নের তালিকা (সব MathText কার্ড)
+  // rebuild/layout হতো, সেটাই Self Test আটকে যাওয়ার
+  // (ANR) বড় কারণ (akter, ২০২৬-১২-২৩)। এখন শুধু ওপরের
+  // সময়ের লেখাটা rebuild হয়।
+  // শেষের সময় wall-clock ধরে: app background/বন্ধ থাকলেও
+  // সময় চলতেই থাকে (akter, ২০২৬-১২-২৩)।
+  late final int _endAtMs = widget.endAtMs ??
+      DateTime.now().millisecondsSinceEpoch + widget.minutes * 60000;
+  late final ValueNotifier<int> _secondsLeft =
+      ValueNotifier<int>(_remainingSeconds());
   Timer? _timer;
+  Timer? _persistTimer;
   bool _submitted = false;
+  final int _resultAt = DateTime.now().millisecondsSinceEpoch;
+
+  int _remainingSeconds() {
+    final int ms = _endAtMs - DateTime.now().millisecondsSinceEpoch;
+    return ms <= 0 ? 0 : (ms / 1000).ceil();
+  }
+
+  TextEditingController _writtenFor(String id) =>
+      _written.putIfAbsent(id, () => TextEditingController());
+
+  /// চলমান পরীক্ষা save: প্রশ্ন + দেওয়া উত্তর + শেষের সময়।
+  /// Submit হলে মুছে যায়; মাঝপথে বের হলে resume করা যাবে।
+  void _persistSession() {
+    if (_submitted) return;
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          selfTestSessionKey,
+          jsonEncode(<String, dynamic>{
+            'title': widget.title,
+            'minutes': widget.minutes,
+            'negative': widget.negative,
+            'endAtMs': _endAtMs,
+            'questions': _questions.map((Question q) => q.toJson()).toList(),
+            'answers': _answers,
+            'written': <String, String>{
+              for (final MapEntry<String, TextEditingController> e
+                  in _written.entries)
+                if (e.value.text.trim().isNotEmpty) e.key: e.value.text,
+            },
+          }),
+        );
+      } catch (_) {}
+    }());
+  }
+
+  void _persistSoon() {
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 500), _persistSession);
+  }
 
   @override
   void initState() {
     super.initState();
-    _secondsLeft = widget.minutes * 60;
+    _answers.addAll(widget.restoredAnswers);
+    widget.restoredWritten.forEach((String id, String text) {
+      _writtenFor(id).text = text;
+    });
+    _persistSession();
+    if (_remainingSeconds() <= 0) {
+      // সময় পেরিয়ে গেছে (app বন্ধ থাকা অবস্থায়) — ঢুকলেই
+      // auto-submit হয়ে ফল দেখাবে।
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _submit();
+      });
+    }
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted || _submitted) return;
-      setState(() => _secondsLeft--);
-      if (_secondsLeft <= 0) _submit();
+      _secondsLeft.value = _remainingSeconds();
+      if (_secondsLeft.value <= 0) _submit();
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _persistTimer?.cancel();
+    _secondsLeft.dispose();
+    for (final TextEditingController c in _written.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  bool _saved = false;
+  bool _isShort(Question q) => q.type == 'short' || q.options.isEmpty;
+
+  int get _answered {
+    int n = 0;
+    for (final Question q in _questions) {
+      if (_answers.containsKey(q.id) ||
+          (_written[q.id]?.text.trim().isNotEmpty ?? false)) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  // (সঠিক, ভুল, জানা মোট): MCQ-তে সঠিক অপশন জানা থাকলে,
+  // Short-এ নিজের mark থাকলে গোনা হয়।
+  (int, int, int) get _score {
+    int right = 0;
+    int wrong = 0;
+    int known = 0;
+    for (final Question q in _questions) {
+      if (_isShort(q)) {
+        final bool? mark = _selfMark[q.id];
+        if (mark == null) continue;
+        known++;
+        if (mark) {
+          right++;
+        } else {
+          wrong++;
+        }
+        continue;
+      }
+      final int? c = _correct[q.id];
+      if (c == null) continue;
+      known++;
+      if (_answers[q.id] == c) {
+        right++;
+      } else if (_answers.containsKey(q.id)) {
+        wrong++;
+      }
+    }
+    return (right, wrong, known);
+  }
 
   double get _finalScore {
     final (int right, int wrong, int _) = _score;
@@ -9822,27 +10230,47 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                 .replaceAll('9', '৯'));
   }
 
-  List<Question> get _wrongQuestions => widget.questions.where((Question q) {
-        final int? c = correctOptionIndex(q);
+  List<Question> get _wrongQuestions => _questions.where((Question q) {
+        if (_isShort(q)) return _selfMark[q.id] == false;
+        final int? c = _correct[q.id];
         return c != null && _answers.containsKey(q.id) && _answers[q.id] != c;
       }).toList();
 
   void _submit() {
     if (_submitted) return;
     _timer?.cancel();
+    unawaited(clearSelfTestSession());
+    FocusScope.of(context).unfocus();
     setState(() => _submitted = true);
-    if (!_saved) {
-      _saved = true;
-      final (int right, int wrong, int known) = _score;
-      for (final Question q in widget.questions) {
-        final int? c = correctOptionIndex(q);
-        if (c == null || !_answers.containsKey(q.id)) continue;
-        Store.instance
-            .setReactionValue(q.id, _answers[q.id] == c ? 'got' : 'wrong');
+    _saveResult();
+  }
+
+  /// ফল সেভ একবারে batch-এ: আগে প্রতি প্রশ্নে আলাদা
+  /// per-question reaction save — প্রতিবার পুরো app rebuild (Store
+  /// notify) + marks encode + disk লেখা, ৫০-১০০ বার একসঙ্গে
+  /// হয়ে app পুরো আটকে যেত (ANR-এর মূল কারণ)। এখন একবার
+  /// batch + একবার history। Short-এর self-mark পরে বদলালে
+  /// আবার এই পথেই update হয় (history দ্বিগুণ নয়)।
+  void _saveResult() {
+    final Map<String, String> marks = <String, String>{};
+    for (final Question q in _questions) {
+      if (_isShort(q)) {
+        final bool? mark = _selfMark[q.id];
+        if (mark != null) marks[q.id] = mark ? 'got' : 'wrong';
+        continue;
       }
+      final int? c = _correct[q.id];
+      if (c == null || !_answers.containsKey(q.id)) continue;
+      marks[q.id] = _answers[q.id] == c ? 'got' : 'wrong';
+    }
+    if (marks.isNotEmpty) {
+      Store.instance.setReactionsBatch(marks);
+    }
+    {
+      final (int right, int wrong, int known) = _score;
       Store.instance.addSelfTestResult(<String, dynamic>{
         'title': widget.title,
-        'at': DateTime.now().millisecondsSinceEpoch,
+        'at': _resultAt,
         'right': right,
         'wrong': wrong,
         'known': known,
@@ -9853,34 +10281,14 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
     }
   }
 
-  int get _answered {
-    int n = 0;
-    for (final Question q in widget.questions) {
-      if (_answers.containsKey(q.id) || _done.contains(q.id)) n++;
-    }
-    return n;
+  void _markShort(Question q, bool ok) {
+    setState(() => _selfMark[q.id] = ok);
+    _saveResult();
   }
 
-  (int, int, int) get _score {
-    int right = 0;
-    int wrong = 0;
-    int known = 0;
-    for (final Question q in widget.questions) {
-      final int? c = correctOptionIndex(q);
-      if (c == null) continue;
-      known++;
-      if (_answers[q.id] == c) {
-        right++;
-      } else if (_answers.containsKey(q.id)) {
-        wrong++;
-      }
-    }
-    return (right, wrong, known);
-  }
-
-  String get _clock {
-    final int m = max(0, _secondsLeft) ~/ 60;
-    final int s = max(0, _secondsLeft) % 60;
+  String _clock(int seconds) {
+    final int m = max(0, seconds) ~/ 60;
+    final int s = max(0, seconds) % 60;
     return isEn
         ? '$m:${s.toString().padLeft(2, '0')}'
         : '${numStr(m)}:${bnNum(s).padLeft(2, '০')}';
@@ -9898,181 +10306,264 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
           constraints: const BoxConstraints(maxWidth: 980),
           child: Column(
             children: <Widget>[
-              Container(
-                margin: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: _submitted
-                      ? kPrimary
-                      : _secondsLeft < 60
-                          ? kBad
-                          : kPrimary,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Icon(_submitted ? Icons.fact_check : Icons.timer,
-                        color: Colors.white),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _submitted
-                            ? tr(
-                                'উত্তর দিয়েছ ${numStr(_answered)} / '
-                                    '${numStr(widget.questions.length)}টি'
-                                    '${known > 0 ? ' · সঠিক ${numStr(right)} · ভুল ${numStr(wrong)} · score $_scoreText/${numStr(known)}' : ''}',
-                                'Answered ${numStr(_answered)} / '
-                                    '${numStr(widget.questions.length)}'
-                                    '${known > 0 ? ' · Correct ${numStr(right)} · Wrong ${numStr(wrong)} · score $_scoreText/${numStr(known)}' : ''}')
-                            : tr(
-                                'বাকি সময় $_clock · উত্তর দিয়েছ '
-                                    '${numStr(_answered)} / ${numStr(widget.questions.length)}টি',
-                                'Time left $_clock · Answered '
-                                    '${numStr(_answered)} / ${numStr(widget.questions.length)}'),
-                        style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    if (!_submitted)
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: kAmber,
-                          foregroundColor: kOnPrimary,
-                          minimumSize: const Size(0, 40),
+              // শুধু এই বারটা timer-এ rebuild হয়, তালিকা নয়।
+              ValueListenableBuilder<int>(
+                valueListenable: _secondsLeft,
+                builder: (BuildContext context, int seconds, Widget? _) =>
+                    Container(
+                  margin: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: !_submitted && seconds < 60 ? kBad : kPrimary,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(_submitted ? Icons.fact_check : Icons.timer,
+                          color: Colors.white),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _submitted
+                              ? tr(
+                                  'উত্তর দিয়েছ ${numStr(_answered)} / '
+                                      '${numStr(_questions.length)}টি'
+                                      '${known > 0 ? ' · সঠিক ${numStr(right)} · ভুল ${numStr(wrong)} · score $_scoreText/${numStr(known)}' : ''}',
+                                  'Answered ${numStr(_answered)} / '
+                                      '${numStr(_questions.length)}'
+                                      '${known > 0 ? ' · Correct ${numStr(right)} · Wrong ${numStr(wrong)} · score $_scoreText/${numStr(known)}' : ''}')
+                              : tr(
+                                  'বাকি সময় ${_clock(seconds)} · উত্তর দিয়েছ '
+                                      '${numStr(_answered)} / ${numStr(_questions.length)}টি',
+                                  'Time left ${_clock(seconds)} · Answered '
+                                      '${numStr(_answered)} / ${numStr(_questions.length)}'),
+                          style: const TextStyle(
+                              color: Colors.white, fontWeight: FontWeight.w700),
                         ),
-                        onPressed: _submit,
-                        child: const Text('Submit'),
                       ),
-                  ],
+                      if (!_submitted)
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: kAmber,
+                            foregroundColor: kOnPrimary,
+                            minimumSize: const Size(0, 40),
+                          ),
+                          onPressed: _submit,
+                          child: const Text('Submit'),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               Expanded(
                 child: ListView.builder(
                   padding: const EdgeInsets.all(16),
-                  itemCount: widget.questions.length,
+                  itemCount: _questions.length,
                   itemBuilder: (BuildContext context, int i) {
-                    final Question q = widget.questions[i];
-                    final int? correct = correctOptionIndex(q);
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(13),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            questionStemBlock(
-                                i + 1,
-                                q,
-                                TextStyle(
-                                  fontSize: 16.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: kInk,
-                                  height: 1.45,
-                                )),
-                            if (q.options.isNotEmpty) ...<Widget>[
-                              const SizedBox(height: 10),
-                              ...List<Widget>.generate(q.options.length,
-                                  (int j) {
-                                final bool on = _answers[q.id] == j;
-                                final bool showCorrect =
-                                    _submitted && correct == j;
-                                final bool showWrong = _submitted &&
-                                    on &&
-                                    correct != null &&
-                                    correct != j;
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(10),
-                                    onTap: _submitted
-                                        ? null
-                                        : () =>
-                                            setState(() => _answers[q.id] = j),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 9),
-                                      decoration: BoxDecoration(
-                                        color: showCorrect
-                                            ? kGoodBg
-                                            : showWrong
-                                                ? kBadBg
-                                                : on
-                                                    ? kAmberSoft
-                                                    : kSoft,
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: showCorrect
-                                              ? kGood
-                                              : showWrong
-                                                  ? kBad
-                                                  : on
-                                                      ? kAmber
-                                                      : kBorder,
-                                          width: on || showCorrect ? 2 : 1,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: <Widget>[
-                                          optionCircleLetter(
-                                              j < letters.length
-                                                  ? letters[j]
-                                                  : numStr(j + 1),
-                                              filled: on),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: MathText(
-                                              q.options[j],
-                                              style: TextStyle(
-                                                  fontSize: 13.5, color: kInk),
+                    final Question q = _questions[i];
+                    final int? correct = _correct[q.id];
+                    return RepaintBoundary(
+                      key: ValueKey<String>('selftest-${q.id}'),
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(13),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              questionStemBlock(
+                                  i + 1,
+                                  q,
+                                  TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: kInk,
+                                    height: 1.45,
+                                  )),
+                              if (!_isShort(q)) ...<Widget>[
+                                const SizedBox(height: 10),
+                                // অপশনে tap: শুধু এই কার্ডের
+                                // অপশনগুলোই rebuild, পুরো
+                                // তালিকা নয় (ANR fix)।
+                                StatefulBuilder(
+                                  builder: (BuildContext context,
+                                          StateSetter setLocal) =>
+                                      Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: List<Widget>.generate(
+                                        q.options.length, (int j) {
+                                      final bool on = _answers[q.id] == j;
+                                      final bool showCorrect =
+                                          _submitted && correct == j;
+                                      final bool showWrong = _submitted &&
+                                          on &&
+                                          correct != null &&
+                                          correct != j;
+                                      return Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 8),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          // একবার অপশন বাছলেই lock —
+                                          // আর বদলানো যাবে না (akter,
+                                          // ২০২৬-১২-২৩), resume-এও
+                                          // lock থাকবে।
+                                          onTap: _submitted ||
+                                                  _answers.containsKey(q.id)
+                                              ? null
+                                              : () {
+                                                  _answers[q.id] = j;
+                                                  setLocal(() {});
+                                                  _persistSession();
+                                                },
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 9),
+                                            decoration: BoxDecoration(
+                                              color: showCorrect
+                                                  ? kGoodBg
+                                                  : showWrong
+                                                      ? kBadBg
+                                                      : on
+                                                          ? kAmberSoft
+                                                          : kSoft,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: Border.all(
+                                                color: showCorrect
+                                                    ? kGood
+                                                    : showWrong
+                                                        ? kBad
+                                                        : on
+                                                            ? kAmber
+                                                            : kBorder,
+                                                width:
+                                                    on || showCorrect ? 2 : 1,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: <Widget>[
+                                                optionCircleLetter(
+                                                    j < letters.length
+                                                        ? letters[j]
+                                                        : numStr(j + 1),
+                                                    filled: on),
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: MathText(
+                                                    q.options[j],
+                                                    style: TextStyle(
+                                                        fontSize: 13.5,
+                                                        color: kInk),
+                                                  ),
+                                                ),
+                                                if (!_submitted && on)
+                                                  Icon(Icons.lock,
+                                                      size: 15, color: kMuted),
+                                                if (showCorrect)
+                                                  Icon(Icons.check_circle,
+                                                      size: 17, color: kGood),
+                                                if (showWrong)
+                                                  Icon(Icons.cancel,
+                                                      size: 17, color: kBad),
+                                              ],
                                             ),
                                           ),
-                                          if (showCorrect)
-                                            Icon(Icons.check_circle,
-                                                size: 17, color: kGood),
-                                          if (showWrong)
-                                            Icon(Icons.cancel,
-                                                size: 17, color: kBad),
-                                        ],
+                                        ),
+                                      );
+                                    }),
+                                  ),
+                                ),
+                              ] else ...<Widget>[
+                                // সংক্ষিপ্ত: মোবাইলে উত্তর লেখা।
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _writtenFor(q.id),
+                                  enabled: !_submitted,
+                                  minLines: 2,
+                                  maxLines: 6,
+                                  keyboardType: TextInputType.multiline,
+                                  textInputAction: TextInputAction.newline,
+                                  decoration: InputDecoration(
+                                    hintText: tr('তোমার উত্তর এখানে লেখো…',
+                                        'Write your answer here…'),
+                                    border: const OutlineInputBorder(),
+                                    filled: true,
+                                    fillColor: kSoft,
+                                  ),
+                                  // লিখলে পুরো তালিকা rebuild নয়;
+                                  // লেখা session-এ save থাকে
+                                  // (debounce), resume-এ ফিরবে।
+                                  onChanged: (_) => _persistSoon(),
+                                ),
+                                if (_submitted) ...<Widget>[
+                                  const SizedBox(height: 10),
+                                  if (q.answer.isNotEmpty)
+                                    MathText(
+                                        '${tr('সঠিক উত্তর', 'Correct answer')}: ${q.answer}',
+                                        answerSteps: true,
+                                        style: TextStyle(
+                                            color: kInk,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.45))
+                                  else
+                                    Text(
+                                        tr('এই প্রশ্নের সঠিক উত্তর এখনো যোগ হয়নি।',
+                                            'The correct answer is not added yet.'),
+                                        style: TextStyle(color: kMuted)),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: Text(
+                                            tr('তোমার উত্তর মিলেছে?',
+                                                'Did your answer match?'),
+                                            style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                color: kInk)),
                                       ),
-                                    ),
+                                      ChoiceChip(
+                                        label: Text(tr('✓ ঠিক', '✓ Right')),
+                                        selected: _selfMark[q.id] == true,
+                                        selectedColor: kGood,
+                                        labelStyle: TextStyle(
+                                            color: _selfMark[q.id] == true
+                                                ? Colors.white
+                                                : kPrimary),
+                                        onSelected: (_) => _markShort(q, true),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      ChoiceChip(
+                                        label: Text(tr('✗ ভুল', '✗ Wrong')),
+                                        selected: _selfMark[q.id] == false,
+                                        selectedColor: kBad,
+                                        labelStyle: TextStyle(
+                                            color: _selfMark[q.id] == false
+                                                ? Colors.white
+                                                : kPrimary),
+                                        onSelected: (_) => _markShort(q, false),
+                                      ),
+                                    ],
                                   ),
-                                );
-                              }),
-                            ] else ...<Widget>[
-                              Row(
-                                children: <Widget>[
-                                  Checkbox(
-                                    value: _done.contains(q.id),
-                                    activeColor: kAmber,
-                                    onChanged: _submitted
-                                        ? null
-                                        : (bool? v) {
-                                            setState(() {
-                                              if (v == true) {
-                                                _done.add(q.id);
-                                              } else {
-                                                _done.remove(q.id);
-                                              }
-                                            });
-                                          },
-                                  ),
-                                  Expanded(
-                                      child: Text(tr('খাতায় লিখে শেষ',
-                                          'Written in notebook, done'))),
                                 ],
-                              ),
+                              ],
+                              if (_submitted &&
+                                  !_isShort(q) &&
+                                  q.answer.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: MathText(
+                                      '${tr('উত্তর', 'Answer')}: ${q.answer}',
+                                      answerSteps: true,
+                                      style: TextStyle(
+                                          color: kInk,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.45)),
+                                ),
                             ],
-                            if (_submitted && q.answer.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: MathText(
-                                    '${tr('উত্তর', 'Answer')}: ${q.answer}',
-                                    style: TextStyle(
-                                        color: kInk,
-                                        fontWeight: FontWeight.w700,
-                                        height: 1.45)),
-                              ),
-                          ],
+                          ),
                         ),
                       ),
                     );
@@ -10094,7 +10585,8 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                   title: tr(
                                       'শুধু ভুলগুলো আবার', 'Wrong ones again'),
                                   questions: _wrongQuestions,
-                                  minutes: _wrongQuestions.length,
+                                  minutes: selfTestDefaultMinutes(
+                                      _wrongQuestions.length),
                                   negative: widget.negative,
                                 ),
                               ),
@@ -10120,6 +10612,1434 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ---- Live Exam (akter, ২০২৬-১২-২৩) ----
+// শিক্ষক প্রশ্ন + সময় বেছে নিজে code ঠিক করে পরীক্ষা বানান;
+// ছাত্র Live Exam-এ code দিয়ে পরীক্ষা দেয়। Link নেই, শুধু code।
+// উত্তর server-এ থাকে (supabase/examelia-live-exam-run-once.sql
+// একবার চালাতে হয়) — submit-এর আগে ছাত্র উত্তর পায় না।
+// শুরু হলেই server-এ শেষের সময় ঠিক হয়ে যায়: app বন্ধ/
+// background-এ গেলেও সময় চলতেই থাকে, ফিরলে বাকি সময়,
+// পেরিয়ে গেলে auto-submit। MCQ একবার বাছলেই lock।
+
+const String liveExamSessionKey = 'examelia_live_session_v1';
+
+bool liveExamCodeValid(String code) =>
+    RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{3,23}$').hasMatch(code.trim());
+
+String liveExamNormalizeCode(String code) => code.trim().toLowerCase();
+
+/// নম্বর দেখানো: ৮.৭৫-এর মতো ভগ্নাংশও বাংলায়।
+String liveScoreStr(double score) {
+  final String text = score == score.roundToDouble()
+      ? '${score.toInt()}'
+      : score
+          .toStringAsFixed(2)
+          .replaceAll(RegExp(r'0+$'), '')
+          .replaceAll(RegExp(r'\.$'), '');
+  if (isEn) return text;
+  const String bn = '০১২৩৪৫৬৭৮৯';
+  return text.split('').map((String c) {
+    final int? d = int.tryParse(c);
+    return d == null ? (c == '.' ? '.' : c) : bn[d];
+  }).join();
+}
+
+String liveExamSuggestCode() {
+  const String chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  final Random rng = Random.secure();
+  return List<String>.generate(8, (_) => chars[rng.nextInt(chars.length)])
+      .join();
+}
+
+String _liveMyName() {
+  final UserProfile? p = AuthController.instance.profile;
+  final String name = (p?.name ?? '').trim();
+  if (name.isNotEmpty) return name;
+  final String username = (p?.username ?? '').trim();
+  if (username.isNotEmpty) return username;
+  return (AuthController.instance.user?.email ?? '').trim();
+}
+
+class _LiveSetupException implements Exception {}
+
+Future<dynamic> _liveRpc(String name, [Map<String, dynamic>? params]) async {
+  if (!supabaseConfigured || AuthController.instance.user == null) {
+    throw _LiveSetupException();
+  }
+  try {
+    return await Supabase.instance.client
+        .rpc<dynamic>(name, params: params)
+        .timeout(const Duration(seconds: 20));
+  } catch (e) {
+    final String msg = e.toString();
+    if (msg.contains('examelia_live') &&
+        (msg.contains('PGRST202') ||
+            msg.contains('42883') ||
+            msg.contains('42P01') ||
+            msg.contains('does not exist') ||
+            msg.contains('Could not find'))) {
+      throw _LiveSetupException();
+    }
+    rethrow;
+  }
+}
+
+String _liveErrorText(Object e) {
+  if (e is _LiveSetupException) {
+    return tr(
+        'Live Exam এখনো চালু হয়নি। Supabase-এ supabase/examelia-live-exam-run-once.sql ফাইলটা একবার চালাতে হবে।',
+        'Live Exam is not set up yet. Run supabase/examelia-live-exam-run-once.sql once in Supabase.');
+  }
+  final String msg = e.toString();
+  if (msg.contains('code_taken')) {
+    return tr('এই code আগেই কেউ ব্যবহার করেছে — অন্য code দাও।',
+        'This code is already taken — choose another code.');
+  }
+  if (msg.contains('bad_code')) {
+    return tr('Code ঠিক নয়: ৪–২৪ অক্ষর, ইংরেজি অক্ষর/সংখ্যা/-/_ ব্যবহার করো।',
+        'Invalid code: 4–24 characters, letters/digits/-/_ only.');
+  }
+  if (msg.contains('not_signed_in')) {
+    return tr('আগে login করো।', 'Please log in first.');
+  }
+  return tr('ইন্টারনেট/server সমস্যা — আবার চেষ্টা করো।',
+      'Internet/server problem — please try again.');
+}
+
+Future<Map<String, dynamic>?> _loadLiveSession() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? raw = prefs.getString(liveExamSessionKey);
+    if (raw == null || raw.isEmpty) return null;
+    final dynamic decoded = jsonDecode(raw);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  } catch (_) {}
+  return null;
+}
+
+Future<void> _clearLiveSession() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove(liveExamSessionKey);
+  } catch (_) {}
+}
+
+class LiveExamHomeScreen extends StatefulWidget {
+  const LiveExamHomeScreen({super.key});
+  @override
+  State<LiveExamHomeScreen> createState() => _LiveExamHomeScreenState();
+}
+
+class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
+  Map<String, dynamic>? _session;
+  List<dynamic> _myExams = <dynamic>[];
+  List<dynamic> _myResults = <dynamic>[];
+  bool _loadingLists = true;
+  String? _listError;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final Map<String, dynamic>? session = await _loadLiveSession();
+    if (mounted) setState(() => _session = session);
+    try {
+      final List<dynamic> results =
+          await Future.wait<dynamic>(<Future<dynamic>>[
+        _liveRpc('examelia_live_my_exams'),
+        _liveRpc('examelia_live_my_results'),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _myExams =
+            results[0] is List ? results[0] as List<dynamic> : <dynamic>[];
+        _myResults =
+            results[1] is List ? results[1] as List<dynamic> : <dynamic>[];
+        _loadingLists = false;
+        _listError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingLists = false;
+        _listError = _liveErrorText(e);
+      });
+    }
+  }
+
+  Future<void> _openCode(String code) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => LiveExamTakeScreen(code: code),
+    ));
+    if (mounted) _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget bigCard(IconData icon, String title, String sub, Color color,
+        VoidCallback onTap) {
+      return Card(
+        child: ListTile(
+          leading: CircleAvatar(
+            backgroundColor: color.withValues(alpha: 0.14),
+            child: Icon(icon, color: color),
+          ),
+          title: Text(title,
+              style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+          subtitle: Text(sub),
+          trailing: Icon(Icons.chevron_right, color: kMuted),
+          onTap: onTap,
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Live Exam')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          if (_session != null) ...<Widget>[
+            Card(
+              color: kAmberSoft,
+              child: ListTile(
+                leading: Icon(Icons.timer, color: kPrimary),
+                title: Text(
+                    tr('চলমান Live Exam আছে', 'A Live Exam is in progress'),
+                    style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                subtitle: Text(tr(
+                    'Code: ${_session!['code']} — app বন্ধ থাকলেও সময় চলেছে, বাকি সময়টাই পাবে।',
+                    'Code: ${_session!['code']} — time kept running while the app was closed.')),
+                trailing: ElevatedButton(
+                  onPressed: () => _openCode(_session!['code'].toString()),
+                  child: Text(tr('আবার ঢোকো', 'Resume')),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          bigCard(
+            Icons.assignment_add,
+            tr('পরীক্ষা বানাও', 'Create exam'),
+            tr('প্রশ্ন ও সময় বেছে নিজে code ঠিক করো, ছাত্রদের code-টা দাও।',
+                'Choose questions and time, set your own code, give the code to students.'),
+            kPrimary,
+            () async {
+              await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const LiveExamCreateScreen(),
+              ));
+              if (mounted) _load();
+            },
+          ),
+          const SizedBox(height: 10),
+          bigCard(
+            Icons.play_circle_outline,
+            tr('পরীক্ষা দাও', 'Take exam'),
+            tr('শিক্ষকের দেওয়া code লিখে পরীক্ষা শুরু করো।',
+                'Enter the code your teacher gave you.'),
+            kGood,
+            () => _openCode(''),
+          ),
+          if (_listError != null) ...<Widget>[
+            const SizedBox(height: 14),
+            Text(_listError!, style: TextStyle(color: kBad)),
+          ],
+          if (_loadingLists) ...<Widget>[
+            const SizedBox(height: 20),
+            const Center(child: CircularProgressIndicator()),
+          ],
+          if (_myExams.isNotEmpty) ...<Widget>[
+            SectionTitle(tr('আমার বানানো পরীক্ষা', 'Exams I created')),
+            for (final dynamic raw in _myExams)
+              if (raw is Map)
+                Card(
+                  child: ListTile(
+                    title: Text(
+                        (raw['title'] ?? '').toString().isEmpty
+                            ? 'Live Exam'
+                            : raw['title'].toString(),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, color: kInk)),
+                    subtitle: Text(tr(
+                        'Code: ${raw['code']} · ${numStr((raw['total'] as num?)?.toInt() ?? 0)}টি প্রশ্ন · ${numStr((raw['submitted'] as num?)?.toInt() ?? 0)}জন জমা দিয়েছে',
+                        'Code: ${raw['code']} · ${raw['total']} questions · ${raw['submitted']} submitted')),
+                    trailing: Icon(Icons.chevron_right, color: kMuted),
+                    onTap: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) =>
+                          LiveExamResultsScreen(code: raw['code'].toString()),
+                    )),
+                  ),
+                ),
+          ],
+          if (_myResults.isNotEmpty) ...<Widget>[
+            SectionTitle(tr('আমার ফলাফল', 'My results')),
+            for (final dynamic raw in _myResults)
+              if (raw is Map)
+                Card(
+                  child: ListTile(
+                    title: Text(
+                        (raw['title'] ?? '').toString().isEmpty
+                            ? 'Live Exam'
+                            : raw['title'].toString(),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, color: kInk)),
+                    subtitle: Text(raw['submitted_at'] == null
+                        ? tr('Code: ${raw['code']} · চলমান/জমা হয়নি',
+                            'Code: ${raw['code']} · not submitted yet')
+                        : tr(
+                            'Code: ${raw['code']} · নম্বর ${liveScoreStr((raw['score'] as num?)?.toDouble() ?? 0)}/${numStr((raw['total'] as num?)?.toInt() ?? 0)}',
+                            'Code: ${raw['code']} · score ${raw['score']}/${raw['total']}')),
+                    trailing: Icon(Icons.chevron_right, color: kMuted),
+                    onTap: () => _openCode(raw['code'].toString()),
+                  ),
+                ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class LiveExamCreateScreen extends StatefulWidget {
+  const LiveExamCreateScreen({super.key});
+  @override
+  State<LiveExamCreateScreen> createState() => _LiveExamCreateScreenState();
+}
+
+class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
+  final TextEditingController _title = TextEditingController();
+  final TextEditingController _code = TextEditingController();
+  String _source = 'set'; // set | selected
+  QuestionSet? _set;
+  int _minutes = 10;
+  bool _minutesManual = false;
+  double _negative = 0;
+  bool _busy = false;
+  String? _codeState; // ok | taken | bad
+
+  List<Question> get _selectedQuestions => <Question>[
+        for (final String id in Store.instance.selectedIds)
+          if (Store.instance.questionById(id) != null)
+            Store.instance.questionById(id)!,
+      ];
+
+  List<Question> get _questions {
+    if (_source == 'selected') return _selectedQuestions;
+    final QuestionSet? set = _set;
+    if (set == null) return <Question>[];
+    return Store.instance.questionsOfSet(set);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final List<QuestionSet> sets = Store.instance.sets;
+    if (sets.isNotEmpty) {
+      _set = sets.first;
+      _title.text = sets.first.name;
+      _minutes = _questions.length.clamp(1, 600);
+    }
+    if (_selectedQuestions.isNotEmpty && sets.isEmpty) {
+      _source = 'selected';
+      _minutes = _questions.length.clamp(1, 600);
+    }
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _syncMinutes() {
+    if (!_minutesManual) {
+      _minutes = _questions.length.clamp(1, 600);
+    }
+  }
+
+  Future<void> _checkCode() async {
+    final String code = liveExamNormalizeCode(_code.text);
+    if (!liveExamCodeValid(code)) {
+      setState(() => _codeState = 'bad');
+      return;
+    }
+    try {
+      final dynamic res = await _liveRpc(
+          'examelia_live_code_available', <String, dynamic>{'p_code': code});
+      if (mounted) {
+        setState(() => _codeState = res == true ? 'ok' : 'taken');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_liveErrorText(e))));
+      }
+    }
+  }
+
+  Future<void> _create() async {
+    final List<Question> qs = _questions;
+    final String code = liveExamNormalizeCode(_code.text);
+    if (qs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('আগে প্রশ্ন বেছে নাও (সেট বা সিলেক্ট করা প্রশ্ন)।',
+              'Choose questions first (a set or selected questions).'))));
+      return;
+    }
+    if (qs.length > 300) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'এক পরীক্ষায় সর্বোচ্চ ৩০০টি প্রশ্ন — এখন ${numStr(qs.length)}টি আছে।',
+              'At most 300 questions per exam — this has ${qs.length}.'))));
+      return;
+    }
+    if (!liveExamCodeValid(code)) {
+      setState(() => _codeState = 'bad');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final List<Map<String, dynamic>> questions = <Map<String, dynamic>>[
+        for (int i = 0; i < qs.length; i++)
+          <String, dynamic>{
+            'i': i,
+            'type': qs[i].type,
+            'stem': qs[i].stem,
+            'options': qs[i].options,
+          },
+      ];
+      final List<Map<String, dynamic>> answers = <Map<String, dynamic>>[
+        for (int i = 0; i < qs.length; i++)
+          <String, dynamic>{
+            'i': i,
+            'answer': qs[i].answer,
+            'correct_index':
+                qs[i].type == 'mcq' ? correctOptionIndex(qs[i]) : -1,
+          },
+      ];
+      await _liveRpc('examelia_live_create', <String, dynamic>{
+        'p_code': code,
+        'p_title': _title.text.trim(),
+        'p_minutes': _minutes,
+        'p_negative': _negative,
+        'p_questions': questions,
+        'p_answers': answers,
+        'p_tutor_name': _liveMyName(),
+      });
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext context) => AlertDialog(
+          title: Text(tr('পরীক্ষা তৈরি হয়েছে', 'Exam created')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(tr('ছাত্রদের এই code-টা দাও:', 'Give students this code:')),
+              const SizedBox(height: 10),
+              SelectableText(code,
+                  style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w900,
+                      color: kPrimary)),
+              const SizedBox(height: 6),
+              Text(tr(
+                  '${numStr(qs.length)}টি প্রশ্ন · ${numStr(_minutes)} মিনিট',
+                  '${qs.length} questions · $_minutes minutes')),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Clipboard.setData(ClipboardData(text: code)),
+              child: Text(tr('Code কপি করো', 'Copy code')),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(tr('ঠিক আছে', 'OK')),
+            ),
+          ],
+        ),
+      );
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          if (e.toString().contains('code_taken')) _codeState = 'taken';
+        });
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_liveErrorText(e))));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<QuestionSet> sets = Store.instance.sets;
+    final int count = _questions.length;
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('পরীক্ষা বানাও', 'Create exam'))),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          SectionTitle(tr('প্রশ্ন কোথা থেকে', 'Questions from')),
+          Wrap(
+            spacing: 8,
+            children: <Widget>[
+              ChoiceChip(
+                label: Text(tr('সেভ করা সেট', 'Saved set')),
+                selected: _source == 'set',
+                onSelected: sets.isEmpty
+                    ? null
+                    : (_) => setState(() {
+                          _source = 'set';
+                          _syncMinutes();
+                        }),
+              ),
+              ChoiceChip(
+                label: Text(tr(
+                    'সিলেক্ট করা প্রশ্ন (${numStr(_selectedQuestions.length)})',
+                    'Selected questions (${_selectedQuestions.length})')),
+                selected: _source == 'selected',
+                onSelected: _selectedQuestions.isEmpty
+                    ? null
+                    : (_) => setState(() {
+                          _source = 'selected';
+                          _syncMinutes();
+                        }),
+              ),
+            ],
+          ),
+          if (_source == 'set' && sets.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            DropdownButtonFormField<QuestionSet>(
+              initialValue: _set,
+              decoration:
+                  InputDecoration(labelText: tr('সেট বেছে নাও', 'Choose set')),
+              items: <DropdownMenuItem<QuestionSet>>[
+                for (final QuestionSet set in sets)
+                  DropdownMenuItem<QuestionSet>(
+                      value: set, child: Text(set.name)),
+              ],
+              onChanged: (QuestionSet? set) => setState(() {
+                _set = set;
+                if (set != null && _title.text.trim().isEmpty) {
+                  _title.text = set.name;
+                }
+                _syncMinutes();
+              }),
+            ),
+          ],
+          if (sets.isEmpty && _selectedQuestions.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(tr(
+                  'এখনো কোনো সেট/সিলেক্ট করা প্রশ্ন নেই। আগে “প্রশ্ন বানানো” থেকে প্রশ্ন সিলেক্ট করে সেট সেভ করো, তারপর এখানে এসো।',
+                  'No saved set or selected questions yet. Select questions in Make questions and save a set first.')),
+            ),
+          const SizedBox(height: 8),
+          Text(tr('মোট ${numStr(count)}টি প্রশ্ন', '$count questions in total'),
+              style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+          SectionTitle(tr('পরীক্ষার নাম', 'Exam title')),
+          TextField(
+            controller: _title,
+            decoration: InputDecoration(
+                hintText: tr('যেমন: গণিত অধ্যায় ৩ পরীক্ষা',
+                    'e.g. Math chapter 3 exam')),
+          ),
+          SectionTitle('Code'),
+          Text(tr(
+              'Code তুমি নিজে ঠিক করবে — ছাত্ররা এই code দিয়েই পরীক্ষা দেবে। ৪–২৪ অক্ষর, ইংরেজি অক্ষর/সংখ্যা/-/_।',
+              'You set the code yourself — students enter it to take the exam. 4–24 characters, letters/digits/-/_ .')),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _code,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    hintText: tr('যেমন: math3-2026', 'e.g. math3-2026'),
+                    errorText: _codeState == 'bad'
+                        ? tr('Code ঠিক নয় (৪–২৪ অক্ষর, অক্ষর/সংখ্যা/-/_)',
+                            'Invalid code (4–24 chars, letters/digits/-/_)')
+                        : _codeState == 'taken'
+                            ? tr('এই code আগেই ব্যবহৃত — অন্য code দাও',
+                                'Code already taken — choose another')
+                            : null,
+                    helperText: _codeState == 'ok'
+                        ? tr('✓ এই code খালি আছে', '✓ This code is free')
+                        : null,
+                  ),
+                  onChanged: (_) => setState(() => _codeState = null),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: _checkCode,
+                child: Text(tr('খালি আছে?', 'Check')),
+              ),
+              IconButton(
+                tooltip: tr('নিজে বানিয়ে দাও', 'Suggest a code'),
+                icon: const Icon(Icons.casino_outlined),
+                onPressed: () => setState(() {
+                  _code.text = liveExamSuggestCode();
+                  _codeState = null;
+                }),
+              ),
+            ],
+          ),
+          SectionTitle(tr('সময় (মিনিট)', 'Time (minutes)')),
+          Row(
+            children: <Widget>[
+              IconButton(
+                icon: const Icon(Icons.remove_circle_outline),
+                onPressed: () => setState(() {
+                  _minutes = (_minutes - 1).clamp(1, 600);
+                  _minutesManual = true;
+                }),
+              ),
+              Text(numStr(_minutes),
+                  style: TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.w800, color: kInk)),
+              IconButton(
+                icon: const Icon(Icons.add_circle_outline),
+                onPressed: () => setState(() {
+                  _minutes = (_minutes + 1).clamp(1, 600);
+                  _minutesManual = true;
+                }),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(tr(
+                    'Default: প্রতি প্রশ্নে ১ মিনিট। শুরু হলে app বন্ধ থাকলেও সময় চলবে।',
+                    'Default: 1 minute per question. Once started, time runs even if the app is closed.')),
+              ),
+            ],
+          ),
+          SectionTitle(tr('ভুল উত্তরে নেগেটিভ নম্বর', 'Negative marks')),
+          Wrap(
+            spacing: 8,
+            children: <Widget>[
+              for (final double v in <double>[0, 0.25])
+                ChoiceChip(
+                  label: Text(v == 0 ? tr('নেই', 'None') : tr('০.২৫', '0.25')),
+                  selected: _negative == v,
+                  onSelected: (_) => setState(() => _negative = v),
+                ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          ElevatedButton.icon(
+            onPressed: _busy ? null : _create,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.check),
+            label: Text(tr('পরীক্ষা তৈরি করো', 'Create exam')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class LiveExamTakeScreen extends StatefulWidget {
+  const LiveExamTakeScreen({super.key, this.code = ''});
+  final String code;
+  @override
+  State<LiveExamTakeScreen> createState() => _LiveExamTakeScreenState();
+}
+
+class _LiveExamTakeScreenState extends State<LiveExamTakeScreen> {
+  final TextEditingController _code = TextEditingController();
+  bool _busy = false;
+  String? _error;
+  Map<String, dynamic>? _exam; // start RPC-র উত্তর
+
+  @override
+  void initState() {
+    super.initState();
+    _code.text = widget.code;
+    if (widget.code.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+    }
+  }
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    final String code = liveExamNormalizeCode(_code.text);
+    if (!liveExamCodeValid(code)) {
+      setState(() => _error = tr('Code ঠিকমতো লেখো (৪–২৪ অক্ষর)।',
+          'Enter the code correctly (4–24 characters).'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final dynamic res = await _liveRpc('examelia_live_start',
+          <String, dynamic>{'p_code': code, 'p_student_name': _liveMyName()});
+      if (!mounted) return;
+      final Map<String, dynamic> data = Map<String, dynamic>.from(res as Map);
+      if (data['status'] == 'not_found') {
+        setState(() {
+          _busy = false;
+          _error = tr(
+              'এই code-এ কোনো পরীক্ষা পাওয়া যায়নি — code আবার দেখে লেখো।',
+              'No exam found for this code — check the code and try again.');
+        });
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _exam = data;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = _liveErrorText(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, dynamic>? exam = _exam;
+    if (exam != null && exam['status'] == 'running') {
+      return LiveExamScreen(data: exam);
+    }
+    if (exam != null && exam['status'] == 'submitted') {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Live Exam')),
+        body: LiveExamResultView(data: exam, canSelfMark: true),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('পরীক্ষা দাও', 'Take exam'))),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          Text(tr(
+              'শিক্ষকের দেওয়া code লেখো। শুরু চাপলেই সময় গোনা শুরু হবে — app বন্ধ করলেও সময় চলতেই থাকবে।',
+              'Enter the code your teacher gave you. Time starts as soon as you begin and keeps running even if you close the app.')),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _code,
+            autocorrect: false,
+            textCapitalization: TextCapitalization.none,
+            decoration: InputDecoration(
+              labelText: 'Code',
+              hintText: tr('যেমন: math3-2026', 'e.g. math3-2026'),
+              errorText: _error,
+            ),
+            onSubmitted: (_) => _start(),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
+            onPressed: _busy ? null : _start,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.play_arrow),
+            label: Text(tr('পরীক্ষা শুরু করো', 'Start exam')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class LiveExamScreen extends StatefulWidget {
+  const LiveExamScreen({super.key, required this.data});
+  final Map<String, dynamic> data;
+  @override
+  State<LiveExamScreen> createState() => _LiveExamScreenState();
+}
+
+class _LiveExamScreenState extends State<LiveExamScreen> {
+  late final String _code = widget.data['code'].toString();
+  late final List<Map<String, dynamic>> _questions =
+      ((widget.data['questions'] as List<dynamic>?) ?? <dynamic>[])
+          .whereType<Map<dynamic, dynamic>>()
+          .map((Map<dynamic, dynamic> e) => Map<String, dynamic>.from(e))
+          .toList();
+  late final int _endAtMs =
+      DateTime.parse(widget.data['end_at'].toString()).millisecondsSinceEpoch;
+  final Map<int, int> _answers = <int, int>{}; // i -> option (lock)
+  final Map<int, TextEditingController> _written =
+      <int, TextEditingController>{};
+  late final ValueNotifier<int> _secondsLeft =
+      ValueNotifier<int>(_remainingSeconds());
+  Timer? _timer;
+  Timer? _persistTimer;
+  bool _submitting = false;
+  Map<String, dynamic>? _result;
+
+  int _remainingSeconds() {
+    final int ms = _endAtMs - DateTime.now().millisecondsSinceEpoch;
+    return ms <= 0 ? 0 : (ms / 1000).ceil();
+  }
+
+  TextEditingController _writtenFor(int i) =>
+      _written.putIfAbsent(i, () => TextEditingController());
+
+  void _persistSession() {
+    if (_result != null) return;
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          liveExamSessionKey,
+          jsonEncode(<String, dynamic>{
+            'code': _code,
+            'endAtMs': _endAtMs,
+            'answers': <String, int>{
+              for (final MapEntry<int, int> e in _answers.entries)
+                '${e.key}': e.value,
+            },
+            'written': <String, String>{
+              for (final MapEntry<int, TextEditingController> e
+                  in _written.entries)
+                if (e.value.text.trim().isNotEmpty) '${e.key}': e.value.text,
+            },
+          }),
+        );
+      } catch (_) {}
+    }());
+  }
+
+  void _persistSoon() {
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 500), _persistSession);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _restore();
+    _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      if (!mounted || _result != null) return;
+      _secondsLeft.value = _remainingSeconds();
+      if (_secondsLeft.value <= 0) _submit(auto: true);
+    });
+  }
+
+  Future<void> _restore() async {
+    final Map<String, dynamic>? session = await _loadLiveSession();
+    if (session != null && session['code'].toString() == _code) {
+      ((session['answers'] as Map<dynamic, dynamic>?) ?? <dynamic, dynamic>{})
+          .forEach((dynamic k, dynamic v) {
+        _answers[int.parse(k.toString())] = (v as num).toInt();
+      });
+      ((session['written'] as Map<dynamic, dynamic>?) ?? <dynamic, dynamic>{})
+          .forEach((dynamic k, dynamic v) {
+        _writtenFor(int.parse(k.toString())).text = v.toString();
+      });
+      if (mounted) setState(() {});
+    } else {
+      _persistSession();
+    }
+    if (_remainingSeconds() <= 0 && mounted) {
+      // সময় পেরিয়ে গেছে (app বন্ধ থাকা অবস্থায়) — auto-submit।
+      _submit(auto: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _persistTimer?.cancel();
+    _secondsLeft.dispose();
+    for (final TextEditingController c in _written.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _submit({bool auto = false}) async {
+    if (_submitting || _result != null) return;
+    setState(() => _submitting = true);
+    try {
+      final Map<String, dynamic> studentAnswers = <String, dynamic>{
+        for (final MapEntry<int, int> e in _answers.entries)
+          '${e.key}': e.value,
+        for (final MapEntry<int, TextEditingController> e in _written.entries)
+          if (e.value.text.trim().isNotEmpty) '${e.key}': e.value.text,
+      };
+      final dynamic res =
+          await _liveRpc('examelia_live_submit', <String, dynamic>{
+        'p_code': _code,
+        'p_student_answers': studentAnswers,
+      });
+      await _clearLiveSession();
+      if (!mounted) return;
+      _timer?.cancel();
+      setState(() {
+        _submitting = false;
+        _result = Map<String, dynamic>.from(res as Map);
+      });
+      if (auto) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('সময় শেষ — auto-submit হয়ে গেছে।',
+                'Time over — auto-submitted.'))));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      _persistSession();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'Submit হয়নি (ইন্টারনেট/server) — উত্তর save আছে, আবার Submit চাপো।',
+              'Submit failed (internet/server) — answers are saved, tap Submit again.'))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, dynamic>? result = _result;
+    if (result != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Live Exam')),
+        body: LiveExamResultView(data: result, canSelfMark: true),
+      );
+    }
+    final String title = (widget.data['title'] ?? '').toString();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title.isEmpty ? 'Live Exam' : title),
+        actions: <Widget>[
+          ValueListenableBuilder<int>(
+            valueListenable: _secondsLeft,
+            builder: (BuildContext context, int left, Widget? child) {
+              final int m = left ~/ 60;
+              final int sec = left % 60;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 14),
+                  child: Text(
+                    '${numStr(m)}:${sec.toString().padLeft(2, '0')}',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: left <= 60 ? kBad : kPrimary,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                tr('Code: $_code · মোট ${numStr(_questions.length)}টি প্রশ্ন · MCQ একবার বাছলেই lock, বদলানো যাবে না।',
+                    'Code: $_code · ${_questions.length} questions · MCQ locks once chosen.'),
+                style: TextStyle(fontWeight: FontWeight.w700, color: kInk),
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: _questions.length,
+              itemBuilder: (BuildContext context, int index) {
+                final Map<String, dynamic> q = _questions[index];
+                final int i = (q['i'] as num?)?.toInt() ?? index;
+                final String type = (q['type'] ?? 'mcq').toString();
+                final List<String> options =
+                    ((q['options'] as List<dynamic>?) ?? <dynamic>[])
+                        .map((dynamic e) => e.toString())
+                        .toList();
+                return RepaintBoundary(
+                  child: Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              CircleAvatar(
+                                radius: 14,
+                                backgroundColor:
+                                    kPrimary.withValues(alpha: 0.12),
+                                child: Text(numStr(index + 1),
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: kPrimary)),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(typeLabel(type),
+                                  style:
+                                      TextStyle(fontSize: 12, color: kMuted)),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          MathText(q['stem'].toString(),
+                              style: TextStyle(
+                                  fontSize: 16, height: 1.55, color: kInk)),
+                          const SizedBox(height: 10),
+                          if (type == 'mcq')
+                            StatefulBuilder(
+                              builder:
+                                  (BuildContext context, StateSetter setLocal) {
+                                final int? chosen = _answers[i];
+                                return Column(
+                                  children: <Widget>[
+                                    for (int j = 0; j < options.length; j++)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 7),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          onTap: chosen != null
+                                              ? null
+                                              : () {
+                                                  _answers[i] = j;
+                                                  setLocal(() {});
+                                                  _persistSession();
+                                                },
+                                          child: Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 12, vertical: 10),
+                                            decoration: BoxDecoration(
+                                              color: chosen == j
+                                                  ? kSoft
+                                                  : kSurface,
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border: Border.all(
+                                                color: chosen == j
+                                                    ? kPrimary
+                                                    : kBorder,
+                                                width: chosen == j ? 1.6 : 1,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: <Widget>[
+                                                optionCircleLetter(
+                                                    optionLetters()[j],
+                                                    filled: chosen == j),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: MathText(options[j],
+                                                      style: TextStyle(
+                                                          fontSize: 15.5,
+                                                          height: 1.45,
+                                                          color: kInk)),
+                                                ),
+                                                if (chosen == j)
+                                                  Icon(Icons.lock,
+                                                      size: 15, color: kMuted),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
+                            )
+                          else
+                            TextField(
+                              controller: _writtenFor(i),
+                              minLines: 3,
+                              maxLines: 8,
+                              decoration: InputDecoration(
+                                hintText: tr('তোমার উত্তর এখানে লেখো…',
+                                    'Write your answer here…'),
+                                border: const OutlineInputBorder(),
+                              ),
+                              onChanged: (_) => _persistSoon(),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _submitting ? null : () => _submit(),
+                  icon: _submitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send),
+                  label: Text(tr('Submit করো', 'Submit')),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Submit-এর পরের ফল: নম্বর + প্রতি প্রশ্নে নিজের উত্তর ও সঠিক
+/// উত্তর। লেখা উত্তরে ছাত্র নিজে ঠিক/ভুল mark দিতে পারে
+/// (canSelfMark) — শিক্ষকের view-তে শুধু দেখা যায়।
+class LiveExamResultView extends StatefulWidget {
+  const LiveExamResultView({
+    super.key,
+    required this.data,
+    this.canSelfMark = false,
+  });
+  final Map<String, dynamic> data;
+  final bool canSelfMark;
+  @override
+  State<LiveExamResultView> createState() => _LiveExamResultViewState();
+}
+
+class _LiveExamResultViewState extends State<LiveExamResultView> {
+  late double _score = (widget.data['score'] as num?)?.toDouble() ?? 0;
+  late final int _total = (widget.data['total'] as num?)?.toInt() ?? 0;
+  late final Map<String, dynamic> _selfMarks = Map<String, dynamic>.from(
+      (widget.data['self_marks'] as Map<dynamic, dynamic>?) ??
+          <dynamic, dynamic>{});
+  bool _marking = false;
+
+  Future<void> _selfMark(int i, bool right) async {
+    if (_marking) return;
+    setState(() {
+      _selfMarks['$i'] = right;
+      _marking = true;
+    });
+    try {
+      final dynamic res =
+          await _liveRpc('examelia_live_self_mark', <String, dynamic>{
+        'p_code': widget.data['code'].toString(),
+        'p_self_marks': _selfMarks,
+      });
+      if (!mounted) return;
+      final Map<String, dynamic> data = Map<String, dynamic>.from(res as Map);
+      setState(() {
+        _score = (data['score'] as num?)?.toDouble() ?? _score;
+        _marking = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _marking = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_liveErrorText(e))));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Map<String, dynamic>> questions =
+        ((widget.data['questions'] as List<dynamic>?) ?? <dynamic>[])
+            .whereType<Map<dynamic, dynamic>>()
+            .map((Map<dynamic, dynamic> e) => Map<String, dynamic>.from(e))
+            .toList();
+    final Map<int, Map<String, dynamic>> correct = <int, Map<String, dynamic>>{
+      for (final dynamic raw
+          in (widget.data['correct'] as List<dynamic>?) ?? <dynamic>[])
+        if (raw is Map)
+          (raw['i'] as num).toInt(): Map<String, dynamic>.from(raw),
+    };
+    final Map<String, dynamic> studentAnswers = Map<String, dynamic>.from(
+        (widget.data['student_answers'] as Map<dynamic, dynamic>?) ??
+            <dynamic, dynamic>{});
+    final String title = (widget.data['title'] ?? '').toString();
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        Card(
+          color: kSoft,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: <Widget>[
+                if (title.isNotEmpty)
+                  Text(title,
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: kInk)),
+                const SizedBox(height: 6),
+                Text(
+                  tr('নম্বর: ${liveScoreStr(_score)} / ${numStr(_total)}',
+                      'Score: $_score / $_total'),
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      color: kPrimary),
+                ),
+                Text('Code: ${widget.data['code']}',
+                    style: TextStyle(color: kMuted)),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (int index = 0; index < questions.length; index++)
+          Builder(builder: (BuildContext context) {
+            final Map<String, dynamic> q = questions[index];
+            final int i = (q['i'] as num?)?.toInt() ?? index;
+            final String type = (q['type'] ?? 'mcq').toString();
+            final List<String> options =
+                ((q['options'] as List<dynamic>?) ?? <dynamic>[])
+                    .map((dynamic e) => e.toString())
+                    .toList();
+            final dynamic given = studentAnswers['$i'];
+            final int correctIndex =
+                (correct[i]?['correct_index'] as num?)?.toInt() ?? -1;
+            final String correctAnswer =
+                (correct[i]?['answer'] ?? '').toString();
+            final bool? selfMark =
+                _selfMarks['$i'] is bool ? _selfMarks['$i'] as bool : null;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('${numStr(index + 1)}. ${typeLabel(type)}',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, color: kPrimary)),
+                    const SizedBox(height: 6),
+                    MathText(q['stem'].toString(),
+                        style:
+                            TextStyle(fontSize: 16, height: 1.55, color: kInk)),
+                    const SizedBox(height: 10),
+                    if (type == 'mcq') ...<Widget>[
+                      for (int j = 0; j < options.length; j++)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: <Widget>[
+                              optionCircleLetter(optionLetters()[j],
+                                  filled: given is num && given.toInt() == j),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: MathText(options[j],
+                                    style: TextStyle(
+                                        fontSize: 15.5,
+                                        height: 1.45,
+                                        color: kInk)),
+                              ),
+                              if (j == correctIndex)
+                                Icon(Icons.check_circle,
+                                    size: 18, color: kGood),
+                              if (given is num &&
+                                  given.toInt() == j &&
+                                  j != correctIndex)
+                                Icon(Icons.cancel, size: 18, color: kBad),
+                            ],
+                          ),
+                        ),
+                      if (given == null)
+                        Text(tr('উত্তর দাওনি', 'Not answered'),
+                            style: TextStyle(color: kMuted)),
+                    ] else ...<Widget>[
+                      Text(tr('তোমার উত্তর:', 'Your answer:'),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, color: kInk)),
+                      const SizedBox(height: 4),
+                      if (given == null || given.toString().trim().isEmpty)
+                        Text(tr('উত্তর লেখোনি', 'No answer written'),
+                            style: TextStyle(color: kMuted))
+                      else
+                        MathText(given.toString(),
+                            answerSteps: true,
+                            style: TextStyle(
+                                fontSize: 15.5, height: 1.6, color: kInk)),
+                      const SizedBox(height: 10),
+                      Text(tr('সঠিক উত্তর:', 'Correct answer:'),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, color: kGood)),
+                      const SizedBox(height: 4),
+                      if (correctAnswer.trim().isEmpty)
+                        Text(tr('সঠিক উত্তর এখনো যোগ করা হয়নি।',
+                            'Correct answer not added yet.'))
+                      else
+                        MathText(correctAnswer,
+                            answerSteps: true,
+                            style: TextStyle(
+                                fontSize: 15.5, height: 1.6, color: kInk)),
+                      const SizedBox(height: 10),
+                      if (widget.canSelfMark)
+                        Wrap(
+                          spacing: 8,
+                          children: <Widget>[
+                            ChoiceChip(
+                              label: Text(tr('✓ ঠিক', '✓ Right')),
+                              selected: selfMark == true,
+                              onSelected: (_) => _selfMark(i, true),
+                            ),
+                            ChoiceChip(
+                              label: Text(tr('✗ ভুল', '✗ Wrong')),
+                              selected: selfMark == false,
+                              onSelected: (_) => _selfMark(i, false),
+                            ),
+                          ],
+                        )
+                      else if (selfMark != null)
+                        Text(
+                            selfMark
+                                ? tr('ছাত্র নিজে ঠিক mark দিয়েছে',
+                                    'Student marked it right')
+                                : tr('ছাত্র নিজে ভুল mark দিয়েছে',
+                                    'Student marked it wrong'),
+                            style: TextStyle(color: kMuted)),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+class LiveExamResultsScreen extends StatefulWidget {
+  const LiveExamResultsScreen({super.key, required this.code});
+  final String code;
+  @override
+  State<LiveExamResultsScreen> createState() => _LiveExamResultsScreenState();
+}
+
+class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
+  Map<String, dynamic>? _data;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final dynamic res = await _liveRpc(
+          'examelia_live_results', <String, dynamic>{'p_code': widget.code});
+      if (!mounted) return;
+      setState(() => _data = Map<String, dynamic>.from(res as Map));
+    } catch (e) {
+      if (mounted) setState(() => _error = _liveErrorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, dynamic>? data = _data;
+    return Scaffold(
+      appBar: AppBar(
+          title:
+              Text(tr('ফলাফল · ${widget.code}', 'Results · ${widget.code}'))),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                  padding: const EdgeInsets.all(16), child: Text(_error!)))
+          : data == null
+              ? const Center(child: CircularProgressIndicator())
+              : Builder(builder: (BuildContext context) {
+                  final List<dynamic> results =
+                      (data['results'] as List<dynamic>?) ?? <dynamic>[];
+                  if (results.isEmpty) {
+                    return Center(
+                        child: Text(tr(
+                            'এখনো কেউ জমা দেয়নি। Code ছাত্রদের দাও: ${widget.code}',
+                            'Nobody has submitted yet. Give students the code: ${widget.code}')));
+                  }
+                  return ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: <Widget>[
+                      Text(
+                          tr('${numStr(results.length)}জন জমা দিয়েছে',
+                              '${results.length} submitted'),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800, color: kInk)),
+                      const SizedBox(height: 10),
+                      for (final dynamic raw in results)
+                        if (raw is Map)
+                          Card(
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor:
+                                    kPrimary.withValues(alpha: 0.12),
+                                child: Icon(Icons.person, color: kPrimary),
+                              ),
+                              title: Text(
+                                  (raw['student_name'] ?? '').toString().isEmpty
+                                      ? tr('ছাত্র', 'Student')
+                                      : raw['student_name'].toString(),
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: kInk)),
+                              subtitle: Text(tr(
+                                  'নম্বর ${liveScoreStr((raw['score'] as num?)?.toDouble() ?? 0)}/${numStr((raw['total'] as num?)?.toInt() ?? 0)}',
+                                  'Score ${raw['score']}/${raw['total']}')),
+                              trailing:
+                                  Icon(Icons.chevron_right, color: kMuted),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => Scaffold(
+                                    appBar: AppBar(
+                                        title: Text((raw['student_name'] ?? '')
+                                            .toString())),
+                                    body: LiveExamResultView(
+                                      data: <String, dynamic>{
+                                        'code': widget.code,
+                                        'title': data['title'],
+                                        'score': raw['score'],
+                                        'total': raw['total'],
+                                        'questions': data['questions'],
+                                        'correct': data['correct'],
+                                        'student_answers':
+                                            raw['student_answers'],
+                                        'self_marks': raw['self_marks'],
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                    ],
+                  );
+                }),
     );
   }
 }
@@ -10209,6 +12129,20 @@ List<Map<dynamic, dynamic>> _parsePassages(String json) {
     }
   } catch (_) {}
   return const <Map<dynamic, dynamic>>[];
+}
+
+final Map<int, List<Map<dynamic, dynamic>>> _passageCache =
+    <int, List<Map<dynamic, dynamic>>>{};
+
+List<Map<dynamic, dynamic>> _passagesCached(String json) {
+  final int key = Object.hash(json.length, json.hashCode);
+  final List<Map<dynamic, dynamic>>? hit = _passageCache[key];
+  if (hit != null) return hit;
+  final List<Map<dynamic, dynamic>> out =
+      _parsePassages(json).where(_hasPassageText).toList();
+  if (_passageCache.length > 4) _passageCache.clear();
+  _passageCache[key] = out;
+  return out;
 }
 
 String _pStr(Map<dynamic, dynamic> m, List<String> keys) {
@@ -10478,8 +12412,9 @@ class PassagePackScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<Map<dynamic, dynamic>> all =
-        _parsePassages(json).where(_hasPassageText).toList();
+    // Parse cache: আগে প্রতি build-এ (theme/font বদল, Store
+    // notify) পুরো passage pack JSON আবার parse হতো।
+    final List<Map<dynamic, dynamic>> all = _passagesCached(json);
     final Map<String, List<Map<dynamic, dynamic>>> byChapter =
         <String, List<Map<dynamic, dynamic>>>{};
     for (final Map<dynamic, dynamic> p in all) {
@@ -11388,8 +13323,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
 
   bool _isUploaded(int classNo, String subject) {
     if (_cached.contains(_key(classNo, subject))) return true;
-    if (_cached.any((String k) =>
-        k.startsWith('formula_chapter_${classNo}_${subject}_'))) {
+    if (_cached.any(
+        (String k) => k.startsWith('formula_chapter_${classNo}_${subject}_'))) {
       return true;
     }
     final String file = formulaPackPath(classNo, subject).split('/').last;
@@ -11425,8 +13360,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       _cached
         ..clear()
         ..addAll(prefs.getKeys().where((String k) =>
-            k.startsWith('formula_pack_') ||
-            k.startsWith('formula_chapter_')));
+            k.startsWith('formula_pack_') || k.startsWith('formula_chapter_')));
       // আগেরবার জানা upload তালিকা — অফলাইনেও বিষয় হারাবে না।
       for (final int c in _classes) {
         final List<String>? known = prefs.getStringList('formula_uploaded_$c');
@@ -11498,14 +13432,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       if (json == null || json.isEmpty) {
         // অফলাইন: ফোনে থাকা pack, না থাকলে download করা
         // অধ্যায়গুলো মিলিয়ে।
-        final SharedPreferences prefs =
-            await SharedPreferences.getInstance();
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
         json = prefs.getString(key);
         if (json == null || json.isEmpty) {
-          final String prefix =
-              'formula_chapter_${_classNo}_${subject}_';
-          final List<Map<String, dynamic>> chapters =
-              <Map<String, dynamic>>[];
+          final String prefix = 'formula_chapter_${_classNo}_${subject}_';
+          final List<Map<String, dynamic>> chapters = <Map<String, dynamic>>[];
           for (final String k in prefs.getKeys()) {
             if (!k.startsWith(prefix)) continue;
             final String? raw = prefs.getString(k);
@@ -12102,8 +14033,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
             <String, dynamic>{
               'chapter': widget.chapter,
               'formulas': formulas
-                  .map((Map<dynamic, dynamic> f) =>
-                      Map<String, dynamic>.from(f))
+                  .map(
+                      (Map<dynamic, dynamic> f) => Map<String, dynamic>.from(f))
                   .toList(),
             },
           ],
@@ -12119,14 +14050,14 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr(
-                'Download হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+            content: Text(tr('Download হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
                 'Download failed — check internet and retry'))));
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
     }
   }
+
   @override
   Widget build(BuildContext context) {
     final int classNo = widget.classNo;
@@ -12198,8 +14129,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                 alignment: Alignment.centerLeft,
                 child: _downloaded
                     ? Chip(
-                        avatar: Icon(Icons.offline_pin,
-                            size: 18, color: kGood),
+                        avatar: Icon(Icons.offline_pin, size: 18, color: kGood),
                         label: Text(tr('Download করা ✓', 'Downloaded ✓')),
                       )
                     : FilledButton.icon(

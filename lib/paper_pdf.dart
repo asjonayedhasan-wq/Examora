@@ -54,7 +54,11 @@ class PaperFormat {
   String get watermark => Store.instance.watermarkEnabled ? 'Examelia' : '';
   set watermark(String v) {} // কাগজ থেকে বদলানো যায় না (Settings-only)
 
-  double get fontSize => <double>[12.5, 13.5, 15][fontLevel.clamp(0, 2)]; // বোর্ড প্রশ্নের মতো ঘন, পেজ ভরে
+  double get fontSize => <double>[
+        12.5,
+        13.5,
+        15
+      ][fontLevel.clamp(0, 2)]; // বোর্ড প্রশ্নের মতো ঘন, পেজ ভরে
   bool get customLineSpacing => lineLevel == 3;
   double get lineHeight => customLineSpacing
       ? lineSpacingCustom.clamp(1.0, 2.5)
@@ -62,7 +66,8 @@ class PaperFormat {
   double get _presetMarginIn =>
       <double>[0.4, 0.5, 0.7][marginLevel.clamp(0, 2)];
   bool get customMargin => marginLevel == 3;
-  double get marginTop => customMargin ? marginTopIn.clamp(0.2, 2.0) : _presetMarginIn;
+  double get marginTop =>
+      customMargin ? marginTopIn.clamp(0.2, 2.0) : _presetMarginIn;
   double get marginBottom =>
       customMargin ? marginBottomIn.clamp(0.2, 2.0) : _presetMarginIn;
   double get marginLeft =>
@@ -108,8 +113,8 @@ class PaperFormat {
         f.pageSize = (j['pageSize'] as String?) ?? 'A4';
         f.optionsPerRow = (j['optionsPerRow'] as num?)?.toInt() ?? 2;
         f.marginLevel = ((j['marginLevel'] as num?)?.toInt() ?? 1).clamp(0, 3);
-        f.marginTopIn = ((j['marginTopIn'] as num?)?.toDouble() ?? 0.5)
-            .clamp(0.2, 2.0);
+        f.marginTopIn =
+            ((j['marginTopIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
         f.marginBottomIn =
             ((j['marginBottomIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
         f.marginLeftIn =
@@ -165,8 +170,7 @@ Future<Map<String, List<double>>> loadPaperSpacing() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? raw = prefs.getString(paperSpacingPrefsKey);
     if (raw == null || raw.isEmpty) return <String, List<double>>{};
-    final Map<String, dynamic> j =
-        jsonDecode(raw) as Map<String, dynamic>;
+    final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
     return <String, List<double>>{
       for (final MapEntry<String, dynamic> e in j.entries)
         if (e.value is List && (e.value as List).length >= 2)
@@ -223,12 +227,10 @@ Widget paperWatermark(String text) {
   );
 }
 
-
 /// কাগজের এক কলামের ভেতরের প্রস্থ (preview/PDF দুটোতেই একই
 /// padding: দুই পাশে previewMargin, কলামের padding 11+11)।
 double paperColumnInnerWidth(PaperFormat f) {
-  final double content =
-      f.previewWidth - f.marginLeftPx - f.marginRightPx;
+  final double content = f.previewWidth - f.marginLeftPx - f.marginRightPx;
   // কলামের padding: প্রথম কলামে বামে 0, শেষ কলামে ডানে 0,
   // মাঝে 11+11 — প্রতি কলামের ভেতরের প্রস্থ সমান (content/cols-11)।
   // আগে প্রথম কলাম চওড়া ছিল বলে tag-fit সিদ্ধান্ত মাপের সঙ্গে
@@ -258,9 +260,7 @@ TextStyle _paperTextStyle(PaperFormat f,
     // মতো সামান্য গাঢ় দেখাতে হালকা ink-shadow, layout/height
     // বদলায় না বলে pagination আগের মতোই থাকে। Bold-এ লাগে না।
     shadows: (w ?? paperNormalWeight) == paperNormalWeight
-        ? const <Shadow>[
-            Shadow(color: Color(0x73000000), blurRadius: 0.55)
-          ]
+        ? const <Shadow>[Shadow(color: Color(0x73000000), blurRadius: 0.55)]
         : null,
     fontFamily: 'LiberationSerif',
     fontFamilyFallback: const <String>[
@@ -281,9 +281,18 @@ TextStyle paperStemStyle(PaperFormat f) => _paperTextStyle(f,
 
 /// MCQ অপশনের style: normal গাঢ়, Italic/Underline toggle মানে।
 TextStyle paperOptionStyle(PaperFormat f) => _paperTextStyle(f,
-    fontSize: f.fontSize - 1,
-    italic: f.italicStem,
-    underline: f.underlineStem);
+    fontSize: f.fontSize - 1, italic: f.italicStem, underline: f.underlineStem);
+
+/// উত্তরমালা/paper-এর উত্তরের line height: stacked ভগ্নাংশের
+/// লাইন যাতে ওপর-নিচের লাইনের গায়ে না লাগে/কাটে না
+/// (akter, ২০২৬-১২-২৩) কমপক্ষে ১.৮৫; user বেশি spacing
+/// বাছলে সেটাই। Height মাপ আর widget দুটোতেই এই মান —
+/// নাহলে pagination-এর মাপের চেয়ে উত্তর লম্বা হয়ে কাটত।
+double paperAnswerLineHeight(PaperFormat f) => math.max(f.lineHeight, 1.85);
+
+TextStyle paperAnswerStyle(PaperFormat f) =>
+    _paperTextStyle(f, fontSize: f.fontSize - 1, w: FontWeight.w600)
+        .copyWith(height: paperAnswerLineHeight(f));
 
 /// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন: গোল বৃত্তের ভেতরে ক/খ/গ/ঘ
 /// বা A/B/C/D — "ক." ফোঁটা-স্টাইল নয়।
@@ -368,8 +377,7 @@ Size _widgetSize(Widget w, TextStyle style) {
   final double fs = style.fontSize ?? 14;
   if (w is RichText) return _spanSize(w.text, style);
   if (w is Text) {
-    return _spanSize(
-        TextSpan(text: w.data ?? '', style: w.style), style);
+    return _spanSize(TextSpan(text: w.data ?? '', style: w.style), style);
   }
   if (w is Transform) {
     return w.child == null ? Size.zero : _widgetSize(w.child!, style);
@@ -389,16 +397,13 @@ Size _widgetSize(Widget w, TextStyle style) {
     return w.child == null ? Size.zero : _widgetSize(w.child!, style);
   }
   if (w is Padding) {
-    final Size c =
-        w.child == null ? Size.zero : _widgetSize(w.child!, style);
-    return Size(c.width + w.padding.horizontal,
-        c.height + w.padding.vertical);
+    final Size c = w.child == null ? Size.zero : _widgetSize(w.child!, style);
+    return Size(c.width + w.padding.horizontal, c.height + w.padding.vertical);
   }
   if (w is Container) {
     Size c = w.child == null ? Size.zero : _widgetSize(w.child!, style);
     if (w.padding != null) {
-      c = Size(c.width + w.padding!.horizontal,
-          c.height + w.padding!.vertical);
+      c = Size(c.width + w.padding!.horizontal, c.height + w.padding!.vertical);
     }
     // Matrix-এর bracket (শুধু width) আর ভগ্নাংশের দাগ (শুধু
     // height) — Container-এর নিজের মাপটাই আসল।
@@ -408,14 +413,12 @@ Size _widgetSize(Widget w, TextStyle style) {
           math.max(c.height, box.minHeight.isFinite ? box.minHeight : 0));
     }
     if (w.margin != null) {
-      c = Size(
-          c.width + w.margin!.horizontal, c.height + w.margin!.vertical);
+      c = Size(c.width + w.margin!.horizontal, c.height + w.margin!.vertical);
     }
     return c;
   }
   if (w is SizedBox) {
-    final Size c =
-        w.child == null ? Size.zero : _widgetSize(w.child!, style);
+    final Size c = w.child == null ? Size.zero : _widgetSize(w.child!, style);
     return Size(w.width ?? c.width, w.height ?? c.height);
   }
   if (w is Column) {
@@ -552,8 +555,9 @@ String paperSourceTag(Question q, PaperFormat f) {
 /// (K L / M N), ১ কলামে user-এর বাছাই। Width কলামের ঠিক
 /// ভাগ — আগের fixed width-এ ডানদিক ragged থাকত।
 int paperOptionsPerRow(PaperFormat f) {
-  int perRow =
-      f.columns >= 2 ? (f.optionsPerRow == 1 ? 1 : 2) : f.optionsPerRow.clamp(1, 4);
+  int perRow = f.columns >= 2
+      ? (f.optionsPerRow == 1 ? 1 : 2)
+      : f.optionsPerRow.clamp(1, 4);
   // সরু কলামে (A5 + ৪ কলাম + বড় margin) অপশনের জায়গা বৃত্তের
   // চেয়েও ছোট হয়ে ডানদিকে উপচে যেত — তখন এক সারিতে কম অপশন।
   while (perRow > 1) {
@@ -572,7 +576,6 @@ double paperOptionWidth(PaperFormat f) {
   return (colW - (perRow - 1) * 14) / perRow - 1; // exact-fit-এ Wrap ভেঙে যেত
 }
 
-
 /// CQ stem ভাগ: উদ্দীপক + ক/খ/গ/ঘ অংশ, প্রতিটার নম্বরসহ।
 /// বোর্ড প্রশ্নে নম্বর ডানদিকে থাকে (ক ২, খ ৪, গ ৪); stem-এ
 /// [২] আকারে থাকলে সেটাই, না থাকলে অংশসংখ্যা অনুযায়ী standard:
@@ -585,18 +588,15 @@ double paperOptionWidth(PaperFormat f) {
     return (text, const <(String, String, String)>[]);
   }
   final String stimulus = text.substring(0, ms.first.start).trim();
-  final List<String> defaults = ms.length >= 4
-      ? <String>['১', '২', '৩', '৪']
-      : <String>['২', '৪', '৪'];
+  final List<String> defaults =
+      ms.length >= 4 ? <String>['১', '২', '৩', '৪'] : <String>['২', '৪', '৪'];
   final List<(String, String, String)> parts = <(String, String, String)>[];
   for (int i = 0; i < ms.length; i++) {
     final int start = ms[i].end;
     final int end = i + 1 < ms.length ? ms[i + 1].start : text.length;
     String body = text.substring(start, end).trim();
     String marks = i < defaults.length ? defaults[i] : '';
-    final RegExpMatch? mm = RegExp(
-            r'\[([০-৯0-9]+)\]\s*$')
-        .firstMatch(body);
+    final RegExpMatch? mm = RegExp(r'\[([০-৯0-9]+)\]\s*$').firstMatch(body);
     if (mm != null) {
       marks = mm.group(1)!;
       body = body.substring(0, mm.start).trim();
@@ -620,8 +620,7 @@ const double paperSectionHeadingHeight = 32;
 double paperQuestionHeight(Question q, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final double colW = paperColumnInnerWidth(f);
-  final TextStyle stemStyle =
-      paperStemStyle(f);
+  final TextStyle stemStyle = paperStemStyle(f);
   final TextStyle smallStyle = paperOptionStyle(f);
   // Serial "১২. " জায়গা নেয়; tag একই line-এ বসলে stem সরু হয়,
   // না বসলে tag আলাদা line নেয় (widget-এর নিয়ম হুবহু)।
@@ -656,8 +655,8 @@ double paperQuestionHeight(Question q, PaperFormat f,
           : (clean, const <(String, String, String)>[]);
   if (cqParts.isEmpty) {
     // Short প্রশ্নে ডানদিকে নম্বর (২) বসে, stem ততটা সরু।
-    h += paperTextHeight(
-        clean, stemStyle, q.type == 'short' && !answerOnly ? stemW - 28 : stemW);
+    h += paperTextHeight(clean, stemStyle,
+        q.type == 'short' && !answerOnly ? stemW - 28 : stemW);
   } else {
     if (stimulus.isNotEmpty) {
       h += paperTextHeight(stimulus, stemStyle, stemW);
@@ -666,8 +665,7 @@ double paperQuestionHeight(Question q, PaperFormat f,
       // অংশের সারিতে tag নেই — প্রস্থ পুরো কলাম থেকে serial (34)
       // আর নম্বরের জায়গা (28) বাদে। আগে tag-এর জায়গাও বাদ
       // যেত বলে মাপে লাইন বেশি ধরত, height ফুলে যেত।
-      h += 3 +
-          paperTextHeight('$letter. $body', stemStyle, colW - 34 - 28);
+      h += 3 + paperTextHeight('$letter. $body', stemStyle, colW - 34 - 28);
     }
   }
   for (final String fig in figs) {
@@ -694,9 +692,8 @@ double paperQuestionHeight(Question q, PaperFormat f,
   if (showAnswer && q.answer.isNotEmpty) {
     h += 6 +
         paperTextHeight(
-            '${tr('উত্তর', 'Answer')}: ${q.answer}',
-            _paperTextStyle(f,
-                fontSize: f.fontSize - 1, w: FontWeight.w600),
+            formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${q.answer}'),
+            paperAnswerStyle(f),
             colW - 34); // widget-এ উত্তর serial indent থেকে শুরু
   }
   // নিচের ফাঁক (widget-এ bottom padding 10) + সামান্য safety।
@@ -708,7 +705,9 @@ double paperQuestionHeight(Question q, PaperFormat f,
 /// Header কতটা উঁচু — preview আর PDF একই হিসাব ব্যবহার করে,
 /// তাই প্রথম পৃষ্ঠায় কয়টা প্রশ্ন ধরবে দুটোতেই একই।
 double paperHeaderHeight(Map<String, String> h,
-    {Map<String, bool>? show, String setLabel = '', bool answerKeyOnly = false}) {
+    {Map<String, bool>? show,
+    String setLabel = '',
+    bool answerKeyOnly = false}) {
   bool visible(String k) =>
       (show == null || show[k] != false) && (h[k] ?? '').isNotEmpty;
   double height = 8; // divider-এর পরের ফাঁক
@@ -779,8 +778,8 @@ Widget paperHeaderWidget(Map<String, String> h,
             flex: 2,
             child: Text(subjectClass,
                 textAlign: TextAlign.center,
-                style: black.copyWith(
-                    fontSize: 14, fontWeight: FontWeight.w700)),
+                style:
+                    black.copyWith(fontSize: 14, fontWeight: FontWeight.w700)),
           ),
           Expanded(
               child: Text(visible('marks') ? h['marks']! : '',
@@ -793,8 +792,7 @@ Widget paperHeaderWidget(Map<String, String> h,
       const Divider(color: Colors.black, thickness: 1.2, height: 15),
       if (visible('instructions') && !answerKeyOnly) ...<Widget>[
         Text('[${h['instructions']!}]',
-            textAlign: TextAlign.justify,
-            style: black.copyWith(fontSize: 13)),
+            textAlign: TextAlign.justify, style: black.copyWith(fontSize: 13)),
         const SizedBox(height: 6),
       ],
       const SizedBox(height: 8),
@@ -808,7 +806,9 @@ double paperFooterReserve(PaperFormat f, {bool hasFooter = false}) =>
 
 /// এক পৃষ্ঠার প্রশ্নের জায়গা (header/footer বাদে)।
 double paperUsableHeight(PaperFormat f,
-    {required bool firstPage, double headerHeight = 0, bool hasFooter = false}) {
+    {required bool firstPage,
+    double headerHeight = 0,
+    bool hasFooter = false}) {
   return f.previewHeight -
       f.marginTopPx -
       f.marginBottomPx -
@@ -1020,9 +1020,10 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                     fontSize: f.fontSize - 1,
                     color: Colors.black,
                     fontWeight: FontWeight.w600,
-                    height: f.lineHeight),
+                    height: paperAnswerLineHeight(f)),
                 textAlign: TextAlign.justify,
-                exactStyle: true),
+                exactStyle: true,
+                answerSteps: true),
           ),
       ],
     ),
@@ -1073,6 +1074,7 @@ Widget paperPageBody({
       children: <Widget>[heading(page[i].type), q],
     );
   }
+
   final int cols = f.columns.clamp(1, 4);
   if (cols == 1 || page.length < 2) {
     final Widget body = Column(
@@ -1108,8 +1110,7 @@ Widget paperPageBody({
       // Gutter 11 দুই কলামে ভাগ: মাঝের কলাম সরু হবে না,
       // নাহলে option Wrap এক কলামে ১টা করে নেমে পেজ উপচে পড়ে।
       padding: EdgeInsets.only(
-          left: c == 0 ? 0 : 5.5,
-          right: c == ranges.length - 1 ? 0 : 5.5),
+          left: c == 0 ? 0 : 5.5, right: c == ranges.length - 1 ? 0 : 5.5),
       decoration: f.columnLine && c < ranges.length - 1
           ? const BoxDecoration(
               border:
@@ -1148,8 +1149,8 @@ List<(int, int)> paperColumnRanges(List<double> heights, int cols) {
   // dp[c][i] = প্রথম iটা প্রশ্ন c কলামে ভাগে সবচেয়ে উঁচু কলাম।
   final List<List<double>> dp = List<List<double>>.generate(
       k + 1, (_) => List<double>.filled(n + 1, double.infinity));
-  final List<List<int>> cut = List<List<int>>.generate(
-      k + 1, (_) => List<int>.filled(n + 1, 0));
+  final List<List<int>> cut =
+      List<List<int>>.generate(k + 1, (_) => List<int>.filled(n + 1, 0));
   dp[0][0] = 0;
   for (int c = 1; c <= k; c++) {
     for (int i = c; i <= n; i++) {
@@ -1206,7 +1207,8 @@ List<Question> paperDedupePassages(List<Question> questions) {
   }).toList();
 }
 
-List<List<Question>> paperPaginate(List<Question> questionsIn, PaperFormat format,
+List<List<Question>> paperPaginate(
+    List<Question> questionsIn, PaperFormat format,
     {bool withAnswers = false,
     bool answerOnly = false,
     double headerHeight = 0,
@@ -1328,8 +1330,7 @@ class PaperBlock {
 double _paperBlockHeight(PaperBlock b, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final double colW = paperColumnInnerWidth(f);
-  final TextStyle stemStyle =
-      paperStemStyle(f);
+  final TextStyle stemStyle = paperStemStyle(f);
   double h = 0;
   switch (b.kind) {
     case 'heading':
@@ -1367,17 +1368,13 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
             splitFigures(cleanPaperStem(b.q.stem, classNo: b.q.classNo));
         for (final String fig in figs) {
           final String s = fig.trim();
-          h += (s.startsWith('http') || s.startsWith('data:image'))
-              ? 196
-              : 176;
+          h += (s.startsWith('http') || s.startsWith('data:image')) ? 196 : 176;
         }
       }
     case 'cq':
       h = 3 +
-          paperTextHeight(
-              b.continuation ? b.text : '${b.letter}. ${b.text}',
-              stemStyle,
-              colW - 34 - 28);
+          paperTextHeight(b.continuation ? b.text : '${b.letter}. ${b.text}',
+              stemStyle, colW - 34 - 28);
     case 'options':
       final double optW = paperOptionWidth(f);
       final int perRow = paperOptionsPerRow(f);
@@ -1397,12 +1394,7 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
         h += rowH + (r > 0 ? 4 : 0);
       }
     case 'answer':
-      h = 6 +
-          paperTextHeight(
-              b.text,
-              _paperTextStyle(f,
-                  fontSize: f.fontSize - 1, w: FontWeight.w600),
-              colW - 34);
+      h = 6 + paperTextHeight(b.text, paperAnswerStyle(f), colW - 34);
   }
   if (b.lastOfQuestion) h += 10;
   return h * 1.03 + b.spaceBefore + b.spaceAfter;
@@ -1462,7 +1454,7 @@ List<PaperBlock> paperQuestionBlocks(
         q: q,
         text: q.answer.isEmpty
             ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
-            : '${tr('উত্তর', 'Answer')}: ${q.answer}'));
+            : formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${q.answer}')));
   }
   if (out.isNotEmpty) {
     out[out.length - 1] = out.last.copyWith(
@@ -1553,9 +1545,7 @@ List<PaperBlock> paperQuestionBlocks(
       showMarks: false,
       spaceAfter: 0);
   final PaperBlock tail = b.copyWith(
-      text: words.sublist(best).join(' '),
-      continuation: true,
-      spaceBefore: 0);
+      text: words.sublist(best).join(' '), continuation: true, spaceBefore: 0);
   return (head, tail);
 }
 
@@ -1615,8 +1605,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     }
     if (column.isEmpty) {
       // এক column-এর চেয়েও বড় block: লাইন ধরে ভেঙে ভরো।
-      final (PaperBlock, PaperBlock)? split = paperSplitBlock(
-          b, limit, format,
+      final (PaperBlock, PaperBlock)? split = paperSplitBlock(b, limit, format,
           showAnswer: withAnswers, answerOnly: answerOnly);
       if (split == null) {
         column.add(b);
@@ -1728,9 +1717,10 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
                 fontSize: f.fontSize - 1,
                 color: Colors.black,
                 fontWeight: FontWeight.w600,
-                height: f.lineHeight),
+                height: paperAnswerLineHeight(f)),
             textAlign: TextAlign.justify,
-            exactStyle: true),
+            exactStyle: true,
+            answerSteps: true),
       ),
     _ => LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
         final String tag = b.continuation ? '' : paperSourceTag(b.q, f);
@@ -1791,8 +1781,7 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
   };
   return Padding(
     padding: EdgeInsets.only(
-        top: b.spaceBefore,
-        bottom: (b.lastOfQuestion ? 10 : 0) + b.spaceAfter),
+        top: b.spaceBefore, bottom: (b.lastOfQuestion ? 10 : 0) + b.spaceAfter),
     child: inner,
   );
 }
@@ -1810,8 +1799,7 @@ Widget paperFlowPageBody({
     children.add(Expanded(
         child: Container(
       padding: EdgeInsets.only(
-          left: c == 0 ? 0 : 5.5,
-          right: c == columns.length - 1 ? 0 : 5.5),
+          left: c == 0 ? 0 : 5.5, right: c == columns.length - 1 ? 0 : 5.5),
       decoration: f.columnLine && c < columns.length - 1
           ? const BoxDecoration(
               border:
@@ -2002,14 +1990,13 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         hasFooter: (widget.header['footer'] ?? '').isNotEmpty,
         spacing: _spacing);
   }
+
   int get _pageCount => widget.omr ? _omrPages.length : _flowPages.length;
   List<List<Question>> _computeOmrPages() {
     if (widget.omr) {
       final List<Question> mcqs = widget.questions
           .where((Question q) =>
-              q.type == 'mcq' &&
-              q.options.length >= 2 &&
-              q.options.length <= 5)
+              q.type == 'mcq' && q.options.length >= 2 && q.options.length <= 5)
           .toList();
       final int perPage =
           (widget.format.previewHeight / 1123 * 50).floor().clamp(20, 50);
@@ -2046,8 +2033,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         // errorBuilder ফাঁকা রাখবে, PDF আটকাবে না)।
         final bool hasNetFigure = widget.omr
             ? _omrPages[pi].any((Question q) => q.stem.contains('[figure:http'))
-            : _flowPages[pi].expand((List<PaperBlock> c) => c).any(
-                (PaperBlock b) => b.q.stem.contains('[figure:http'));
+            : _flowPages[pi]
+                .expand((List<PaperBlock> c) => c)
+                .any((PaperBlock b) => b.q.stem.contains('[figure:http'));
         await Future<void>.delayed(
             Duration(milliseconds: hasNetFigure ? 900 : 60));
         await WidgetsBinding.instance.endOfFrame;
@@ -2253,7 +2241,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           // দেখালেও ছবি পূর্ণ মাপেই ওঠে।
           Center(
             child: Builder(builder: (BuildContext context) {
-              final List<Question> page = widget.omr ? _omrPages[pi] : const <Question>[];
+              final List<Question> page =
+                  widget.omr ? _omrPages[pi] : const <Question>[];
               final int startSerial = serial;
               return FittedBox(
                 fit: BoxFit.scaleDown,
@@ -2280,8 +2269,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                             children: <Widget>[
                               if (pi == 0 && !widget.omr) _headerWidget(),
                               if (!widget.omr &&
-                                  _flowPages[pi].every(
-                                      (List<PaperBlock> c) => c.isEmpty))
+                                  _flowPages[pi]
+                                      .every((List<PaperBlock> c) => c.isEmpty))
                                 Text(
                                   tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
                                       'No answers are given in the book for this set’s questions.'),
@@ -2299,11 +2288,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                       headerHeight: paperHeaderHeight(
                                           widget.header,
                                           setLabel: widget.setLabel,
-                                          answerKeyOnly:
-                                              widget.answerKeyOnly),
-                                      hasFooter:
-                                          (widget.header['footer'] ?? '')
-                                              .isNotEmpty),
+                                          answerKeyOnly: widget.answerKeyOnly),
+                                      hasFooter: (widget.header['footer'] ?? '')
+                                          .isNotEmpty),
                                 ),
                               const Spacer(),
                               if (!widget.omr &&

@@ -241,6 +241,52 @@ class _ThemeToggle extends StatelessWidget {
   }
 }
 
+/// Login/signup পর্দার ওপরে বাংলা / English বাছাই (akter,
+/// ২০২৬-১২-২৩)। App-এর আসল language setting-ই বদলায়
+/// (Store.setLanguage — persist হয়, Settings-এর ভাষার
+/// সঙ্গে একই), তাই auth পর্দা আর ভেতরের app দুটোতেই
+/// একই ভাষা থাকে। শুধু visual — auth logic ছোঁয়া হয়নি।
+class _LanguageToggle extends StatelessWidget {
+  const _LanguageToggle();
+  @override
+  Widget build(BuildContext context) {
+    final bool en = Store.instance.language == 'en';
+    Widget seg(String label, String value) {
+      final bool on = en == (value == 'en');
+      return Semantics(
+        button: true,
+        selected: on,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: on ? null : () => Store.instance.setLanguage(value),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: on ? _neuPill : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: on ? _neuRaised(blur: 5, offset: 2) : null,
+            ),
+            child: Text(label,
+                style:
+                    _bn(12.5, FontWeight.w700, on ? _neuPillText : _neuMuted)),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: _neuInset(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[seg('বাংলা', 'bn'), seg('English', 'en')],
+      ),
+    );
+  }
+}
+
 /// লগইন / নতুন অ্যাকাউন্ট pill toggle; পাশে ধাপ পেছানোর বাটন।
 /// [selected] null হলে (forgot/setup) slider লুকানো থাকে।
 class _ModeToggle extends StatelessWidget {
@@ -621,6 +667,11 @@ class _AuthShell extends StatelessWidget {
                           ],
                         ),
                       ),
+                      const Padding(
+                        padding: EdgeInsets.only(top: 2),
+                        child: _LanguageToggle(),
+                      ),
+                      const SizedBox(width: 8),
                       const Padding(
                         padding: EdgeInsets.only(top: 4),
                         child: _ThemeToggle(),

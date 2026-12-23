@@ -414,24 +414,22 @@ class Store extends ChangeNotifier {
   /// নিজের + Supabase মিলিয়ে চূড়ান্ত তালিকা।
   /// একই id হলে Supabase-এরটাই জেতে; tombstone থাকলে প্রশ্নটা সরে যায়।
   void _rebuildQuestions() {
+    // এক pass-এ byId (Map insertion order-ই আগের ক্রম রাখে,
+    // remote একই id-তে বসলে জায়গা বদলায় না) — আগে order
+    // list + আবার _byId বানিয়ে মোট ৩ pass হতো, বড় cache-এ
+    // download merge-এর সময় UI আটকাত (ANR audit ২০২৬-১২-২৩)।
     final Map<String, Question> byId = <String, Question>{};
-    final List<String> order = <String>[];
-    void put(Question q) {
-      if (!byId.containsKey(q.id)) order.add(q.id);
+    for (final Question q in _localQuestions) {
       byId[q.id] = q;
     }
-
-    for (final Question q in _localQuestions) {
-      put(q);
-    }
     for (final Question q in _remoteQuestions) {
-      put(q);
+      byId[q.id] = q;
     }
-    questions = order
-        .where((String id) => !_tombstoneIds.contains(id))
-        .map((String id) => byId[id]!)
-        .toList();
-    _byId = <String, Question>{for (final Question q in questions) q.id: q};
+    if (_tombstoneIds.isNotEmpty) {
+      byId.removeWhere((String id, Question _) => _tombstoneIds.contains(id));
+    }
+    _byId = byId;
+    questions = byId.values.toList();
     // Index/count এক pass-এ; screen build-এ আর পুরো scan নয়।
     _subjectIndex = <String, List<Question>>{};
     _subjectDivisions = <String, Set<String>>{};
@@ -486,6 +484,12 @@ class Store extends ChangeNotifier {
 
   Future<void> flushRemoteCache() async {
     _cachePersistTimer?.cancel();
+    // Debounce করা marks save app background-এ যাওয়ার আগেই
+    // লিখে ফেলো — নাহলে শেষ tap-এর mark হারাতে পারে।
+    if (_marksSaveTimer?.isActive ?? false) {
+      _marksSaveTimer?.cancel();
+      await _saveMarks();
+    }
     // Load শেষ হওয়ার আগে pause হলে ফাঁকা তালিকা দিয়ে ভালো
     // cache overwrite করা যাবে না।
     if (!cacheLoaded) return;
@@ -1182,6 +1186,12 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> addSelfTestResult(Map<String, dynamic> result) async {
+    // একই পরীক্ষা (একই 'at') আবার এলে পুরনোটা বদলে যায় —
+    // Short self-mark পরে দিলে history-তে score update হয়,
+    // দ্বিগুণ entry হয় না।
+    final int at = (result['at'] as num?)?.toInt() ?? 0;
+    selfTestHistory.removeWhere(
+        (Map<String, dynamic> e) => (e['at'] as num?)?.toInt() == at);
     selfTestHistory.insert(0, result);
     if (selfTestHistory.length > 50) {
       selfTestHistory = selfTestHistory.take(50).toList();
@@ -1209,16 +1219,35 @@ class Store extends ChangeNotifier {
     );
   }
 
+  Timer? _marksSaveTimer;
+
+  /// Marks disk-এ লেখা debounce করে: প্রতি tap/submit-এর প্রতি
+  /// প্রশ্নে পুরো marks encode + SharedPreferences লেখা (একই
+  /// file-এ MB-র question cache-ও থাকে) হলে ফোন আটকে যেত —
+  /// Self Test submit-এ ৫০-১০০ বার একসঙ্গে হতো (ANR-এর মূল
+  /// কারণ, akter ২০২৬-১২-২৩)। এখন শেষ বদলের ৬০০ms পরে
+  /// একবারই লেখা হয়।
+  void _scheduleSaveMarks() {
+    _marksSaveTimer?.cancel();
+    _marksSaveTimer = Timer(const Duration(milliseconds: 600), () {
+      unawaited(_saveMarks());
+    });
+  }
+
+  void _marksChanged() {
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+    _scheduleSaveMarks();
+  }
+
   Future<void> setReaction(String id, String value) async {
     if (value.isEmpty || reactions[id] == value) {
       reactions.remove(id);
     } else {
       reactions[id] = value;
     }
-    dataVersion.value++;
-    marksVersion.value++;
-    notifyListeners();
-    await _saveMarks();
+    _marksChanged();
   }
 
   /// Practice/Self Test-এর জন্য: একই value আবার এলে মুছবে না।
@@ -1228,18 +1257,12 @@ class Store extends ChangeNotifier {
     } else {
       reactions[id] = value;
     }
-    dataVersion.value++;
-    marksVersion.value++;
-    notifyListeners();
-    await _saveMarks();
+    _marksChanged();
   }
 
   Future<void> setReactionsBatch(Map<String, String> values) async {
     reactions.addAll(values);
-    dataVersion.value++;
-    marksVersion.value++;
-    notifyListeners();
-    await _saveMarks();
+    _marksChanged();
   }
 
   Future<void> setPriority(String id, String value) async {
@@ -1248,10 +1271,7 @@ class Store extends ChangeNotifier {
     } else {
       priorities[id] = value;
     }
-    dataVersion.value++;
-    marksVersion.value++;
-    notifyListeners();
-    await _saveMarks();
+    _marksChanged();
   }
 
   Future<void> setRating(String id, int value) async {
@@ -1260,10 +1280,7 @@ class Store extends ChangeNotifier {
     } else {
       ratings[id] = value.clamp(1, 5);
     }
-    dataVersion.value++;
-    marksVersion.value++;
-    notifyListeners();
-    await _saveMarks();
+    _marksChanged();
   }
 
   /// বিষয়ের তালিকা: data.dart-এর তালিকা + প্রশ্ন থেকে পাওয়া নতুন বিষয়।
