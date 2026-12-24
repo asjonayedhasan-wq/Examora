@@ -8394,7 +8394,8 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
 /// চাপলে customize করে (প্রতিষ্ঠানের নাম Examelia-র বদলেও
 /// দেওয়া যায়, পরীক্ষার নাম/বিষয়/তারিখ/সেট, বাংলা/English,
 /// প্রশ্ন সংখ্যা) Generate চাপলেই offline PDF download হয়।
-/// [fixedCount] থাকলে সংখ্যা প্রশ্নপত্রের MCQ অনুযায়ী ঠিক থাকে।
+/// Paper থেকে এলে সংখ্যা নিজে নিজে প্রশ্নপত্রের আসল MCQ
+/// সংখ্যা হয় (যেমন ৩৭), তবে চাইলে বদলানোও যায়।
 Future<void> showOmrGenerate(
   BuildContext context, {
   int? fixedCount,
@@ -8407,8 +8408,12 @@ Future<void> showOmrGenerate(
   final TextEditingController subject = TextEditingController();
   final TextEditingController date = TextEditingController();
   final TextEditingController setLabel = TextEditingController();
+  final int paperMcq =
+      paperQuestions == null ? 0 : omrPaperMcqCount(paperQuestions);
+  final int initialCount =
+      paperMcq > 0 ? paperMcq : (fixedCount ?? 30);
   final TextEditingController count =
-      TextEditingController(text: '${fixedCount ?? 30}');
+      TextEditingController(text: '$initialCount');
   bool english = isEn;
   final bool? go = await showDialog<bool>(
     context: context,
@@ -8444,11 +8449,14 @@ Future<void> showOmrGenerate(
             ]),
             TextField(
               controller: count,
-              enabled: fixedCount == null,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
-                  labelText: tr('প্রশ্ন সংখ্যা (সাধারণত ৩০)',
-                      'Number of questions (usually 30)')),
+                  labelText: tr('প্রশ্ন সংখ্যা', 'Number of questions'),
+                  helperText: paperMcq > 0
+                      ? tr(
+                          'প্রশ্নপত্রে MCQ ${numStr(paperMcq)}টা — চাইলে বদলাতে পারো',
+                          'Paper has $paperMcq MCQ — you can change it')
+                      : tr('সাধারণত ৩০টা', 'Usually 30')),
             ),
             const SizedBox(height: 12),
             SegmentedButton<bool>(
@@ -8476,7 +8484,7 @@ Future<void> showOmrGenerate(
     ),
   );
   if (go != true || !context.mounted) return;
-  final int n = (int.tryParse(count.text.trim()) ?? 30).clamp(1, 500);
+  final int n = parseOmrCount(count.text, fallback: initialCount);
   await downloadPaperPdf(
     context,
     title: title,
@@ -8489,7 +8497,10 @@ Future<void> showOmrGenerate(
       date: date.text.trim(),
       setLabel: setLabel.text.trim(),
       english: english,
-      count: paperQuestions == null ? n : null,
+      // Dialog-এর সংখ্যাই শেষ কথা (paper-এ auto ৩৭, edit-ও
+      // করা যায়) — null দিলে paper_pdf আবার filter করে
+      // সংখ্যা কমিয়ে ফেলতে পারত।
+      count: n,
     ),
   );
 }
@@ -9974,12 +9985,12 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       // +/- চেপে ধরে রাখলে বাড়তে/কমতে থাকবে (০-এর নিচে নয়)।
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setLocal) => Card(
-          child: ListTile(
-            leading: CircleAvatar(
-                backgroundColor: kSoft, child: Icon(icon, color: kPrimary)),
-            title: Text(label,
-                style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-            trailing: NumericStepper(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: LayoutBuilder(builder: (context, c) {
+              final labelW = Expanded(child: Text(label, softWrap: true, style: TextStyle(fontWeight: FontWeight.w700, color: kInk)));
+              final iconW = CircleAvatar(backgroundColor: kSoft, child: Icon(icon, color: kPrimary));
+              final stepW = NumericStepper(
               value: _counts[type] ?? 0,
               min: 0,
               max: 100,
@@ -9989,7 +10000,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                   setState(_clearGenerated);
                 }
               },
-            ),
+              );
+              return c.maxWidth < 430
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Row(children: [iconW, const SizedBox(width: 12), labelW]), Align(alignment: Alignment.centerRight, child: stepW)])
+                  : Row(children: [iconW, const SizedBox(width: 12), labelW, stepW]);
+            }),
           ),
         ),
       );
@@ -10670,21 +10685,25 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         void Function(int) set,
         {required int min, required int max}) {
       return Card(
-        child: ListTile(
-          leading: CircleAvatar(
-              backgroundColor: kSoft, child: Icon(icon, color: kPrimary)),
-          title: Text(label,
-              style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-          // +/- আগের মতোই, সংখ্যায় tap করে numeric keyboard-এ
-          // টাইপও করা যাবে, চেপে ধরে রাখলে বাড়তে/কমতে থাকবে।
-          trailing: NumericStepper(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: LayoutBuilder(builder: (context, c) {
+            final labelW = Expanded(child: Text(label, softWrap: true, style: TextStyle(fontWeight: FontWeight.w700, color: kInk)));
+            final iconW = CircleAvatar(backgroundColor: kSoft, child: Icon(icon, color: kPrimary));
+            // +/- আগের মতোই, সংখ্যায় tap করে numeric keyboard-এ
+            // টাইপও করা যাবে, চেপে ধরে রাখলে বাড়তে/কমতে থাকবে।
+            final stepW = NumericStepper(
             value: value,
             min: min,
             max: max,
             unit: unit,
             fontSize: 15,
             onChanged: (int v) => setState(() => set(v)),
-          ),
+            );
+            return c.maxWidth < 430
+                ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Row(children: [iconW, const SizedBox(width: 12), labelW]), Align(alignment: Alignment.centerRight, child: stepW)])
+                : Row(children: [iconW, const SizedBox(width: 12), labelW, stepW]);
+          }),
         ),
       );
     }
@@ -10904,7 +10923,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
               ),
               SectionTitle(tr('পরীক্ষার সেটিং', 'Exam settings')),
               stepper(tr('প্রশ্নের সংখ্যা', 'Number of questions'), Icons.quiz,
-                  _count, tr('টি', 'questions'), (int v) {
+                  _count, '', (int v) {
                 _count = v.clamp(1, 100);
                 // Default সময় = প্রশ্নের সংখ্যা মিনিট; নিজে
                 // বদলে থাকলে (manual) আর overwrite নয়।

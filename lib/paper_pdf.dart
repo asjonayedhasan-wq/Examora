@@ -1890,6 +1890,22 @@ String _fileName(String title, bool answerKeyOnly) {
 /// OMR sheet-এর customize করা তথ্য (akter, ২০২৬-১২-২৪):
 /// header-এ Examelia-র বদলে নিজের প্রতিষ্ঠানের নামও দেওয়া
 /// যায়। Generate চাপলেই তৈরি হয়, auto নয়; পুরোপুরি offline।
+/// OMR প্রশ্ন সংখ্যা পড়া — বাংলা অঙ্ক (৩৭) দিলেও চলবে,
+/// নাহলে int.tryParse fail করে চুপচাপ ৩০ হয়ে যেত।
+int parseOmrCount(String text, {int fallback = 30}) {
+  const String bn = '০১২৩৪৫৬৭৮৯';
+  final String ascii = text.trim().split('').map((String c) {
+    final int i = bn.indexOf(c);
+    return i >= 0 ? '$i' : c;
+  }).join();
+  return (int.tryParse(ascii) ?? fallback).clamp(1, 500);
+}
+
+/// Paper-এর আসল MCQ সংখ্যা (type-এর case যাই হোক)।
+int omrPaperMcqCount(List<Question> questions) => questions
+    .where((Question q) => q.type.trim().toLowerCase() == 'mcq')
+    .length;
+
 class OmrOptions {
   const OmrOptions({
     this.institution = 'Examelia',
@@ -2022,9 +2038,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                   options: const <String>['', '', '', '']))
           : widget.questions
               .where((Question q) =>
-                  q.type == 'mcq' &&
-                  q.options.length >= 2 &&
-                  q.options.length <= 5)
+                  q.type.trim().toLowerCase() == 'mcq')
               .toList();
       // Board-এর মতো প্রতি পৃষ্ঠায় ৩০টা (১৫+১৫); MCQ বেশি
       // হলে পরের পৃষ্ঠায় নিজে নিজে বাড়ে।
@@ -2076,11 +2090,15 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         // আবার চেষ্টা হয়, যাতে PDF যেভাবেই হোক তৈরি হয়।
         Uint8List? png;
         Object? lastError;
+        // Mobile-এ 2.0x capture-এ memory চাপ বেশি (OMR-এর অনেক
+        // bubble) — 1.6x থেকে শুরু, fail হলে কমে।
         final List<double> ratios = totalPages > 12
             ? <double>[1.3, 1.0]
             : totalPages > 6
                 ? <double>[1.6, 1.2, 1.0]
-                : <double>[2.0, 1.5, 1.0];
+                : kIsWeb
+                    ? <double>[2.0, 1.5, 1.0]
+                    : <double>[1.6, 1.2, 1.0];
         for (final double ratio in ratios) {
           try {
             final ui.Image image = await boundary.toImage(pixelRatio: ratio);
@@ -2134,18 +2152,27 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       // MediaStore দিয়ে; পুরনো ফোনে app-এর Examelia folder-এ)।
       String? savedPath;
       try {
+        // Timeout ছাড়া native save আটকে গেলে (permission/MediaStore)
+        // mobile-এ spinner চিরকাল ঘুরত, OMR/PDF তৈরি হতো না —
+        // web-এ এই পথ নেই বলেই web-এ হতো (akter, ২০২৬-১২-২৪)।
         savedPath = await const MethodChannel('examelia/downloads')
             .invokeMethod<String>('savePdf', <String, dynamic>{
           'bytes': bytes,
           'filename': filename,
-        });
+        }).timeout(const Duration(seconds: 8));
       } catch (_) {
         savedPath = null;
       }
       if (!mounted) return;
       if (savedPath == null || savedPath.isEmpty) {
-        // কোনো কারণে save না হলে আগের share sheet-ই fallback।
-        await Printing.sharePdf(bytes: bytes, filename: filename);
+        // Save না হলে share sheet, সেটাও fail হলে print preview
+        // (সেখান থেকে Save as PDF) — কোনোভাবেই আটকে থাকবে না।
+        try {
+          await Printing.sharePdf(bytes: bytes, filename: filename);
+        } catch (_) {
+          await Printing.layoutPdf(
+              onLayout: (_) async => bytes, name: filename);
+        }
         if (mounted) Navigator.of(context).pop();
         return;
       }
