@@ -261,8 +261,28 @@ void wrapSelectionWithMarkup(
 /// খ marker (a real CQ/subpart sequence), so a lone "উত্তর: ক. …" MCQ
 /// answer or a single option is never broken up. A marker glued to the
 /// end of a Bengali word (e.g. "থাক.") is not a part marker.
+final RegExp _cqMarkerRe = RegExp(r'(\([কখগঘ]\)|[কখগঘ][.)])(?=\s|$)');
+final RegExp _bareSerialRe = RegExp(r'^[০-৯0-9]+[.)]$');
+final Map<String, String> _cqStemCache = <String, String>{};
+
 String formatCqStem(String text) {
-  final marker = RegExp(r'(\([কখগঘ]\)|[কখগঘ][.)])(?=\s|$)');
+  // Perf recheck 2026-12-24: প্রতি rebuild-এ regex scan নয় —
+  // answerSteps-এর মতো LRU cache (scroll/select-এ একই stem বারবার আসে)।
+  final String? hit = _cqStemCache.remove(text);
+  if (hit != null) {
+    _cqStemCache[text] = hit;
+    return hit;
+  }
+  final String out = _formatCqStemInner(text);
+  if (_cqStemCache.length >= 300) {
+    _cqStemCache.remove(_cqStemCache.keys.first);
+  }
+  _cqStemCache[text] = out;
+  return out;
+}
+
+String _formatCqStemInner(String text) {
+  final marker = _cqMarkerRe;
   final matches = marker.allMatches(text).toList();
   if (matches.length < 2) return text;
 
@@ -300,7 +320,7 @@ String formatCqStem(String text) {
     // Keep a bare serial ("১. ক. …") or a short label ("উত্তর: ক. …")
     // on the same line as the first part.
     final wholeBefore = text.substring(0, m.start).trim();
-    final isBarePrefix = RegExp(r'^[০-৯0-9]+[.)]$').hasMatch(wholeBefore) ||
+    final isBarePrefix = _bareSerialRe.hasMatch(wholeBefore) ||
         (wholeBefore.endsWith(':') && wholeBefore.length <= 20);
     if (alreadyNewLine || isBarePrefix) {
       buffer.write(before);

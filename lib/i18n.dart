@@ -49,6 +49,7 @@ const Map<String, String> _sourceEn = <String, String>{
   'board': 'Board Questions',
   'school': 'School Questions',
   'college': 'College Questions',
+  'extra': 'Extra Question',
   'akkharpatra': 'Akkharpatra',
   'mahbub': 'Mahbubur Rahman',
 };
@@ -93,3 +94,40 @@ String boardTitle(String board) =>
 List<String> optionLetters() => isEn
     ? const <String>['a', 'b', 'c', 'd', 'e']
     : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+
+const Map<String, String> _subjectEn = <String, String>{
+  'বাংলা': 'Bangla', 'ইংরেজি': 'English', 'গণিত': 'Mathematics',
+  'প্রাথমিক গণিত': 'Primary Mathematics', 'উচ্চতর গণিত': 'Higher Mathematics',
+  'বিজ্ঞান': 'Science', 'প্রাথমিক বিজ্ঞান': 'Primary Science',
+  'পদার্থবিজ্ঞান': 'Physics', 'পদার্থ': 'Physics', 'রসায়ন': 'Chemistry',
+  'জীববিজ্ঞান': 'Biology', 'তথ্য ও যোগাযোগ প্রযুক্তি': 'ICT',
+  'বাংলাদেশ ও বিশ্বপরিচয়': 'Bangladesh & Global Studies',
+  'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা': 'History of Bangladesh & World Civilization',
+  'ইসলাম শিক্ষা': 'Islamic Studies', 'হিন্দুধর্ম শিক্ষা': 'Hindu Religion Studies',
+  'বৌদ্ধধর্ম শিক্ষা': 'Buddhist Religion Studies',
+  'খ্রিস্টধর্ম শিক্ষা': 'Christian Religion Studies', 'ধর্ম শিক্ষা': 'Religion Studies',
+  'কৃষি শিক্ষা': 'Agriculture Studies', 'গার্হস্থ্য বিজ্ঞান': 'Home Science',
+  'চারু ও কারুকলা': 'Arts & Crafts', 'শারীরিক শিক্ষা': 'Physical Education',
+  'ক্যারিয়ার শিক্ষা': 'Career Education', 'সাধারণ জ্ঞান': 'General Knowledge',
+  'হিসাববিজ্ঞান': 'Accounting', 'ফিন্যান্স ও ব্যাংকিং': 'Finance & Banking',
+  'ফিন্যান্স, ব্যাংকিং ও বীমা': 'Finance, Banking & Insurance',
+  'ব্যবসায় সংগঠন ও ব্যবস্থাপনা': 'Business Organization & Management',
+  'ব্যবসায় উদ্যোগ': 'Business Entrepreneurship', 'বিপণন': 'Marketing',
+  'উৎপাদন ব্যবস্থাপনা ও বিপণন': 'Production Management & Marketing',
+  'অর্থনীতি': 'Economics', 'পৌরনীতি ও সুশাসন': 'Civics & Good Governance',
+  'যুক্তিবিদ্যা': 'Logic', 'সমাজকর্ম': 'Social Work', 'সমাজবিজ্ঞান': 'Sociology',
+  'মনোবিজ্ঞান': 'Psychology', 'ভূগোল': 'Geography', 'ইতিহাস': 'History',
+  'ইসলামের ইতিহাস ও সংস্কৃতি': 'Islamic History & Culture',
+  'পরিসংখ্যান': 'Statistics', 'আরবি': 'Arabic', 'পালি': 'Pali',
+  'সংস্কৃত': 'Sanskrit', 'সংগীত': 'Music', 'সঙ্গীত': 'Music',
+};
+/// বিষয়ের দেখানোর নাম; ভিতরের মান (database/filter) বদলায় না।
+String subjectLabel(String subject) {
+  if (!isEn) return subject;
+  String s = subject.trim();
+  String suffix = '';
+  for (final e in const {' ১ম পত্র':' 1st Paper',' ২য় পত্র':' 2nd Paper',' ১ম':' 1st',' ২য়':' 2nd'}.entries) {
+    if (s.endsWith(e.key)) { suffix = e.value; s = s.substring(0, s.length - e.key.length).trim(); break; }
+  }
+  return (_subjectEn[s] ?? s) + suffix;
+}

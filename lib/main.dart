@@ -19,8 +19,10 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  ErrorWidget.builder = (FlutterErrorDetails details) => const Material(
-        child: Center(child: Text('একটু সমস্যা হয়েছে, app আবার খোলো।')),
+  ErrorWidget.builder = (FlutterErrorDetails details) => Material(
+        child: Center(
+            child: Text(tr('একটু সমস্যা হয়েছে, app আবার খোলো।',
+                'Something went wrong. Please reopen the app.'))),
       );
   // আগে login করা থাকলে প্রথম frame-এই Home: cached login flag
   // screen আঁকার আগেই পড়া হয়, তাই long loading বা login
@@ -89,11 +91,33 @@ class ExameliaApp extends StatefulWidget {
 
 class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   bool _shellMounted = false;
+  String _lastLanguage = Store.instance.language;
+
+  // ভাষা বদলালে const tab/screen subtree Flutter নিজে rebuild
+  // করে না (identical const widget skip হয়) — তাই Home-এর
+  // Practice/প্রশ্ন বানানো/ডাউনলোড কার্ড বাংলাতেই আটকে থাকত
+  // (akter, ২০২৬-১২-২৪)। ভাষা বদলের মুহূর্তে পুরো element
+  // tree-কে একবার rebuild বলা হয়; state/scroll/tab সব থাকে,
+  // শুধু লেখাগুলো নতুন ভাষায় আবার আঁকা হয়।
+  void _onStoreChanged() {
+    final String lang = Store.instance.language;
+    if (lang == _lastLanguage) return;
+    _lastLanguage = lang;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      void walk(Element e) {
+        e.markNeedsBuild();
+        e.visitChildElements(walk);
+      }
+      (context as Element).visitChildElements(walk);
+    });
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Store.instance.addListener(_onStoreChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Update check startup/login-এর পথে নয়, একটু পরে।
       unawaited(Future<void>.delayed(
@@ -103,6 +127,7 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    Store.instance.removeListener(_onStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -555,17 +580,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         body: IndexedStack(
           index: _tab,
           children: <Widget>[
-            const HomeTab(),
+            HomeTab(),
             if (_visitedTabs.contains(1))
-              const SetTab()
+              SetTab()
             else
               const SizedBox.shrink(),
             if (_visitedTabs.contains(2))
-              const PracticeTab()
+              PracticeTab()
             else
               const SizedBox.shrink(),
             if (_visitedTabs.contains(3))
-              const SavedTab()
+              SavedTab()
             else
               const SizedBox.shrink(),
           ],

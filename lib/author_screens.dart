@@ -3063,7 +3063,7 @@ class _AuthorFileStorageUploadScreenState
         // শুধু 'আপলোড হয়নি' বললে বোঝা যায় না কেন।
         final String reason = e is StateError
             ? e.message.toString()
-            : 'আপলোড হয়নি। আবার চেষ্টা করো।';
+            : tr('আপলোড হয়নি। আবার চেষ্টা করো।', 'Upload failed. Please try again.');
         setState(() => _results.insert(0, '$name: ✗ $reason$hint'));
       }
     }
@@ -3085,14 +3085,14 @@ class _AuthorFileStorageUploadScreenState
           if (!file.name.toLowerCase().endsWith('.json')) {
             if (mounted) {
               setState(() =>
-                  _results.insert(0, '${file.name}: ✗ শুধু .json ফাইল দাও'));
+                  _results.insert(0, tr('${file.name}: ✗ শুধু .json ফাইল দাও', '${file.name}: ✗ Only .json files are allowed')));
             }
             continue;
           }
           final Uint8List bytes = await file.readAsBytes();
           if (bytes.isEmpty) {
             if (mounted) {
-              setState(() => _results.insert(0, '${file.name}: ✗ ফাইল খালি'));
+              setState(() => _results.insert(0, tr('${file.name}: ✗ ফাইল খালি', '${file.name}: ✗ The file is empty')));
             }
             continue;
           }
@@ -3100,14 +3100,14 @@ class _AuthorFileStorageUploadScreenState
         } catch (e) {
           if (mounted) {
             setState(() => _results.insert(
-                0, '${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।'));
+                0, tr('${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।', '${file.name}: ✗ Could not read the file. Please try again.')));
           }
         }
       }
     } catch (e) {
       if (mounted) {
         setState(
-            () => _results.insert(0, '✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।'));
+            () => _results.insert(0, tr('✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।', '✗ Could not pick a file. Please try again.')));
       }
     } finally {
       if (mounted) {

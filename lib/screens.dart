@@ -26,6 +26,7 @@ import 'data.dart';
 import 'i18n.dart';
 import 'math_text.dart';
 import 'paper_pdf.dart';
+import 'periodic_table.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -2118,6 +2119,11 @@ class _HomeTabState extends State<HomeTab> {
                       ),
                     ),
                   ),
+                  // Home menu-র নিচে পর্যায় সারণী (akter, ২০২৬-১২-২৪)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 2),
+                    child: PeriodicTableCard(),
+                  ),
                   // নিচে duplicate Practice/Make section নেই — উপরের কার্ডই যথেষ্ট।
                   // সাম্প্রতিক সেট
                   if (recent.isNotEmpty) ...<Widget>[
@@ -2528,7 +2534,7 @@ class ChapterShelfScreen extends StatelessWidget {
           : null,
       appBar: AppBar(
         leading: exameliaBackButton(context),
-        title: Text(subject),
+        title: Text(subjectLabel(subject)),
       ),
       body: Center(
         child: ConstrainedBox(
@@ -3832,7 +3838,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
             'chapter',
             Icons.menu_book_outlined,
             tr('অধ্যায়', 'Chapter'),
-            _chapter.isEmpty ? '' : '১',
+            _chapter.isEmpty ? '' : numStr(1),
             <Widget>[
               checkRow(tr('সব অধ্যায়', 'All chapters'), null, _chapter.isEmpty,
                   () {
@@ -4410,7 +4416,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(_subject, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(subjectLabel(_subject), maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(subtitle,
                     style: TextStyle(fontSize: 12, color: Colors.white70)),
               ],
@@ -4444,7 +4450,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                           MaterialPageRoute<void>(
                             builder: (_) => PracticeScreen(
                               title: tr('$_subject · প্র্যাকটিস',
-                                  '$_subject · Practice'),
+                                  '${subjectLabel(_subject)} · Practice'),
                               questions: list,
                             ),
                           ),
@@ -5875,7 +5881,9 @@ class _SortScreenState extends State<SortScreen> {
     );
     if (ok != true || !mounted) return;
     _makingSets = true;
-    const List<String> labels = <String>['ক', 'খ', 'গ', 'ঘ'];
+    final List<String> labels = isEn
+        ? const <String>['A', 'B', 'C', 'D']
+        : const <String>['ক', 'খ', 'গ', 'ঘ'];
     final List<(String, List<Question>)> made = <(String, List<Question>)>[];
     for (int i = 0; i < count; i++) {
       final Random rnd =
@@ -15649,7 +15657,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                   children: <Widget>[
                     for (final int c in visibleClasses)
                       ChoiceChip(
-                        label: Text(className(c)),
+                        label: Text(classLabel(c)),
                         selected: _classNo == c,
                         selectedColor: _accent,
                         labelStyle: TextStyle(
@@ -15889,7 +15897,7 @@ class FormulaPackScreen extends StatelessWidget {
       backgroundColor: kBg,
       appBar: AppBar(
           leading: exameliaBackButton(context),
-          title: Text('${className(classNo)} · $subject')),
+          title: Text('${classLabel(classNo)} · ${subjectLabel(subject)}')),
       body: chapters.isEmpty
           ? Center(
               child: Column(
@@ -15949,11 +15957,11 @@ class FormulaPackScreen extends StatelessWidget {
                                     Text(
                                         shortcutMode
                                             ? tr(
-                                                '${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি শর্টকাট',
-                                                '${className(classNo)} · ${chapters.length} chapters · $total shortcuts')
+                                                '${classLabel(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি শর্টকাট',
+                                                '${classLabel(classNo)} · ${chapters.length} chapters · $total shortcuts')
                                             : tr(
-                                                '${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
-                                                '${className(classNo)} · ${chapters.length} chapters · $total formulas'),
+                                                '${classLabel(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
+                                                '${classLabel(classNo)} · ${chapters.length} chapters · $total formulas'),
                                         style: TextStyle(
                                             color: deep,
                                             fontSize: 13,
@@ -15978,6 +15986,10 @@ class FormulaPackScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 14),
+                        if (isChemistrySubject(subject)) ...<Widget>[
+                          const PeriodicTableCard(),
+                          const SizedBox(height: 14),
+                        ],
                         Wrap(
                           spacing: 12,
                           runSpacing: 12,
@@ -16189,11 +16201,11 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                 Text(
                                     widget.shortcutMode
                                         ? tr(
-                                            '${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি শর্টকাট',
-                                            '${className(classNo)} · $subject · ${allFormulas.length} shortcuts')
+                                            '${classLabel(classNo)} · ${subjectLabel(subject)} · ${numStr(allFormulas.length)}টি শর্টকাট',
+                                            '${classLabel(classNo)} · ${subjectLabel(subject)} · ${allFormulas.length} shortcuts')
                                         : tr(
-                                            '${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি সূত্র',
-                                            '${className(classNo)} · $subject · ${allFormulas.length} formulas'),
+                                            '${classLabel(classNo)} · ${subjectLabel(subject)} · ${numStr(allFormulas.length)}টি সূত্র',
+                                            '${classLabel(classNo)} · ${subjectLabel(subject)} · ${allFormulas.length} formulas'),
                                     style: TextStyle(
                                         color: kMuted,
                                         fontSize: 12.5,
@@ -16277,174 +16289,175 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   }
 }
 
-/// একটা সূত্রের কার্ড: ওপরে নাম, মাঝখানে অনেক বড় সূত্র,
-/// নিচে প্রতিটা চিহ্নের পরিচয় আলাদা লাইনে প্রায় অর্ধেক font-এ।
+/// একটা সূত্রের কার্ড (akter-এর ছবি অনুযায়ী, ২০২৬-১২-২৪):
+/// পুরো কার্ডটাই হালকা pastel রঙের, একটার পর একটা রঙ বদলায়
+/// (ধূসর → হালকা আকাশি → হালকা হলুদ → হালকা সবুজ → হালকা
+/// গোলাপি → হালকা কমলা)। ওপরে মাঝখানে অনেক বড় সূত্র, নিচে
+/// প্রতিটা চিহ্নের অর্থ আলাদা লাইনে মাঝখানে। ভেতরে আলাদা
+/// বাক্স/strip/chip নেই — আগের format বাদ।
 Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     {required int classNo,
     required String subject,
     required String chapter,
     required int index}) {
-  final Color accent = kPrimary;
   final String title = '${f['title'] ?? ''}'.trim();
   final List<dynamic> symbols = (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
+  // ছবির pastel রঙগুলো; Dark/AMOLED-এ একই রঙের গাঢ় রূপ,
+  // যাতে চোখে না লাগে আর লেখা পড়া যায়।
+  const List<Color> pastelLight = <Color>[
+    Color(0xFFE9E7E4), // হালকা ধূসর
+    Color(0xFFD8F4F8), // হালকা আকাশি
+    Color(0xFFFFF6C4), // হালকা হলুদ
+    Color(0xFFDFF3DC), // হালকা সবুজ
+    Color(0xFFFBE3E8), // হালকা গোলাপি
+    Color(0xFFFFE9D2), // হালকা কমলা
+  ];
+  const List<Color> pastelDark = <Color>[
+    Color(0xFF2A2E2C),
+    Color(0xFF17333B),
+    Color(0xFF38331A),
+    Color(0xFF1E3524),
+    Color(0xFF3A242C),
+    Color(0xFF3A2C1C),
+  ];
+  final Color cardColor = (kDarkMode ? pastelDark : pastelLight)[
+      index % pastelLight.length];
   return Container(
     margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 26),
     decoration: BoxDecoration(
-      color: kSurface,
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: kBorder),
+      color: cardColor,
+      borderRadius: BorderRadius.circular(28),
       boxShadow: <BoxShadow>[
         BoxShadow(
-            color: kPrimary.withValues(alpha: 0.12),
-            blurRadius: 14,
-            offset: Offset(0, 6)),
-        BoxShadow(
-            color: Color(0x14000000), blurRadius: 5, offset: Offset(0, 2)),
+            color: const Color(0x1F000000),
+            blurRadius: 10,
+            offset: const Offset(0, 4)),
       ],
     ),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          // ওপরে রঙিন strip
-          Container(
-            height: 6,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: <Color>[kPrimary, kPrimary2, kAmber],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: <Widget>[
+        // ওপরে বাম কোণে কার্ডের নম্বর (১, ২, ৩…); নাম থাকলে
+        // মাঝখানেই থাকে, ডানদিকে সমান ফাঁকা জায়গা।
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: kInk.withValues(alpha: 0.08),
+                shape: BoxShape.circle,
               ),
+              child: Text(numStr(index + 1),
+                  style: TextStyle(
+                      color: kMuted,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900)),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                if (title.isNotEmpty) ...<Widget>[
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(99),
-                      border: Border.all(color: accent.withValues(alpha: 0.25)),
+            Expanded(
+              child: title.isEmpty
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Text(title,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: kMuted,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              height: 1.3)),
                     ),
-                    child: Text(title,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            color: accent,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900)),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-                // Edit pencil শুধু top bar-এর pencil toggle চালু
-                // থাকলে (Practice/Make-এর মতোই); default লুকানো।
-                ValueListenableBuilder<bool>(
-                  valueListenable: authorEditMode,
-                  builder: (BuildContext context, bool on, Widget? child) =>
-                      on && AuthController.instance.isAuthor
-                          ? Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                onPressed: () => _editFormula(context, f,
-                                    classNo: classNo,
-                                    subject: subject,
-                                    chapter: chapter,
-                                    index: index),
-                                icon: const Icon(Icons.edit_outlined, size: 17),
-                                label: Text(
-                                    tr('পরিচালনা: edit', 'Management: edit')),
-                              ),
-                            )
-                          : const SizedBox.shrink(),
-                ),
-                // সূত্র: হালকা রঙের বাক্সে, অনেক বড়, মাঝখানে —
-                // দূর থেকেও পড়া যাবে।
-                Container(
-                  width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[
-                        accent.withValues(alpha: 0.08),
-                        kSoft,
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: accent.withValues(alpha: 0.18)),
-                  ),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: MathText('${f['formula'] ?? ''}',
-                        formula: true,
+            ),
+            const SizedBox(width: 30),
+          ],
+        ),
+        const SizedBox(height: 12),
+        // Edit pencil শুধু top bar-এর pencil toggle চালু
+        // থাকলে (Practice/Make-এর মতোই); default লুকানো।
+        ValueListenableBuilder<bool>(
+          valueListenable: authorEditMode,
+          builder: (BuildContext context, bool on, Widget? child) =>
+              on && AuthController.instance.isAuthor
+                  ? Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => _editFormula(context, f,
+                            classNo: classNo,
+                            subject: subject,
+                            chapter: chapter,
+                            index: index),
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        label: Text(tr('পরিচালনা: edit', 'Management: edit')),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+        ),
+        // সূত্র: অনেক বড়, মাঝখানে, কার্ডের ওপরের দিকে —
+        // ছবির মতোই, আলাদা বাক্স ছাড়া।
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: MathText('${f['formula'] ?? ''}',
+              formula: true,
+              style: TextStyle(
+                  color: kInk,
+                  fontSize: 36,
+                  fontWeight: FontWeight.w700,
+                  height: 1.25)),
+        ),
+        if (symbols.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 20),
+          // অর্থ: প্রতিটা চিহ্ন আলাদা লাইনে, মাঝখানে,
+          // সূত্রের প্রায় অর্ধেক font-এ (36-এর অর্ধেক 18)।
+          for (final dynamic sym in symbols)
+            if (sym is Map)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Text.rich(
+                  TextSpan(
+                    children: <InlineSpan>[
+                      TextSpan(
+                        text: '${sym['symbol'] ?? ''}',
                         style: TextStyle(
                             color: kInk,
-                            fontSize: 36,
-                            fontWeight: FontWeight.w900,
-                            height: 1.25)),
-                  ),
-                ),
-                if (symbols.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 14),
-                  // পরিচয়: প্রতিটা চিহ্ন আলাদা লাইনে, মাঝখানে,
-                  // সূত্রের প্রায় অর্ধেক font-এ (36-এর অর্ধেক 18)।
-                  for (final dynamic sym in symbols)
-                    if (sym is Map)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2.5),
-                        child: Text.rich(
-                          TextSpan(
-                            children: <InlineSpan>[
-                              TextSpan(
-                                text: '${sym['symbol'] ?? ''}',
-                                style: TextStyle(
-                                    color: accent,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w900),
-                              ),
-                              TextSpan(
-                                text: '  =  ${sym['meaning'] ?? ''}',
-                                style: TextStyle(
-                                    color: kMuted,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700),
                       ),
-                ],
-                // শর্টকাটের note/example থাকলে কার্ডের নিচে।
-                if ('${f['note'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 12),
-                  Text('${f['note']}'.trim(),
-                      textAlign: TextAlign.center,
-                      style:
-                          TextStyle(color: kMuted, fontSize: 15, height: 1.45)),
-                ],
-                if ('${f['example'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 8),
-                  Text(
-                      tr('উদাহরণ: ${'${f['example']}'.trim()}',
-                          'Example: ${'${f['example']}'.trim()}'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: kInk,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          height: 1.45)),
-                ],
-              ],
-            ),
-          ),
+                      TextSpan(
+                        text: ' = ${sym['meaning'] ?? ''}',
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
         ],
-      ),
+        // শর্টকাটের note/example থাকলে কার্ডের নিচে।
+        if ('${f['note'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          Text('${f['note']}'.trim(),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, fontSize: 15, height: 1.45)),
+        ],
+        if ('${f['example'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+              tr('উদাহরণ: ${'${f['example']}'.trim()}',
+                  'Example: ${'${f['example']}'.trim()}'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: kInk,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  height: 1.45)),
+        ],
+      ],
     ),
   );
 }
@@ -16509,7 +16522,7 @@ Future<void> _editFormula(
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String key = 'formula_pack_${classNo}_$subject';
     final String? raw = prefs.getString(key);
-    if (raw == null) throw StateError('pack cache নেই');
+    if (raw == null) throw StateError(tr('pack cache নেই', 'No cached pack'));
     final Map<String, dynamic> pack =
         Map<String, dynamic>.from(jsonDecode(raw) as Map);
     bool done = false;
@@ -16535,7 +16548,7 @@ Future<void> _editFormula(
       };
       done = true;
     }
-    if (!done) throw StateError('সূত্র খুঁজে পাওয়া যায়নি');
+    if (!done) throw StateError(tr('সূত্র খুঁজে পাওয়া যায়নি', 'Formulas not found'));
     pack['version'] = ((pack['version'] as num?)?.toInt() ?? 1) + 1;
     await AuthController.instance.authorSaveFormulaPack(classNo, subject, pack);
     await prefs.setString(key, jsonEncode(pack));
