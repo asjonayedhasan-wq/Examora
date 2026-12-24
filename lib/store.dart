@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data.dart';
@@ -362,8 +363,53 @@ class Store extends ChangeNotifier {
   /// বাংলা হয়ে থাকবে না, exit/re-enter-এ reset হবে না
   /// (akter, ২০২৬-১২-২৪)। আলাদা ছোট key-ও পড়ে, যাতে বড়
   /// prefs লেখা ব্যর্থ হলেও ভাষা থাকে।
+  /// Settings-এর আসল ঘর: আলাদা ছোট secure ফাইল।
+  /// SharedPreferences-এর একই XML ফাইলে MB-র question cache-ও
+  /// থাকে; Android apply() পুরো ফাইলটা পেছনে লেখে — বড় ফাইলে
+  /// লেখা শেষ হওয়ার আগেই app background থেকে kill হলে
+  /// theme/language বদল হারিয়ে default ফিরে আসত
+  /// (akter, ২০২৬-১২-২৪: AMOLED→White, English→বাংলা)।
+  /// Secure storage আলাদা ফাইলে সঙ্গে সঙ্গে commit হয়।
+  static const FlutterSecureStorage _settingsSecure = FlutterSecureStorage();
+  static const String _settingsSecureKey = 'examelia_settings_secure_v1';
+  static const String _countsSecureKey = 'examelia_home_counts_secure_v1';
+
+  void _applySettingsJson(Map<String, dynamic> j) {
+    themeName = (j['theme'] ?? themeName).toString();
+    fontScale =
+        ((j['fontScale'] as num?)?.toDouble() ?? fontScale).clamp(1.05, 1.65);
+    language = (j['language'] ?? language).toString() == 'en' ? 'en' : 'bn';
+    watermarkEnabled = j['watermark'] != false;
+  }
+
   Future<void> loadSettingsFast() async {
     if (_settingsLoaded) return;
+    // ১) Secure ফাইল আগে — এটাই সবশেষ বদল।
+    try {
+      final String? secureRaw =
+          await _settingsSecure.read(key: _settingsSecureKey);
+      if (secureRaw != null && secureRaw.isNotEmpty) {
+        _applySettingsJson(
+            jsonDecode(secureRaw) as Map<String, dynamic>);
+        final String? countsRaw =
+            await _settingsSecure.read(key: _countsSecureKey);
+        if (countsRaw != null && countsRaw.isNotEmpty) {
+          final Object? d = jsonDecode(countsRaw);
+          if (d is Map) {
+            cachedHomeCounts = <String, int>{
+              for (final e in d.entries)
+                if (e.value is num) '${e.key}': (e.value as num).toInt()
+            };
+          }
+        }
+        currentPalette = paletteFor(themeName);
+        _settingsLoaded = true;
+        notifyListeners();
+        return;
+      }
+    } catch (_) {
+      // Secure পড়া না গেলে (web/test) পুরনো prefs পথই চলবে।
+    }
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.reload();
@@ -397,6 +443,40 @@ class Store extends ChangeNotifier {
     currentPalette = paletteFor(themeName);
     _settingsLoaded = true;
     notifyListeners();
+    // পুরনো prefs থেকে পড়া settings secure ফাইলে তুলে রাখো —
+    // পরেরবার থেকে kill হলেও হারাবে না।
+    unawaited(_writeSettingsSecure());
+  }
+
+  Future<void> _writeSettingsSecure() async {
+    try {
+      await _settingsSecure.write(
+        key: _settingsSecureKey,
+        value: jsonEncode(<String, dynamic>{
+          'theme': themeName,
+          'fontScale': fontScale,
+          'fontScaleVersion': 4,
+          'language': language,
+          'watermark': watermarkEnabled,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  /// Home হিসাবও secure ফাইলে — count-up-এর cached total
+  /// kill-এর পরেও থাকবে, ০ থেকে শুরু নয়।
+  Future<void> saveHomeCounts(Map<String, int> counts) async {
+    cachedHomeCounts = Map<String, int>.of(counts);
+    try {
+      await _settingsSecure.write(
+          key: _countsSecureKey, value: jsonEncode(counts));
+    } catch (_) {}
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString('examelia_home_counts_v1', jsonEncode(counts));
+      } catch (_) {}
+    }());
   }
 
   /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
@@ -982,7 +1062,12 @@ class Store extends ChangeNotifier {
 
   Future<void> _loadInner() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? setRaw = prefs.getString(_settingsKey);
+    // Settings আগেই load হয়ে থাকলে (secure ফাইল থেকে) পুরনো
+    // prefs-এর বাসি মান দিয়ে theme/font/language আবার
+    // overwrite নয় — এটাই AMOLED→White / English→বাংলা
+    // reset-এর একটা কারণ ছিল।
+    final String? setRaw =
+        (_settingsLoaded || _settingsDirty) ? null : prefs.getString(_settingsKey);
     bool fontMigrated = false;
     if (setRaw != null && setRaw.isNotEmpty) {
       try {
@@ -1530,22 +1615,30 @@ class Store extends ChangeNotifier {
   Future<void> _saveSettings() async {
     _settingsDirty = true;
     _settingsLoaded = true;
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    // আলাদা ছোট key আগে: বড় prefs/quota সমস্যায়ও ভাষা থাকে।
-    await prefs.setString('examelia_language_v1', language);
-    await prefs.setString('examelia_theme_v1', themeName);
-    await prefs.setDouble('examelia_font_v1', fontScale);
-    await prefs.setBool('examelia_watermark_v1', watermarkEnabled);
-    await prefs.setString(
-      _settingsKey,
-      jsonEncode(<String, dynamic>{
-        'theme': themeName,
-        'fontScale': fontScale,
-        'fontScaleVersion': 4,
-        'language': language,
-        'watermark': watermarkEnabled,
-      }),
-    );
+    // আসল save secure ফাইলে, সঙ্গে সঙ্গে commit — app তখনই
+    // background থেকে kill হলেও theme/language থাকবে।
+    await _writeSettingsSecure();
+    // পুরনো prefs-এ mirror শুধু পেছনে: বড় cache ফাইলের
+    // লেখা ধীর হলেও settings আটকাবে না, হারাবেও না।
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString('examelia_language_v1', language);
+        await prefs.setString('examelia_theme_v1', themeName);
+        await prefs.setDouble('examelia_font_v1', fontScale);
+        await prefs.setBool('examelia_watermark_v1', watermarkEnabled);
+        await prefs.setString(
+          _settingsKey,
+          jsonEncode(<String, dynamic>{
+            'theme': themeName,
+            'fontScale': fontScale,
+            'fontScaleVersion': 4,
+            'language': language,
+            'watermark': watermarkEnabled,
+          }),
+        );
+      } catch (_) {}
+    }());
   }
 
   Future<void> setTheme(String name) async {

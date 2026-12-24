@@ -6125,12 +6125,39 @@ Future<String?> _downloadPackStreaming(
   PackDownloadProgress? onProgress,
 }) async {
   if (!supabaseConfigured) return null;
+  // একবার network/CDN-এ আটকালেই সূত্র ফাঁকা নয়: মোট
+  // ৩ বার চেষ্টা, পরেরবার cache-bust দিয়ে যাতে পুরনো
+  // ফাঁকা CDN copy না আসে (akter, ২০২৬-১২-২৪: কোনো
+  // class-এই সূত্র আসছিল না)।
+  Object? lastError;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await _downloadPackOnce(path,
+          onProgress: onProgress, cacheBust: attempt > 0);
+    } catch (e) {
+      lastError = e;
+      if (attempt < 2) {
+        await Future<void>.delayed(
+            Duration(milliseconds: 600 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError ?? Exception('pack download failed');
+}
+
+Future<String?> _downloadPackOnce(
+  String path, {
+  PackDownloadProgress? onProgress,
+  bool cacheBust = false,
+}) async {
+  final String bust =
+      cacheBust ? '?v=${DateTime.now().millisecondsSinceEpoch}' : '';
   try {
     // Public bucket: session token নয়, সবসময় anon key।
     // মেয়াদ-শেষ session token পাঠালে server 401 দেয় আর
     // সূত্র/Passage কোনোটাই নামে না (akter, ২০২৬-১২-২২)।
     final Uri uri = Uri.parse(
-        '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path');
+        '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path$bust');
     final http.Client client = http.Client();
     try {
       final http.Request request = http.Request('GET', uri)
@@ -6161,7 +6188,7 @@ Future<String?> _downloadPackStreaming(
     // মেয়াদ-শেষ session আবার 401 দিতে পারে।
     final http.Response res = await http.get(
       Uri.parse(
-          '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path'),
+          '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path$bust'),
       headers: <String, String>{
         'apikey': kSupabaseAnonKey,
         'Authorization': 'Bearer $kSupabaseAnonKey',

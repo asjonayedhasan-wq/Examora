@@ -2229,7 +2229,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
             const SizedBox(height: 7),
             for (int r = 0; r < 10; r++)
               Padding(
-                padding: const EdgeInsets.only(bottom: 3.5),
+                padding: const EdgeInsets.only(bottom: 2.5),
                 child: Row(children: <Widget>[
                   for (int i = 0; i < digits; i++)
                     Padding(
@@ -2263,7 +2263,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       final int opts =
           o.count != null ? 4 : page[idx].options.length.clamp(2, 4);
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(children: <Widget>[
           SizedBox(
               width: 42,
@@ -2486,7 +2486,20 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                   style: const TextStyle(color: Colors.black),
                                 ),
                               if (widget.omr)
-                                _omrWidget(page, startSerial)
+                                // Expanded ছাড়া OMR-এর ভেতরের
+                                // Expanded unbounded height পেয়ে
+                                // layout ভেঙে যেত — OMR তৈরি
+                                // হতোই না (akter, ২০২৬-১২-২৪)।
+                                Expanded(
+                                  child: FittedBox(
+                                    fit: BoxFit.contain,
+                                    child: SizedBox(
+                                      width: 758,
+                                      height: 1087,
+                                      child: _omrWidget(page, startSerial),
+                                    ),
+                                  ),
+                                )
                               else
                                 paperFlowPageBody(
                                   columns: _flowPages[pi],

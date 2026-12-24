@@ -1692,6 +1692,13 @@ class AnimatedCountText extends StatefulWidget {
 
 class _AnimatedCountTextState extends State<AnimatedCountText>
     with SingleTickerProviderStateMixin {
+  // Count-up শুধু app-এ নতুন করে ঢোকার সময় একবার
+  // (akter, ২০২৬-১২-২৪): scroll করে নিচে গিয়ে আবার
+  // উপরে এলে ListView কার্ডটা আবার বানায় — তখন আবার
+  // ০ থেকে বাড়বে না, হুবহু total-ই থাকবে। Background
+  // থেকে kill করে আবার ঢুকলে (নতুন process) আবার একবার।
+  static bool _sessionCountUpDone = false;
+
   late final AnimationController _c = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 900));
   int _from = 0;
@@ -1701,18 +1708,36 @@ class _AnimatedCountTextState extends State<AnimatedCountText>
   void initState() {
     super.initState();
     _to = widget.value ?? 0;
-    if (_to > 0) _c.forward();
+    if (_sessionCountUpDone) {
+      // এই session-এ একবার হয়ে গেছে — সরাসরি আসল সংখ্যা।
+      _from = _to;
+      _c.value = 1;
+    } else if (_to > 0) {
+      _c.forward();
+      _c.addStatusListener((AnimationStatus st) {
+        if (st == AnimationStatus.completed) {
+          _sessionCountUpDone = true;
+        }
+      });
+    }
   }
 
   @override
   void didUpdateWidget(AnimatedCountText old) {
     super.didUpdateWidget(old);
     final int next = widget.value ?? 0;
-    if (next != _to) {
-      _from = _current;
+    if (next == _to) return;
+    if (_sessionCountUpDone) {
+      // Fresh total পরে এলেও আবার count-up নয় — হুবহু
+      // নতুন total-টাই বসবে।
+      _from = next;
       _to = next;
-      _c.forward(from: 0);
+      _c.value = 1;
+      return;
     }
+    _from = _current;
+    _to = next;
+    _c.forward(from: 0);
   }
 
   int get _current {
@@ -1811,12 +1836,8 @@ class _HomeTabState extends State<HomeTab> {
     if (encoded == _lastPersistedCounts) return;
     _lastPersistedCounts = encoded;
     _cachedCounts = merged;
-    unawaited(() async {
-      try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_countsCacheKey, encoded);
-      } catch (_) {}
-    }());
+    // Secure ফাইলে save — kill হলেও cached total থাকবে।
+    unawaited(Store.instance.saveHomeCounts(merged));
   }
 
   void _openClass(BuildContext context, int c) {
