@@ -93,6 +93,27 @@ class PaperFormat {
   double get previewWidth => pdfFormat.width * 794 / PdfPageFormat.a4.width;
   double get previewHeight => pdfFormat.height * 1123 / PdfPageFormat.a4.height;
 
+  /// হুবহু কপি — উত্তরমালার মতো আলাদা format বানাতে মূল
+  /// বাছাই না বদলে।
+  PaperFormat copy() => PaperFormat()
+    ..fontLevel = fontLevel
+    ..lineLevel = lineLevel
+    ..lineSpacingCustom = lineSpacingCustom
+    ..columns = columns
+    ..columnLine = columnLine
+    ..pageSize = pageSize
+    ..optionsPerRow = optionsPerRow
+    ..marginLevel = marginLevel
+    ..marginTopIn = marginTopIn
+    ..marginBottomIn = marginBottomIn
+    ..marginLeftIn = marginLeftIn
+    ..marginRightIn = marginRightIn
+    ..boldStem = boldStem
+    ..italicStem = italicStem
+    ..underlineStem = underlineStem
+    ..pageNumber = pageNumber
+    ..boardTag = boardTag;
+
   static Future<PaperFormat> load() async {
     final PaperFormat f = PaperFormat();
     try {
@@ -157,6 +178,28 @@ class PaperFormat {
       }),
     );
   }
+}
+
+/// উত্তরমালার format: margin সবদিকে কমপক্ষে 0.5 inch
+/// (default-ও 0.5)। Paper-এ কম (0.4) বা custom ছোট margin
+/// বাছা থাকলেও উত্তরমালায় লেখা কিনারায় যাবে না/কাটবে না —
+/// screenshot-এ ডানদিক ও নিচে margin ছিল না (akter,
+/// ২০২৬-১২-২৪)। বড় বাছাই (0.7/custom বড়) থাকবে। মূল
+/// format বদলায় না।
+PaperFormat paperAnswerKeyFormat(PaperFormat f) {
+  final PaperFormat out = f.copy();
+  if (out.customMargin) {
+    out.marginTopIn = math.max(0.5, out.marginTopIn);
+    out.marginBottomIn = math.max(0.5, out.marginBottomIn);
+    out.marginLeftIn = math.max(0.5, out.marginLeftIn);
+    out.marginRightIn = math.max(0.5, out.marginRightIn);
+  } else if (out.marginLevel < 1) {
+    out.marginLevel = 1; // স্বাভাবিক 0.5 inch সবদিকে
+  }
+  // উত্তরমালায় বোর্ডের নাম+সাল: Settings → Exam Settings-এর
+  // toggle (default চালু)। Paper-এর board tag বাছাই বদলায় না।
+  out.boardTag = Store.instance.answerKeyBoardName;
+  return out;
 }
 
 /// প্রশ্ন ধরে spacing (Word-এর paragraph spacing-এর মতো):
@@ -294,6 +337,16 @@ TextStyle paperAnswerStyle(PaperFormat f) =>
     _paperTextStyle(f, fontSize: f.fontSize - 1, w: FontWeight.w600)
         .copyWith(height: paperAnswerLineHeight(f));
 
+/// উত্তরের height মাপ — widget (MathText answerSteps) যেভাবে
+/// সাজায় হুবহু সেভাবে: formatAnswerSteps-এর ধাপ-ভাঙা লাইনসহ।
+/// আগে শুধু কাঁচা লেখা মাপা হতো; block split-এ newline হারিয়ে
+/// গেলে widget আবার ধাপ ভেঙে লম্বা হতো, মাপের চেয়ে আসল
+/// height বেড়ে কলাম উপচে উত্তরমালার ডানদিক/নিচ কেটে যেত
+/// (akter-এর screenshot, ২০২৬-১২-২৪)।
+double paperAnswerTextHeight(String text, PaperFormat f, double width) =>
+    paperTextHeight(
+        formatAnswerSteps(formatCqStem(text)), paperAnswerStyle(f), width);
+
 /// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন: গোল বৃত্তের ভেতরে ক/খ/গ/ঘ
 /// বা A/B/C/D — "ক." ফোঁটা-স্টাইল নয়।
 double paperOptionCircleSize(PaperFormat f) => f.fontSize + 4;
@@ -326,7 +379,9 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f) {
         child: MathText(text,
             style: paperOptionStyle(f),
             textAlign: TextAlign.justify,
-            exactStyle: true),
+            exactStyle: true,
+            mathMaxWidth:
+                paperOptionWidth(f) - paperOptionCircleSize(f) - 6),
       ),
     ],
   );
@@ -390,6 +445,15 @@ Size _widgetSize(Widget w, TextStyle style) {
   }
   if (w is Center) {
     return w.child == null ? Size.zero : _widgetSize(w.child!, style);
+  }
+  if (w is ConstrainedBox) {
+    final Size c = w.child == null ? Size.zero : _widgetSize(w.child!, style);
+    final double maxW = w.constraints.maxWidth;
+    if (maxW.isFinite && c.width > maxW && c.width > 0) {
+      // FittedBox scaleDown: প্রস্থ cap-এ, উচ্চতা অনুপাতে কমে।
+      return Size(maxW, c.height * maxW / c.width);
+    }
+    return c;
   }
   if (w is FittedBox) {
     // আসল মাপই ধরা হয়; সরু কলামে render ছোট হলে মাপা height
@@ -504,6 +568,7 @@ double paperTextHeight(String text, TextStyle style, double width) {
             decoration:
                 seg.underline ? TextDecoration.underline : style.decoration,
           ),
+          mathMaxWidth: width,
         ),
     ];
     final List<WidgetSpan> widgets = <WidgetSpan>[];
@@ -691,10 +756,8 @@ double paperQuestionHeight(Question q, PaperFormat f,
   }
   if (showAnswer && q.answer.isNotEmpty) {
     h += 6 +
-        paperTextHeight(
-            formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${q.answer}'),
-            paperAnswerStyle(f),
-            colW - 34); // widget-এ উত্তর serial indent থেকে শুরু
+        paperAnswerTextHeight(
+            '${tr('উত্তর', 'Answer')}: ${q.answer}', f, colW - 34);
   }
   // নিচের ফাঁক (widget-এ bottom padding 10) + সামান্য safety।
   // Math widget এখন আসল মাপে মাপা হয় বলে আগের ৯% বাড়তি
@@ -907,6 +970,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
         style: style ?? stemStyle,
         textAlign: TextAlign.justify,
         exactStyle: true,
+        mathMaxWidth: paperColumnInnerWidth(f) - 62,
       );
 
   final (String stimulus, List<(String, String, String)> cqParts) =
@@ -1023,7 +1087,8 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                     height: paperAnswerLineHeight(f)),
                 textAlign: TextAlign.justify,
                 exactStyle: true,
-                answerSteps: true),
+                answerSteps: true,
+                mathMaxWidth: paperColumnInnerWidth(f) - 34),
           ),
       ],
     ),
@@ -1380,7 +1445,7 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
         h += rowH + (r > 0 ? 4 : 0);
       }
     case 'answer':
-      h = 6 + paperTextHeight(b.text, paperAnswerStyle(f), colW - 34);
+      h = 6 + paperAnswerTextHeight(b.text, f, colW - 34);
   }
   if (b.lastOfQuestion) h += 10;
   return h * 1.03 + b.spaceBefore + b.spaceAfter;
@@ -1644,7 +1709,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
   Widget justified(String text, {TextStyle? style}) => MathText(text,
       style: style ?? stemStyle,
       textAlign: TextAlign.justify,
-      exactStyle: true);
+      exactStyle: true,
+      mathMaxWidth: paperColumnInnerWidth(f) - 62);
   final Widget inner = switch (b.kind) {
     'heading' => Padding(
         padding: const EdgeInsets.only(top: 4, bottom: 8),
@@ -1706,7 +1772,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
                 height: paperAnswerLineHeight(f)),
             textAlign: TextAlign.justify,
             exactStyle: true,
-            answerSteps: true),
+            answerSteps: true,
+            mathMaxWidth: paperColumnInnerWidth(f) - 34),
       ),
     _ => LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
         final String tag = b.continuation ? '' : paperSourceTag(b.q, f);
@@ -1939,7 +2006,11 @@ Future<void> downloadPaperPdf(
 }) async {
   final Map<String, String> header =
       headerOverride ?? await _loadHeader(questions);
-  final PaperFormat format = await PaperFormat.load();
+  final PaperFormat loaded = await PaperFormat.load();
+  // উত্তরমালায় margin সবদিকে কমপক্ষে 0.5 inch (default-ও
+  // তাই) — paper-এর ছোট বাছাই উত্তরমালায় কাটবে না।
+  final PaperFormat format =
+      answerKeyOnly ? paperAnswerKeyFormat(loaded) : loaded;
   if (!context.mounted) return;
   await Navigator.of(context).push(
     MaterialPageRoute<void>(

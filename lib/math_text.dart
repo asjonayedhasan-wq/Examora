@@ -27,6 +27,7 @@ class MathText extends StatelessWidget {
     this.formula = false,
     this.exactStyle = false,
     this.answerSteps = false,
+    this.mathMaxWidth,
   });
 
   final String text;
@@ -50,6 +51,11 @@ class MathText extends StatelessWidget {
   /// ওপর-নিচে গায়ে না লাগে/কাটে না সেজন্য line height বেশি।
   final bool answerSteps;
 
+  /// কাগজের সরু কলাম: চওড়া matrix/determinant এই প্রস্থের
+  /// বেশি হলে অনুপাতে ছোট হয়ে কলামের ভেতরেই থাকবে, ডানদিকে
+  /// কেটে যাবে না (উত্তরমালা screenshot, ২০২৬-১২-২৪)।
+  final double? mathMaxWidth;
+
   @override
   Widget build(BuildContext context) {
     // চিত্র: [figure:...] থাকলে লেখার নিচে চিত্র দেখায়।
@@ -65,7 +71,8 @@ class MathText extends StatelessWidget {
                 style: style,
                 textAlign: textAlign,
                 exactStyle: exactStyle,
-                answerSteps: answerSteps),
+                answerSteps: answerSteps,
+                mathMaxWidth: mathMaxWidth),
           for (final String f in figs) QuestionFigure(f),
         ],
       );
@@ -120,7 +127,8 @@ class MathText extends StatelessWidget {
               style: style,
               textAlign: textAlign,
               exactStyle: exactStyle,
-              answerSteps: answerSteps));
+              answerSteps: answerSteps,
+              mathMaxWidth: mathMaxWidth));
         }
       }
       return Column(
@@ -176,6 +184,7 @@ class MathText extends StatelessWidget {
                   : effective.decoration,
             ),
             equationContext: formula ? true : null,
+            mathMaxWidth: mathMaxWidth,
           ),
       ]),
       maxLines: maxLines,
@@ -510,10 +519,10 @@ final Map<String, List<InlineSpan>> _mathSpanCache =
 const int _mathSpanCacheMax = 400;
 
 List<InlineSpan> mathSpans(String text, TextStyle style,
-    {bool? equationContext}) {
+    {bool? equationContext, double? mathMaxWidth}) {
   final String key = '${style.fontSize}|${style.color?.toARGB32()}|'
       '${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|'
-      '${style.fontFamily}|${style.height}|$equationContext|$text';
+      '${style.fontFamily}|${style.height}|$equationContext|${mathMaxWidth?.round()}|$text';
   final List<InlineSpan>? hit = _mathSpanCache.remove(key);
   if (hit != null) {
     _mathSpanCache[key] = hit; // সবচেয়ে নতুন হিসেবে রাখা
@@ -521,7 +530,9 @@ List<InlineSpan> mathSpans(String text, TextStyle style,
   }
   List<InlineSpan> spans;
   try {
-    spans = _Parser(text, style, equationContext: equationContext).parse();
+    spans = _Parser(text, style,
+            equationContext: equationContext, mathMaxWidth: mathMaxWidth)
+        .parse();
   } catch (_) {
     // Never throw on weird input — plain text is always acceptable.
     spans = [TextSpan(text: text, style: style)];
@@ -555,7 +566,8 @@ class _Item {
 }
 
 class _Parser {
-  _Parser(this.s, TextStyle style, {bool? equationContext})
+  _Parser(this.s, TextStyle style,
+      {bool? equationContext, this.mathMaxWidth})
       : equationContext =
             equationContext ?? (s.contains('=') || s.contains('%')),
         plainStyle = style.copyWith(fontSize: style.fontSize ?? 14),
@@ -570,6 +582,7 @@ class _Parser {
   /// (লম্ব/অতিভুজ) stacked হবে। Bracket-এর ভেতরেও এই
   /// context থাকে, নইলে (লাভ/ক্রয়মূল্য) slash থেকে যেত।
   final bool equationContext;
+  final double? mathMaxWidth;
   final TextStyle plainStyle;
   final double fontSize;
   late final TextStyle mathStyle;
@@ -1199,7 +1212,10 @@ class _Parser {
         // সরু কলামে (৩/৪ কলাম) বড় matrix কলামের চেয়ে চওড়া
         // হলে ডানদিকে উপচে কেটে যেত — এখন অনুপাতে ছোট হয়ে
         // কলামের ভেতরেই থাকে।
-        child: FittedBox(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxWidth: mathMaxWidth ?? double.infinity),
+          child: FittedBox(
           fit: BoxFit.scaleDown,
           child: IntrinsicHeight(
             child: Row(
@@ -1222,6 +1238,7 @@ class _Parser {
                 bracket(left: false),
               ],
             ),
+          ),
           ),
         ),
       ),

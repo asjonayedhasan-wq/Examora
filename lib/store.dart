@@ -346,6 +346,19 @@ class Store extends ChangeNotifier {
   /// Examelia watermark: default ON, শুধু Settings থেকে বদলানো যায়।
   bool watermarkEnabled = true;
 
+  /// উত্তরমালায় প্রশ্নের পাশে বোর্ডের নাম+সাল দেখাবে কিনা
+  /// (Settings → Exam Settings থেকে বদলানো যায়, default
+  /// চালু — আগের মতোই)। শুধু উত্তরমালায়; প্রশ্নপত্রের
+  /// board tag আগের format বাছাই অনুযায়ীই থাকবে।
+  bool answerKeyBoardName = true;
+
+  /// OMR Generate কোথায় দেখাবে (Settings → Exam Settings):
+  /// Home-এ সবসময় চালু (toggle নেই)। প্রশ্নপত্র/উত্তরমালা
+  /// preview আর সেভ করা সেটে default বন্ধ — চালু করলেই
+  /// ওই জায়গায় OMR বাটন আসবে (akter, ২০২৬-১২-২৪)।
+  bool omrInPaper = false;
+  bool omrInSavedSet = false;
+
   /// Self Test ইতিহাস (তারিখ/বিষয়/score/ভুল প্রশ্নের id)।
   List<Map<String, dynamic>> selfTestHistory = <Map<String, dynamic>>[];
 
@@ -380,6 +393,9 @@ class Store extends ChangeNotifier {
         ((j['fontScale'] as num?)?.toDouble() ?? fontScale).clamp(1.05, 1.65);
     language = (j['language'] ?? language).toString() == 'en' ? 'en' : 'bn';
     watermarkEnabled = j['watermark'] != false;
+    answerKeyBoardName = j['answerKeyBoardName'] != false;
+    omrInPaper = j['omrInPaper'] == true;
+    omrInSavedSet = j['omrInSavedSet'] == true;
   }
 
   Future<void> loadSettingsFast() async {
@@ -421,6 +437,9 @@ class Store extends ChangeNotifier {
             .clamp(1.05, 1.65);
         language = (j['language'] ?? language).toString() == 'en' ? 'en' : 'bn';
         watermarkEnabled = j['watermark'] != false;
+        answerKeyBoardName = j['answerKeyBoardName'] != false;
+        omrInPaper = j['omrInPaper'] == true;
+        omrInSavedSet = j['omrInSavedSet'] == true;
       }
       final String? lang = prefs.getString('examelia_language_v1');
       if (lang != null) language = lang == 'en' ? 'en' : 'bn';
@@ -430,6 +449,10 @@ class Store extends ChangeNotifier {
       if (font != null) fontScale = font.clamp(1.05, 1.65);
       final bool? wm = prefs.getBool('examelia_watermark_v1');
       if (wm != null) watermarkEnabled = wm;
+      final bool? akb = prefs.getBool('examelia_answer_key_board_v1');
+      if (akb != null) answerKeyBoardName = akb;
+      omrInPaper = prefs.getBool('examelia_omr_in_paper_v1') == true;
+      omrInSavedSet = prefs.getBool('examelia_omr_in_saved_set_v1') == true;
       final String? countsRaw = prefs.getString('examelia_home_counts_v1');
       if (countsRaw != null && countsRaw.isNotEmpty) {
         final Object? d = jsonDecode(countsRaw);
@@ -458,6 +481,9 @@ class Store extends ChangeNotifier {
           'fontScaleVersion': 4,
           'language': language,
           'watermark': watermarkEnabled,
+          'answerKeyBoardName': answerKeyBoardName,
+          'omrInPaper': omrInPaper,
+          'omrInSavedSet': omrInSavedSet,
         }),
       );
     } catch (_) {}
@@ -1093,6 +1119,9 @@ class Store extends ChangeNotifier {
         if (!_settingsDirty && !_settingsLoaded) {
           language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
           watermarkEnabled = j['watermark'] != false;
+          answerKeyBoardName = j['answerKeyBoardName'] != false;
+          omrInPaper = j['omrInPaper'] == true;
+          omrInSavedSet = j['omrInSavedSet'] == true;
         }
       } catch (_) {}
     }
@@ -1438,6 +1467,48 @@ class Store extends ChangeNotifier {
     return (true, added);
   }
 
+  /// সেভ করা সেট থেকে প্রশ্ন বাদ (akter ২০২৬-১২-২৪, held round):
+  /// সেটের ভেতর থেকেই remove; প্রশ্ন নিজে মুছবে না, শুধু এই
+  /// সেট থেকে যাবে। optionOrder-ও পরিষ্কার। ফেরত (ok, removed)।
+  Future<(bool, int)> removeQuestionsFromSet(
+      String setId, Iterable<String> questionIds) async {
+    final int at = sets.indexWhere((QuestionSet e) => e.id == setId);
+    if (at < 0) return (false, 0);
+    final QuestionSet old = sets[at];
+    final Set<String> drop = questionIds.toSet();
+    final List<String> kept =
+        old.questionIds.where((String id) => !drop.contains(id)).toList();
+    final int removed = old.questionIds.length - kept.length;
+    if (removed == 0) return (true, 0);
+    sets[at] = QuestionSet(
+      id: old.id,
+      name: old.name,
+      questionIds: kept,
+      createdAt: old.createdAt,
+      optionOrder: <String, List<int>>{
+        for (final MapEntry<String, List<int>> e in old.optionOrder.entries)
+          if (!drop.contains(e.key)) e.key: e.value,
+      },
+    );
+    notifyListeners();
+    bool ok = false;
+    try {
+      ok = await _saveSets().timeout(const Duration(seconds: 8));
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) _persistSetsInBackground();
+    return (true, removed);
+  }
+
+  /// id ধরে live সেট (add/remove-এর পর পুরনো copy নয়)।
+  QuestionSet? setById(String id) {
+    for (final QuestionSet e in sets) {
+      if (e.id == id) return e;
+    }
+    return null;
+  }
+
   final Set<String> deletedSetIds = <String>{};
 
   Future<void> deleteSet(String id) async {
@@ -1629,6 +1700,10 @@ class Store extends ChangeNotifier {
         await prefs.setString('examelia_theme_v1', themeName);
         await prefs.setDouble('examelia_font_v1', fontScale);
         await prefs.setBool('examelia_watermark_v1', watermarkEnabled);
+        await prefs.setBool(
+            'examelia_answer_key_board_v1', answerKeyBoardName);
+        await prefs.setBool('examelia_omr_in_paper_v1', omrInPaper);
+        await prefs.setBool('examelia_omr_in_saved_set_v1', omrInSavedSet);
         await prefs.setString(
           _settingsKey,
           jsonEncode(<String, dynamic>{
@@ -1637,6 +1712,9 @@ class Store extends ChangeNotifier {
             'fontScaleVersion': 4,
             'language': language,
             'watermark': watermarkEnabled,
+            'answerKeyBoardName': answerKeyBoardName,
+            'omrInPaper': omrInPaper,
+            'omrInSavedSet': omrInSavedSet,
           }),
         );
       } catch (_) {}
@@ -1658,6 +1736,24 @@ class Store extends ChangeNotifier {
 
   Future<void> setWatermark(bool on) async {
     watermarkEnabled = on;
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setAnswerKeyBoardName(bool on) async {
+    answerKeyBoardName = on;
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setOmrInPaper(bool on) async {
+    omrInPaper = on;
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setOmrInSavedSet(bool on) async {
+    omrInSavedSet = on;
     notifyListeners();
     await _saveSettings();
   }

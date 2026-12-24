@@ -1536,7 +1536,7 @@ class ClassPicker extends StatelessWidget {
 }
 
 void openSubjects(BuildContext context, int classNo, String division,
-    {bool makeMode = false, bool readMode = false}) {
+    {bool makeMode = false, bool readMode = false, String? targetSetId}) {
   // বিষয়ের তাক খোলার আগেই ওই ক্লাসের pack লোড শুরু।
   AuthController.instance.prefetchClass(classNo, division);
   Navigator.of(context).push(
@@ -1545,7 +1545,8 @@ void openSubjects(BuildContext context, int classNo, String division,
           classNo: classNo,
           division: division,
           makeMode: makeMode,
-          readMode: readMode),
+          readMode: readMode,
+          targetSetId: targetSetId),
     ),
   );
 }
@@ -2214,11 +2215,15 @@ class SubjectScreen extends StatefulWidget {
     required this.division,
     this.makeMode = false,
     this.readMode = false,
+    this.targetSetId,
   });
   final int classNo;
   final String division;
   final bool makeMode;
   final bool readMode;
+
+  /// সেভ করা সেটের ভেতর থেকে প্রশ্ন যোগ হলে সেই সেটের id।
+  final String? targetSetId;
 
   @override
   State<SubjectScreen> createState() => _SubjectScreenState();
@@ -2318,6 +2323,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
             subject: sub,
             makeMode: makeMode,
             readMode: readMode,
+            targetSetId: widget.targetSetId,
           ),
         ),
       );
@@ -2399,7 +2405,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
 /// সিলেক্ট করা থাকলে যেকোনো screen থেকে সেট বানানো যাবে —
 /// passage/chapter screen-এ সিলেকশন আটকে থাকবে না।
 Widget selectionCreateBar(BuildContext context,
-    {int? classNo, String? subject}) {
+    {int? classNo, String? subject, String? targetSetId}) {
   return ValueListenableBuilder<int>(
     valueListenable: Store.instance.selectionVersion,
     builder: (BuildContext context, int _, Widget? child) {
@@ -2436,10 +2442,14 @@ Widget selectionCreateBar(BuildContext context,
                 ),
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                      builder: (_) =>
-                          SortScreen(classNo: classNo, subject: subject)),
+                      builder: (_) => SortScreen(
+                          classNo: classNo,
+                          subject: subject,
+                          targetSetId: targetSetId)),
                 ),
-                child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
+                child: Text(targetSetId == null
+                    ? tr('সেট তৈরি করুন →', 'Create set →')
+                    : tr('এই সেটে যোগ করো →', 'Add to this set →')),
               ),
             ],
           ),
@@ -2457,12 +2467,14 @@ class ChapterShelfScreen extends StatelessWidget {
     required this.subject,
     this.makeMode = false,
     this.readMode = false,
+    this.targetSetId,
   });
   final int classNo;
   final String division;
   final String subject;
   final bool makeMode;
   final bool readMode;
+  final String? targetSetId;
 
   @override
   Widget build(BuildContext context) {
@@ -2503,6 +2515,7 @@ class ChapterShelfScreen extends StatelessWidget {
             subject: subject,
             chapter: chapter,
             makeMode: makeMode,
+            targetSetId: targetSetId,
           ),
         ));
       }
@@ -2510,7 +2523,8 @@ class ChapterShelfScreen extends StatelessWidget {
 
     return Scaffold(
       bottomNavigationBar: makeMode
-          ? selectionCreateBar(context, classNo: classNo, subject: subject)
+          ? selectionCreateBar(context,
+              classNo: classNo, subject: subject, targetSetId: targetSetId)
           : null,
       appBar: AppBar(
         leading: exameliaBackButton(context),
@@ -2784,6 +2798,7 @@ class QuestionScreen extends StatefulWidget {
     required this.subject,
     this.chapter = '',
     this.makeMode = false,
+    this.targetSetId,
   });
   final int classNo;
   final String division;
@@ -2793,6 +2808,7 @@ class QuestionScreen extends StatefulWidget {
   /// true = প্রশ্ন বানানোর মোড: সিলেক্ট বক্স, প্রশ্ন যোগ/edit, সেট তৈরি।
   /// false = প্র্যাকটিস/পড়ার মোড: শুধু প্রশ্ন, নিচে উত্তর (সিলেক্ট নেই)।
   final bool makeMode;
+  final String? targetSetId;
 
   @override
   State<QuestionScreen> createState() => _QuestionScreenState();
@@ -4368,11 +4384,16 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                   Navigator.of(context).push(
                                     MaterialPageRoute<void>(
                                       builder: (_) => SortScreen(
-                                          classNo: _classNo, subject: _subject),
+                                          classNo: _classNo,
+                                          subject: _subject,
+                                          targetSetId: widget.targetSetId),
                                     ),
                                   );
                                 },
-                          child: Text(tr('সেট তৈরি করুন →', 'Create set →')),
+                          child: Text(widget.targetSetId == null
+                              ? tr('সেট তৈরি করুন →', 'Create set →')
+                              : tr('এই সেটে যোগ করো →',
+                                  'Add to this set →')),
                         ),
                       ],
                     ),
@@ -4525,7 +4546,8 @@ Widget markupToolbar(TextEditingController controller) {
   );
 }
 
-Widget questionStemBlock(int number, Question q, TextStyle style) {
+Widget questionStemBlock(int number, Question q, TextStyle style,
+    {bool showSourceTag = true}) {
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: <Widget>[
@@ -4537,7 +4559,7 @@ Widget questionStemBlock(int number, Question q, TextStyle style) {
             style: style.copyWith(fontWeight: FontWeight.w800),
           ),
           const Spacer(),
-          if (questionSourceTag(q).isNotEmpty)
+          if (showSourceTag && questionSourceTag(q).isNotEmpty)
             Flexible(
               child: Text(
                 questionSourceTag(q),
@@ -5417,12 +5439,16 @@ Future<QuestionSet?> pickSavedSet(
 
 /// সিলেক্ট করা প্রশ্ন সাজানো + নাম দিয়ে সেট সেভ করা।
 class SortScreen extends StatefulWidget {
-  const SortScreen({super.key, this.classNo, this.subject});
+  const SortScreen({super.key, this.classNo, this.subject, this.targetSetId});
 
   /// কোন class+subject draft সাজানো হবে। না দিলে সবশেষে
   /// ছোঁয়া draft — অন্য ক্লাসের প্রশ্ন এখানে মিশবে না।
   final int? classNo;
   final String? subject;
+
+  /// সেভ করা সেটের ভেতর থেকে এলে সরাসরি ওই সেটেই যোগ হবে,
+  /// আবার সেট বাছতে হবে না।
+  final String? targetSetId;
   @override
   State<SortScreen> createState() => _SortScreenState();
 }
@@ -6049,8 +6075,12 @@ class _SortScreenState extends State<SortScreen> {
               tr('কোনো প্রশ্ন সিলেক্ট করা হয়নি', 'No questions selected'))));
       return;
     }
-    final QuestionSet? target = await pickSavedSet(context,
-        title: tr('কোন সেটে যোগ করবে?', 'Add to which set?'));
+    final QuestionSet? preset = widget.targetSetId == null
+        ? null
+        : Store.instance.setById(widget.targetSetId!);
+    final QuestionSet? target = preset ??
+        await pickSavedSet(context,
+            title: tr('কোন সেটে যোগ করবে?', 'Add to which set?'));
     if (target == null || !mounted) return;
     _saving = true;
     final (bool ok, int added) = await Store.instance
@@ -6068,9 +6098,15 @@ class _SortScreenState extends State<SortScreen> {
         .questionIds
         .length;
     Store.instance.clearSelected(classNo: _scopeClass, subject: _scopeSubject);
-    exameliaTab.value = 3;
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
+    if (preset != null) {
+      // সেটের ভেতর থেকে এসেছিল — ওই সেটেই ফিরে যাও।
+      Navigator.of(context).popUntil(
+          (Route<dynamic> r) => r.settings.name == 'saved-set-view' || r.isFirst);
+    } else {
+      exameliaTab.value = 3;
+      Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
+    }
     messenger.showSnackBar(SnackBar(
         content: Text(added == 0
             ? tr(
@@ -6370,8 +6406,9 @@ class _SortScreenState extends State<SortScreen> {
                     child: OutlinedButton.icon(
                       onPressed: _addToExistingSet,
                       icon: const Icon(Icons.playlist_add),
-                      label:
-                          Text(tr('আগের সেটে যোগ করো', 'Add to a saved set')),
+                      label: Text(widget.targetSetId == null
+                          ? tr('আগের সেটে যোগ করো', 'Add to a saved set')
+                          : tr('এই সেটে যোগ করো', 'Add to this set')),
                     ),
                   ),
                 ],
@@ -6566,6 +6603,8 @@ class _SavedTabState extends State<SavedTab> {
                       onTap: () {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
+                            settings:
+                                const RouteSettings(name: 'saved-set-view'),
                             builder: (_) => SetViewScreen(set: set),
                           ),
                         );
@@ -6591,7 +6630,70 @@ class SetViewScreen extends StatefulWidget {
 }
 
 class _SetViewScreenState extends State<SetViewScreen> {
-  QuestionSet get set => widget.set;
+  /// সবসময় live সেট — add/remove-এর পর পুরনো copy দেখাবে না।
+  QuestionSet get set =>
+      Store.instance.setById(widget.set.id) ?? widget.set;
+
+  void _openAddQuestions() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            leading: exameliaBackButton(context),
+            title: Text(tr('“${set.name}”-এ প্রশ্ন যোগ করো',
+                'Add questions to “${set.name}”')),
+          ),
+          body: ClassPicker(
+            buttonText: tr('বিষয় বেছে প্রশ্ন সিলেক্ট করো →',
+                'Choose a subject and select questions →'),
+            onContinue: (int c, String d) => openSubjects(context, c, d,
+                makeMode: true, targetSetId: set.id),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _removeQuestion(Question q) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext c) => AlertDialog(
+        title: Text(tr('সেট থেকে বাদ দেবে?', 'Remove from set?')),
+        content: Text(tr(
+            'প্রশ্নটা শুধু “${set.name}” সেট থেকে বাদ যাবে, প্রশ্ন মুছবে না।',
+            'This question will only leave the “${set.name}” set; it will not be deleted.')),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: Text(tr('না', 'No')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(true),
+            child: Text(tr('হ্যাঁ, বাদ দাও', 'Yes, remove')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final (bool saved, int removed) =
+        await Store.instance.removeQuestionsFromSet(set.id, <String>[q.id]);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(saved && removed > 0
+            ? tr('সেট থেকে বাদ গেছে', 'Removed from set')
+            : tr('বাদ দেওয়া সেভ হয়নি — আবার চেষ্টা করো',
+                'Removal could not be saved — please try again')),
+        action: saved && removed > 0
+            ? SnackBarAction(
+                label: tr('ফিরিয়ে আনো', 'Undo'),
+                onPressed: () =>
+                    Store.instance.addQuestionsToSet(set.id, <String>[q.id]),
+              )
+            : null,
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -6615,6 +6717,22 @@ class _SetViewScreenState extends State<SetViewScreen> {
             leading: exameliaBackButton(context),
             title: Text(set.name),
             actions: <Widget>[
+              IconButton(
+                tooltip: tr('প্রশ্ন যোগ করো', 'Add questions'),
+                icon: Icon(Icons.playlist_add),
+                onPressed: _openAddQuestions,
+              ),
+              // OMR সেভ করা সেটে default বন্ধ — Settings →
+              // Exam Settings থেকে চালু করলেই আসবে।
+              if (Store.instance.omrInSavedSet)
+                IconButton(
+                  tooltip: tr('OMR Generate', 'OMR Generate'),
+                  icon: Icon(Icons.radio_button_checked),
+                  onPressed: omrPaperMcqCount(list) == 0
+                      ? null
+                      : () => showOmrGenerate(context,
+                          paperQuestions: list, title: set.name),
+                ),
               IconButton(
                 tooltip: tr('PDF Download', 'Download PDF'),
                 icon: Icon(Icons.download_outlined),
@@ -6671,20 +6789,48 @@ class _SetViewScreenState extends State<SetViewScreen> {
               Expanded(
                 child: list.isEmpty
                     ? Center(
-                        child: Text(
-                          tr('এই সেটে এখন কোনো প্রশ্ন নেই',
-                              'This set has no questions now'),
-                          style: TextStyle(color: kMuted),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              tr('এই সেটে এখন কোনো প্রশ্ন নেই',
+                                  'This set has no questions now'),
+                              style: TextStyle(color: kMuted),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              onPressed: _openAddQuestions,
+                              icon: const Icon(Icons.playlist_add),
+                              label: Text(
+                                  tr('প্রশ্ন যোগ করো', 'Add questions')),
+                            ),
+                          ],
                         ),
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.all(16),
                         itemCount: list.length,
                         itemBuilder: (BuildContext context, int i) {
-                          return QuestionCard(
-                              question: list[i],
-                              number: i + 1,
-                              showAnswer: false);
+                          return Stack(
+                            children: <Widget>[
+                              QuestionCard(
+                                  question: list[i],
+                                  number: i + 1,
+                                  showAnswer: false),
+                              Positioned(
+                                top: 2,
+                                right: 2,
+                                child: IconButton(
+                                  tooltip: tr('সেট থেকে বাদ দাও',
+                                      'Remove from set'),
+                                  icon: Icon(Icons.remove_circle_outline,
+                                      color: kMuted, size: 20),
+                                  onPressed: () =>
+                                      _removeQuestion(list[i]),
+                                ),
+                              ),
+                            ],
+                          );
                         },
                       ),
               ),
@@ -6729,6 +6875,33 @@ class _SetViewScreenState extends State<SetViewScreen> {
                         label: Text(tr('উত্তরমালা', 'Answer key')),
                       ),
                     ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _openAddQuestions,
+                        icon: const Icon(Icons.playlist_add),
+                        label: Text(tr('প্রশ্ন যোগ করো', 'Add questions')),
+                      ),
+                    ),
+                    if (Store.instance.omrInSavedSet) ...<Widget>[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: omrPaperMcqCount(list) == 0
+                              ? null
+                              : () => showOmrGenerate(context,
+                                  paperQuestions: list, title: set.name),
+                          icon: const Icon(Icons.radio_button_checked),
+                          label: Text(tr('OMR Generate', 'OMR Generate')),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -8104,23 +8277,28 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                     label: Text(tr('Print করো', 'Print')),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: widget.questions
-                            .where((Question q) => q.type == 'mcq')
-                            .isEmpty
-                        ? null
-                        : () => showOmrGenerate(context,
-                            fixedCount: widget.questions
-                                .where((Question q) => q.type == 'mcq')
-                                .length,
-                            paperQuestions: widget.questions,
-                            title: widget.title),
-                    icon: const Icon(Icons.radio_button_checked),
-                    label: Text(tr('OMR Generate', 'OMR Generate')),
+                // OMR প্রশ্নপত্র/উত্তরমালায় default বন্ধ —
+                // Settings → Exam Settings থেকে চালু করলেই
+                // আসবে। Home-এর OMR সবসময় চালু।
+                if (Store.instance.omrInPaper) ...<Widget>[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: widget.questions
+                              .where((Question q) => q.type == 'mcq')
+                              .isEmpty
+                          ? null
+                          : () => showOmrGenerate(context,
+                              fixedCount: widget.questions
+                                  .where((Question q) => q.type == 'mcq')
+                                  .length,
+                              paperQuestions: widget.questions,
+                              title: widget.title),
+                      icon: const Icon(Icons.radio_button_checked),
+                      label: Text(tr('OMR Generate', 'OMR Generate')),
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 8),
@@ -8365,7 +8543,11 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                             n,
                             q,
                             TextStyle(
-                                color: kInk, fontSize: 16.5, height: 1.45)),
+                                color: kInk, fontSize: 16.5, height: 1.45),
+                            // Settings → Exam Settings toggle:
+                            // উত্তরমালায় বোর্ডের নাম দেখাবে কিনা।
+                            showSourceTag:
+                                Store.instance.answerKeyBoardName),
                         const SizedBox(height: 6),
                         MathText(
                             q.answer.isEmpty
@@ -8574,223 +8756,107 @@ class QuickActions extends StatelessWidget {
 }
 
 /// Settings — ফন্ট ছোট-বড়, White / Dark / AMOLED mode।
+/// Settings category অনুযায়ী সাজানো (akter, ২০২৬-১২-২৪):
+/// সাধারণ, Exam Settings, Privacy, About — category-তে tap
+/// করলে ভেতরের setting-গুলো খোলে। আগের সব item-ই আছে,
+/// শুধু category-র ভেতরে গোছানো।
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget categoryTile(IconData icon, String title, String sub,
+        Widget Function() page) {
+      return Card(
+        child: ListTile(
+          leading: CircleAvatar(
+            backgroundColor: kSoft,
+            child: Icon(icon, color: kPrimary),
+          ),
+          title: Text(title,
+              style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+          subtitle: Text(sub),
+          trailing: Icon(Icons.chevron_right, color: kMuted),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => page()),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+          leading: exameliaBackButton(context), title: const Text('Settings')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: <Widget>[
+              categoryTile(
+                Icons.tune,
+                tr('সাধারণ', 'General'),
+                tr('ভাষা, Theme, ফন্টের আকার', 'Language, theme, font size'),
+                () => _SettingsCategoryScreen(
+                  title: tr('সাধারণ', 'General'),
+                  children: _generalSettings,
+                ),
+              ),
+              categoryTile(
+                Icons.assignment_outlined,
+                tr('Exam Settings (পরীক্ষার সেটিংস)', 'Exam Settings'),
+                tr('প্রশ্নপত্র, উত্তরমালা, watermark',
+                    'Question paper, answer key, watermark'),
+                () => _SettingsCategoryScreen(
+                  title: tr('Exam Settings', 'Exam Settings'),
+                  children: _examSettings,
+                ),
+              ),
+              categoryTile(
+                Icons.lock_outline,
+                'Privacy',
+                tr('Password বদলাও', 'Change password'),
+                () => _SettingsCategoryScreen(
+                  title: 'Privacy',
+                  children: _privacySettings,
+                ),
+              ),
+              categoryTile(
+                Icons.info_outline,
+                'About',
+                'Examelia',
+                () => const _SettingsCategoryScreen(
+                  title: 'About',
+                  children: _aboutSettings,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsCategoryScreen extends StatelessWidget {
+  const _SettingsCategoryScreen({required this.title, required this.children});
+  final String title;
+  final List<Widget> Function(BuildContext context, Store store) children;
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: Store.instance,
       builder: (BuildContext context, Widget? child) {
-        final Store store = Store.instance;
-        Widget themeTile(
-            String value, String title, String sub, IconData icon) {
-          final bool on = store.themeName == value;
-          return Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: on ? kAmberSoft : kSoft,
-                child: Icon(icon, color: on ? kAmber : kPrimary),
-              ),
-              title: Text(title,
-                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-              subtitle: Text(sub),
-              trailing: on
-                  ? Icon(Icons.check_circle, color: kPrimary)
-                  : Icon(Icons.circle_outlined, color: kMuted),
-              onTap: () => store.setTheme(value),
-            ),
-          );
-        }
-
-        Widget languageTile(String value, String title, String sub) {
-          final bool on = store.language == value;
-          return Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: on ? kAmberSoft : kSoft,
-                child: Icon(Icons.language, color: on ? kAmber : kPrimary),
-              ),
-              title: Text(title,
-                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-              subtitle: Text(sub),
-              trailing: on
-                  ? Icon(Icons.check_circle, color: kPrimary)
-                  : Icon(Icons.circle_outlined, color: kMuted),
-              onTap: () => store.setLanguage(value),
-            ),
-          );
-        }
-
         return Scaffold(
           appBar: AppBar(
-              leading: exameliaBackButton(context),
-              title: const Text('Settings')),
+              leading: exameliaBackButton(context), title: Text(title)),
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: ListView(
                 padding: const EdgeInsets.all(16),
-                children: <Widget>[
-                  SectionTitle(tr('ভাষা', 'Language')),
-                  languageTile('bn', 'বাংলা',
-                      tr('অ্যাপের লেখা বাংলায়', 'App text in Bengali')),
-                  languageTile('en', 'English',
-                      tr('অ্যাপের লেখা English-এ', 'App text in English')),
-                  SectionTitle(tr('Theme (রঙের mode)', 'Theme')),
-                  themeTile(
-                      'white',
-                      'White mode',
-                      tr('নরম cream পটভূমি, দিনের বেলা পড়ার জন্য',
-                          'Soft cream background, for daytime reading'),
-                      Icons.light_mode),
-                  themeTile(
-                      'dark',
-                      'Dark mode',
-                      tr('গাঢ় সবুজ-কালো, চোখে আরাম',
-                          'Deep green-black, easy on the eyes'),
-                      Icons.dark_mode),
-                  themeTile(
-                      'amoled',
-                      'AMOLED mode',
-                      tr('একদম কালো, ব্যাটারি সাশ্রয়ী',
-                          'Pure black, saves battery'),
-                      Icons.brightness_1),
-                  SectionTitle(tr('ফন্টের আকার', 'Font size')),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              IconButton(
-                                tooltip:
-                                    tr('ফন্ট ছোট করো', 'Decrease font size'),
-                                icon: const Icon(Icons.text_decrease),
-                                onPressed: () =>
-                                    store.setFontScale(store.fontScale - 0.05),
-                              ),
-                              Expanded(
-                                child: Slider(
-                                  value: store.fontScale,
-                                  min: 1.05,
-                                  max: 1.65,
-                                  divisions: 12,
-                                  activeColor: kPrimary,
-                                  label: '${(store.fontScale * 100).round()}%',
-                                  onChanged: (double v) =>
-                                      store.setFontScale(v),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip:
-                                    tr('ফন্ট বড় করো', 'Increase font size'),
-                                icon: const Icon(Icons.text_increase),
-                                onPressed: () =>
-                                    store.setFontScale(store.fontScale + 0.05),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          MathText(
-                            tr('নমুনা: x² + 1/x² = 7 হলে, x³ + 1/x³ এর মান কত? ',
-                                    'Sample: if x² + 1/x² = 7, what is x³ + 1/x³? ') +
-                                tr('√(16/9) আর 5/√3', '√(16/9) and 5/√3'),
-                            style: TextStyle(fontSize: 15, color: kInk),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  SectionTitle(tr('প্রশ্নপত্র', 'Question paper')),
-                  Card(
-                    child: ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: kSoft,
-                        child: Icon(Icons.edit_note, color: kPrimary),
-                      ),
-                      title: Text(tr('Header edit করো', 'Edit header'),
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700, color: kInk)),
-                      subtitle: Text(tr(
-                          'প্রতিষ্ঠান, পরীক্ষা, বিষয়, সময়, পূর্ণমান, তারিখ, নির্দেশনা — কোন লাইন দেখাবে বেছে নাও',
-                          'Institution, exam, subject, time, full marks, date, instructions — choose which lines to show')),
-                      trailing: Icon(Icons.chevron_right, color: kMuted),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                            builder: (_) => const HeaderEditorScreen()),
-                      ),
-                    ),
-                  ),
-                  Card(
-                    child: SwitchListTile(
-                      secondary: CircleAvatar(
-                        backgroundColor: kAmberSoft,
-                        child: Icon(Icons.branding_watermark, color: kAmber),
-                      ),
-                      title: Text('Examelia watermark',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700, color: kInk)),
-                      subtitle: Text(tr(
-                          'প্রশ্নপত্রে হালকা Examelia watermark (default চালু)। শুধু এখান থেকেই বদলানো যায়।',
-                          'Light Examelia watermark on papers (on by default). Change it only here.')),
-                      value: store.watermarkEnabled,
-                      activeThumbColor: kPrimary,
-                      onChanged: (bool v) => store.setWatermark(v),
-                    ),
-                  ),
-                  SectionTitle('Privacy'),
-                  Card(
-                    child: ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: kSoft,
-                        child: Icon(Icons.lock_outline, color: kPrimary),
-                      ),
-                      title: Text(tr('Password বদলাও', 'Change password'),
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700, color: kInk)),
-                      subtitle: Text(tr(
-                          'বর্তমান password দিয়ে নতুন password set করো',
-                          'Set a new password using your current password')),
-                      trailing: Icon(Icons.chevron_right, color: kMuted),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                            builder: (_) => const PrivacyScreen()),
-                      ),
-                    ),
-                  ),
-                  SectionTitle('About'),
-                  Card(
-                    child: ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: kAmberSoft,
-                        child: Icon(Icons.school, color: kAmber),
-                      ),
-                      title: Text('Examelia',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700, color: kInk)),
-                      subtitle: Text(tr(
-                              'Offline প্রশ্ন সেট বানানো ও প্র্যাকটিস অ্যাপ। ',
-                              'Offline question set maker and practice app. ') +
-                          tr('তোমার সেট আর অগ্রগতি তোমার account-এ সেভ থাকে।',
-                              'Your sets and progress stay saved in your account.')),
-                    ),
-                  ),
-                  // Developer information (akter, ২০২৬-১২-২১)।
-                  Card(
-                    child: ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: kSoft,
-                        child: Icon(Icons.developer_mode, color: kPrimary),
-                      ),
-                      title: Text(tr('Developer', 'Developer'),
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700, color: kInk)),
-                      subtitle: const Text('asjonayedhasan@gmail.com'),
-                    ),
-                  ),
-                ],
+                children: children(context, Store.instance),
               ),
             ),
           ),
@@ -8799,6 +8865,280 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 }
+
+List<Widget> _generalSettings(BuildContext context, Store store) {
+  Widget themeTile(String value, String title, String sub, IconData icon) {
+    final bool on = store.themeName == value;
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: on ? kAmberSoft : kSoft,
+          child: Icon(icon, color: on ? kAmber : kPrimary),
+        ),
+        title: Text(title,
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(sub),
+        trailing: on
+            ? Icon(Icons.check_circle, color: kPrimary)
+            : Icon(Icons.circle_outlined, color: kMuted),
+        onTap: () => store.setTheme(value),
+      ),
+    );
+  }
+
+  Widget languageTile(String value, String title, String sub) {
+    final bool on = store.language == value;
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: on ? kAmberSoft : kSoft,
+          child: Icon(Icons.language, color: on ? kAmber : kPrimary),
+        ),
+        title: Text(title,
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(sub),
+        trailing: on
+            ? Icon(Icons.check_circle, color: kPrimary)
+            : Icon(Icons.circle_outlined, color: kMuted),
+        onTap: () => store.setLanguage(value),
+      ),
+    );
+  }
+
+  return <Widget>[
+    SectionTitle(tr('ভাষা', 'Language')),
+    languageTile(
+        'bn', 'বাংলা', tr('অ্যাপের লেখা বাংলায়', 'App text in Bengali')),
+    languageTile(
+        'en', 'English', tr('অ্যাপের লেখা English-এ', 'App text in English')),
+    SectionTitle(tr('Theme (রঙের mode)', 'Theme')),
+    themeTile(
+        'white',
+        'White mode',
+        tr('নরম cream পটভূমি, দিনের বেলা পড়ার জন্য',
+            'Soft cream background, for daytime reading'),
+        Icons.light_mode),
+    themeTile(
+        'dark',
+        'Dark mode',
+        tr('গাঢ় সবুজ-কালো, চোখে আরাম',
+            'Deep green-black, easy on the eyes'),
+        Icons.dark_mode),
+    themeTile(
+        'amoled',
+        'AMOLED mode',
+        tr('একদম কালো, ব্যাটারি সাশ্রয়ী', 'Pure black, saves battery'),
+        Icons.brightness_1),
+    SectionTitle(tr('ফন্টের আকার', 'Font size')),
+    Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                IconButton(
+                  tooltip: tr('ফন্ট ছোট করো', 'Decrease font size'),
+                  icon: const Icon(Icons.text_decrease),
+                  onPressed: () => store.setFontScale(store.fontScale - 0.05),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: store.fontScale,
+                    min: 1.05,
+                    max: 1.65,
+                    divisions: 12,
+                    activeColor: kPrimary,
+                    label: '${(store.fontScale * 100).round()}%',
+                    onChanged: (double v) => store.setFontScale(v),
+                  ),
+                ),
+                IconButton(
+                  tooltip: tr('ফন্ট বড় করো', 'Increase font size'),
+                  icon: const Icon(Icons.text_increase),
+                  onPressed: () => store.setFontScale(store.fontScale + 0.05),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            MathText(
+              tr('নমুনা: x² + 1/x² = 7 হলে, x³ + 1/x³ এর মান কত? ',
+                      'Sample: if x² + 1/x² = 7, what is x³ + 1/x³? ') +
+                  tr('√(16/9) আর 5/√3', '√(16/9) and 5/√3'),
+              style: TextStyle(fontSize: 15, color: kInk),
+            ),
+          ],
+        ),
+      ),
+    ),
+  ];
+}
+
+List<Widget> _examSettings(BuildContext context, Store store) {
+  return <Widget>[
+    SectionTitle(tr('প্রশ্নপত্র', 'Question paper')),
+    Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: kSoft,
+          child: Icon(Icons.edit_note, color: kPrimary),
+        ),
+        title: Text(tr('Header edit করো', 'Edit header'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+            'প্রতিষ্ঠান, পরীক্ষা, বিষয়, সময়, পূর্ণমান, তারিখ, নির্দেশনা — কোন লাইন দেখাবে বেছে নাও',
+            'Institution, exam, subject, time, full marks, date, instructions — choose which lines to show')),
+        trailing: Icon(Icons.chevron_right, color: kMuted),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+              builder: (_) => const HeaderEditorScreen()),
+        ),
+      ),
+    ),
+    Card(
+      child: SwitchListTile(
+        secondary: CircleAvatar(
+          backgroundColor: kAmberSoft,
+          child: Icon(Icons.branding_watermark, color: kAmber),
+        ),
+        title: Text('Examelia watermark',
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+            'প্রশ্নপত্রে হালকা Examelia watermark (default চালু)। শুধু এখান থেকেই বদলানো যায়।',
+            'Light Examelia watermark on papers (on by default). Change it only here.')),
+        value: store.watermarkEnabled,
+        activeThumbColor: kPrimary,
+        onChanged: (bool v) => store.setWatermark(v),
+      ),
+    ),
+    SectionTitle(tr('উত্তরমালা', 'Answer key')),
+    Card(
+      child: SwitchListTile(
+        secondary: CircleAvatar(
+          backgroundColor: kSoft,
+          child: Icon(Icons.fact_check_outlined, color: kPrimary),
+        ),
+        title: Text(
+            tr('উত্তরমালায় বোর্ডের নাম দেখাও',
+                'Show board name in answer key'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+            'উত্তরমালায় (screen + PDF) প্রশ্নের পাশে বোর্ডের নাম ও সাল (default চালু)। বন্ধ করলে উত্তরমালায় বোর্ডের নাম আসবে না; প্রশ্নপত্র আগের মতোই থাকবে।',
+            'Board name and year beside questions in the answer key (screen + PDF, on by default). Off hides it in the answer key only; the question paper stays as before.')),
+        value: store.answerKeyBoardName,
+        activeThumbColor: kPrimary,
+        onChanged: (bool v) => store.setAnswerKeyBoardName(v),
+      ),
+    ),
+    SectionTitle(tr('OMR শিট', 'OMR sheet')),
+    Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: kSoft,
+          child: Icon(Icons.radio_button_checked, color: kPrimary),
+        ),
+        title: Text(tr('Home-এ OMR শিট', 'OMR sheet on Home'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+            'Home-এর OMR সবসময় চালু থাকবে — এটা বন্ধ করা যায় না।',
+            'OMR on Home is always on — it cannot be turned off.')),
+        trailing: Icon(Icons.check_circle, color: kPrimary),
+      ),
+    ),
+    Card(
+      child: SwitchListTile(
+        secondary: CircleAvatar(
+          backgroundColor: kSoft,
+          child: Icon(Icons.description_outlined, color: kPrimary),
+        ),
+        title: Text(
+            tr('প্রশ্নপত্র/উত্তরমালায় OMR Generate',
+                'OMR Generate in paper/answer key'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+            'প্রশ্নপত্র preview-তে OMR Generate বাটন (default বন্ধ)।',
+            'OMR Generate button in the question paper preview (off by default).')),
+        value: store.omrInPaper,
+        activeThumbColor: kPrimary,
+        onChanged: (bool v) => store.setOmrInPaper(v),
+      ),
+    ),
+    Card(
+      child: SwitchListTile(
+        secondary: CircleAvatar(
+          backgroundColor: kSoft,
+          child: Icon(Icons.bookmark_outline, color: kPrimary),
+        ),
+        title: Text(
+            tr('সেভ করা সেটে OMR Generate',
+                'OMR Generate in saved sets'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+            'সেভ করা সেটের ভেতরে OMR Generate বাটন (default বন্ধ)।',
+            'OMR Generate button inside a saved set (off by default).')),
+        value: store.omrInSavedSet,
+        activeThumbColor: kPrimary,
+        onChanged: (bool v) => store.setOmrInSavedSet(v),
+      ),
+    ),
+  ];
+}
+
+List<Widget> _privacySettings(BuildContext context, Store store) {
+  return <Widget>[
+    SectionTitle('Privacy'),
+    Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: kSoft,
+          child: Icon(Icons.lock_outline, color: kPrimary),
+        ),
+        title: Text(tr('Password বদলাও', 'Change password'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr('বর্তমান password দিয়ে নতুন password set করো',
+            'Set a new password using your current password')),
+        trailing: Icon(Icons.chevron_right, color: kMuted),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
+        ),
+      ),
+    ),
+  ];
+}
+
+List<Widget> _aboutSettings(BuildContext context, Store store) {
+  return <Widget>[
+    SectionTitle('About'),
+    Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: kAmberSoft,
+          child: Icon(Icons.school, color: kAmber),
+        ),
+        title: Text('Examelia',
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+                'Offline প্রশ্ন সেট বানানো ও প্র্যাকটিস অ্যাপ। ',
+                'Offline question set maker and practice app. ') +
+            tr('তোমার সেট আর অগ্রগতি তোমার account-এ সেভ থাকে।',
+                'Your sets and progress stay saved in your account.')),
+      ),
+    ),
+    // Developer information (akter, ২০২৬-১২-২১)।
+    Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: kSoft,
+          child: Icon(Icons.developer_mode, color: kPrimary),
+        ),
+        title: Text(tr('Developer', 'Developer'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: const Text('asjonayedhasan@gmail.com'),
+      ),
+    ),
+  ];
+}
+
 
 /// Privacy — বর্তমান password যাচাই করে password বদলানো।
 class PrivacyScreen extends StatefulWidget {
