@@ -355,6 +355,7 @@ class Store extends ChangeNotifier {
   String language = 'bn'; // নতুন user/first open: বাংলা default
   bool _settingsDirty = false;
   bool _settingsLoaded = false;
+  Map<String, int> cachedHomeCounts = <String, int>{};
 
   /// Settings শুধু (ভাষা/theme/font/watermark) app শুরুর আগেই
   /// দ্রুত পড়া — পুরো question cache load-এর অপেক্ষায় ভাষা
@@ -368,8 +369,7 @@ class Store extends ChangeNotifier {
       await prefs.reload();
       final String? raw = prefs.getString(_settingsKey);
       if (raw != null && raw.isNotEmpty) {
-        final Map<String, dynamic> j =
-            jsonDecode(raw) as Map<String, dynamic>;
+        final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
         themeName = (j['theme'] ?? themeName).toString();
         fontScale = ((j['fontScale'] as num?)?.toDouble() ?? fontScale)
             .clamp(1.05, 1.65);
@@ -384,6 +384,15 @@ class Store extends ChangeNotifier {
       if (font != null) fontScale = font.clamp(1.05, 1.65);
       final bool? wm = prefs.getBool('examelia_watermark_v1');
       if (wm != null) watermarkEnabled = wm;
+      final String? countsRaw = prefs.getString('examelia_home_counts_v1');
+      if (countsRaw != null && countsRaw.isNotEmpty) {
+        final Object? d = jsonDecode(countsRaw);
+        if (d is Map)
+          cachedHomeCounts = <String, int>{
+            for (final e in d.entries)
+              if (e.value is num) '${e.key}': (e.value as num).toInt()
+          };
+      }
     } catch (_) {}
     currentPalette = paletteFor(themeName);
     _settingsLoaded = true;
@@ -997,8 +1006,7 @@ class Store extends ChangeNotifier {
         }
         fontMigrated = fontVersion < 4;
         if (!_settingsDirty && !_settingsLoaded) {
-          language =
-              (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
+          language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
           watermarkEnabled = j['watermark'] != false;
         }
       } catch (_) {}

@@ -369,9 +369,8 @@ List<int?> paginationWindow(int current, int totalPages, {int slots = 9}) {
   if (totalPages <= s) {
     return List<int?>.generate(totalPages, (int i) => i + 1);
   }
-  final int cur = current < 1
-      ? 1
-      : (current > totalPages ? totalPages : current);
+  final int cur =
+      current < 1 ? 1 : (current > totalPages ? totalPages : current);
   // শুরুর দিকে: 1..(s-2) … শেষ।
   if (cur <= s - 4) {
     return <int?>[
@@ -827,8 +826,7 @@ class AuthController extends ChangeNotifier {
         anyReadOk = true;
         cachedSignedIn = cachedSignedIn || (flag ?? false);
         _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
-        _setupPendingUid ??=
-            await asyncPrefs.getString(_setupPendingKey);
+        _setupPendingUid ??= await asyncPrefs.getString(_setupPendingKey);
         final String? s1 = await asyncPrefs.getString(kPersistSessionKey);
         final String? s2 = await asyncPrefs.getString(_sessionBackupKey);
         _hasStoredSession = _hasStoredSession ||
@@ -1005,9 +1003,7 @@ class AuthController extends ChangeNotifier {
       _initJob = null;
       await loadCachedSignedIn();
       if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
-        phase = setupPending
-            ? AuthPhase.needsProfileSetup
-            : AuthPhase.signedIn;
+        phase = setupPending ? AuthPhase.needsProfileSetup : AuthPhase.signedIn;
         notifyListeners();
         _recoverRetryTimer?.cancel();
         _recoverRetryTimer = Timer(const Duration(seconds: 30), () {
@@ -1126,9 +1122,8 @@ class AuthController extends ChangeNotifier {
           await loadCachedSignedInFast();
         }
         if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
-          phase = setupPending
-              ? AuthPhase.needsProfileSetup
-              : AuthPhase.signedIn;
+          phase =
+              setupPending ? AuthPhase.needsProfileSetup : AuthPhase.signedIn;
           notifyListeners();
           _scheduleRecoverRetry();
           return;
@@ -1536,9 +1531,7 @@ class AuthController extends ChangeNotifier {
       // akter-এর নিয়ম: explicit sign out ছাড়া session শেষ নয়।
       // Cached Home চলবে, background-এ retry হবে।
       if (phase == AuthPhase.loading || phase == AuthPhase.signedOut) {
-        phase = setupPending
-            ? AuthPhase.needsProfileSetup
-            : AuthPhase.signedIn;
+        phase = setupPending ? AuthPhase.needsProfileSetup : AuthPhase.signedIn;
         notifyListeners();
       }
       _scheduleRecoverRetry();
@@ -1631,9 +1624,8 @@ class AuthController extends ChangeNotifier {
       // Weak internet-এ app-এ ফিরলেও login page নয়।
       if (cachedSignedIn || _hasStoredSession) {
         if (phase == AuthPhase.signedOut || phase == AuthPhase.loading) {
-          phase = setupPending
-              ? AuthPhase.needsProfileSetup
-              : AuthPhase.signedIn;
+          phase =
+              setupPending ? AuthPhase.needsProfileSetup : AuthPhase.signedIn;
           notifyListeners();
         }
         unawaited(init());
@@ -2896,8 +2888,8 @@ class AuthController extends ChangeNotifier {
       }
       if (subChapter.isNotEmpty) {
         // Column SQL-এ not null default '' — untagged মানেই ''।
-        query = query.eq('sub_chapter',
-            subChapter == kSubChapterGeneral ? '' : subChapter);
+        query = query.eq(
+            'sub_chapter', subChapter == kSubChapterGeneral ? '' : subChapter);
       }
       if (includeAdmission) {
         // Admission row-র আসল source যাই হোক আসবে; বাকিদের
@@ -3282,8 +3274,8 @@ class AuthController extends ChangeNotifier {
             'chapter.match."${chapterFilterRegex(chapterFilter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
       }
       if (subChapter.isNotEmpty) {
-        q = q.eq('sub_chapter',
-            subChapter == kSubChapterGeneral ? '' : subChapter);
+        q = q.eq(
+            'sub_chapter', subChapter == kSubChapterGeneral ? '' : subChapter);
       }
       if (afterId.isNotEmpty) q = q.gt('id', afterId);
       return q.order('id').limit(limit);
@@ -5056,9 +5048,8 @@ class AuthController extends ChangeNotifier {
       'title': (f['title'] ?? '').toString().trim(),
       // শর্টকাট/ট্রিকস: formula ঘরেই ট্রিকসের লেখা, kind দিয়ে
       // সূত্র থেকে আলাদা (Admission)। note/example হারাবে না।
-      'formula': (f['formula'] ?? f['trick'] ?? f['shortcut'] ?? '')
-          .toString()
-          .trim(),
+      'formula':
+          (f['formula'] ?? f['trick'] ?? f['shortcut'] ?? '').toString().trim(),
       if (kind == 'shortcut' || kind == 'trick') 'kind': kind,
       if (note.isNotEmpty) 'note': note,
       if (example.isNotEmpty) 'example': example,
@@ -5333,7 +5324,8 @@ class AuthController extends ChangeNotifier {
       // আগে সব pack যাচাই: একটা ভুল থাকলে কোনোটাই উঠবে না,
       // অর্ধেক উঠে অর্ধেক বাকি থাকবে না।
       final List<({int classNo, String subject, Map<String, String> answers})>
-          parsed = <({int classNo, String subject, Map<String, String> answers})>[];
+          parsed =
+          <({int classNo, String subject, Map<String, String> answers})>[];
       for (final dynamic raw in cqPacks) {
         if (raw is! Map ||
             raw['type'] != 'cq_answers' ||
@@ -5361,8 +5353,11 @@ class AuthController extends ChangeNotifier {
       final List<String> cqLines = <String>[];
       int totalAnswers = 0;
       for (int pi = 0; pi < parsed.length; pi++) {
-        final ({int classNo, String subject, Map<String, String> answers})
-            pack = parsed[pi];
+        final ({
+          int classNo,
+          String subject,
+          Map<String, String> answers
+        }) pack = parsed[pi];
         final String path = cqAnswerPackPath(pack.classNo, pack.subject);
         onProgress?.call(pi, parsed.length, path);
         Map<String, String> outAnswers = pack.answers;
@@ -5397,8 +5392,8 @@ class AuthController extends ChangeNotifier {
             );
         _cqAnswerCache.remove(path);
         totalAnswers += outAnswers.length;
-        cqLines.add(
-            '${pack.subject}: CQ উত্তর ${outAnswers.length}টি → $path ✓');
+        cqLines
+            .add('${pack.subject}: CQ উত্তর ${outAnswers.length}টি → $path ✓');
         onProgress?.call(pi + 1, parsed.length, path);
       }
       if (parsed.length == 1) {
@@ -6134,8 +6129,8 @@ Future<String?> _downloadPackStreaming(
     // Public bucket: session token নয়, সবসময় anon key।
     // মেয়াদ-শেষ session token পাঠালে server 401 দেয় আর
     // সূত্র/Passage কোনোটাই নামে না (akter, ২০২৬-১২-২২)।
-    final Uri uri =
-        Uri.parse('$kSupabaseUrl/storage/v1/object/examelia-formulas/$path');
+    final Uri uri = Uri.parse(
+        '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path');
     final http.Client client = http.Client();
     try {
       final http.Request request = http.Request('GET', uri)
@@ -6165,7 +6160,8 @@ Future<String?> _downloadPackStreaming(
     // কিন্তু download হবে)। Supabase client দিয়ে গেলে
     // মেয়াদ-শেষ session আবার 401 দিতে পারে।
     final http.Response res = await http.get(
-      Uri.parse('$kSupabaseUrl/storage/v1/object/examelia-formulas/$path'),
+      Uri.parse(
+          '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path'),
       headers: <String, String>{
         'apikey': kSupabaseAnonKey,
         'Authorization': 'Bearer $kSupabaseAnonKey',
@@ -6202,15 +6198,14 @@ Future<String?> downloadPassagePack(
 final Map<String, Map<String, String>> _cqAnswerCache =
     <String, Map<String, String>>{};
 
-Future<Map<String, String>> loadCqAnswers(
-    int classNo, String subject) async {
+Future<Map<String, String>> loadCqAnswers(int classNo, String subject) async {
   final String path = cqAnswerPackPath(classNo, subject);
   final Map<String, String>? hit = _cqAnswerCache[path];
   if (hit != null) return hit;
   Map<String, String> answers = <String, String>{};
   try {
-    final String? json = await _downloadPackStreaming(path)
-        .timeout(const Duration(seconds: 25));
+    final String? json =
+        await _downloadPackStreaming(path).timeout(const Duration(seconds: 25));
     if (json != null && json.isNotEmpty) {
       answers = parseCqAnswerPack(jsonDecode(json));
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -6236,8 +6231,7 @@ Future<Map<String, String>> loadCqAnswers(
 Future<int> fillCqAnswersFromPack(List<Question> questions) async {
   final Set<String> keys = <String>{};
   for (final Question q in questions) {
-    if ((q.type == 'cq' || q.type == 'short') &&
-        q.answer.trim().isEmpty) {
+    if ((q.type == 'cq' || q.type == 'short') && q.answer.trim().isEmpty) {
       keys.add('${q.classNo}|${q.subject}');
     }
   }
@@ -6248,8 +6242,7 @@ Future<int> fillCqAnswersFromPack(List<Question> questions) async {
         await loadCqAnswers(int.tryParse(parts[0]) ?? 0, parts[1]);
     if (answers.isEmpty) continue;
     for (final Question q in questions) {
-      if ((q.type == 'cq' || q.type == 'short') &&
-          q.answer.trim().isEmpty) {
+      if ((q.type == 'cq' || q.type == 'short') && q.answer.trim().isEmpty) {
         final String? ans = answers[q.id];
         if (ans != null && ans.isNotEmpty) {
           q.answer = ans;
@@ -6275,8 +6268,7 @@ Future<Set<String>?> uploadedFormulaPackNames(int classNo) async {
     try {
       final http.Response res = await http
           .post(
-            Uri.parse(
-                '$kSupabaseUrl/storage/v1/object/list/examelia-formulas'),
+            Uri.parse('$kSupabaseUrl/storage/v1/object/list/examelia-formulas'),
             headers: <String, String>{
               'apikey': kSupabaseAnonKey,
               'Authorization': 'Bearer $kSupabaseAnonKey',

@@ -13,6 +13,10 @@
 --   যায় — app বন্ধ/background-এ গেলেও সময় চলতেই থাকে,
 --   আবার ঢুকলে বাকি সময়ই পাওয়া যায়।
 -- * ফলাফল শিক্ষক ও ছাত্র দুজনেই দেখতে পারেন।
+-- * CQ খাতায় লিখে ছবি upload (bucket examelia-live-cq,
+--   private): ছাত্র নিজের ছবি, শিক্ষক নিজের পরীক্ষার ছাত্রের
+--   ছবি দেখতে পারেন; শিক্ষক CQ-তে ০–১০ নম্বর দেন।
+-- এই ফাইলটাই আগের live-exam SQL-এর বদলি — আবার চালানো নিরাপদ।
 
 create extension if not exists pgcrypto;
 
@@ -47,10 +51,15 @@ create table if not exists public.examelia_live_attempts (
   student_answers jsonb not null default '{}'::jsonb,
   -- লেখা উত্তরের self-mark: {"1": true, ...}
   self_marks jsonb not null default '{}'::jsonb,
+  -- শিক্ষকের দেওয়া নম্বর: {"3": 8.5, ...} (CQ ০–১০, short ০–১)
+  teacher_marks jsonb not null default '{}'::jsonb,
   score numeric not null default 0,
   total int not null default 0,
   unique (exam_id, student_id)
 );
+
+alter table public.examelia_live_attempts
+  add column if not exists teacher_marks jsonb not null default '{}'::jsonb;
 
 create index if not exists examelia_live_exams_tutor_idx
   on public.examelia_live_exams (tutor_id, created_at desc);
@@ -86,6 +95,47 @@ create policy live_attempts_select_own on public.examelia_live_attempts
       select 1 from public.examelia_live_exams e
       where e.id = exam_id and e.tutor_id = auth.uid()
     )
+  );
+
+-- ---------- CQ ছবির private bucket ----------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('examelia-live-cq', 'examelia-live-cq', false, 6291456,
+        array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+-- Path: <student_id>/<code>/<question_i>/<file>
+drop policy if exists live_cq_insert_own on storage.objects;
+create policy live_cq_insert_own on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'examelia-live-cq'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists live_cq_select_own_or_tutor on storage.objects;
+create policy live_cq_select_own_or_tutor on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'examelia-live-cq'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or exists (
+        select 1 from public.examelia_live_exams e
+        where e.code = (storage.foldername(name))[2]
+          and e.tutor_id = auth.uid()
+      )
+    )
+  );
+
+drop policy if exists live_cq_delete_own on storage.objects;
+create policy live_cq_delete_own on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'examelia-live-cq'
+    and (storage.foldername(name))[1] = auth.uid()::text
   );
 
 -- ---------- Helpers ----------
@@ -194,7 +244,7 @@ begin
     values
       (v_exam.id, auth.uid(), coalesce(p_student_name, ''),
        now() + make_interval(mins => v_exam.minutes),
-       jsonb_array_length(v_exam.questions))
+       public.examelia_live_total(v_exam.questions))
     returning * into v_attempt;
   end if;
 
@@ -211,6 +261,7 @@ begin
       'total', v_attempt.total,
       'student_answers', v_attempt.student_answers,
       'self_marks', v_attempt.self_marks,
+      'teacher_marks', v_attempt.teacher_marks,
       'correct', v_exam.answers,
       'submitted_at', v_attempt.submitted_at
     );
@@ -230,10 +281,22 @@ end;
 $$;
 
 -- ---------- Score হিসাব (ভেতরের helper) ----------
+create or replace function public.examelia_live_total(p_questions jsonb)
+returns int
+language sql
+stable
+as $$
+  select coalesce(sum(case when q->>'type' = 'cq' then 10 else 1 end), 0)::int
+  from jsonb_array_elements(coalesce(p_questions, '[]'::jsonb)) q;
+$$;
+
+drop function if exists public.examelia_live_score(
+  public.examelia_live_exams, jsonb, jsonb);
 create or replace function public.examelia_live_score(
   p_exam public.examelia_live_exams,
   p_student_answers jsonb,
-  p_self_marks jsonb
+  p_self_marks jsonb,
+  p_teacher_marks jsonb default '{}'::jsonb
 )
 returns numeric
 language plpgsql
@@ -261,8 +324,15 @@ begin
         end if;
       end if;
     else
-      -- লেখা উত্তর (short/cq): self-mark ঠিক হলে ১।
-      if coalesce((p_self_marks ->> v_i)::boolean, false) then
+      -- শিক্ষকের নম্বর থাকলে সেটাই (CQ ০–১০, short ০–১);
+      -- না থাকলে short-এ self-mark ঠিক হলে ১, CQ-তে ০
+      -- (শিক্ষক ছবি দেখে নম্বর না দেওয়া পর্যন্ত)।
+      if p_teacher_marks ? v_i then
+        v_score := v_score + greatest(0, least(
+          case when v_q->>'type' = 'cq' then 10 else 1 end,
+          coalesce((p_teacher_marks ->> v_i)::numeric, 0)));
+      elsif v_q->>'type' <> 'cq'
+          and coalesce((p_self_marks ->> v_i)::boolean, false) then
         v_score := v_score + 1;
       end if;
     end if;
@@ -308,6 +378,7 @@ begin
       'score', v_attempt.score, 'total', v_attempt.total,
       'student_answers', v_attempt.student_answers,
       'self_marks', v_attempt.self_marks,
+      'teacher_marks', v_attempt.teacher_marks,
       'correct', v_exam.answers,
       'submitted_at', v_attempt.submitted_at);
   end if;
@@ -317,7 +388,7 @@ begin
   set submitted_at = now(),
       student_answers = coalesce(p_student_answers, '{}'::jsonb),
       score = v_score,
-      total = jsonb_array_length(v_exam.questions)
+      total = public.examelia_live_total(v_exam.questions)
   where id = v_attempt.id
   returning * into v_attempt;
   return jsonb_build_object(
@@ -326,6 +397,7 @@ begin
     'score', v_attempt.score, 'total', v_attempt.total,
     'student_answers', v_attempt.student_answers,
     'self_marks', v_attempt.self_marks,
+      'teacher_marks', v_attempt.teacher_marks,
     'correct', v_exam.answers,
     'submitted_at', v_attempt.submitted_at);
 end;
@@ -362,16 +434,66 @@ begin
   end if;
   v_score := public.examelia_live_score(
     v_exam, v_attempt.student_answers,
-    coalesce(p_self_marks, '{}'::jsonb));
+    coalesce(p_self_marks, '{}'::jsonb), v_attempt.teacher_marks);
   update public.examelia_live_attempts
   set self_marks = coalesce(p_self_marks, '{}'::jsonb),
-      score = v_score
+      score = v_score,
+      total = public.examelia_live_total(v_exam.questions)
   where id = v_attempt.id
   returning * into v_attempt;
   return jsonb_build_object(
     'status', 'submitted', 'code', v_exam.code,
     'score', v_attempt.score, 'total', v_attempt.total,
-    'self_marks', v_attempt.self_marks);
+    'self_marks', v_attempt.self_marks,
+    'teacher_marks', v_attempt.teacher_marks,
+    'total', v_attempt.total);
+end;
+$$;
+
+-- ---------- RPC: শিক্ষকের নম্বর (CQ ছবি / short) ----------
+create or replace function public.examelia_live_teacher_mark(
+  p_code text,
+  p_student_id uuid,
+  p_teacher_marks jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_exam public.examelia_live_exams%rowtype;
+  v_attempt public.examelia_live_attempts%rowtype;
+  v_score numeric;
+begin
+  if auth.uid() is null then
+    raise exception 'not_signed_in';
+  end if;
+  select * into v_exam from public.examelia_live_exams
+  where code = public.examelia_live_norm_code(p_code)
+    and tutor_id = auth.uid();
+  if not found then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  select * into v_attempt from public.examelia_live_attempts
+  where exam_id = v_exam.id and student_id = p_student_id
+  for update;
+  if not found or v_attempt.submitted_at is null then
+    raise exception 'not_submitted';
+  end if;
+  v_score := public.examelia_live_score(
+    v_exam, v_attempt.student_answers, v_attempt.self_marks,
+    coalesce(p_teacher_marks, '{}'::jsonb));
+  update public.examelia_live_attempts
+  set teacher_marks = coalesce(p_teacher_marks, '{}'::jsonb),
+      score = v_score,
+      total = public.examelia_live_total(v_exam.questions)
+  where id = v_attempt.id
+  returning * into v_attempt;
+  return jsonb_build_object(
+    'status', 'submitted', 'code', v_exam.code,
+    'score', v_attempt.score, 'total', v_attempt.total,
+    'teacher_marks', v_attempt.teacher_marks);
 end;
 $$;
 
@@ -423,8 +545,8 @@ begin
     'results', coalesce((
       select jsonb_agg(row_to_json(t) order by t.score desc, t.submitted_at)
       from (
-        select student_name, score, total, started_at, submitted_at,
-               student_answers, self_marks
+        select student_id, student_name, score, total, started_at, submitted_at,
+               student_answers, self_marks, teacher_marks
         from public.examelia_live_attempts
         where exam_id = v_exam.id and submitted_at is not null
       ) t
@@ -461,7 +583,9 @@ revoke all on function public.examelia_live_self_mark(text, jsonb) from public, 
 revoke all on function public.examelia_live_my_exams() from public, anon;
 revoke all on function public.examelia_live_results(text) from public, anon;
 revoke all on function public.examelia_live_my_results() from public, anon;
-revoke all on function public.examelia_live_score(public.examelia_live_exams, jsonb, jsonb) from public, anon, authenticated;
+revoke all on function public.examelia_live_score(public.examelia_live_exams, jsonb, jsonb, jsonb) from public, anon, authenticated;
+revoke all on function public.examelia_live_total(jsonb) from public, anon, authenticated;
+revoke all on function public.examelia_live_teacher_mark(text, uuid, jsonb) from public, anon;
 
 grant execute on function public.examelia_live_code_available(text) to authenticated;
 grant execute on function public.examelia_live_create(text, text, int, numeric, jsonb, jsonb, text) to authenticated;
@@ -471,3 +595,4 @@ grant execute on function public.examelia_live_self_mark(text, jsonb) to authent
 grant execute on function public.examelia_live_my_exams() to authenticated;
 grant execute on function public.examelia_live_results(text) to authenticated;
 grant execute on function public.examelia_live_my_results() to authenticated;
+grant execute on function public.examelia_live_teacher_mark(text, uuid, jsonb) to authenticated;

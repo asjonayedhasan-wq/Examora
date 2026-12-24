@@ -1887,6 +1887,28 @@ String _fileName(String title, bool answerKeyOnly) {
 
 /// PDF বানিয়ে download/share করে। [answerKeyOnly] হলে শুধু
 /// উত্তরমালা, [includeAnswers] হলে প্রশ্নের নিচে উত্তরসহ।
+/// OMR sheet-এর customize করা তথ্য (akter, ২০২৬-১২-২৪):
+/// header-এ Examelia-র বদলে নিজের প্রতিষ্ঠানের নামও দেওয়া
+/// যায়। Generate চাপলেই তৈরি হয়, auto নয়; পুরোপুরি offline।
+class OmrOptions {
+  const OmrOptions({
+    this.institution = 'Examelia',
+    this.examName = '',
+    this.subject = '',
+    this.date = '',
+    this.setLabel = '',
+    this.english = false,
+    this.count,
+  });
+  final String institution;
+  final String examName;
+  final String subject;
+  final String date;
+  final String setLabel;
+  final bool english;
+  final int? count; // null হলে MCQ প্রশ্নের সংখ্যাই
+}
+
 Future<void> downloadPaperPdf(
   BuildContext context, {
   required String title,
@@ -1897,6 +1919,7 @@ Future<void> downloadPaperPdf(
   bool omr = false,
   String setLabel = '',
   Map<String, String>? headerOverride,
+  OmrOptions? omrOptions,
 }) async {
   final Map<String, String> header =
       headerOverride ?? await _loadHeader(questions);
@@ -1914,6 +1937,7 @@ Future<void> downloadPaperPdf(
         printMode: printMode,
         omr: omr,
         setLabel: setLabel,
+        omrOptions: omrOptions,
       ),
     ),
   );
@@ -1930,6 +1954,7 @@ class _PaperPdfScreen extends StatefulWidget {
     this.printMode = false,
     this.omr = false,
     this.setLabel = '',
+    this.omrOptions,
   });
   final String title;
   final List<Question> questions;
@@ -1940,6 +1965,7 @@ class _PaperPdfScreen extends StatefulWidget {
   final bool printMode;
   final bool omr;
   final String setLabel;
+  final OmrOptions? omrOptions;
 
   @override
   State<_PaperPdfScreen> createState() => _PaperPdfScreenState();
@@ -1980,12 +2006,29 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   int get _pageCount => widget.omr ? _omrPages.length : _flowPages.length;
   List<List<Question>> _computeOmrPages() {
     if (widget.omr) {
-      final List<Question> mcqs = widget.questions
-          .where((Question q) =>
-              q.type == 'mcq' && q.options.length >= 2 && q.options.length <= 5)
-          .toList();
-      final int perPage =
-          (widget.format.previewHeight / 1123 * 50).floor().clamp(20, 50);
+      final int? want = widget.omrOptions?.count;
+      final List<Question> mcqs = want != null
+          ? List<Question>.generate(
+              want.clamp(1, 500),
+              (int i) => Question(
+                  id: 'omr-$i',
+                  classNo: 11,
+                  division: '',
+                  subject: '',
+                  chapter: '',
+                  source: 'general',
+                  type: 'mcq',
+                  stem: '',
+                  options: const <String>['', '', '', '']))
+          : widget.questions
+              .where((Question q) =>
+                  q.type == 'mcq' &&
+                  q.options.length >= 2 &&
+                  q.options.length <= 5)
+              .toList();
+      // Board-এর মতো প্রতি পৃষ্ঠায় ৩০টা (১৫+১৫); MCQ বেশি
+      // হলে পরের পৃষ্ঠায় নিজে নিজে বাড়ে।
+      const int perPage = 30;
       final List<List<Question>> omrPages = <List<Question>>[];
       for (int i = 0; i < mcqs.length; i += perPage) {
         omrPages.add(mcqs.sublist(
@@ -2148,64 +2191,242 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       setLabel: widget.setLabel, answerKeyOnly: widget.answerKeyOnly);
 
   Widget _omrWidget(List<Question> page, int startSerial) {
-    // নম্বর = মূল প্রশ্নপত্রের নম্বর (OMR-এ বাদ যাওয়া প্রশ্নের
-    // নম্বর ফাঁকা থাকবে, যাতে মেলানো যায়)।
-    // Mixed paper-এ OMR নম্বর = প্রশ্নপত্রের আসল নম্বর (MCQ-র ক্রম নয়)।
-    final List<int> numbers =
-        page.map((Question q) => widget.questions.indexOf(q) + 1).toList();
-    final List<String> letters = optionLetters();
-    Widget bubble(String t) => Container(
-          width: 30,
-          height: 30,
+    final OmrOptions o = widget.omrOptions ?? const OmrOptions();
+    final bool en = o.english;
+    String t(String bn, String eng) => en ? eng : bn;
+    String n(int v) => en
+        ? '$v'
+        : '$v'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
+    final List<String> letters = en
+        ? const <String>['A', 'B', 'C', 'D']
+        : const <String>['ক', 'খ', 'গ', 'ঘ'];
+    const TextStyle ink = TextStyle(color: Colors.black);
+    Widget bubble(String label, double size) => Container(
+          width: size,
+          height: size,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.black54, width: 1.2),
-          ),
-          child: Text(t, style: const TextStyle(fontSize: 13)),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.black, width: 1.4)),
+          child: Text(label,
+              style: TextStyle(fontSize: size * 0.42, color: Colors.black)),
         );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Text(tr('OMR উত্তরপত্র', 'OMR answer sheet'),
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 14),
-        Row(children: <Widget>[
-          Expanded(child: Text('${tr('নাম', 'Name')}: ______________________')),
-          const SizedBox(width: 24),
-          Expanded(child: Text('${tr('রোল', 'Roll')}: ____________')),
-          const SizedBox(width: 24),
-          Text(
-              '${tr('সেট', 'Set')}: ${widget.setLabel.isEmpty ? '____' : widget.setLabel}'),
-        ]),
-        const SizedBox(height: 8),
-        Text(
-            tr('সঠিক উত্তরের বৃত্তটি কলম দিয়ে পুরোপুরি ভরাট করো।',
-                'Fill the correct bubble completely with a pen.'),
-            style: const TextStyle(fontSize: 12, color: Colors.black54)),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 26,
-          runSpacing: 12,
-          children: List<Widget>.generate(page.length, (int i) {
-            final int opts = page[i].options.length;
-            return SizedBox(
-              width: 300,
-              child: Row(children: <Widget>[
+    Widget digitGrid(String title, int digits) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(title,
+                style: ink.copyWith(fontSize: 15, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Row(children: <Widget>[
+              for (int i = 0; i < digits; i++)
+                Container(
+                    width: 21,
+                    height: 27,
+                    margin: const EdgeInsets.only(right: 3),
+                    decoration: BoxDecoration(
+                        border: Border.all(color: Colors.black, width: 1.3))),
+            ]),
+            const SizedBox(height: 7),
+            for (int r = 0; r < 10; r++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3.5),
+                child: Row(children: <Widget>[
+                  for (int i = 0; i < digits; i++)
+                    Padding(
+                        padding: const EdgeInsets.only(right: 3),
+                        child: bubble(n(r), 18)),
+                ]),
+              ),
+          ],
+        );
+    Widget field(String label, String value, double w) => SizedBox(
+          width: w,
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(label,
+                    style: ink.copyWith(
+                        fontSize: 14, fontWeight: FontWeight.w800)),
                 SizedBox(
-                    width: 38,
-                    child: Text('${numStr(numbers[i])}.',
-                        style: const TextStyle(fontWeight: FontWeight.w700))),
-                for (int j = 0; j < opts; j++) ...<Widget>[
-                  bubble(j < letters.length ? letters[j] : '${j + 1}'),
-                  const SizedBox(width: 8),
-                ],
+                    height: 24,
+                    child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Text(value, style: ink.copyWith(fontSize: 15)))),
+                Container(height: 1.6, color: Colors.black),
               ]),
-            );
-          }),
-        ),
-      ],
+        );
+    // নম্বর: মূল প্রশ্নপত্রের নম্বরই (mixed paper-এ ফাঁক থাকবে)।
+    final List<int> numbers = o.count != null
+        ? List<int>.generate(page.length, (int i) => startSerial + i + 1)
+        : page.map((Question q) => widget.questions.indexOf(q) + 1).toList();
+    Widget questionRow(int idx) {
+      final int opts =
+          o.count != null ? 4 : page[idx].options.length.clamp(2, 4);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(children: <Widget>[
+          SizedBox(
+              width: 42,
+              child: Text('${n(numbers[idx])}.',
+                  style:
+                      ink.copyWith(fontSize: 16, fontWeight: FontWeight.w800))),
+          for (int j = 0; j < opts; j++) ...<Widget>[
+            bubble(letters[j], 21),
+            const SizedBox(width: 42),
+          ],
+        ]),
+      );
+    }
+
+    final int half = (page.length / 2).ceil();
+    return Container(
+      decoration:
+          BoxDecoration(border: Border.all(color: Colors.black, width: 2)),
+      padding: const EdgeInsets.fromLTRB(26, 18, 26, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(o.institution.isEmpty ? 'Examelia' : o.institution,
+              textAlign: TextAlign.center,
+              style: ink.copyWith(fontSize: 34, fontWeight: FontWeight.w900)),
+          Text(
+              t('বহুনির্বাচনি অভীক্ষা উত্তরপত্র',
+                  'Multiple Choice Answer Sheet (OMR)'),
+              textAlign: TextAlign.center,
+              style: ink.copyWith(fontSize: 20, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          Container(height: 1.6, color: Colors.black),
+          const SizedBox(height: 10),
+          Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                field(t('পরীক্ষার নাম', 'Exam name'), o.examName, 300),
+                field(t('বিষয়', 'Subject'), o.subject, 190),
+                field(t('তারিখ', 'Date'), o.date, 130),
+              ]),
+          const SizedBox(height: 14),
+          Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                digitGrid(t('রোল নম্বর', 'Roll No.'), 6),
+                digitGrid(t('রেজিস্ট্রেশন নম্বর', 'Registration No.'), 10),
+                digitGrid(t('বিষয় কোড', 'Subject Code'), 3),
+                Column(children: <Widget>[
+                  Text(t('সেট কোড', 'Set Code'),
+                      style: ink.copyWith(
+                          fontSize: 15, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  Container(
+                      width: 27,
+                      height: 27,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                          border: Border.all(color: Colors.black, width: 1.3)),
+                      child: Text(o.setLabel,
+                          style: ink.copyWith(
+                              fontSize: 15, fontWeight: FontWeight.w800))),
+                  const SizedBox(height: 10),
+                  for (final String l in letters)
+                    Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: bubble(l, 30)),
+                ]),
+              ]),
+          const SizedBox(height: 8),
+          Container(height: 1.6, color: Colors.black),
+          const SizedBox(height: 8),
+          Text(
+              t('নির্দেশনা: কালো বলপয়েন্ট কলম দিয়ে সঠিক উত্তরের বৃত্তটি সম্পূর্ণ ভরাট করো।',
+                  'Instruction: Fill the correct bubble completely with a black ballpoint pen.'),
+              style: ink.copyWith(fontSize: 14)),
+          const SizedBox(height: 8),
+          Row(children: <Widget>[
+            Text(t('উদাহরণ:', 'Example:'),
+                style: ink.copyWith(fontSize: 14, fontWeight: FontWeight.w800)),
+            const SizedBox(width: 14),
+            Container(
+                width: 24,
+                height: 24,
+                decoration: const BoxDecoration(
+                    color: Colors.black, shape: BoxShape.circle)),
+            const SizedBox(width: 8),
+            Text(t('সঠিক', 'Correct'), style: ink.copyWith(fontSize: 14)),
+            const SizedBox(width: 42),
+            Text(t('ভুল:', 'Wrong:'),
+                style: ink.copyWith(fontSize: 14, fontWeight: FontWeight.w800)),
+            const SizedBox(width: 12),
+            // অর্ধেক ভরাট
+            Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.black, width: 1.4),
+                    gradient: const LinearGradient(
+                        colors: <Color>[Colors.black, Colors.white],
+                        stops: <double>[0.5, 0.5]))),
+            const SizedBox(width: 14),
+            bubble('✓', 24),
+            const SizedBox(width: 14),
+            bubble('✗', 24),
+            const SizedBox(width: 14),
+            Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.black, width: 1.4)),
+                child: bubble('', 20)),
+            const SizedBox(width: 14),
+            Row(children: <Widget>[
+              Container(
+                  width: 24,
+                  height: 24,
+                  decoration: const BoxDecoration(
+                      color: Colors.black, shape: BoxShape.circle)),
+              const SizedBox(width: 3),
+              Container(
+                  width: 24,
+                  height: 24,
+                  decoration: const BoxDecoration(
+                      color: Colors.black, shape: BoxShape.circle)),
+            ]),
+          ]),
+          const SizedBox(height: 10),
+          Container(height: 1.6, color: Colors.black),
+          const SizedBox(height: 6),
+          Expanded(
+            child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(
+                      child: Column(children: <Widget>[
+                    for (int i = 0; i < half; i++) questionRow(i),
+                  ])),
+                  Container(width: 1.2, color: Colors.black54),
+                  const SizedBox(width: 26),
+                  Expanded(
+                      child: Column(children: <Widget>[
+                    for (int i = half; i < page.length; i++) questionRow(i),
+                  ])),
+                ]),
+          ),
+          Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Text(
+                    t('পরীক্ষার্থীর স্বাক্ষর: ________________',
+                        "Candidate's signature: ________________"),
+                    style: ink.copyWith(fontSize: 13)),
+                Text(
+                    t('পরিদর্শকের স্বাক্ষর: ________________',
+                        "Invigilator's signature: ________________"),
+                    style: ink.copyWith(fontSize: 13)),
+              ]),
+        ],
+      ),
     );
   }
 
@@ -2244,10 +2465,12 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                       color: Colors.white,
                       // Preview-র padding হুবহু — নাহলে PDF-এর
                       // কলাম সরু হয়ে page break মিলত না।
-                      padding: widget.format.pagePadding,
+                      padding: widget.omr
+                          ? const EdgeInsets.all(18)
+                          : widget.format.pagePadding,
                       child: Stack(
                         children: <Widget>[
-                          if (widget.format.watermark.isNotEmpty)
+                          if (!widget.omr && widget.format.watermark.isNotEmpty)
                             Positioned.fill(
                                 child: paperWatermark(widget.format.watermark)),
                           Column(
@@ -2285,7 +2508,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
                                         fontSize: 12, color: Colors.black)),
-                              if (widget.format.pageNumber)
+                              if (!widget.omr && widget.format.pageNumber)
                                 Text(
                                   tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(_pageCount)}',
                                       'Page ${numStr(pi + 1)} / ${numStr(_pageCount)}'),
