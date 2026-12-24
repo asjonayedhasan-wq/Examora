@@ -73,6 +73,7 @@ class Question {
     this.answer = '',
     this.explanation = '',
     this.sourceLabel = '',
+    this.subChapter = '',
   });
 
   final String id;
@@ -91,6 +92,38 @@ class Question {
   String
       explanation; // MCQ ব্যাখ্যা (Practice/উত্তর দেখায়; paper/PDF-তে কখনো নয়)
   String sourceLabel; // লেখক/প্রকাশনীর নাম (Supabase থেকে এলে); না থাকলে ফাঁকা
+  // উপ-অধ্যায় tag (canonical '8.1'; ফাঁকা = সাধারণ/untagged)।
+  // শুধু গণিত + উচ্চতর গণিত scope-এ ব্যবহৃত (data.dart)।
+  String subChapter;
+
+  /// Copy — সব field অক্ষত থাকে (subChapterসহ), শুধু দেওয়া
+  /// field বদলায়। Option shuffle/passage dedupe/set copy-তে
+  /// হাতে field সাজাতে গিয়ে tag হারানোর পথ বন্ধ।
+  Question copyWith({
+    String? stem,
+    List<String>? options,
+    String? answer,
+    String? subChapter,
+  }) {
+    return Question(
+      id: id,
+      classNo: classNo,
+      division: division,
+      subject: subject,
+      chapter: chapter,
+      source: source,
+      type: type,
+      stem: stem ?? this.stem,
+      options: options ?? this.options,
+      board: board,
+      year: year,
+      institution: institution,
+      answer: answer ?? this.answer,
+      explanation: explanation,
+      sourceLabel: sourceLabel,
+      subChapter: subChapter ?? this.subChapter,
+    );
+  }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
@@ -109,6 +142,8 @@ class Question {
       'answer': answer,
       'explanation': explanation,
       'sourceLabel': sourceLabel,
+      // Tag থাকলেই cache/pack-এ যায় (ফাঁকা হলে আকার বাড়ে না)।
+      if (subChapter.isNotEmpty) 'subChapter': subChapter,
     };
   }
 
@@ -170,6 +205,10 @@ class Question {
       answer: (j['answer'] ?? '').toString(),
       explanation: (j['explanation'] ?? '').toString(),
       sourceLabel: (j['sourceLabel'] ?? j['source_label'] ?? '').toString(),
+      // Import JSON-এ subChapter বা sub_chapter দুটোই চলবে;
+      // '৮.১'/'অনুশীলনী 8.1'/'8B' canonical '8.1' হয়ে ঢোকে।
+      subChapter:
+          normalizeSubChapter(j['subChapter'] ?? j['sub_chapter'] ?? ''),
     );
   }
 }
@@ -575,6 +614,7 @@ class Store extends ChangeNotifier {
             old.answer != q.answer ||
             old.explanation != q.explanation ||
             old.chapter != q.chapter ||
+            old.subChapter != q.subChapter ||
             old.subject != q.subject ||
             old.classNo != q.classNo ||
             old.division != q.division ||
@@ -1068,22 +1108,9 @@ class Store extends ChangeNotifier {
       }
       final int? correct = correctOptionIndex(q);
       const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
-      result.add(Question(
-        id: q.id,
-        classNo: q.classNo,
-        division: q.division,
-        subject: q.subject,
-        chapter: q.chapter,
-        source: q.source,
-        type: q.type,
-        stem: q.stem,
+      result.add(q.copyWith(
         options: order.map((int i) => q.options[i]).toList(),
-        board: q.board,
-        year: q.year,
-        institution: q.institution,
         answer: correct == null ? q.answer : letters[order.indexOf(correct)],
-        explanation: q.explanation,
-        sourceLabel: q.sourceLabel,
       ));
     }
     return result;
@@ -1499,6 +1526,39 @@ class Store extends ChangeNotifier {
     }
     _chaptersCache[cacheKey] = out;
     return List<String>.of(out);
+  }
+
+  final Map<String, List<String>> _subChaptersCache =
+      <String, List<String>>{};
+  int _subChaptersCacheVersion = -1;
+
+  /// এই অধ্যায়ের উপ-অধ্যায় chip তালিকা: taxonomy (data.dart)
+  /// + download/cache করা প্রশ্নের tag মিলিয়ে। Scope-এর বাইরে
+  /// (গণিত/উচ্চতর গণিত ছাড়া) বা অধ্যায় বাছা না থাকলে ফাঁকা —
+  /// chip-ই দেখাবে না। Scan শুধু এই বিষয়ের index-এ, আর
+  /// dataVersion না বদলালে cache — প্রতি rebuild-এ scan নয়।
+  List<String> subChaptersFor(int classNo, String subject, String chapter) {
+    if (!subChapterScope(classNo, subject) || chapter.trim().isEmpty) {
+      return const <String>[];
+    }
+    if (_subChaptersCacheVersion != dataVersion.value) {
+      _subChaptersCacheVersion = dataVersion.value;
+      _subChaptersCache.clear();
+    }
+    final String key = '${normalizeClassNo(classNo)}|$subject|$chapter';
+    final List<String>? hit = _subChaptersCache[key];
+    if (hit != null) return hit;
+    final Set<String> derived = <String>{};
+    for (final Question q in questionsForSubject(classNo, subject)) {
+      if (q.subChapter.isEmpty) continue;
+      if (!questionMatchesSubject(q, classNo, subject)) continue;
+      if (!chapterMatches(q.chapter, chapter)) continue;
+      derived.add(q.subChapter);
+    }
+    final List<String> out = mergeSubChapterOptions(
+        taxonomySubChapters(classNo, subject, chapter), derived);
+    _subChaptersCache[key] = out;
+    return out;
   }
 
   Future<QuestionSet> duplicateSet(QuestionSet set) async {

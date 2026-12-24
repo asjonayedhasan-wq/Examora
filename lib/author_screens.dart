@@ -2173,6 +2173,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         explanation: widget.existing?.explanation ?? '',
                         institution: widget.existing?.institution ?? '',
                         sourceLabel: _sourceLabel.text.trim(),
+                        // Edit-এ উপ-অধ্যায় tag হারাবে না।
+                        subChapter: widget.existing?.subChapter ?? '',
                       );
                       if (widget.uncertainRow != null && _published) {
                         await AuthController.instance.authorPublishUncertain(q,

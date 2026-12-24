@@ -224,6 +224,30 @@ String? genericChapterPrefix(String chapter) {
 bool packSessionUsable({required bool hasSession, required bool isExpired}) =>
     hasSession && !isExpired;
 
+/// উপ-অধ্যায় SQL (examelia-subchapter-run-once.sql) চালানোর
+/// আগের অবস্থা চেনা: column-ই নেই (PGRST204/42703/schema
+/// cache) — তখন sub_chapter ছাড়া retry, app ভাঙবে না।
+bool isSubChapterColumnMissingError(Object e) {
+  final String low = e.toString().toLowerCase();
+  return low.contains('sub_chapter') &&
+      (low.contains('pgrst204') ||
+          low.contains('42703') ||
+          low.contains('does not exist') ||
+          low.contains('schema cache') ||
+          low.contains('could not find'));
+}
+
+/// RPC-র নতুন p_sub_chapter param এখনো নেই (SQL চালানো হয়নি):
+/// PGRST202 / function খুঁজে পাওয়া যাচ্ছে না। তখন পুরনো
+/// signature-এ retry (filter ফাঁকা থাকলে হুবহু একই ফল)।
+bool isSubChapterRpcMissingError(Object e) {
+  final String low = e.toString().toLowerCase();
+  return low.contains('p_sub_chapter') ||
+      (low.contains('pgrst202') &&
+          (low.contains('examelia_question_page') ||
+              low.contains('examelia_pack_page')));
+}
+
 /// English 1st Paper Class 6, 7, 8, SSC (9/10) ও HSC (11/12) —
 /// সব ক্লাসেই chapter > lesson (passage আছে এমন lesson) >
 /// passage > অর্থ > word meaning > প্রশ্ন এই সাজ (akter)।
@@ -2412,6 +2436,10 @@ class AuthController extends ChangeNotifier {
       answer: (r['answer'] ?? '').toString(),
       explanation: (r['explanation'] ?? '').toString(),
       sourceLabel: (r['source_label'] ?? '').toString(),
+      // RPC/pack row-তে sub_chapter, pack file-এ subChapter-ও
+      // থাকতে পারে; SQL-এর আগের row-তে কিছুই নেই -> ফাঁকা।
+      subChapter:
+          normalizeSubChapter(r['sub_chapter'] ?? r['subChapter'] ?? ''),
     );
   }
 
@@ -2434,6 +2462,12 @@ class AuthController extends ChangeNotifier {
       'answer': q.answer,
       // SQL না চালানো থাকলে খালি ব্যাখ্যায় import আটকাবে না।
       if (q.explanation.isNotEmpty) 'explanation': q.explanation,
+      // উপ-অধ্যায় tag থাকলেই column যায়; SQL চালানোর আগে
+      // column না থাকলে upsert error ধরে flag বসিয়ে tag
+      // ছাড়া retry হয় (_upsertPart/authorUpsertQuestion) —
+      // import আটকায় না, শুধু tagটা তখন database-এ ওঠে না।
+      if (q.subChapter.isNotEmpty && !_subColMissing)
+        'sub_chapter': q.subChapter,
       'is_published': published,
       'is_deleted': deleted,
     };
@@ -2443,25 +2477,43 @@ class AuthController extends ChangeNotifier {
   // explanation column SQL চালানোর আগ পর্যন্ত select-এ থাকলে
   // error এলে column ছাড়া retry হয় (_fetchPage) — sync ভাঙে না।
   static bool _explColMissing = false;
+  // উপ-অধ্যায় column এখনো তৈরি হয়নি জানা গেলে true: select/
+  // upsert থেকে sub_chapter বাদ, filter তখন local cache-এ।
+  static bool _subColMissing = false;
+
+  /// Server-এ উপ-অধ্যায় filter চলবে কিনা (column আছে বলে
+  /// জানা/ধরা হলে true; SQL না চালানো থাকলে প্রথম চেষ্টাতেই
+  /// false হয়ে UI local filter-এ যাবে)।
+  bool get subChapterServerUsable => !_subColMissing;
+
   static String get _qCols =>
-      'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'},updated_at';
+      'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'},updated_at';
 
   /// এক page, retry + timeout সহ। শেষ error-টাই throw হয় (আসল কারণ)।
   Future<List<dynamic>> _fetchPage(Future<List<dynamic>> Function() run,
       {int attempts = 3}) async {
     Object? lastErr;
-    for (int attempt = 0; attempt < attempts; attempt++) {
+    int attempt = 0;
+    while (true) {
       try {
         return await run().timeout(const Duration(seconds: 25));
       } catch (e) {
         lastErr = e;
+        // Column-missing (explanation/sub_chapter SQL এখনো
+        // চালানো হয়নি) retry attempt খায় না: flag বসিয়ে
+        // column ছাড়া সঙ্গে সঙ্গে আবার — দুটোই missing হলেও
+        // আসল চেষ্টার সংখ্যা কমে না।
         if (!_explColMissing && e.toString().contains('explanation')) {
           _explColMissing = true;
           continue;
         }
-        if (attempt + 1 < attempts) {
-          await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+        if (!_subColMissing && isSubChapterColumnMissingError(e)) {
+          _subColMissing = true;
+          continue;
         }
+        attempt++;
+        if (attempt >= attempts) break;
+        await Future<void>.delayed(Duration(seconds: 1 + (attempt - 1) * 2));
       }
     }
     throw lastErr ?? Exception('sync failed');
@@ -2673,6 +2725,9 @@ class AuthController extends ChangeNotifier {
           k.contains('|$subject|'));
 
   bool _questionPageRpcUsable = true;
+  // নতুন RPC param (p_sub_chapter) server-এ এখনো নেই জানা
+  // গেলে true — তখন পুরনো signature/direct query fallback।
+  bool _pageRpcSubMissing = false;
 
   /// Server pagination: এক পেজে ২৫টা প্রশ্ন সরাসরি database
   /// থেকে (daricomma ধাঁচে, akter ২০২৬-১২-২২)। পুরো বিষয়
@@ -2694,6 +2749,9 @@ class AuthController extends ChangeNotifier {
     required String year,
     required String search,
     required int page,
+    // উপ-অধ্যায় filter: '' সব, kSubChapterGeneral শুধু
+    // untagged, নির্দিষ্ট মান শুধু ওই tag (canonical '8.1')।
+    String subChapter = '',
   }) async {
     classNo = normalizeClassNo(classNo);
     final int wantPage = page < 1 ? 1 : page;
@@ -2724,8 +2782,13 @@ class AuthController extends ChangeNotifier {
     final int offset = (wantPage - 1) * kQuestionsPerPage;
 
     if (_questionPageRpcUsable) {
-      try {
-        final dynamic res = await _db.rpc<dynamic>(
+      // আগে নতুন signature (p_sub_chapterসহ); SQL চালানো না
+      // থাকলে ওই param-ই নেই — filter ফাঁকা থাকলে পুরনো
+      // signature-এ retry, filter থাকলে direct query-তে
+      // (সেখানে column থাকলে eq, না থাকলে local filter-এর
+      // জন্য PackDownloadException('subchapter'))।
+      Future<dynamic> callPageRpc({required bool withSubChapter}) {
+        return _db.rpc<dynamic>(
           'examelia_question_page',
           params: <String, dynamic>{
             'p_classes': classNos,
@@ -2743,8 +2806,24 @@ class AuthController extends ChangeNotifier {
             'p_search': q,
             'p_offset': offset,
             'p_limit': kQuestionsPerPage,
+            if (withSubChapter) 'p_sub_chapter': subChapter,
           },
         ).timeout(const Duration(seconds: 25));
+      }
+
+      try {
+        dynamic res;
+        try {
+          res = await callPageRpc(withSubChapter: !_pageRpcSubMissing);
+        } catch (e) {
+          if (!_pageRpcSubMissing && isSubChapterRpcMissingError(e)) {
+            _pageRpcSubMissing = true;
+            if (subChapter.isNotEmpty) rethrow;
+            res = await callPageRpc(withSubChapter: false);
+          } else {
+            rethrow;
+          }
+        }
         if (res is List<dynamic>) {
           int total = 0;
           final List<Question> out = <Question>[];
@@ -2767,6 +2846,7 @@ class AuthController extends ChangeNotifier {
               year: year,
               search: search,
               page: 1,
+              subChapter: subChapter,
             );
             return QuestionPageResult(
                 questions: out, total: first.total, page: wantPage);
@@ -2785,9 +2865,14 @@ class AuthController extends ChangeNotifier {
           _questionPageRpcUsable = false;
         }
       } catch (e) {
-        // RPC না থাকলে (SQL না চালানো) fallback; session সমস্যা
-        // হলে fallback-ও 0 দেবে — UI plain বার্তা দেখাবে।
-        _questionPageRpcUsable = false;
+        if (subChapter.isNotEmpty && isSubChapterRpcMissingError(e)) {
+          // শুধু নতুন param-টা নেই: direct query-তে filter
+          // হবে; RPC বাকি filter-এর জন্য চালুই থাকবে।
+        } else {
+          // RPC না থাকলে (SQL না চালানো) fallback; session
+          // সমস্যা হলে fallback-ও 0 দেবে — UI plain বার্তা।
+          _questionPageRpcUsable = false;
+        }
       }
     }
 
@@ -2808,6 +2893,11 @@ class AuthController extends ChangeNotifier {
         final String? generic = genericChapterPrefix(chapter);
         query = query.or(
             'chapter.match."${chapterFilterRegex(chapter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
+      }
+      if (subChapter.isNotEmpty) {
+        // Column SQL-এ not null default '' — untagged মানেই ''।
+        query = query.eq('sub_chapter',
+            subChapter == kSubChapterGeneral ? '' : subChapter);
       }
       if (includeAdmission) {
         // Admission row-র আসল source যাই হোক আসবে; বাকিদের
@@ -2841,8 +2931,20 @@ class AuthController extends ChangeNotifier {
       return query;
     }
 
-    final int total = await (buildQuery(countOnly: true) as Future<int>)
-        .timeout(const Duration(seconds: 25));
+    final int total;
+    try {
+      total = await (buildQuery(countOnly: true) as Future<int>)
+          .timeout(const Duration(seconds: 25));
+    } catch (e) {
+      if (subChapter.isNotEmpty && isSubChapterColumnMissingError(e)) {
+        // SQL চালানো হয়নি: server-এ tag-ই নেই, filter local
+        // cache-এ হবে — UI এই kind দেখে local তালিকায় যাবে,
+        // ভুল (unfiltered) তালিকা দেখাবে না।
+        _subColMissing = true;
+        throw const PackDownloadException('subchapter');
+      }
+      rethrow;
+    }
     if (total == 0) {
       return QuestionPageResult(
           questions: const <Question>[], total: 0, page: wantPage);
@@ -2919,6 +3021,7 @@ class AuthController extends ChangeNotifier {
     required String chapter,
     required Set<String> sources,
     required Map<String, int> counts,
+    String subChapter = '',
   }) async {
     final Set<String> pageSources =
         sources.contains('') ? _defaultPageSources(classNo, subject) : sources;
@@ -2940,6 +3043,7 @@ class AuthController extends ChangeNotifier {
           year: '',
           search: '',
           page: 1,
+          subChapter: subChapter,
         );
         final List<Question> out = List<Question>.of(first.questions);
         final List<int> pages = autoPoolPages(
@@ -2959,6 +3063,7 @@ class AuthController extends ChangeNotifier {
               year: '',
               search: '',
               page: pg,
+              subChapter: subChapter,
             ).catchError((Object _) => QuestionPageResult(
                 questions: const <Question>[], total: first.total, page: pg)),
           ));
@@ -3097,6 +3202,7 @@ class AuthController extends ChangeNotifier {
   }
 
   bool _packRpcUsable = true;
+  bool _packRpcSubMissing = false;
 
   /// এক page pack প্রশ্ন: আগে server RPC (examelia_pack_page,
   /// statement_timeout ৬০s + index, supabase/
@@ -3110,10 +3216,14 @@ class AuthController extends ChangeNotifier {
     required String chapterFilter,
     required String afterId,
     required int limit,
+    // '' = সব উপ-অধ্যায় (অধ্যায় download পুরোটাই নামে, যাতে
+    // offline-এ উপ-অধ্যায় filter চলে); নির্দিষ্ট মান দিলে
+    // শুধু ওই tag / kSubChapterGeneral হলে শুধু untagged।
+    String subChapter = '',
   }) async {
     if (_packRpcUsable) {
-      try {
-        final dynamic res = await _db.rpc<dynamic>(
+      Future<dynamic> callPackRpc({required bool withSubChapter}) {
+        return _db.rpc<dynamic>(
           'examelia_pack_page',
           params: <String, dynamic>{
             'p_classes': classNos,
@@ -3122,8 +3232,26 @@ class AuthController extends ChangeNotifier {
             'p_chapter': chapterFilter,
             'p_after_id': afterId,
             'p_limit': limit,
+            if (withSubChapter) 'p_sub_chapter': subChapter,
           },
         ).timeout(const Duration(seconds: 25));
+      }
+
+      try {
+        dynamic res;
+        try {
+          res = await callPackRpc(withSubChapter: !_packRpcSubMissing);
+        } catch (e) {
+          if (!_packRpcSubMissing && isSubChapterRpcMissingError(e)) {
+            _packRpcSubMissing = true;
+            if (subChapter.isNotEmpty) rethrow;
+            // SQL চালানো হয়নি, filter-ও ফাঁকা: পুরনো
+            // signature-এ হুবহু একই download চলবে।
+            res = await callPackRpc(withSubChapter: false);
+          } else {
+            rethrow;
+          }
+        }
         if (res is List<dynamic> &&
             !(res.isEmpty && chapterFilter.isNotEmpty && afterId.isEmpty)) {
           return res;
@@ -3131,8 +3259,12 @@ class AuthController extends ChangeNotifier {
         // পুরনো RPC-র হুবহু অধ্যায় মিলে ০ এলে direct query-তে
         // সীমানা-prefix মিল (সাধারণ অধ্যায় নামের জন্য)।
         if (res is! List<dynamic>) _packRpcUsable = false;
-      } catch (_) {
-        _packRpcUsable = false;
+      } catch (e) {
+        // শুধু নতুন param নেই + filter আছে: direct query-তে
+        // eq হবে, RPC বাকি কাজে চালু থাকবে।
+        if (!(subChapter.isNotEmpty && isSubChapterRpcMissingError(e))) {
+          _packRpcUsable = false;
+        }
       }
     }
     return _fetchPage(() {
@@ -3148,6 +3280,10 @@ class AuthController extends ChangeNotifier {
         final String? generic = genericChapterPrefix(chapterFilter);
         q = q.or(
             'chapter.match."${chapterFilterRegex(chapterFilter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
+      }
+      if (subChapter.isNotEmpty) {
+        q = q.eq('sub_chapter',
+            subChapter == kSubChapterGeneral ? '' : subChapter);
       }
       if (afterId.isNotEmpty) q = q.gt('id', afterId);
       return q.order('id').limit(limit);
@@ -3860,10 +3996,21 @@ class AuthController extends ChangeNotifier {
       final int end =
           start + chunk > questions.length ? questions.length : start + chunk;
       try {
-        await _db.from('questions').upsert(questions
-            .sublist(start, end)
-            .map((Question q) => questionToRow(q))
-            .toList());
+        try {
+          await _db.from('questions').upsert(questions
+              .sublist(start, end)
+              .map((Question q) => questionToRow(q))
+              .toList());
+        } catch (e) {
+          if (_subColMissing || !isSubChapterColumnMissingError(e)) {
+            rethrow;
+          }
+          _subColMissing = true;
+          await _db.from('questions').upsert(questions
+              .sublist(start, end)
+              .map((Question q) => questionToRow(q))
+              .toList());
+        }
       } catch (e) {
         throw StateError(Store.instance.language == 'en'
             ? 'Stopped at batch ${b + 1} of $batches — '
@@ -4574,6 +4721,8 @@ class AuthController extends ChangeNotifier {
           ? 'অজানা বিষয়'
           : canonicalSubject(v(<String>['subject'])),
       'chapter': v(<String>['chapter']),
+      'sub_chapter':
+          normalizeSubChapter(v(<String>['subChapter', 'sub_chapter'])),
       'source':
           v(<String>['source']).isEmpty ? 'general' : v(<String>['source']),
       'source_label': v(<String>['sourceLabel', 'source_label']),
@@ -4897,9 +5046,14 @@ class AuthController extends ChangeNotifier {
         }
       });
     }
+    final String subChapter =
+        normalizeSubChapter(f['subChapter'] ?? f['sub_chapter'] ?? '');
     return <String, dynamic>{
       'title': (f['title'] ?? '').toString().trim(),
       'formula': (f['formula'] ?? '').toString().trim(),
+      // সূত্র pack-এ উপ-অধ্যায় tag থাকলে হারাবে না (গণিত/
+      // উচ্চতর গণিতের সূত্র অধ্যায়ের ভেতরে ভাগ করা যাবে)।
+      if (subChapter.isNotEmpty) 'subChapter': subChapter,
       if (symbols.isNotEmpty) 'symbols': symbols,
     };
   }
@@ -5533,9 +5687,20 @@ class AuthController extends ChangeNotifier {
   Question questionFromRowPublic(Map<String, dynamic> r) => _questionFromRow(r);
 
   Future<void> authorUpsertQuestion(Question q, bool published) async {
-    await _db.from('questions').upsert(
-          questionToRow(q, published: published),
-        );
+    try {
+      await _db.from('questions').upsert(
+            questionToRow(q, published: published),
+          );
+    } catch (e) {
+      // SQL চালানোর আগে sub_chapter column নেই: tag ছাড়া
+      // আবার — প্রশ্নটা উঠবে, শুধু tag database-এ যাবে না
+      // (local cache-এ tag থাকবে)। অন্য error হলে throw।
+      if (_subColMissing || !isSubChapterColumnMissingError(e)) rethrow;
+      _subColMissing = true;
+      await _db.from('questions').upsert(
+            questionToRow(q, published: published),
+          );
+    }
     if (published) {
       await Store.instance
           .mergeRemotePack(<Question>[q], Store.instance.tombstoneIds);
@@ -5602,6 +5767,12 @@ class AuthController extends ChangeNotifier {
         );
       } catch (e) {
         err = e;
+        // উপ-অধ্যায় SQL চালানোর আগে column নেই: flag বসিয়ে
+        // একই part tag ছাড়া আবার — import আটকাবে না।
+        if (!_subColMissing && isSubChapterColumnMissingError(e)) {
+          _subColMissing = true;
+          continue;
+        }
         final String low = e.toString().toLowerCase();
         // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
         if (low.contains('42501') ||

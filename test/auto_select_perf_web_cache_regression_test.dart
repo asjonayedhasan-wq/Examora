@@ -23,7 +23,9 @@ void main() {
 
   test('Auto stepper rebuilds only itself, not whole screen/cards', () {
     expect(screens, contains('StatefulBuilder(\n        builder: (BuildContext context, StateSetter setLocal) => Card('));
-    expect(screens, contains('_counts[type] = min(100, (_counts[type] ?? 0) + 1);'));
+    // NumericStepper: tap-type + long-press repeat, max 100 clamp.
+    expect(screens, contains('trailing: NumericStepper('));
+    expect(screens, contains('onChanged: (int v) {\n                setLocal(() => _counts[type] = v);'));
   });
 
   test('select toggles only that card checkbox (per-id notifier)', () {

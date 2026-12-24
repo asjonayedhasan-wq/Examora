@@ -1186,23 +1186,9 @@ List<Question> paperDedupePassages(List<Question> questions) {
     if (cut < 150) return q;
     final String passage = q.stem.substring(0, cut).trim();
     if (seen.add(passage)) return q;
-    return Question(
-      id: q.id,
-      classNo: q.classNo,
-      division: q.division,
-      subject: q.subject,
-      chapter: q.chapter,
-      source: q.source,
-      type: q.type,
+    return q.copyWith(
       stem:
           'Read the passage above and answer the question.\n\n${q.stem.substring(cut + 2)}',
-      options: q.options,
-      board: q.board,
-      year: q.year,
-      institution: q.institution,
-      answer: q.answer,
-      explanation: q.explanation,
-      sourceLabel: q.sourceLabel,
     );
   }).toList();
 }

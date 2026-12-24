@@ -8,7 +8,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, FilteringTextInputFormatter, TextInputFormatter;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -557,6 +558,274 @@ Widget tagChip(String text, {bool amber = false}) {
     ),
     child: Text(text, style: TextStyle(fontSize: 11, color: kPrimary)),
   );
+}
+
+/// ---------- উপ-অধ্যায় chip filter (সব screen-এ একই) ----------
+/// অধ্যায় বাছা থাকলে আর ওই অধ্যায়ে উপ-অধ্যায় থাকলেই (taxonomy
+/// বা প্রশ্নের tag থেকে) chip আসে; নাহলে কিছুই দেখায় না।
+/// সব উপ-অধ্যায় = untaggedসহ সব, ৮.১/৮.২ = শুধু ওই tag,
+/// সাধারণ = শুধু untagged। সাধারণ chip সবসময় থাকে যখন
+/// উপ-অধ্যায় আছে: server-এ untagged আছে কিনা local cache
+/// দেখে নিশ্চিত হওয়া যায় না (download আংশিক হতে পারে)।
+class SubChapterChips extends StatelessWidget {
+  const SubChapterChips({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+    this.showTitle = true,
+  });
+
+  /// Canonical মানের তালিকা (যেমন ['8.1', '8.2'])।
+  final List<String> options;
+
+  /// '' = সব, kSubChapterGeneral = সাধারণ, নাহলে নির্দিষ্ট মান।
+  final String selected;
+  final ValueChanged<String> onSelected;
+  final bool showTitle;
+
+  @override
+  Widget build(BuildContext context) {
+    // বাছা মান তালিকায় না থাকলেও chip থাকবে (taxonomy বদলালে
+    // বাছাইটা হারিয়ে/ভুল দেখাবে না)।
+    final List<String> effective = mergeSubChapterOptions(options,
+        selected.isEmpty || selected == kSubChapterGeneral
+            ? const <String>[]
+            : <String>[selected]);
+    if (effective.isEmpty) return const SizedBox.shrink();
+    Widget chip(String label, String value) {
+      final bool on = selected == value;
+      return ChoiceChip(
+        label: Text(label),
+        selected: on,
+        selectedColor: kPrimary,
+        labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
+        backgroundColor: kSurface,
+        side: BorderSide(color: kBorder),
+        onSelected: (_) => onSelected(value),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (showTitle)
+          SectionTitle(tr('উপ-অধ্যায়', 'Sub-chapter')),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: <Widget>[
+            chip(tr('সব উপ-অধ্যায়', 'All sub-chapters'), ''),
+            for (final String v in effective)
+              chip(subChapterLabel(v, english: isEn), v),
+            chip(tr('সাধারণ', 'General'), kSubChapterGeneral),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// সংখ্যা টাইপের লেখা -> মান: বাংলা সংখ্যাও চলবে ('২৫' -> 25),
+/// অন্য অক্ষর বাদ, min/max-এ clamp। ফাঁকা/সংখ্যা-ছাড়া হলে
+/// null (আগের মানই থাকবে)।
+int? parseCountInput(String raw, {required int min, required int max}) {
+  const Map<String, String> bn = <String, String>{
+    '০': '0',
+    '১': '1',
+    '২': '2',
+    '৩': '3',
+    '৪': '4',
+    '৫': '5',
+    '৬': '6',
+    '৭': '7',
+    '৮': '8',
+    '৯': '9',
+  };
+  String t = raw.trim();
+  bn.forEach((String k, String v) => t = t.replaceAll(k, v));
+  t = t.replaceAll(RegExp(r'[^0-9]'), '');
+  if (t.isEmpty) return null;
+  final int? n = int.tryParse(t);
+  if (n == null) return null;
+  return n.clamp(min, max);
+}
+
+/// সংখ্যা বাছাই: − / + বাটন আগের মতোই, মাঝের সংখ্যায় tap
+/// করলে numeric keyboard-এ সরাসরি টাইপ (বাংলা সংখ্যাও চলবে)।
+/// −/+ চেপে ধরে রাখলে (long-press) ছাড়া পর্যন্ত বাড়তে/
+/// কমতে থাকে, min-এর নিচে (Auto count-এ ০) / max-এর ওপরে
+/// যাবে না। Auto/Live Exam/Self Test-এর count ও সময়ে একই।
+class NumericStepper extends StatefulWidget {
+  const NumericStepper({
+    super.key,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+    this.unit = '',
+    this.fontSize = 16,
+  });
+
+  final int value;
+  final int min;
+  final int max;
+  final ValueChanged<int> onChanged;
+  final String unit;
+  final double fontSize;
+
+  @override
+  State<NumericStepper> createState() => _NumericStepperState();
+}
+
+class _NumericStepperState extends State<NumericStepper> {
+  bool _editing = false;
+  final TextEditingController _ctl = TextEditingController();
+  final FocusNode _focus = FocusNode();
+  Timer? _repeatTimer;
+  int _repeatCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus && _editing) _commit();
+    });
+  }
+
+  @override
+  void dispose() {
+    _repeatTimer?.cancel();
+    _ctl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _set(int v) {
+    final int clamped = v.clamp(widget.min, widget.max);
+    if (clamped != widget.value) widget.onChanged(clamped);
+  }
+
+  void _startRepeat(int direction) {
+    _repeatTimer?.cancel();
+    _repeatCount = 0;
+    // চেপে ধরে রাখলে ধীরে শুরু, তারপর দ্রুত — ছাড়লেই থামে,
+    // min/max পেরিয়ে যাবে না (_set clamp করে)।
+    _repeatTimer = Timer.periodic(const Duration(milliseconds: 90), (_) {
+      _repeatCount++;
+      final int step = _repeatCount > 10 ? 5 : 1;
+      final int next = widget.value + direction * step;
+      if ((direction < 0 && widget.value <= widget.min) ||
+          (direction > 0 && widget.value >= widget.max)) {
+        _stopRepeat();
+        return;
+      }
+      _set(next);
+    });
+  }
+
+  void _stopRepeat() {
+    _repeatTimer?.cancel();
+    _repeatTimer = null;
+  }
+
+  void _beginEdit() {
+    _ctl.text = '${widget.value}';
+    _ctl.selection =
+        TextSelection(baseOffset: 0, extentOffset: _ctl.text.length);
+    setState(() => _editing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  void _commit() {
+    if (!_editing) return;
+    final int? parsed =
+        parseCountInput(_ctl.text, min: widget.min, max: widget.max);
+    setState(() => _editing = false);
+    if (parsed != null) _set(parsed);
+  }
+
+  Widget _stepButton(IconData icon, int direction, String tooltip) {
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _set(widget.value + direction),
+        onLongPressStart: (_) => _startRepeat(direction),
+        onLongPressEnd: (_) => _stopRepeat(),
+        onLongPressCancel: _stopRepeat,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Icon(icon, color: kPrimary, size: 26),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _stepButton(Icons.remove_circle_outline, -1,
+            tr('কমাও', 'Decrease')),
+        if (_editing)
+          SizedBox(
+            width: 72,
+            child: TextField(
+              controller: _ctl,
+              focusNode: _focus,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.done,
+              textAlign: TextAlign.center,
+              inputFormatters: <TextInputFormatter>[
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9০-৯]')),
+              ],
+              style: TextStyle(
+                  fontSize: widget.fontSize, fontWeight: FontWeight.w800),
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+              ),
+              onSubmitted: (_) => _commit(),
+              onTapOutside: (_) => _commit(),
+            ),
+          )
+        else
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: _beginEdit,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 56),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              decoration: BoxDecoration(
+                color: kSurface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: kBorder),
+              ),
+              child: Text(
+                widget.unit.isEmpty
+                    ? numStr(widget.value)
+                    : '${numStr(widget.value)} ${widget.unit}',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: widget.fontSize,
+                    fontWeight: FontWeight.w800,
+                    color: kInk),
+              ),
+            ),
+          ),
+        _stepButton(
+            Icons.add_circle_outline, 1, tr('বাড়াও', 'Increase')),
+      ],
+    );
+  }
 }
 
 class SectionTitle extends StatelessWidget {
@@ -2294,6 +2563,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
   // ঢুকেছে সেই version-ই প্রথমে, filter-এ বদলানো যাবে।
   bool _englishVersion = false;
   String _chapter = '';
+  // উপ-অধ্যায় filter ('' সব / kSubChapterGeneral সাধারণ /
+  // নির্দিষ্ট tag); শুধু গণিত+উচ্চতর গণিতে chip আসে।
+  String _subChapter = '';
   final Set<String> _sources = <String>{};
   String _type = ''; // '' = সব ধরন
   final Set<String> _boardsSel = <String>{};
@@ -2334,13 +2606,22 @@ class _QuestionScreenState extends State<QuestionScreen> {
   bool get _marksFilterActive =>
       _reaction.isNotEmpty || _priority.isNotEmpty || _minRating > 0;
 
+  /// Local cache থেকে তালিকা: marks filter থাকলে, অথবা
+  /// উপ-অধ্যায় filter আছে কিন্তু server-এ column এখনো নেই
+  /// (SQL চালানো হয়নি) — তখন ভুল unfiltered তালিকা নয়,
+  /// download/cache করা প্রশ্নেই filter হবে।
+  bool get _localFilterActive =>
+      _marksFilterActive ||
+      (_subChapter.isNotEmpty &&
+          !AuthController.instance.subChapterServerUsable);
+
   String get _filterSig =>
-      '$_classNo|$_division|$_subject|$_chapter|$_type|$_search|${(_sources.toList()..sort()).join(',')}|${(_boardsSel.toList()..sort()).join(',')}|$_year|$_reaction|$_priority|$_minRating';
+      '$_classNo|$_division|$_subject|$_chapter|$_subChapter|$_type|$_search|${(_sources.toList()..sort()).join(',')}|${(_boardsSel.toList()..sort()).join(',')}|$_year|$_reaction|$_priority|$_minRating';
 
   /// দেখানোর তালিকা: সাধারণ filter-এ server পেজের ২৫টা;
   /// marks filter (ফোনের চিহ্ন) থাকলে cache থেকে পেজ ধরে।
   List<Question> get _displayQuestions {
-    if (_marksFilterActive) {
+    if (_localFilterActive) {
       final List<Question> local = _filtered;
       final int start = (_page - 1) * kQuestionsPerPage;
       if (start >= local.length) return <Question>[];
@@ -2363,14 +2644,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 
   int get _displayTotal {
-    if (_marksFilterActive) return _filtered.length;
+    if (_localFilterActive) return _filtered.length;
     if (_pageError.isNotEmpty && _total == 0) return _filtered.length;
     return _total;
   }
 
   Future<void> _loadPage(int page, {bool force = false}) async {
     final String sig = _filterSig;
-    if (_marksFilterActive) {
+    if (_localFilterActive) {
       if (mounted) {
         setState(() {
           _page = clampQuestionPage(page, _filtered.length);
@@ -2416,6 +2697,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         year: _year,
         search: _search,
         page: page,
+        subChapter: _subChapter,
       );
       if (!mounted || token != _loadToken) return;
       _pageCache[cacheKey] = result;
@@ -2429,7 +2711,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (_type.isEmpty &&
           _search.isEmpty &&
           _boardsSel.isEmpty &&
-          _year.isEmpty) {
+          _year.isEmpty &&
+          _subChapter.isEmpty) {
         _chapterServerTotal = result.total;
       }
       setState(() {
@@ -2442,6 +2725,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
       });
     } catch (e) {
       if (!mounted || token != _loadToken) return;
+      if (e is PackDownloadException && e.kind == 'subchapter') {
+        // SQL চালানো হয়নি: server filter হবে না, local
+        // cache-এর প্রশ্নে filter করে দেখাও (error নয়)।
+        _loadedSig = '';
+        unawaited(_loadPage(page));
+        return;
+      }
       setState(() {
         _loadingPage = false;
         _loadedSig = sig;
@@ -2902,7 +3192,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   List<Question> get _filtered {
     final String sig =
-        '$_classNo|$_division|$_subject|$_chapter|$_type|$_search|${_sources.join(',')}|${_boardsSel.join(',')}|$_year|$_reaction|$_priority|$_minRating|${Store.instance.dataVersion.value}';
+        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|$_type|$_search|${_sources.join(',')}|${_boardsSel.join(',')}|$_year|$_reaction|$_priority|$_minRating|${Store.instance.dataVersion.value}';
     if (_cachedFiltered != null && sig == _cachedFilteredSig) {
       return _cachedFiltered!;
     }
@@ -2941,6 +3231,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       }
       if (evQ && !_sources.contains('english_version')) return false;
       if (!chapterMatches(e.chapter, _chapter)) return false;
+      if (!subChapterMatches(e.subChapter, _subChapter)) return false;
       if (!_sources.contains(isAdmissionInHsc ? 'admission' : e.source)) {
         return false;
       }
@@ -2979,6 +3270,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           ? counterpart
           : (subs.isEmpty ? _subject : subs.first);
       _chapter = '';
+      _subChapter = '';
       _sources
         ..clear()
         ..addAll(_defaultSources());
@@ -2996,6 +3288,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         ..clear()
         ..addAll(_defaultSources());
       _chapter = '';
+      _subChapter = '';
       _boardsSel.clear();
       _year = '';
     });
@@ -3007,6 +3300,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       final List<String> subs = _versionSubjects;
       if (!subs.contains(_subject)) _subject = subs.first;
       _chapter = '';
+      _subChapter = '';
       _sources
         ..clear()
         ..addAll(_defaultSources());
@@ -3016,6 +3310,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   int get _activeFilterCount {
     int n = 0;
     if (_chapter.isNotEmpty) n++;
+    if (_subChapter.isNotEmpty) n++;
     if (_sources.length != _defaultSources().length ||
         !_sources.containsAll(_defaultSources())) n++;
     n += _boardsSel.length;
@@ -3029,6 +3324,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   void _clearFilters() {
     _chapter = '';
+    _subChapter = '';
     _sources
       ..clear()
       ..addAll(_defaultSources());
@@ -3263,6 +3559,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
               refresh(() => setState(() {
                     _subject = v;
                     _chapter = '';
+                    _subChapter = '';
                     _sources
                       ..clear()
                       ..addAll(_defaultSources());
@@ -3276,11 +3573,41 @@ class _QuestionScreenState extends State<QuestionScreen> {
             _chapter.isEmpty ? '' : '১',
             <Widget>[
               checkRow(tr('সব অধ্যায়', 'All chapters'), null, _chapter.isEmpty,
-                  () => _chapter = ''),
+                  () {
+                _chapter = '';
+                _subChapter = '';
+              }),
               ...chapters.map((String ch) => checkRow(
-                  ch, chapterCount[ch], _chapter == ch, () => _chapter = ch)),
+                  ch, chapterCount[ch], _chapter == ch, () {
+                    _chapter = ch;
+                    _subChapter = '';
+                  })),
             ],
           ),
+          if (_chapter.isNotEmpty &&
+              Store.instance
+                  .subChaptersFor(_classNo, _subject, _chapter)
+                  .isNotEmpty)
+            section(
+              'subchapter',
+              Icons.account_tree_outlined,
+              tr('উপ-অধ্যায়', 'Sub-chapter'),
+              _subChapter.isEmpty
+                  ? ''
+                  : _subChapter == kSubChapterGeneral
+                      ? tr('সাধারণ', 'General')
+                      : subChapterLabel(_subChapter, english: isEn),
+              <Widget>[
+                SubChapterChips(
+                  showTitle: false,
+                  options: Store.instance
+                      .subChaptersFor(_classNo, _subject, _chapter),
+                  selected: _subChapter,
+                  onSelected: (String v) =>
+                      refresh(() => setState(() => _subChapter = v)),
+                ),
+              ],
+            ),
           section(
             'source',
             Icons.source_outlined,
@@ -3579,6 +3906,24 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ),
             ),
             _chapterDownloadBar(),
+            if (_chapter.isNotEmpty &&
+                Store.instance
+                    .subChaptersFor(_classNo, _subject, _chapter)
+                    .isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SubChapterChips(
+                    showTitle: false,
+                    options: Store.instance
+                        .subChaptersFor(_classNo, _subject, _chapter),
+                    selected: _subChapter,
+                    onSelected: (String v) =>
+                        setState(() => _subChapter = v),
+                  ),
+                ),
+              ),
             if (_pageError.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -4466,10 +4811,11 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
       institution: (_source == 'school' || _source == 'college')
           ? _institution.text.trim()
           : '',
-      // Edit-এ উত্তর/ব্যাখ্যা/sourceLabel হারাবে না।
+      // Edit-এ উত্তর/ব্যাখ্যা/sourceLabel/উপ-অধ্যায় হারাবে না।
       answer: widget.existing?.answer ?? '',
       explanation: widget.existing?.explanation ?? '',
       sourceLabel: widget.existing?.sourceLabel ?? '',
+      subChapter: widget.existing?.subChapter ?? '',
     );
     _savingForm = true;
     try {
@@ -5104,23 +5450,7 @@ class _SortScreenState extends State<SortScreen> {
     final List<String> opts = order.map((int i) => q.options[i]).toList();
     final int newCorrect = order.indexOf(correct);
     const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
-    return Question(
-      id: q.id,
-      classNo: q.classNo,
-      division: q.division,
-      subject: q.subject,
-      chapter: q.chapter,
-      source: q.source,
-      type: q.type,
-      stem: q.stem,
-      options: opts,
-      board: q.board,
-      year: q.year,
-      institution: q.institution,
-      answer: letters[newCorrect],
-      explanation: q.explanation,
-      sourceLabel: q.sourceLabel,
-    );
+    return q.copyWith(options: opts, answer: letters[newCorrect]);
   }
 
   bool _makingSets = false;
@@ -8741,6 +9071,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
   String _chapter = '';
+  String _subChapter = '';
   Set<String> _sources = <String>{''};
   final Map<String, int> _counts = <String, int>{
     'mcq': 10,
@@ -8793,6 +9124,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     final String division = _division;
     final String subject = _subject;
     final String chapter = _chapter;
+    final String subChapter = _subChapter;
     final Set<String> sources = Set<String>.of(_sources);
     final Map<String, int> counts = Map<String, int>.of(_counts);
     setState(() => _generating = true);
@@ -8849,6 +9181,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         chapter: chapter,
         sources: expandSourcesForServer(sources),
         counts: counts,
+        subChapter: subChapter,
       );
       if (!mounted || token != _genToken) return;
       await Future<void>.delayed(Duration.zero);
@@ -8864,6 +9197,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           if (!questionMatchesSubject(q, classNo, subject)) return false;
           if (!autoSourcesMatch(sources, q.source)) return false;
           if (!chapterMatches(q.chapter, chapter)) return false;
+          if (!subChapterMatches(q.subChapter, subChapter)) return false;
           if (classNo > 8) {
             final bool ok = divisionOk.putIfAbsent(
                 q.division,
@@ -8980,6 +9314,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       if (!questionMatchesSubject(q, _classNo, _subject)) continue;
       if (!autoSourcesMatch(_sources, q.source)) continue;
       if (!chapterMatches(q.chapter, _chapter)) continue;
+      if (!subChapterMatches(q.subChapter, _subChapter)) continue;
       if (stems.contains(q.stem.trim().toLowerCase())) continue;
       seenCount++;
       if (rnd.nextInt(seenCount) == 0) pick = q;
@@ -9024,6 +9359,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       // আগে parent setState-এ পুরো screen + বানানো সব কার্ডের
       // MathText আবার parse/layout হতো — ১৩–১৫ পর্যন্ত তুলতেই
       // প্রতিটা tap স্লো লাগত (akter, ২০২৬-১২-২১)।
+      // সংখ্যায় tap করে numeric keyboard-এ টাইপও করা যাবে,
+      // +/- চেপে ধরে রাখলে বাড়তে/কমতে থাকবে (০-এর নিচে নয়)।
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setLocal) => Card(
           child: ListTile(
@@ -9031,35 +9368,16 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 backgroundColor: kSoft, child: Icon(icon, color: kPrimary)),
             title: Text(label,
                 style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                IconButton(
-                  icon: const Icon(Icons.remove_circle_outline),
-                  onPressed: () {
-                    setLocal(() {
-                      _counts[type] = max(0, (_counts[type] ?? 0) - 1);
-                    });
-                    if (_generated.isNotEmpty) {
-                      setState(_clearGenerated);
-                    }
-                  },
-                ),
-                Text(numStr(_counts[type] ?? 0),
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w800)),
-                IconButton(
-                  icon: const Icon(Icons.add_circle_outline),
-                  onPressed: () {
-                    setLocal(() {
-                      _counts[type] = min(100, (_counts[type] ?? 0) + 1);
-                    });
-                    if (_generated.isNotEmpty) {
-                      setState(_clearGenerated);
-                    }
-                  },
-                ),
-              ],
+            trailing: NumericStepper(
+              value: _counts[type] ?? 0,
+              min: 0,
+              max: 100,
+              onChanged: (int v) {
+                setLocal(() => _counts[type] = v);
+                if (_generated.isNotEmpty) {
+                  setState(_clearGenerated);
+                }
+              },
             ),
           ),
         ),
@@ -9101,6 +9419,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                               onSelected: (_) => setState(() {
                                 _classNo = c;
                                 _chapter = '';
+                                _subChapter = '';
                                 _clearGenerated();
                               }),
                             ),
@@ -9126,6 +9445,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                               onSelected: (_) => setState(() {
                                 _division = d;
                                 _chapter = '';
+                                _subChapter = '';
                                 _clearGenerated();
                               }),
                             );
@@ -9142,6 +9462,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                               versionCounterpart(_subject, englishVersion: v) ??
                                   _subject;
                           _chapter = '';
+                          _subChapter = '';
                           _clearGenerated();
                         }),
                       ),
@@ -9164,6 +9485,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                             setState(() {
                               _subject = v ?? _subject;
                               _chapter = '';
+                              _subChapter = '';
                               _clearGenerated();
                             });
                             // download জিজ্ঞেস করে generate-এ হবে।
@@ -9187,9 +9509,23 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                         ],
                         onChanged: (String? v) => setState(() {
                           _chapter = v ?? '';
+                          _subChapter = '';
                           _clearGenerated();
                         }),
                       ),
+                      if (_chapter.isNotEmpty &&
+                          Store.instance
+                              .subChaptersFor(_classNo, _subject, _chapter)
+                              .isNotEmpty)
+                        SubChapterChips(
+                          options: Store.instance
+                              .subChaptersFor(_classNo, _subject, _chapter),
+                          selected: _subChapter,
+                          onSelected: (String v) => setState(() {
+                            _subChapter = v;
+                            _clearGenerated();
+                          }),
+                        ),
                       SectionTitle(tr('কোন source থেকে প্রশ্ন বানাবা',
                           'Which source to make questions from')),
                       Wrap(
@@ -9224,7 +9560,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                           'short', tr('সংক্ষিপ্ত', 'Short'), Icons.short_text),
                       Builder(builder: (BuildContext context) {
                         final String sig =
-                            '$_classNo|$_division|$_subject|$_chapter|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
+                            '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
                         if (sig != _poolSig) {
                           _poolSig = sig;
                           _poolCounts = <String, int>{};
@@ -9236,6 +9572,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                             }
                             if (!autoSourcesMatch(_sources, q.source)) continue;
                             if (!chapterMatches(q.chapter, _chapter)) {
+                              continue;
+                            }
+                            if (!subChapterMatches(
+                                q.subChapter, _subChapter)) {
                               continue;
                             }
                             if (_classNo > 8 &&
@@ -9520,6 +9860,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   // দেখিয়ে ওই অধ্যায়টাই download হয়ে তারপর পরীক্ষা খুলবে
   // (akter, ২০২৬-১২-২৩)।
   String _chapter = '';
+  String _subChapter = '';
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
   // ধরন: '' = MCQ + সংক্ষিপ্ত দুটোই; সৃজনশীল/CQ Self Test-এ
@@ -9557,12 +9898,13 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     if (_chapter.isNotEmpty && !chapterMatches(e.chapter, _chapter)) {
       return false;
     }
+    if (!subChapterMatches(e.subChapter, _subChapter)) return false;
     return true;
   }
 
   int get _loadedCount {
     final String sig =
-        '$_classNo|$_division|$_subject|$_chapter|$_type|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
+        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|$_type|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
     if (sig == _poolCountSig) return _poolCount;
     int n = 0;
     for (final Question e
@@ -9622,6 +9964,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         counts: _type.isEmpty
             ? <String, int>{'mcq': _count, 'short': _count}
             : <String, int>{_type: _count},
+        subChapter: _subChapter,
       );
       if (!mounted) return;
       await Future<void>.delayed(Duration.zero);
@@ -9707,28 +10050,23 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     }
     final List<String> chapters = _chapsCache;
     Widget stepper(String label, IconData icon, int value, String unit,
-        void Function(int) set) {
+        void Function(int) set,
+        {required int min, required int max}) {
       return Card(
         child: ListTile(
           leading: CircleAvatar(
               backgroundColor: kSoft, child: Icon(icon, color: kPrimary)),
           title: Text(label,
               style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              IconButton(
-                icon: const Icon(Icons.remove_circle_outline),
-                onPressed: () => setState(() => set(value - 1)),
-              ),
-              Text('${numStr(value)} $unit',
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w800)),
-              IconButton(
-                icon: const Icon(Icons.add_circle_outline),
-                onPressed: () => setState(() => set(value + 1)),
-              ),
-            ],
+          // +/- আগের মতোই, সংখ্যায় tap করে numeric keyboard-এ
+          // টাইপও করা যাবে, চেপে ধরে রাখলে বাড়তে/কমতে থাকবে।
+          trailing: NumericStepper(
+            value: value,
+            min: min,
+            max: max,
+            unit: unit,
+            fontSize: 15,
+            onChanged: (int v) => setState(() => set(v)),
           ),
         ),
       );
@@ -9793,6 +10131,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       onSelected: (_) => setState(() {
                         _classNo = c;
                         _chapter = '';
+                        _subChapter = '';
                       }),
                     ),
                 ],
@@ -9848,6 +10187,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                   onChanged: (String? v) => setState(() {
                     _subject = v ?? _subject;
                     _chapter = '';
+                    _subChapter = '';
                   }),
                 ),
               const SizedBox(height: 10),
@@ -9869,8 +10209,22 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                             ? '$ch ✓'
                             : ch)),
                 ],
-                onChanged: (String? v) => setState(() => _chapter = v ?? ''),
+                onChanged: (String? v) => setState(() {
+                  _chapter = v ?? '';
+                  _subChapter = '';
+                }),
               ),
+              if (_chapter.isNotEmpty &&
+                  Store.instance
+                      .subChaptersFor(_classNo, _subject, _chapter)
+                      .isNotEmpty)
+                SubChapterChips(
+                  options: Store.instance
+                      .subChaptersFor(_classNo, _subject, _chapter),
+                  selected: _subChapter,
+                  onSelected: (String v) =>
+                      setState(() => _subChapter = v),
+                ),
               if (_chapter.isNotEmpty &&
                   !Store.instance
                       .isChapterDownloaded(_classNo, _subject, _chapter))
@@ -9941,12 +10295,12 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                 if (!_minutesManual) {
                   _minutes = selfTestDefaultMinutes(_count);
                 }
-              }),
+              }, min: 1, max: 100),
               stepper(tr('সময়', 'Time'), Icons.timer, _minutes,
                   tr('মিনিট', 'minutes'), (int v) {
                 _minutes = v.clamp(1, 300);
                 _minutesManual = true;
-              }),
+              }, min: 1, max: 300),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
@@ -11332,20 +11686,14 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
           SectionTitle(tr('সময় (মিনিট)', 'Time (minutes)')),
           Row(
             children: <Widget>[
-              IconButton(
-                icon: const Icon(Icons.remove_circle_outline),
-                onPressed: () => setState(() {
-                  _minutes = (_minutes - 1).clamp(1, 600);
-                  _minutesManual = true;
-                }),
-              ),
-              Text(numStr(_minutes),
-                  style: TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w800, color: kInk)),
-              IconButton(
-                icon: const Icon(Icons.add_circle_outline),
-                onPressed: () => setState(() {
-                  _minutes = (_minutes + 1).clamp(1, 600);
+              // +/- , সংখ্যায় tap করে টাইপ, চেপে ধরে রাখলে repeat।
+              NumericStepper(
+                value: _minutes,
+                min: 1,
+                max: 600,
+                fontSize: 20,
+                onChanged: (int v) => setState(() {
+                  _minutes = v;
                   _minutesManual = true;
                 }),
               ),
@@ -14124,6 +14472,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   int _showCount = 30;
   bool _downloaded = false;
   bool _downloading = false;
+  String _subChapter = '';
 
   String get _chapterKey =>
       formulaChapterKey(widget.classNo, widget.subject, widget.chapter);
@@ -14201,7 +14550,21 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
     final String subject = widget.subject;
     final String chapter = widget.chapter;
     final int chapterIndex = widget.chapterIndex;
-    final List<Map<dynamic, dynamic>> formulas = widget.formulas;
+    final List<Map<dynamic, dynamic>> allFormulas = widget.formulas;
+    // উপ-অধ্যায়: শুধু গণিত/উচ্চতর গণিতে, সূত্রের tag বা
+    // taxonomy থাকলেই chip; নাহলে আগের মতোই সব সূত্র।
+    final List<String> subOptions = subChapterScope(classNo, subject)
+        ? mergeSubChapterOptions(
+            taxonomySubChapters(classNo, subject, chapter),
+            allFormulas.map((Map<dynamic, dynamic> f) =>
+                normalizeSubChapter(f['subChapter'] ?? f['sub_chapter'] ?? '')))
+        : const <String>[];
+    final List<Map<dynamic, dynamic>> formulas = _subChapter.isEmpty
+        ? allFormulas
+        : allFormulas
+            .where((Map<dynamic, dynamic> f) => subChapterMatches(
+                '${f['subChapter'] ?? f['sub_chapter'] ?? ''}', _subChapter))
+            .toList();
     final Color color = subjectIcon(subject).$2;
     return Scaffold(
       backgroundColor: kBg,
@@ -14247,8 +14610,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                   height: 1.3)),
                           const SizedBox(height: 2),
                           Text(
-                              tr('${className(classNo)} · $subject · ${numStr(formulas.length)}টি সূত্র',
-                                  '${className(classNo)} · $subject · ${formulas.length} formulas'),
+                              tr('${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি সূত্র',
+                                  '${className(classNo)} · $subject · ${allFormulas.length} formulas'),
                               style: TextStyle(
                                   color: kMuted,
                                   fontSize: 12.5,
@@ -14275,6 +14638,15 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                         label: Text(tr('অধ্যায় download', 'Download chapter')),
                       ),
               ),
+              if (subOptions.isNotEmpty)
+                SubChapterChips(
+                  options: subOptions,
+                  selected: _subChapter,
+                  onSelected: (String v) => setState(() {
+                    _subChapter = v;
+                    _showCount = 30;
+                  }),
+                ),
               const SizedBox(height: 14),
               if (formulas.isEmpty)
                 Padding(

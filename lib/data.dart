@@ -92,6 +92,192 @@ bool chapterMatches(String stored, String filter) {
   return boundary(a, b) || boundary(b, a);
 }
 
+/// ---------- উপ-অধ্যায় (sub-chapter) ----------
+/// Stage 1 (akter, ২০২৬-১২-২৪): শুধু গণিত + উচ্চতর গণিত।
+/// প্রশ্নের নিজস্ব আলাদা field `subChapter` (database column
+/// `sub_chapter`), অধ্যায়ের নামের ভেতরে গুঁজে দেওয়া নয়।
+///
+/// Canonical stored রূপ: ইংরেজি সংখ্যা + ডট, যেমন '8.1', '8.2'
+/// (database/cache/JSON সবখানেই একই)। দেখানোর সময় বাংলা
+/// সংখ্যায় '৮.১'। Tag না থাকলে ফাঁকা '' (= সাধারণ/untagged)।
+/// Filter-এ '' = সব উপ-অধ্যায় (untaggedসহ), নির্দিষ্ট মান =
+/// শুধু ওই tag, আর [kSubChapterGeneral] = শুধু untagged।
+const String kSubChapterGeneral = '__general__';
+
+/// যেকোনো বইয়ের লেখা থেকে canonical রূপ:
+/// '৮.১' / 'অনুশীলনী ৮.১' / 'Exercise 8.1' / '8-1' -> '8.1',
+/// '8B' -> '8.2' (A=১, B=২, C=৩…), 'সাধারণ'/'general'/ফাঁকা -> ''।
+/// সংখ্যা-ছাড়া নাম থাকলে (যেমন 'ত্রিকোণমিতি পরিচিতি') নামটাই
+/// থাকে (সংখ্যা ইংরেজিতে বদলে), যাতে tag হারিয়ে না যায়।
+String normalizeSubChapter(Object? raw) {
+  String t = (raw ?? '').toString().trim();
+  if (t.isEmpty) return '';
+  const Map<String, String> bn = <String, String>{
+    '০': '0',
+    '১': '1',
+    '২': '2',
+    '৩': '3',
+    '৪': '4',
+    '৫': '5',
+    '৬': '6',
+    '৭': '7',
+    '৮': '8',
+    '৯': '9',
+  };
+  bn.forEach((String k, String v) => t = t.replaceAll(k, v));
+  final String low = t.toLowerCase();
+  if (low == kSubChapterGeneral || low == 'general' || t == 'সাধারণ') {
+    return '';
+  }
+  // 'অনুশীলনী 8.1' / 'Exercise 8B' জাতীয় prefix বাদ।
+  t = t
+      .replaceFirst(
+          RegExp(r'^(অনুশীলনী|অনুশীলন|exercise|ex\.?|unit)\s*[:\-]?\s*',
+              caseSensitive: false),
+          '')
+      .trim();
+  final String compact = t.replaceAll(RegExp(r'\s+'), '');
+  final RegExpMatch? dotted =
+      RegExp(r'^(\d+)[.\-](\d+)(?:[.\-](\d+))?$').firstMatch(compact);
+  if (dotted != null) {
+    final List<String> parts = <String>[
+      '${int.parse(dotted.group(1)!)}',
+      '${int.parse(dotted.group(2)!)}',
+      if (dotted.group(3) != null) '${int.parse(dotted.group(3)!)}',
+    ];
+    return parts.join('.');
+  }
+  final RegExpMatch? letter =
+      RegExp(r'^(\d+)([A-Za-z])$').firstMatch(compact);
+  if (letter != null) {
+    final int n = letter.group(2)!.toUpperCase().codeUnitAt(0) - 64;
+    if (n >= 1 && n <= 26) return '${int.parse(letter.group(1)!)}.$n';
+  }
+  if (RegExp(r'^\d+$').hasMatch(compact)) {
+    return '${int.parse(compact)}';
+  }
+  return t;
+}
+
+/// Chip-এ দেখানোর নাম: '8.1' -> '৮.১' (English UI-তে '8.1')।
+String subChapterLabel(String value, {bool english = false}) {
+  final String v = normalizeSubChapter(value);
+  if (v.isEmpty) return english ? 'General' : 'সাধারণ';
+  if (english) return v;
+  const List<String> digits = <String>[
+    '০',
+    '১',
+    '২',
+    '৩',
+    '৪',
+    '৫',
+    '৬',
+    '৭',
+    '৮',
+    '৯',
+  ];
+  return v.split('').map((String c) {
+    final int? d = int.tryParse(c);
+    return d == null ? c : digits[d];
+  }).join();
+}
+
+/// সংখ্যার উপ-অধ্যায় সংখ্যা ধরে সাজানো (8.2 < 8.10), নামের
+/// উপ-অধ্যায় সংখ্যার পরে বর্ণানুক্রমে।
+int compareSubChapters(String a, String b) {
+  List<int>? nums(String v) {
+    final List<String> parts = v.split('.');
+    final List<int> out = <int>[];
+    for (final String p in parts) {
+      final int? n = int.tryParse(p);
+      if (n == null) return null;
+      out.add(n);
+    }
+    return out;
+  }
+
+  final List<int>? na = nums(a);
+  final List<int>? nb = nums(b);
+  if (na != null && nb != null) {
+    for (int i = 0; i < na.length && i < nb.length; i++) {
+      if (na[i] != nb[i]) return na[i].compareTo(nb[i]);
+    }
+    return na.length.compareTo(nb.length);
+  }
+  if (na != null) return -1;
+  if (nb != null) return 1;
+  return a.compareTo(b);
+}
+
+/// প্রশ্নটা বাছা উপ-অধ্যায় filter-এ পড়ে কিনা।
+/// filter '' = সবাই, [kSubChapterGeneral] = শুধু untagged,
+/// নির্দিষ্ট মান = শুধু হুবহু ওই tag।
+bool subChapterMatches(String questionSubChapter, String filter) {
+  if (filter.isEmpty) return true;
+  final String q = normalizeSubChapter(questionSubChapter);
+  if (filter == kSubChapterGeneral) return q.isEmpty;
+  return q == normalizeSubChapter(filter);
+}
+
+/// Stage 1 scope: Class 6–8 গণিত, SSC গণিত + উচ্চতর গণিত,
+/// HSC উচ্চতর গণিত ১ম/২য় পত্র। English Version নামেও চলবে
+/// (একই বই)। এর বাইরে chip/filter দেখাবে না।
+bool subChapterScope(int classNo, String subject) {
+  final int c = normalizeClassNo(classNo);
+  final String base =
+      banglaSubjectForEnglishVersion(subject) ?? canonicalSubject(subject);
+  if (c >= 6 && c <= 8) return base == 'গণিত';
+  if (c == 9) return base == 'গণিত' || base == 'উচ্চতর গণিত';
+  if (c == 11) {
+    return base == 'উচ্চতর গণিত ১ম পত্র' || base == 'উচ্চতর গণিত ২য় পত্র';
+  }
+  return false;
+}
+
+/// উপ-অধ্যায় taxonomy: key 'classNo|subject' -> অধ্যায়ের নাম ->
+/// canonical উপ-অধ্যায় তালিকা। Tagging stage এখানেই বই ধরে
+/// ভরবে, যেমন:
+///   '9|গণিত': {'অধ্যায় ৮: বৃত্ত': ['8.1', '8.2', '8.3']},
+/// এখন ফাঁকা: chip তালিকা আসে প্রশ্নের tag থেকেই (derived);
+/// taxonomy ভরলে download/tag ছাড়াও chip দেখাবে। অধ্যায়ের
+/// নাম হুবহু বা সাধারণ prefix ('অধ্যায় ৮') দুটোই চলবে।
+const Map<String, Map<String, List<String>>> subChapterTaxonomy =
+    <String, Map<String, List<String>>>{};
+
+/// Taxonomy থেকে এই অধ্যায়ের উপ-অধ্যায় (না থাকলে ফাঁকা)।
+List<String> taxonomySubChapters(int classNo, String subject, String chapter) {
+  if (!subChapterScope(classNo, subject) || chapter.trim().isEmpty) {
+    return const <String>[];
+  }
+  final int c = normalizeClassNo(classNo);
+  final String base =
+      banglaSubjectForEnglishVersion(subject) ?? canonicalSubject(subject);
+  for (final String sub in <String>{subject, base}) {
+    final Map<String, List<String>>? byChapter =
+        subChapterTaxonomy['$c|$sub'];
+    if (byChapter == null) continue;
+    for (final MapEntry<String, List<String>> e in byChapter.entries) {
+      if (chapterMatches(e.key, chapter) ||
+          chapterMatches(chapter, e.key)) {
+        return mergeSubChapterOptions(e.value, const <String>[]);
+      }
+    }
+  }
+  return const <String>[];
+}
+
+/// Taxonomy + প্রশ্ন থেকে পাওয়া tag মিলিয়ে সাজানো, duplicate-
+/// ছাড়া chip তালিকা (untagged/ফাঁকা বাদ — ওটা 'সাধারণ' chip)।
+List<String> mergeSubChapterOptions(
+    Iterable<String> taxonomy, Iterable<String> derived) {
+  final Set<String> out = <String>{};
+  for (final String v in <String>[...taxonomy, ...derived]) {
+    final String n = normalizeSubChapter(v);
+    if (n.isNotEmpty) out.add(n);
+  }
+  return out.toList()..sort(compareSubChapters);
+}
+
 const List<int> classOptions = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
 
 /// পুরনো ক্লাস ১০ -> SSC (9), ক্লাস ১২ -> HSC (11); বাকি যেমন আছে।
