@@ -36,15 +36,81 @@ const Map<String, List<String>> sharedSubjectDivisions = <String, List<String>>{
 /// [subject]-এর প্রশ্ন (database-এ [storedDivision] নামে তোলা)
 /// [wantDivision] বিভাগে দেখাবে কিনা। সাধারণ বিষয়ে বিভাগ
 /// হুবহু মিলতে হবে; shared বিষয়ে দুটোই তালিকার ভিতরে থাকলেই হবে।
+/// সব বিভাগের common বিষয় (akter, ২০২৬-১২-২৪): বাধ্যতামূলক
+/// বাংলা/English/ICT/গণিত + ঐচ্ছিক কৃষি শিক্ষা, গার্হস্থ্য
+/// বিজ্ঞান ইত্যাদি যেকোনো বিভাগের ছাত্র নিতে পারে — তাই
+/// বিজ্ঞান/মানবিক/ব্যবসায় সব বিভাগেই দেখাবে।
+bool isCommonDivisionSubject(String subject, {int classNo = 9}) {
+  String base = canonicalSubject(subject).trim();
+  for (final String suffix in const <String>[
+    ' ১ম পত্র',
+    ' ২য় পত্র',
+    ' 1st Paper',
+    ' 2nd Paper',
+  ]) {
+    if (base.endsWith(suffix)) {
+      base = base.substring(0, base.length - suffix.length).trim();
+      break;
+    }
+  }
+  const Set<String> common = <String>{
+    'বাংলা',
+    'English',
+    'ইংরেজি',
+    'তথ্য ও যোগাযোগ প্রযুক্তি',
+    'ICT',
+    'গণিত',
+    'কৃষি শিক্ষা',
+    'গার্হস্থ্য বিজ্ঞান',
+    'চারু ও কারুকলা',
+    'শারীরিক শিক্ষা',
+    'ক্যারিয়ার শিক্ষা',
+    'কর্ম ও জীবনমুখী শিক্ষা',
+    'পরিসংখ্যান',
+    'সাধারণ জ্ঞান',
+  };
+  if (common.contains(base)) return true;
+  // ধর্ম/আরবি/পালি/সংস্কৃত SSC পর্যন্ত সবার; HSC-তে
+  // ইসলাম শিক্ষা মানবিকের বিষয়, বিজ্ঞান/ব্যবসায়ে নয়।
+  if (normalizeClassNo(classNo) <= 9) {
+    return const <String>{
+      'ইসলাম শিক্ষা',
+      'হিন্দুধর্ম শিক্ষা',
+      'বৌদ্ধধর্ম শিক্ষা',
+      'খ্রিস্টধর্ম শিক্ষা',
+      'আরবি',
+      'পালি',
+      'সংস্কৃত',
+    }.contains(base);
+  }
+  return false;
+}
+
 bool subjectVisibleInDivision(
     int classNo, String subject, String storedDivision, String wantDivision) {
   final String stored = storedDivision.isEmpty ? 'সাধারণ' : storedDivision;
   if (stored == wantDivision) return true;
+  // Common/ঐচ্ছিক বিষয় সব বিভাগে (database-এ যেকোনো
+  // বিভাগের নামে তোলা থাকলেও)।
+  if (isCommonDivisionSubject(subject, classNo: classNo)) return true;
   final List<String>? shared =
       sharedSubjectDivisions['${normalizeClassNo(classNo)}|$subject'];
-  return shared != null &&
+  if (shared != null &&
       shared.contains(stored) &&
-      shared.contains(wantDivision);
+      shared.contains(wantDivision)) {
+    return true;
+  }
+  // Database-এ 'সাধারণ' নামে তোলা বিভাগীয় বিষয় (যেমন
+  // মানবিকের অর্থনীতি) শুধু তার নিজের বিভাগেই দেখাবে —
+  // আগে এই সাধারণ row-এর জন্যই সব বিষয় সব বিভাগে
+  // দেখাত (akter, ২০২৬-১২-২৪)। নিজের বিভাগ = ওই
+  // বিভাগের বিষয়-তালিকায় নাম আছে।
+  if (stored == 'সাধারণ' &&
+      subjectsFor(classNo, wantDivision)
+          .contains(canonicalSubject(subject).trim())) {
+    return true;
+  }
+  return false;
 }
 
 /// ক্লাসের তালিকা: ক্লাস ১-৮ আলাদা, তারপর SSC, তারপর HSC।
@@ -1077,6 +1143,10 @@ List<String> subjectsFor(int classNo, String division) {
         'জীববিজ্ঞান',
         'উচ্চতর গণিত',
         'কৃষি শিক্ষা',
+        'গার্হস্থ্য বিজ্ঞান',
+        'চারু ও কারুকলা',
+        'শারীরিক শিক্ষা',
+        'ক্যারিয়ার শিক্ষা',
       ];
     }
     if (division == 'মানবিক') {
@@ -1087,6 +1157,10 @@ List<String> subjectsFor(int classNo, String division) {
         'অর্থনীতি',
         'বিজ্ঞান',
         'কৃষি শিক্ষা',
+        'গার্হস্থ্য বিজ্ঞান',
+        'চারু ও কারুকলা',
+        'শারীরিক শিক্ষা',
+        'ক্যারিয়ার শিক্ষা',
       ];
     }
     // ব্যবসায় শিক্ষা
@@ -1096,6 +1170,10 @@ List<String> subjectsFor(int classNo, String division) {
       'ব্যবসায় উদ্যোগ',
       'বিজ্ঞান',
       'কৃষি শিক্ষা',
+      'গার্হস্থ্য বিজ্ঞান',
+      'চারু ও কারুকলা',
+      'শারীরিক শিক্ষা',
+      'ক্যারিয়ার শিক্ষা',
     ];
   }
   if (classNo == 13) {
@@ -1168,6 +1246,12 @@ List<String> subjectsFor(int classNo, String division) {
       'জীববিজ্ঞান ২য় পত্র',
       'উচ্চতর গণিত ১ম পত্র',
       'উচ্চতর গণিত ২য় পত্র',
+      'কৃষি শিক্ষা ১ম পত্র',
+      'কৃষি শিক্ষা ২য় পত্র',
+      'গার্হস্থ্য বিজ্ঞান ১ম পত্র',
+      'গার্হস্থ্য বিজ্ঞান ২য় পত্র',
+      'পরিসংখ্যান ১ম পত্র',
+      'পরিসংখ্যান ২য় পত্র',
     ];
   }
   if (division == 'মানবিক') {
@@ -1194,6 +1278,12 @@ List<String> subjectsFor(int classNo, String division) {
       'ইসলামের ইতিহাস ও সংস্কৃতি ২য় পত্র',
       'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা ১ম পত্র',
       'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা ২য় পত্র',
+      'কৃষি শিক্ষা ১ম পত্র',
+      'কৃষি শিক্ষা ২য় পত্র',
+      'গার্হস্থ্য বিজ্ঞান ১ম পত্র',
+      'গার্হস্থ্য বিজ্ঞান ২য় পত্র',
+      'পরিসংখ্যান ১ম পত্র',
+      'পরিসংখ্যান ২য় পত্র',
     ];
   }
   // ব্যবসায় শিক্ষা
@@ -1208,5 +1298,9 @@ List<String> subjectsFor(int classNo, String division) {
     'উৎপাদন ব্যবস্থাপনা ও বিপণন ২য় পত্র',
     'পরিসংখ্যান ১ম পত্র',
     'পরিসংখ্যান ২য় পত্র',
+    'কৃষি শিক্ষা ১ম পত্র',
+    'কৃষি শিক্ষা ২য় পত্র',
+    'গার্হস্থ্য বিজ্ঞান ১ম পত্র',
+    'গার্হস্থ্য বিজ্ঞান ২য় পত্র',
   ];
 }

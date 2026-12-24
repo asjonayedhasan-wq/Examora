@@ -14857,16 +14857,27 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   }
 
   Future<void> _loadCached() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
+    // বড় prefs ফাইল (MB-এর question cache) পড়তে আটকালে
+    // সূত্রের তালিকাই আসত না — ২ সেকেন্ডে ছেড়ে দাও,
+    // built-in বিষয় + bucket list দিয়েই চলবে।
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      return;
+    }
+    final SharedPreferences? loadedPrefs = prefs;
+    if (!mounted || loadedPrefs == null) return;
     setState(() {
       _cached
         ..clear()
-        ..addAll(prefs.getKeys().where((String k) =>
+        ..addAll(loadedPrefs.getKeys().where((String k) =>
             k.startsWith('formula_pack_') || k.startsWith('formula_chapter_')));
       // আগেরবার জানা upload তালিকা — অফলাইনেও বিষয় হারাবে না।
       for (final int c in _classes) {
-        final List<String>? known = prefs.getStringList('formula_uploaded_$c');
+        final List<String>? known =
+            loadedPrefs.getStringList('formula_uploaded_$c');
         if (known != null) _uploaded[c] = known.toSet();
       }
       _pickVisibleClass();
@@ -14889,7 +14900,6 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     }
     bool anyOk = false;
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
       // সামগ্রিক watchdog: যেকোনো একটা call আটকে থাকলেও
       // ৬ সেকেন্ডে loading শেষ — spinner চিরকাল ঘুরবে না।
       await Future.wait<void>(_classes.map((int c) async {
@@ -14898,8 +14908,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
         if (names != null) {
           anyOk = true;
           _uploaded[c] = names;
-          await prefs.setStringList(
-              'formula_uploaded_$c', names.toList()..sort());
+          // Cache লেখা পেছনে — বড় prefs লেখার অপেক্ষায়
+          // তালিকা আটকাবে না।
+          unawaited(SharedPreferences.getInstance().then(
+              (SharedPreferences prefs) => prefs.setStringList(
+                  'formula_uploaded_$c', names.toList()..sort())));
         }
       })).timeout(const Duration(seconds: 12), onTimeout: () => <void>[]);
     } catch (_) {
@@ -14934,8 +14947,18 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       {bool forceDownload = false}) async {
     final String key = _key(_packClassNo, subject);
     if (_busy.contains(key)) return;
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    String? cached = _sessionPacks[key] ?? prefs.getString(key);
+    // Click-এর সঙ্গে সঙ্গে busy — আগে বড় prefs পড়া শেষ
+    // না হলে click-এ কিছুই হতো না, সূত্র 'vanish' মনে
+    // হতো (akter, ২০২৬-১২-২৪, তিনবার)।
+    if (mounted) setState(() => _busy.add(key));
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      prefs = null; // cache ছাড়াই সরাসরি download হবে
+    }
+    String? cached = _sessionPacks[key] ?? prefs?.getString(key);
     // Session-এ একবার যাচাই করা pack আবার parse নয় — tap-এর
     // মুহূর্তে বড় JSON parse-ই পুরনো ফোনে আটকাত (ANR loop)।
     bool usable(String? j) =>
@@ -14948,25 +14971,27 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       cached = null;
       _sessionPacks.remove(key);
     }
-    if ((cached == null || cached.isEmpty) && !forceDownload) {
+    if ((cached == null || cached.isEmpty) && !forceDownload && prefs != null) {
       // পুরনো download করা অধ্যায়গুলো মিলিয়ে (offline)।
       cached = _packFromDownloadedChapters(prefs, subject);
       if (!usable(cached)) cached = null;
     }
     if (!forceDownload && cached != null && cached.isNotEmpty) {
       _sessionPacks[key] = cached;
-      if (mounted) _open(subject, cached);
+      if (mounted) {
+        setState(() => _busy.remove(key));
+        _open(subject, cached);
+      }
       // পেছনে নতুন version দেখা: screen আটকায় না, ব্যর্থ
       // হলে cache-এরটাই থাকে।
       unawaited(_refreshPackInBackground(subject, key, cached));
       return;
     }
-    setState(() => _busy.add(key));
     try {
       String? json;
       try {
         json = await downloadFormulaPack(_packClassNo, subject)
-            .timeout(const Duration(seconds: 30));
+            .timeout(const Duration(seconds: 25));
         if (json != null &&
             json.isNotEmpty &&
             !_shortcutMode &&
@@ -14975,11 +15000,17 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
         json = null;
       }
       if (json == null || json.isEmpty) {
-        json = cached ?? _packFromDownloadedChapters(prefs, subject);
+        json = cached ??
+            (prefs == null
+                ? null
+                : _packFromDownloadedChapters(prefs, subject));
       }
       if (json == null || json.isEmpty) throw Exception('empty');
-      await _savePackCache(prefs, key, json);
+      _sessionPacks[key] = json;
+      // আগে screen খোলো, cache লেখা পেছনে — বড় prefs-এ
+      // setString await করলেই সূত্র খুলত না (আসল কারণ)।
       if (mounted) _open(subject, json);
+      if (prefs != null) unawaited(_savePackCache(prefs, key, json));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(

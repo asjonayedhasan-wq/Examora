@@ -27,16 +27,24 @@ Future<void> main() async {
   // interface-এর ঝলক (flash) আসবে না (akter, ২০২৬-১২-২১)।
   // এটা শুধু local prefs পড়া, network নয় — দ্রুত শেষ হয়;
   // কোনো কারণে আটকালে timeout-এ screen তবু আসবে।
-  try {
-    await Store.instance
-        .loadSettingsFast()
-        .timeout(const Duration(milliseconds: 1500));
-  } catch (_) {}
-  try {
-    await AuthController.instance
-        .loadCachedSignedInFast()
-        .timeout(const Duration(milliseconds: 1500));
-  } catch (_) {}
+  // দুটো local পড়া পাশাপাশি — পরপর অপেক্ষায় startup
+  // দ্বিগুণ দেরি হতো (perf audit, ২০২৬-১২-২৪)।
+  await Future.wait<void>(<Future<void>>[
+    () async {
+      try {
+        await Store.instance
+            .loadSettingsFast()
+            .timeout(const Duration(milliseconds: 1200));
+      } catch (_) {}
+    }(),
+    () async {
+      try {
+        await AuthController.instance
+            .loadCachedSignedInFast()
+            .timeout(const Duration(milliseconds: 1200));
+      } catch (_) {}
+    }(),
+  ]);
   runApp(const ExameliaApp());
   unawaited(_boot());
 }

@@ -1161,10 +1161,12 @@ class Store extends ChangeNotifier {
         final Map<String, Question> byId = <String, Question>{
           for (final Question q in _remoteQuestions) q.id: q,
         };
-        for (final dynamic k in keys) {
+        // Pack cache-গুলো পাশাপাশি decode — পরপর হলে
+        // download করা বিষয় যত বেশি, startup তত ধীর।
+        await Future.wait<void>(keys.map((dynamic k) async {
           final String key = k.toString();
           final String? raw = prefs.getString(_packCacheKey(key));
-          if (raw == null || raw.isEmpty) continue;
+          if (raw == null || raw.isEmpty) return;
           try {
             final (List<Question>, Set<String>) decoded =
                 await compute(_decodeRemoteCache, raw);
@@ -1173,7 +1175,7 @@ class Store extends ChangeNotifier {
             }
             if (decoded.$1.isNotEmpty) _downloadedSubjects.add(key);
           } catch (_) {}
-        }
+        }));
         _remoteQuestions = byId.values.toList();
       }
       final String? compRaw = prefs.getString(_packCompleteKey);
@@ -1784,10 +1786,13 @@ class Store extends ChangeNotifier {
       if (classNo == 11 && qClass == 13) return;
       if (subject.isEmpty || result.contains(subject)) return;
       if (classNo <= 2) return;
+      // শুধু ওই বিভাগের বিষয় (+common/ঐচ্ছিক)। আগে
+      // 'সাধারণ'-এ visible হলেই সব বিভাগে যোগ হতো, তাই
+      // বিজ্ঞানে মানবিক/ব্যবসায়ের, মানবিকে বিজ্ঞানের
+      // বিষয়ও দেখাত (akter, ২০২৬-১২-২৪)।
       if (classNo > 8 &&
           !divs.any((String d) =>
-              subjectVisibleInDivision(classNo, subject, d, division) ||
-              subjectVisibleInDivision(classNo, subject, d, 'সাধারণ'))) {
+              subjectVisibleInDivision(classNo, subject, d, division))) {
         return;
       }
       result.add(subject);

@@ -6206,9 +6206,36 @@ Future<String?> downloadFormulaPack(
   int classNo,
   String subject, {
   PackDownloadProgress? onProgress,
-}) =>
-    _downloadPackStreaming(formulaPackPath(classNo, subject),
-        onProgress: onProgress);
+}) async {
+  // সূত্র pack ছোট (KB) — streaming+fallback-এর দ্বিগুণ
+  // অপেক্ষা নয়, সরাসরি এক GET, ব্যর্থ হলে cache-bust
+  // দিয়ে আরেকবার। Public bucket, anon key-ই যাবে
+  // (মেয়াদ-শেষ session token নয়)।
+  final String path = formulaPackPath(classNo, subject);
+  Object? lastError;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    try {
+      final String bust =
+          attempt == 0 ? '' : '?v=${DateTime.now().millisecondsSinceEpoch}';
+      final http.Response res = await http.get(
+        Uri.parse(
+            '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path$bust'),
+        headers: <String, String>{
+          'apikey': kSupabaseAnonKey,
+          'Authorization': 'Bearer $kSupabaseAnonKey',
+        },
+      ).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200 || res.bodyBytes.isEmpty) {
+        throw Exception('formula pack ${res.statusCode}');
+      }
+      onProgress?.call(res.bodyBytes.length, res.bodyBytes.length);
+      return utf8.decode(res.bodyBytes);
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError ?? Exception('formula pack download failed');
+}
 
 /// Passage pack download (সূত্রের মতোই file storage থেকে একবার,
 /// তারপর ফোনে cache করে অফলাইন)।
