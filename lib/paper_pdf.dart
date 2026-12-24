@@ -25,6 +25,8 @@ import 'dart:convert';
 import 'i18n.dart';
 import 'math_text.dart';
 import 'store.dart';
+import 'web_update_stub.dart'
+    if (dart.library.js_interop) 'web_update_web.dart';
 
 /// প্রশ্নপত্রের page setup: ফন্ট, লাইন, কলাম, অপশন, মার্জিন ইত্যাদি।
 /// Watermark সবসময় Examelia (default ON) — বদলানো যায় শুধু
@@ -1992,6 +1994,343 @@ class OmrOptions {
   final int? count; // null হলে MCQ প্রশ্নের সংখ্যাই
 }
 
+/// OMR PDF সরাসরি vector হিসেবে বানানো হয় — screen-এর ছবি
+/// তোলা (RepaintBoundary.toImage) নয়। Website/mobile-এ ছবি
+/// তোলা আটকে গেলে/ধীর হলে OMR download হতো না (akter,
+/// ২০২৬-১২-২৪ বারবার অভিযোগ); vector পথে সেই ধাপই নেই,
+/// তাই web আর mobile দুটোতেই একইভাবে, সঙ্গে সঙ্গে তৈরি হয়।
+Future<Uint8List> buildOmrPdfBytes({
+  required OmrOptions options,
+  required List<int> numbers,
+}) async {
+  final ByteData regular =
+      await rootBundle.load('assets/fonts/HindSiliguri-Regular.ttf');
+  final ByteData bold =
+      await rootBundle.load('assets/fonts/HindSiliguri-Bold.ttf');
+  final pw.Font font = pw.Font.ttf(regular);
+  final pw.Font fontBold = pw.Font.ttf(bold);
+  final bool en = options.english;
+  String t(String bn, String eng) => en ? eng : bn;
+  String n(int v) => en
+      ? '$v'
+      : '$v'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
+  final List<String> letters =
+      en ? const <String>['A', 'B', 'C', 'D'] : const <String>['ক', 'খ', 'গ', 'ঘ'];
+  pw.TextStyle st(double size, {bool b = false}) => pw.TextStyle(
+      font: b ? fontBold : font, fontSize: size, color: PdfColors.black);
+  pw.Widget bubble(String label, double size) => pw.Container(
+        width: size,
+        height: size,
+        alignment: pw.Alignment.center,
+        decoration: pw.BoxDecoration(
+          shape: pw.BoxShape.circle,
+          border: pw.Border.all(color: PdfColors.black, width: 1),
+        ),
+        child: pw.Text(label, style: st(size * 0.42)),
+      );
+  pw.Widget digitGrid(String title, int digits) => pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: <pw.Widget>[
+          pw.Text(title, style: st(10, b: true)),
+          pw.SizedBox(height: 4),
+          pw.Row(children: <pw.Widget>[
+            for (int i = 0; i < digits; i++)
+              pw.Container(
+                width: 13,
+                height: 17,
+                margin: const pw.EdgeInsets.only(right: 2),
+                decoration: pw.BoxDecoration(
+                    border: pw.Border.all(color: PdfColors.black, width: 0.9)),
+              ),
+          ]),
+          pw.SizedBox(height: 4),
+          for (int r = 0; r < 10; r++)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 1.6),
+              child: pw.Row(children: <pw.Widget>[
+                for (int i = 0; i < digits; i++)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(right: 2),
+                    child: bubble(n(r), 11),
+                  ),
+              ]),
+            ),
+        ],
+      );
+  pw.Widget field(String label, String value, double w) => pw.SizedBox(
+        width: w,
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: <pw.Widget>[
+            pw.Text(label, style: st(9.5, b: true)),
+            pw.SizedBox(
+                height: 15,
+                child: pw.Align(
+                    alignment: pw.Alignment.bottomLeft,
+                    child: pw.Text(value, style: st(10)))),
+            pw.Container(height: 1.1, color: PdfColors.black),
+          ],
+        ),
+      );
+  pw.Widget questionRow(int number) => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(vertical: 4.2),
+        child: pw.Row(children: <pw.Widget>[
+          pw.SizedBox(
+              width: 30, child: pw.Text('${n(number)}.', style: st(11, b: true))),
+          for (final String l in letters) ...<pw.Widget>[
+            bubble(l, 15),
+            pw.SizedBox(width: 30),
+          ],
+        ]),
+      );
+  pw.Widget page(List<int> pageNumbers) {
+    final int half = (pageNumbers.length / 2).ceil();
+    return pw.Container(
+      decoration:
+          pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black, width: 1.4)),
+      padding: const pw.EdgeInsets.fromLTRB(18, 12, 18, 10),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        children: <pw.Widget>[
+          pw.Text(
+              options.institution.isEmpty ? 'Examelia' : options.institution,
+              textAlign: pw.TextAlign.center,
+              style: st(24, b: true)),
+          pw.Text(
+              t('বহুনির্বাচনি অভীক্ষা উত্তরপত্র',
+                  'Multiple Choice Answer Sheet (OMR)'),
+              textAlign: pw.TextAlign.center,
+              style: st(14, b: true)),
+          pw.SizedBox(height: 7),
+          pw.Container(height: 1.1, color: PdfColors.black),
+          pw.SizedBox(height: 7),
+          pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: <pw.Widget>[
+                field(t('পরীক্ষার নাম', 'Exam name'), options.examName, 210),
+                field(t('বিষয়', 'Subject'), options.subject, 135),
+                field(t('তারিখ', 'Date'), options.date, 92),
+              ]),
+          pw.SizedBox(height: 10),
+          pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: <pw.Widget>[
+                digitGrid(t('রোল নম্বর', 'Roll No.'), 6),
+                digitGrid(t('রেজিস্ট্রেশন নম্বর', 'Registration No.'), 10),
+                digitGrid(t('বিষয় কোড', 'Subject Code'), 3),
+                pw.Column(children: <pw.Widget>[
+                  pw.Text(t('সেট কোড', 'Set Code'), style: st(10, b: true)),
+                  pw.SizedBox(height: 4),
+                  pw.Container(
+                      width: 18,
+                      height: 18,
+                      alignment: pw.Alignment.center,
+                      decoration: pw.BoxDecoration(
+                          border:
+                              pw.Border.all(color: PdfColors.black, width: 0.9)),
+                      child: pw.Text(options.setLabel, style: st(10, b: true))),
+                  pw.SizedBox(height: 7),
+                  for (final String l in letters)
+                    pw.Padding(
+                        padding: const pw.EdgeInsets.only(bottom: 8),
+                        child: bubble(l, 20)),
+                ]),
+              ]),
+          pw.SizedBox(height: 6),
+          pw.Container(height: 1.1, color: PdfColors.black),
+          pw.SizedBox(height: 6),
+          pw.Text(
+              t('নির্দেশনা: কালো বলপয়েন্ট কলম দিয়ে সঠিক উত্তরের বৃত্তটি সম্পূর্ণ ভরাট করো।',
+                  'Instruction: Fill the correct bubble completely with a black ballpoint pen.'),
+              style: st(9.5)),
+          pw.SizedBox(height: 6),
+          pw.Row(children: <pw.Widget>[
+            pw.Text(t('উদাহরণ:', 'Example:'), style: st(9.5, b: true)),
+            pw.SizedBox(width: 10),
+            pw.Container(
+                width: 16,
+                height: 16,
+                decoration: const pw.BoxDecoration(
+                    color: PdfColors.black, shape: pw.BoxShape.circle)),
+            pw.SizedBox(width: 6),
+            pw.Text(t('সঠিক', 'Correct'), style: st(9.5)),
+            pw.SizedBox(width: 30),
+            pw.Text(t('ভুল:', 'Wrong:'), style: st(9.5, b: true)),
+            pw.SizedBox(width: 8),
+            bubble('X', 16),
+            pw.SizedBox(width: 10),
+            bubble('/', 16),
+            pw.SizedBox(width: 10),
+            pw.Row(children: <pw.Widget>[
+              pw.Container(
+                  width: 16,
+                  height: 16,
+                  decoration: const pw.BoxDecoration(
+                      color: PdfColors.black, shape: pw.BoxShape.circle)),
+              pw.SizedBox(width: 2),
+              pw.Container(
+                  width: 16,
+                  height: 16,
+                  decoration: const pw.BoxDecoration(
+                      color: PdfColors.black, shape: pw.BoxShape.circle)),
+            ]),
+          ]),
+          pw.SizedBox(height: 7),
+          pw.Container(height: 1.1, color: PdfColors.black),
+          pw.SizedBox(height: 4),
+          pw.Expanded(
+            child: pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: <pw.Widget>[
+                  pw.Expanded(
+                      child: pw.Column(children: <pw.Widget>[
+                    for (int i = 0; i < half; i++) questionRow(pageNumbers[i]),
+                  ])),
+                  pw.Container(width: 0.8, color: PdfColors.grey700),
+                  pw.SizedBox(width: 18),
+                  pw.Expanded(
+                      child: pw.Column(children: <pw.Widget>[
+                    for (int i = half; i < pageNumbers.length; i++)
+                      questionRow(pageNumbers[i]),
+                  ])),
+                ]),
+          ),
+          pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: <pw.Widget>[
+                pw.Text(
+                    t('পরীক্ষার্থীর স্বাক্ষর: ________________',
+                        "Candidate's signature: ________________"),
+                    style: st(9)),
+                pw.Text(
+                    t('পরিদর্শকের স্বাক্ষর: ________________',
+                        "Invigilator's signature: ________________"),
+                    style: st(9)),
+              ]),
+        ],
+      ),
+    );
+  }
+
+  final pw.Document doc = pw.Document(title: 'OMR');
+  final List<int> all = numbers.isEmpty ? const <int>[1] : numbers;
+  for (int i = 0; i < all.length; i += 30) {
+    final List<int> chunk =
+        all.sublist(i, i + 30 > all.length ? all.length : i + 30);
+    doc.addPage(pw.Page(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(28),
+      build: (pw.Context context) => page(chunk),
+    ));
+  }
+  return doc.save();
+}
+
+/// তৈরি PDF download/save করে সব জায়গায় একইভাবে, শেষে
+/// নিশ্চিত বার্তা দেখায় — web-এ চুপচাপ pop হয়ে গেলে
+/// download হয়েছে কিনা বোঝা যেত না।
+Future<void> savePdfBytes(
+  BuildContext context, {
+  required Uint8List bytes,
+  required String filename,
+  bool printMode = false,
+}) async {
+  if (printMode) {
+    await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
+    return;
+  }
+  if (kIsWeb) {
+    if (!downloadBytesWeb(bytes, filename)) {
+      await Printing.sharePdf(bytes: bytes, filename: filename);
+    }
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        icon: const Icon(Icons.download_done, size: 36),
+        title: Text(tr('Download হয়ে গেছে ✓', 'Downloaded ✓')),
+        content: Text(
+          tr('ফাইলটা browser-এর Downloads-এ সেভ হয়েছে:\n$filename',
+              'Saved to your browser Downloads:\n$filename'),
+          style: const TextStyle(height: 1.45),
+        ),
+        actions: <Widget>[
+          TextButton.icon(
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              if (!downloadBytesWeb(bytes, filename)) {
+                await Printing.sharePdf(bytes: bytes, filename: filename);
+              }
+            },
+            icon: const Icon(Icons.download_outlined),
+            label: Text(tr('আবার download', 'Download again')),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(tr('ঠিক আছে', 'OK')),
+          ),
+        ],
+      ),
+    );
+    return;
+  }
+  // Mobile: একই নামের ফাইল আগে থাকলে MediaStore save
+  // আটকে যেতে পারে — সময়সহ আলাদা নামে সেভ হয়।
+  final DateTime now = DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final String uniqueName = filename.replaceAll(
+      '.pdf',
+      '-${now.year}${two(now.month)}${two(now.day)}-'
+      '${two(now.hour)}${two(now.minute)}${two(now.second)}.pdf');
+  String? savedPath;
+  try {
+    savedPath = await const MethodChannel('examelia/downloads')
+        .invokeMethod<String>('savePdf', <String, dynamic>{
+      'bytes': bytes,
+      'filename': uniqueName,
+    }).timeout(const Duration(seconds: 8));
+  } catch (_) {
+    savedPath = null;
+  }
+  if (!context.mounted) return;
+  if (savedPath == null || savedPath.isEmpty) {
+    try {
+      await Printing.sharePdf(bytes: bytes, filename: uniqueName)
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {
+      await Printing.layoutPdf(onLayout: (_) async => bytes, name: uniqueName);
+    }
+    return;
+  }
+  final String path = savedPath;
+  await showDialog<void>(
+    context: context,
+    builder: (BuildContext dialogContext) => AlertDialog(
+      icon: const Icon(Icons.download_done, size: 36),
+      title: Text(tr('Download হয়ে গেছে ✓', 'Downloaded ✓')),
+      content: Text(
+        tr('সেভ হয়েছে:\n$path', 'Saved to:\n$path'),
+        style: const TextStyle(height: 1.45),
+      ),
+      actions: <Widget>[
+        TextButton.icon(
+          onPressed: () async {
+            Navigator.of(dialogContext).pop();
+            await Printing.sharePdf(bytes: bytes, filename: uniqueName);
+          },
+          icon: const Icon(Icons.share_outlined),
+          label: Text(tr('Share করো', 'Share')),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: Text(tr('ঠিক আছে', 'OK')),
+        ),
+      ],
+    ),
+  );
+}
+
 Future<void> downloadPaperPdf(
   BuildContext context, {
   required String title,
@@ -2068,6 +2407,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   int _capturePage = 0;
   bool _working = true;
   String? _error;
+  // Web: PDF তৈরি হলে auto-download নয়, Download বাটন —
+  // browser user-এর চাপ ছাড়া download আটকে দেয়।
+  Uint8List? _readyBytes;
+  String _readyFilename = '';
 
   // উত্তরমালায় ফাঁকা উত্তরও নম্বরসহ "উত্তর নেই" হয়ে থাকবে —
   // নম্বরে ফাঁক থাকবে না।
@@ -2172,7 +2515,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                     : <double>[1.6, 1.2, 1.0];
         for (final double ratio in ratios) {
           try {
-            final ui.Image image = await boundary.toImage(pixelRatio: ratio);
+            final ui.Image image = await boundary
+                .toImage(pixelRatio: ratio)
+                .timeout(const Duration(seconds: 15));
             try {
               final ByteData? data =
                   await image.toByteData(format: ui.ImageByteFormat.png);
@@ -2213,9 +2558,13 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         return;
       }
       if (kIsWeb) {
-        // Web-এ সরাসরি download হয়।
-        await Printing.sharePdf(bytes: bytes, filename: filename);
-        if (mounted) Navigator.of(context).pop();
+        if (mounted) {
+          setState(() {
+            _working = false;
+            _readyBytes = bytes;
+            _readyFilename = filename;
+          });
+        }
         return;
       }
       // Mobile: share sheet নয় — সরাসরি Downloads/Examelia
@@ -2275,6 +2624,44 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       );
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
+      if (widget.omr) {
+        try {
+          final OmrOptions o = widget.omrOptions ?? const OmrOptions();
+          final List<int> numbers = o.count != null
+              ? List<int>.generate(o.count!.clamp(1, 500), (int i) => i + 1)
+              : <int>[
+                  for (int i = 0; i < widget.questions.length; i++)
+                    if (widget.questions[i].type.trim().toLowerCase() ==
+                        'mcq')
+                      i + 1,
+                ];
+          final Uint8List bytes = await buildOmrPdfBytes(
+            options: OmrOptions(
+              institution: o.institution,
+              examName: o.examName,
+              subject: o.subject,
+              date: o.date,
+              setLabel: o.setLabel,
+              english: true,
+              count: o.count,
+            ),
+            numbers: numbers,
+          );
+          if (!mounted) return;
+          if (kIsWeb) {
+            setState(() {
+              _working = false;
+              _readyBytes = bytes;
+              _readyFilename = 'OMR-omr.pdf';
+            });
+          } else {
+            await savePdfBytes(context,
+                bytes: bytes, filename: 'OMR-omr.pdf');
+            if (mounted) Navigator.of(context).pop();
+          }
+          return;
+        } catch (_) {}
+      }
       if (mounted) {
         setState(() {
           _working = false;
@@ -2637,7 +3024,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
               );
             }),
           ),
-          if (_working || _error != null)
+          if (_working || _error != null || _readyBytes != null)
             Container(
               color: Colors.black.withValues(alpha: 0.45),
               child: Center(
@@ -2647,7 +3034,31 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        if (_working) ...<Widget>[
+                        if (_readyBytes != null) ...<Widget>[
+                          const Icon(Icons.download_done, size: 40),
+                          const SizedBox(height: 12),
+                          Text(tr('PDF তৈরি হয়ে গেছে ✓', 'PDF is ready ✓'),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 14),
+                          ElevatedButton.icon(
+                            onPressed: () async {
+                              if (!downloadBytesWeb(
+                                  _readyBytes!, _readyFilename)) {
+                                await Printing.sharePdf(
+                                    bytes: _readyBytes!,
+                                    filename: _readyFilename);
+                              }
+                            },
+                            icon: const Icon(Icons.download_outlined),
+                            label: Text(tr('Download করো', 'Download')),
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: Text(tr('বন্ধ করো', 'Close')),
+                          ),
+                        ] else if (_working) ...<Widget>[
                           const CircularProgressIndicator(),
                           const SizedBox(height: 14),
                           Text(tr(

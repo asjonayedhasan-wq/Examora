@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 @JS('navigator.serviceWorker')
 external _SWContainer? get _swContainer;
@@ -133,4 +134,66 @@ Future<void> forceWebUpdate() async {
   final int t = DateTime.now().millisecondsSinceEpoch;
   _location.replace(
       '${_location.origin}${_location.pathname}?v=$_latestBuild&t=$t'.toJS);
+}
+
+@JS('window.open')
+external void _windowOpen(JSString url, JSString target);
+
+/// APK download নতুন tab-এ — cross-origin ফাইলে browser
+/// নিজেই download শুরু করে, এই page হারায় না।
+void openDownloadUrl(String url) => _windowOpen(url.toJS, '_blank'.toJS);
+
+@JS('Blob')
+extension type _Blob._(JSObject _) implements JSObject {
+  external factory _Blob(JSArray<JSUint8Array> parts, JSObject options);
+}
+
+@JS('URL.createObjectURL')
+external JSString _createObjectUrl(_Blob blob);
+
+@JS('URL.revokeObjectURL')
+external void _revokeObjectUrl(JSString url);
+
+extension type _Anchor(JSObject _) implements JSObject {
+  external set href(JSString v);
+  external set download(JSString v);
+  external void click();
+  external void remove();
+}
+
+extension type _Body(JSObject _) implements JSObject {
+  external void appendChild(_Anchor a);
+}
+
+extension type _Doc2(JSObject _) implements JSObject {
+  external _Anchor createElement(JSString tag);
+  external _Body get body;
+}
+
+@JS('document')
+external _Doc2 get _doc2;
+
+/// Web PDF সরাসরি browser download (Blob + anchor click)।
+/// Printing.sharePdf mobile browser-এ (বিশেষ করে async কাজের
+/// পর user-gesture হারালে) চুপচাপ fail করত — OMR generate
+/// হচ্ছিল না (akter, 2026-12-24)। Anchor download সব
+/// browser-এই কাজ করে।
+bool downloadBytesWeb(List<int> bytes, String filename) {
+  try {
+    final _Blob blob = _Blob(
+      <JSUint8Array>[Uint8List.fromList(bytes).toJS].toJS,
+      <String, String>{'type': 'application/pdf'}.jsify()! as JSObject,
+    );
+    final JSString url = _createObjectUrl(blob);
+    final _Anchor a = _doc2.createElement('a'.toJS)
+      ..href = url
+      ..download = filename.toJS;
+    _doc2.body.appendChild(a);
+    a.click();
+    a.remove();
+    Timer(const Duration(seconds: 30), () => _revokeObjectUrl(url));
+    return true;
+  } catch (_) {
+    return false;
+  }
 }

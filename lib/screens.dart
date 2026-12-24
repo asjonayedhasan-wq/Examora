@@ -1552,6 +1552,38 @@ void openSubjects(BuildContext context, int classNo, String division,
   );
 }
 
+
+/// Website Home থেকে APK download: সাধারণ ফোন arm64,
+/// পুরনো ফোন armeabi-v7a। Fixed নামের cache এড়াতে
+/// সময় query যোগ হয়।
+Future<void> showAppDownload(BuildContext context) async {
+  const String base =
+      'https://dahivqabuhqnbxzjxzmp.supabase.co/storage/v1/object/public/examelia-apk/';
+  final int t = DateTime.now().millisecondsSinceEpoch;
+  final bool? oldPhone = await showDialog<bool>(
+    context: context,
+    builder: (BuildContext dialogContext) => AlertDialog(
+      title: Text(tr('অ্যাপ ডাউনলোড করো', 'Download the app')),
+      content: Text(tr(
+          'তোমার ফোন কোনটা? বেশিরভাগ ফোনই সাধারণ ফোন।',
+          'Which phone do you have? Most phones are the normal one.')),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(tr('পুরনো ফোন', 'Old phone')),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text(tr('সাধারণ ফোন', 'Normal phone')),
+        ),
+      ],
+    ),
+  );
+  if (oldPhone == null) return;
+  openDownloadUrl(
+      '$base${oldPhone ? 'app-armeabi-v7a-release.apk' : 'app-arm64-v8a-release.apk'}?t=$t');
+}
+
 /// হোমের প্রবেশ: প্র্যাকটিস / প্রশ্ন বানানো / সূত্র — বড় পরিষ্কার
 /// কার্ড, normal শান্ত রঙ, কোনো নড়াচড়া animation নেই
 /// (akter, ২০২৬-১২-২০: ঝলকানি রঙ আর movement বাদ)।
@@ -2124,6 +2156,32 @@ class _HomeTabState extends State<HomeTab> {
                     padding: EdgeInsets.fromLTRB(16, 12, 16, 2),
                     child: PeriodicTableCard(),
                   ),
+                  // Website থেকে মোবাইলে app download (akter,
+                  // ২০২৬-১২-২৪): web Home-এ এই card, app-এর
+                  // ভেতরে দেখায় না।
+                  if (kIsWeb)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+                      child: Card(
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: kSoft,
+                            child: Icon(Icons.download_rounded,
+                                color: kPrimary),
+                          ),
+                          title: Text(
+                              tr('অ্যাপ ডাউনলোড করো', 'Download the app'),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800, color: kInk)),
+                          subtitle: Text(tr(
+                              'মোবাইলে Examelia app install করো',
+                              'Install the Examelia app on your phone')),
+                          trailing:
+                              Icon(Icons.chevron_right, color: kMuted),
+                          onTap: () => showAppDownload(context),
+                        ),
+                      ),
+                    ),
                   // নিচে duplicate Practice/Make section নেই — উপরের কার্ডই যথেষ্ট।
                   // সাম্প্রতিক সেট
                   if (recent.isNotEmpty) ...<Widget>[
