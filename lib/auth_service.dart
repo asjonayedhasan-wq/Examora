@@ -2737,6 +2737,9 @@ class AuthController extends ChangeNotifier {
     required String chapter,
     required Set<String> sources,
     required String type,
+    // একাধিক ধরন একসঙ্গে (MCQ+CQ, MCQ+Short…): খালি হলে
+    // type-ই ('' = সব ধরন) — akter, ২০২৬-১২-২৪।
+    Set<String> types = const <String>{},
     required Set<String> boards,
     required String year,
     required String search,
@@ -2772,8 +2775,13 @@ class AuthController extends ChangeNotifier {
     }
     final String q = search.trim();
     final int offset = (wantPage - 1) * kQuestionsPerPage;
+    final Set<String> effectiveTypes = types.isNotEmpty
+        ? types
+        : (type.isEmpty ? const <String>{} : <String>{type});
 
-    if (_questionPageRpcUsable) {
+    // RPC-তে p_type একটাই ধরন নেয়: ২-৩ ধরন বাছলে direct
+    // query-তে inFilter('type', …) হবে, একই pagination/count।
+    if (_questionPageRpcUsable && effectiveTypes.length <= 1) {
       // আগে নতুন signature (p_sub_chapterসহ); SQL চালানো না
       // থাকলে ওই param-ই নেই — filter ফাঁকা থাকলে পুরনো
       // signature-এ retry, filter থাকলে direct query-তে
@@ -2792,7 +2800,7 @@ class AuthController extends ChangeNotifier {
             'p_only_ev': onlyEv,
             'p_exclude_ev': excludeEv,
             'p_ev_subject': evSubject ? subject : '',
-            'p_type': type,
+            'p_type': effectiveTypes.isEmpty ? '' : effectiveTypes.first,
             'p_boards': boards.toList(),
             'p_year': year,
             'p_search': q,
@@ -2834,6 +2842,7 @@ class AuthController extends ChangeNotifier {
               chapter: chapter,
               sources: sources,
               type: type,
+              types: types,
               boards: boards,
               year: year,
               search: search,
@@ -2911,7 +2920,9 @@ class AuthController extends ChangeNotifier {
         final String? evName = englishVersionName(subject);
         if (evName != null) query = query.neq('subject', evName);
       }
-      if (type.isNotEmpty) query = query.eq('type', type);
+      if (effectiveTypes.isNotEmpty) {
+        query = query.inFilter('type', effectiveTypes.toList());
+      }
       if (boards.isNotEmpty) {
         query = query.eq('source', 'board').inFilter('board', boards.toList());
       }
@@ -3563,7 +3574,14 @@ class AuthController extends ChangeNotifier {
         if (useDivisions && divisions != null) {
           cq = cq.inFilter('division', divisions);
         }
-        if (chapter.isNotEmpty) cq = cq.eq('chapter', chapter);
+        if (chapter.isNotEmpty) {
+          // Download-এর মতোই সীমানা-prefix মিল: exact নামে
+          // count ০ হলে percent/total দেখাত না (akter,
+          // ২০২৬-১২-২৪: downloading দেখিয়ে failed)।
+          final String? generic = genericChapterPrefix(chapter);
+          cq = cq.or(
+              'chapter.match."${chapterFilterRegex(chapter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
+        }
         final int n =
             await (cq as Future<int>).timeout(const Duration(seconds: 6));
         countKnown = true;
@@ -3576,7 +3594,7 @@ class AuthController extends ChangeNotifier {
     final Set<String> tombs = await _tombstonesSafe();
     // ছোট page: বড় page-এ server statement timeout (57014)
     // হয়। Fail হলে page আরও ছোট করে একই জায়গা থেকে retry।
-    int pageSize = 400;
+    int pageSize = chapter.isNotEmpty ? 200 : 400;
     int fetched = 0;
     bool complete = false;
     bool failed = false;
@@ -5727,13 +5745,30 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> authorDeleteQuestion(String id) async {
-    // সত্যি delete না করে tombstone: built-in প্রশ্নও সবার অ্যাপ থেকে সরবে।
-    await _db.from('questions').upsert(<String, dynamic>{
-      'id': id,
-      'is_published': false,
-      'is_deleted': true,
-    });
+    // পরিচালনা delete (akter, ২০২৬-১২-২৪): server-এ
+    // is_deleted + unpublished — সব user-এর তালিকা থেকেই
+    // সরবে। আগে শুধু partial upsert ছিল: not-null column
+    // থাকলে সেটা fail করতে পারত। এখন আগে update, row
+    // সত্যিই বদলেছে কিনা select দিয়ে যাচাই; row না থাকলে
+    // (built-in প্রশ্ন) tombstone upsert।
+    final List<dynamic> updated = await _db
+        .from('questions')
+        .update(<String, dynamic>{
+          'is_published': false,
+          'is_deleted': true,
+        })
+        .eq('id', id)
+        .select('id')
+        .timeout(const Duration(seconds: 20));
+    if (updated.isEmpty) {
+      await _db.from('questions').upsert(<String, dynamic>{
+        'id': id,
+        'is_published': false,
+        'is_deleted': true,
+      }).timeout(const Duration(seconds: 20));
+    }
     await Store.instance.removeRemoteQuestions(<String>{id});
+    await Store.instance.deleteQuestion(id);
   }
 
   /// একটা chunk upsert: ৩বার retry; তবু ব্যর্থ হলে অর্ধেক অর্ধেক
@@ -6137,8 +6172,7 @@ Future<String?> _downloadPackStreaming(
     } catch (e) {
       lastError = e;
       if (attempt < 2) {
-        await Future<void>.delayed(
-            Duration(milliseconds: 600 * (attempt + 1)));
+        await Future<void>.delayed(Duration(milliseconds: 600 * (attempt + 1)));
       }
     }
   }
@@ -6161,10 +6195,9 @@ Future<String?> _downloadPackOnce(
     final http.Client client = http.Client();
     try {
       final http.Request request = http.Request('GET', uri)
-        ..headers['apikey'] = kSupabaseAnonKey
-        ..headers['Authorization'] = 'Bearer $kSupabaseAnonKey';
+        ..headers['apikey'] = kSupabaseAnonKey;
       final http.StreamedResponse response =
-          await client.send(request).timeout(const Duration(seconds: 20));
+          await client.send(request).timeout(const Duration(seconds: 30));
       if (response.statusCode != 200) {
         throw Exception('pack download ${response.statusCode}');
       }
@@ -6172,7 +6205,7 @@ Future<String?> _downloadPackOnce(
       final List<int> bytes = <int>[];
       onProgress?.call(0, total);
       await for (final List<int> chunk
-          in response.stream.timeout(const Duration(seconds: 30))) {
+          in response.stream.timeout(const Duration(seconds: 45))) {
         bytes.addAll(chunk);
         onProgress?.call(bytes.length, total);
       }
@@ -6191,9 +6224,8 @@ Future<String?> _downloadPackOnce(
           '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path$bust'),
       headers: <String, String>{
         'apikey': kSupabaseAnonKey,
-        'Authorization': 'Bearer $kSupabaseAnonKey',
       },
-    ).timeout(const Duration(seconds: 25));
+    ).timeout(const Duration(seconds: 40));
     if (res.statusCode != 200 || res.bodyBytes.isEmpty) {
       throw Exception('pack download ${res.statusCode}');
     }
@@ -6207,31 +6239,49 @@ Future<String?> downloadFormulaPack(
   String subject, {
   PackDownloadProgress? onProgress,
 }) async {
-  // সূত্র pack ছোট (KB) — streaming+fallback-এর দ্বিগুণ
-  // অপেক্ষা নয়, সরাসরি এক GET, ব্যর্থ হলে cache-bust
-  // দিয়ে আরেকবার। Public bucket, anon key-ই যাবে
-  // (মেয়াদ-শেষ session token নয়)।
+  // সূত্র download (akter, ২০২৬-১২-২৪: download হয় না,
+  // downloading দেখিয়ে failed): আগে এক GET-এ ১৫ সেকেন্ড
+  // timeout ছিল — ধীর net-এ pack আসার আগেই fail, আর
+  // percent শেষ মুহূর্তে একবারে আসত। এখন streaming:
+  // byte আসার সঙ্গে সঙ্গে আসল percent, connect ৩০s,
+  // stream আটকে থাকলে ৪৫s, মোট ৪ বার চেষ্টা (পরেরবার
+  // cache-bust)। Public bucket: শুধু apikey header,
+  // publishable key Bearer হিসেবে নয় (ওটা JWT নয়)।
   final String path = formulaPackPath(classNo, subject);
   Object? lastError;
-  for (int attempt = 0; attempt < 2; attempt++) {
+  for (int attempt = 0; attempt < 4; attempt++) {
+    final http.Client client = http.Client();
     try {
       final String bust =
           attempt == 0 ? '' : '?v=${DateTime.now().millisecondsSinceEpoch}';
-      final http.Response res = await http.get(
+      final http.Request request = http.Request(
+        'GET',
         Uri.parse(
             '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path$bust'),
-        headers: <String, String>{
-          'apikey': kSupabaseAnonKey,
-          'Authorization': 'Bearer $kSupabaseAnonKey',
-        },
-      ).timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200 || res.bodyBytes.isEmpty) {
-        throw Exception('formula pack ${res.statusCode}');
+      )..headers['apikey'] = kSupabaseAnonKey;
+      final http.StreamedResponse response =
+          await client.send(request).timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        throw Exception('formula pack ${response.statusCode}');
       }
-      onProgress?.call(res.bodyBytes.length, res.bodyBytes.length);
-      return utf8.decode(res.bodyBytes);
+      final int? total = response.contentLength;
+      final List<int> bytes = <int>[];
+      onProgress?.call(0, total);
+      await for (final List<int> chunk
+          in response.stream.timeout(const Duration(seconds: 45))) {
+        bytes.addAll(chunk);
+        onProgress?.call(bytes.length, total);
+      }
+      if (bytes.isEmpty) throw Exception('empty formula pack');
+      onProgress?.call(bytes.length, total ?? bytes.length);
+      return utf8.decode(bytes);
     } catch (e) {
       lastError = e;
+      if (attempt < 3) {
+        await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+      }
+    } finally {
+      client.close();
     }
   }
   throw lastError ?? Exception('formula pack download failed');
@@ -6325,7 +6375,6 @@ Future<Set<String>?> uploadedFormulaPackNames(int classNo) async {
             Uri.parse('$kSupabaseUrl/storage/v1/object/list/examelia-formulas'),
             headers: <String, String>{
               'apikey': kSupabaseAnonKey,
-              'Authorization': 'Bearer $kSupabaseAnonKey',
               'Content-Type': 'application/json',
             },
             body: jsonEncode(<String, dynamic>{

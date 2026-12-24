@@ -1552,7 +1552,6 @@ void openSubjects(BuildContext context, int classNo, String division,
   );
 }
 
-
 /// Website Home থেকে APK download: সাধারণ ফোন arm64,
 /// পুরনো ফোন armeabi-v7a। Fixed নামের cache এড়াতে
 /// সময় query যোগ হয়।
@@ -1564,8 +1563,7 @@ Future<void> showAppDownload(BuildContext context) async {
     context: context,
     builder: (BuildContext dialogContext) => AlertDialog(
       title: Text(tr('অ্যাপ ডাউনলোড করো', 'Download the app')),
-      content: Text(tr(
-          'তোমার ফোন কোনটা? বেশিরভাগ ফোনই সাধারণ ফোন।',
+      content: Text(tr('তোমার ফোন কোনটা? বেশিরভাগ ফোনই সাধারণ ফোন।',
           'Which phone do you have? Most phones are the normal one.')),
       actions: <Widget>[
         TextButton(
@@ -2166,18 +2164,16 @@ class _HomeTabState extends State<HomeTab> {
                         child: ListTile(
                           leading: CircleAvatar(
                             backgroundColor: kSoft,
-                            child: Icon(Icons.download_rounded,
-                                color: kPrimary),
+                            child:
+                                Icon(Icons.download_rounded, color: kPrimary),
                           ),
                           title: Text(
                               tr('অ্যাপ ডাউনলোড করো', 'Download the app'),
                               style: TextStyle(
                                   fontWeight: FontWeight.w800, color: kInk)),
-                          subtitle: Text(tr(
-                              'মোবাইলে Examelia app install করো',
+                          subtitle: Text(tr('মোবাইলে Examelia app install করো',
                               'Install the Examelia app on your phone')),
-                          trailing:
-                              Icon(Icons.chevron_right, color: kMuted),
+                          trailing: Icon(Icons.chevron_right, color: kMuted),
                           onTap: () => showAppDownload(context),
                         ),
                       ),
@@ -2890,7 +2886,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
   // নির্দিষ্ট tag); শুধু গণিত+উচ্চতর গণিতে chip আসে।
   String _subChapter = '';
   final Set<String> _sources = <String>{};
-  String _type = ''; // '' = সব ধরন
+  // একাধিক ধরন একসঙ্গে বাছা যায় (MCQ+CQ+Short যেকোনো
+  // ২-৩টা); খালি = সব ধরন (akter, ২০২৬-১২-২৪)।
+  final Set<String> _types = <String>{};
   final Set<String> _boardsSel = <String>{};
   String _year = '';
   String _search = '';
@@ -2944,7 +2942,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           !AuthController.instance.subChapterServerUsable);
 
   String get _filterSig =>
-      '$_classNo|$_division|$_subject|$_chapter|$_subChapter|$_type|$_search|${(_sources.toList()..sort()).join(',')}|${(_boardsSel.toList()..sort()).join(',')}|$_year|$_reaction|$_priority|$_minRating';
+      '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_types.toList()..sort()).join(',')}|$_search|${(_sources.toList()..sort()).join(',')}|${(_boardsSel.toList()..sort()).join(',')}|$_year|$_reaction|$_priority|$_minRating';
 
   /// দেখানোর তালিকা: সাধারণ filter-এ server পেজের ২৫টা;
   /// marks filter (ফোনের চিহ্ন) থাকলে cache থেকে পেজ ধরে।
@@ -3020,7 +3018,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
         subject: _subject,
         chapter: _chapter,
         sources: Set<String>.of(_sources),
-        type: _type,
+        type: '',
+        types: Set<String>.of(_types),
         boards: Set<String>.of(_boardsSel),
         year: _year,
         search: _search,
@@ -3040,7 +3039,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         unawaited(Store.instance
             .mergeRemotePack(result.questions, Store.instance.tombstoneIds));
       }
-      if (_type.isEmpty &&
+      if (_types.isEmpty &&
           _search.isEmpty &&
           _boardsSel.isEmpty &&
           _year.isEmpty &&
@@ -3518,7 +3517,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   List<Question> get _filtered {
     final String sig =
-        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|$_type|$_search|${_sources.join(',')}|${_boardsSel.join(',')}|$_year|$_reaction|$_priority|$_minRating|${Store.instance.dataVersion.value}';
+        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_types.toList()..sort()).join(',')}|$_search|${_sources.join(',')}|${_boardsSel.join(',')}|$_year|$_reaction|$_priority|$_minRating|${Store.instance.dataVersion.value}';
     if (_cachedFiltered != null && sig == _cachedFilteredSig) {
       return _cachedFiltered!;
     }
@@ -3561,7 +3560,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (!_sources.contains(isAdmissionInHsc ? 'admission' : e.source)) {
         return false;
       }
-      if (_type.isNotEmpty && e.type != _type) return false;
+      if (_types.isNotEmpty && !_types.contains(e.type)) return false;
       if (_boardsSel.isNotEmpty &&
           (e.source != 'board' || !_boardsSel.contains(e.board))) {
         return false;
@@ -3641,7 +3640,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         !_sources.containsAll(_defaultSources())) n++;
     n += _boardsSel.length;
     if (_year.isNotEmpty) n++;
-    if (_type.isNotEmpty) n++;
+    if (_types.isNotEmpty) n++;
     if (_reaction.isNotEmpty) n++;
     if (_priority.isNotEmpty) n++;
     if (_minRating > 0) n++;
@@ -3656,7 +3655,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       ..addAll(_defaultSources());
     _boardsSel.clear();
     _year = '';
-    _type = '';
+    _types.clear();
     _reaction = '';
     _priority = '';
     _minRating = 0;
@@ -3996,16 +3995,20 @@ class _QuestionScreenState extends State<QuestionScreen> {
             'type',
             Icons.category_outlined,
             tr('টাইপ', 'Type'),
-            _type.isEmpty ? '' : typeLabel(_type),
+            _types.isEmpty ? '' : _types.map(typeLabel).join(' + '),
             <Widget>[
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: <Widget>[
-                  chip(tr('সব ধরন', 'All types'), _type.isEmpty,
-                      () => _type = ''),
-                  ...questionTypes.keys.map((String t) =>
-                      chip(typeLabel(t), _type == t, () => _type = t)),
+                  chip(tr('সব ধরন', 'All types'), _types.isEmpty,
+                      () => _types.clear()),
+                  ...questionTypes.keys.map((String t) => chip(
+                      typeLabel(t),
+                      _types.contains(t),
+                      () => _types.contains(t)
+                          ? _types.remove(t)
+                          : _types.add(t))),
                 ],
               ),
             ],
@@ -4141,7 +4144,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           source: _sources.isEmpty
               ? sourcesForClass(_classNo).first
               : _sources.first,
-          type: _type.isEmpty ? 'mcq' : _type,
+          type: _types.isEmpty ? 'mcq' : _types.first,
           board: _boardsSel.isEmpty ? '' : _boardsSel.first,
         ),
       ),
@@ -4456,8 +4459,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                 },
                           child: Text(widget.targetSetId == null
                               ? tr('সেট তৈরি করুন →', 'Create set →')
-                              : tr('এই সেটে যোগ করো →',
-                                  'Add to this set →')),
+                              : tr('এই সেটে যোগ করো →', 'Add to this set →')),
                         ),
                       ],
                     ),
@@ -4474,7 +4476,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(subjectLabel(_subject), maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(subjectLabel(_subject),
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(subtitle,
                     style: TextStyle(fontSize: 12, color: Colors.white70)),
               ],
@@ -4671,8 +4674,10 @@ class QuestionCard extends StatefulWidget {
 
 class _QuestionCardState extends State<QuestionCard> {
   int? _picked;
+  bool _authorDeleted = false;
   @override
   Widget build(BuildContext context) {
+    if (_authorDeleted) return const SizedBox.shrink();
     final Question q = widget.question;
     final bool selectable = widget.selectable;
     final int number = widget.number;
@@ -4748,25 +4753,93 @@ class _QuestionCardState extends State<QuestionCard> {
                     ),
                   // Pencil শুধু author edit mode চালু থাকলে দেখায়
                   // (top bar-এর pencil icon দিয়ে toggle)।
+                  // পরিচালনা edit mode: edit pencil-এর পাশেই
+                  // delete (akter, ২০২৬-১২-২৪)। শুধু author-ই
+                  // দেখবে; সাধারণ user-এর কাছে কিছুই আসবে না।
                   if (AuthController.instance.isAuthor)
                     ValueListenableBuilder<bool>(
                       valueListenable: authorEditMode,
                       builder: (BuildContext context, bool on, Widget? child) =>
                           on
-                              ? IconButton(
-                                  tooltip: tr(
-                                      'পরিচালনা: edit করো', 'Management: edit'),
-                                  icon: Icon(Icons.edit_outlined,
-                                      color: kPrimary),
-                                  onPressed: () => Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => AuthorQuestionFormScreen(
-                                        existing: q,
-                                        published: true,
-                                        confirmPublish: true,
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    IconButton(
+                                      tooltip: tr('পরিচালনা: edit করো',
+                                          'Management: edit'),
+                                      icon: Icon(Icons.edit_outlined,
+                                          color: kPrimary),
+                                      onPressed: () =>
+                                          Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              AuthorQuestionFormScreen(
+                                            existing: q,
+                                            published: true,
+                                            confirmPublish: true,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                    IconButton(
+                                      tooltip: tr('পরিচালনা: delete করো',
+                                          'Management: delete'),
+                                      icon: const Icon(Icons.delete_outline,
+                                          color: Colors.red),
+                                      onPressed: () async {
+                                        final bool? ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (BuildContext c) =>
+                                              AlertDialog(
+                                            title: Text(tr(
+                                                'প্রশ্নটা delete করবে?',
+                                                'Delete this question?')),
+                                            content: Text(tr(
+                                                'Server থেকেই মুছে যাবে — সব user-এর তালিকা থেকে সরবে। ফেরত আনা যাবে না।',
+                                                'It will be removed on the server for everyone. This cannot be undone.')),
+                                            actions: <Widget>[
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.of(c).pop(false),
+                                                child: Text(tr('না', 'No')),
+                                              ),
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.of(c).pop(true),
+                                                child: Text(tr(
+                                                    'হ্যাঁ, delete করো',
+                                                    'Yes, delete')),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok != true) return;
+                                        try {
+                                          await AuthController.instance
+                                              .authorDeleteQuestion(q.id);
+                                          if (mounted) {
+                                            setState(
+                                                () => _authorDeleted = true);
+                                          }
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(SnackBar(
+                                                    content: Text(tr(
+                                                        'প্রশ্ন delete হয়েছে ✓',
+                                                        'Question deleted ✓'))));
+                                          }
+                                        } catch (_) {
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(SnackBar(
+                                                    content: Text(tr(
+                                                        'Delete হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                                                        'Delete failed — check internet and retry'))));
+                                          }
+                                        }
+                                      },
+                                    ),
+                                  ],
                                 )
                               : const SizedBox.shrink(),
                     ),
@@ -6167,8 +6240,8 @@ class _SortScreenState extends State<SortScreen> {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     if (preset != null) {
       // সেটের ভেতর থেকে এসেছিল — ওই সেটেই ফিরে যাও।
-      Navigator.of(context).popUntil(
-          (Route<dynamic> r) => r.settings.name == 'saved-set-view' || r.isFirst);
+      Navigator.of(context).popUntil((Route<dynamic> r) =>
+          r.settings.name == 'saved-set-view' || r.isFirst);
     } else {
       exameliaTab.value = 3;
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
@@ -6697,8 +6770,7 @@ class SetViewScreen extends StatefulWidget {
 
 class _SetViewScreenState extends State<SetViewScreen> {
   /// সবসময় live সেট — add/remove-এর পর পুরনো copy দেখাবে না।
-  QuestionSet get set =>
-      Store.instance.setById(widget.set.id) ?? widget.set;
+  QuestionSet get set => Store.instance.setById(widget.set.id) ?? widget.set;
 
   void _openAddQuestions() {
     Navigator.of(context).push(
@@ -6867,8 +6939,8 @@ class _SetViewScreenState extends State<SetViewScreen> {
                             ElevatedButton.icon(
                               onPressed: _openAddQuestions,
                               icon: const Icon(Icons.playlist_add),
-                              label: Text(
-                                  tr('প্রশ্ন যোগ করো', 'Add questions')),
+                              label:
+                                  Text(tr('প্রশ্ন যোগ করো', 'Add questions')),
                             ),
                           ],
                         ),
@@ -6887,12 +6959,11 @@ class _SetViewScreenState extends State<SetViewScreen> {
                                 top: 2,
                                 right: 2,
                                 child: IconButton(
-                                  tooltip: tr('সেট থেকে বাদ দাও',
-                                      'Remove from set'),
+                                  tooltip:
+                                      tr('সেট থেকে বাদ দাও', 'Remove from set'),
                                   icon: Icon(Icons.remove_circle_outline,
                                       color: kMuted, size: 20),
-                                  onPressed: () =>
-                                      _removeQuestion(list[i]),
+                                  onPressed: () => _removeQuestion(list[i]),
                                 ),
                               ),
                             ],
@@ -8612,8 +8683,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                                 color: kInk, fontSize: 16.5, height: 1.45),
                             // Settings → Exam Settings toggle:
                             // উত্তরমালায় বোর্ডের নাম দেখাবে কিনা।
-                            showSourceTag:
-                                Store.instance.answerKeyBoardName),
+                            showSourceTag: Store.instance.answerKeyBoardName),
                         const SizedBox(height: 6),
                         MathText(
                             q.answer.isEmpty
@@ -8658,8 +8728,7 @@ Future<void> showOmrGenerate(
   final TextEditingController setLabel = TextEditingController();
   final int paperMcq =
       paperQuestions == null ? 0 : omrPaperMcqCount(paperQuestions);
-  final int initialCount =
-      paperMcq > 0 ? paperMcq : (fixedCount ?? 30);
+  final int initialCount = paperMcq > 0 ? paperMcq : (fixedCount ?? 30);
   final TextEditingController count =
       TextEditingController(text: '$initialCount');
   bool english = isEn;
@@ -8724,8 +8793,8 @@ Future<void> showOmrGenerate(
               child: Text(tr('বাতিল', 'Cancel'))),
           ElevatedButton.icon(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            icon: const Icon(Icons.download_outlined),
-            label: Text(tr('Generate / Download', 'Generate / Download')),
+            icon: const Icon(Icons.auto_awesome_outlined),
+            label: Text(tr('Generate', 'Generate')),
           ),
         ],
       ),
@@ -8831,8 +8900,8 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget categoryTile(IconData icon, String title, String sub,
-        Widget Function() page) {
+    Widget categoryTile(
+        IconData icon, String title, String sub, Widget Function() page) {
       return Card(
         child: ListTile(
           leading: CircleAvatar(
@@ -8915,8 +8984,8 @@ class _SettingsCategoryScreen extends StatelessWidget {
       animation: Store.instance,
       builder: (BuildContext context, Widget? child) {
         return Scaffold(
-          appBar: AppBar(
-              leading: exameliaBackButton(context), title: Text(title)),
+          appBar:
+              AppBar(leading: exameliaBackButton(context), title: Text(title)),
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
@@ -8987,8 +9056,7 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
     themeTile(
         'dark',
         'Dark mode',
-        tr('গাঢ় সবুজ-কালো, চোখে আরাম',
-            'Deep green-black, easy on the eyes'),
+        tr('গাঢ় সবুজ-কালো, চোখে আরাম', 'Deep green-black, easy on the eyes'),
         Icons.dark_mode),
     themeTile(
         'amoled',
@@ -9056,8 +9124,7 @@ List<Widget> _examSettings(BuildContext context, Store store) {
             'Institution, exam, subject, time, full marks, date, instructions — choose which lines to show')),
         trailing: Icon(Icons.chevron_right, color: kMuted),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-              builder: (_) => const HeaderEditorScreen()),
+          MaterialPageRoute<void>(builder: (_) => const HeaderEditorScreen()),
         ),
       ),
     ),
@@ -9136,8 +9203,7 @@ List<Widget> _examSettings(BuildContext context, Store store) {
           child: Icon(Icons.bookmark_outline, color: kPrimary),
         ),
         title: Text(
-            tr('সেভ করা সেটে OMR Generate',
-                'OMR Generate in saved sets'),
+            tr('সেভ করা সেটে OMR Generate', 'OMR Generate in saved sets'),
             style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
         subtitle: Text(tr(
             'সেভ করা সেটের ভেতরে OMR Generate বাটন (default বন্ধ)।',
@@ -9183,8 +9249,7 @@ List<Widget> _aboutSettings(BuildContext context, Store store) {
         ),
         title: Text('Examelia',
             style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-        subtitle: Text(tr(
-                'Offline প্রশ্ন সেট বানানো ও প্র্যাকটিস অ্যাপ। ',
+        subtitle: Text(tr('Offline প্রশ্ন সেট বানানো ও প্র্যাকটিস অ্যাপ। ',
                 'Offline question set maker and practice app. ') +
             tr('তোমার সেট আর অগ্রগতি তোমার account-এ সেভ থাকে।',
                 'Your sets and progress stay saved in your account.')),
@@ -9204,7 +9269,6 @@ List<Widget> _aboutSettings(BuildContext context, Store store) {
     ),
   ];
 }
-
 
 /// Privacy — বর্তমান password যাচাই করে password বদলানো।
 class PrivacyScreen extends StatefulWidget {
@@ -9514,7 +9578,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String _subject = '';
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
-  String _type = '';
+  final Set<String> _types = <String>{}; // খালি = সব ধরন
   int _visibleCount = 30;
   Timer? _searchTimer;
   Timer? _localSearchTimer;
@@ -9548,7 +9612,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   List<Question> get _results {
     final String sig =
-        '$_query|$_classNo|$_division|$_subject|$_type|${Store.instance.dataVersion.value}';
+        '$_query|$_classNo|$_division|$_subject|${(_types.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
     if (_cachedResults != null && sig == _cachedResultsSig) {
       return _cachedResults!;
     }
@@ -9578,7 +9642,7 @@ class _SearchScreenState extends State<SearchScreen> {
           return false;
         }
         if (_subject.isNotEmpty && e.subject != _subject) return false;
-        if (_type.isNotEmpty && e.type != _type) return false;
+        if (_types.isNotEmpty && !_types.contains(e.type)) return false;
         if (q.isNotEmpty &&
             !containsFolded(e.stem, q) &&
             !e.options.any((String o) => containsFolded(o, q))) {
@@ -9697,13 +9761,15 @@ class _SearchScreenState extends State<SearchScreen> {
                               _division.isEmpty, () => _division = ''),
                           ...divisions.map((String d) => chip(divisionLabel(d),
                               _division == d, () => _division = d)),
-                          chip(tr('সব ধরন', 'All types'), _type.isEmpty,
-                              () => _type = ''),
+                          chip(tr('সব ধরন', 'All types'), _types.isEmpty,
+                              () => _types.clear()),
                           ...questionTypes.entries.map(
                               (MapEntry<String, String> e) => chip(
                                   typeLabel(e.key),
-                                  _type == e.key,
-                                  () => _type = e.key)),
+                                  _types.contains(e.key),
+                                  () => _types.contains(e.key)
+                                      ? _types.remove(e.key)
+                                      : _types.add(e.key))),
                         ],
                       ),
                     ),
@@ -10394,22 +10460,41 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: LayoutBuilder(builder: (context, c) {
-              final labelW = Expanded(child: Text(label, softWrap: true, style: TextStyle(fontWeight: FontWeight.w700, color: kInk)));
-              final iconW = CircleAvatar(backgroundColor: kSoft, child: Icon(icon, color: kPrimary));
+              final labelW = Expanded(
+                  child: Text(label,
+                      softWrap: true,
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, color: kInk)));
+              final iconW = CircleAvatar(
+                  backgroundColor: kSoft, child: Icon(icon, color: kPrimary));
               final stepW = NumericStepper(
-              value: _counts[type] ?? 0,
-              min: 0,
-              max: 100,
-              onChanged: (int v) {
-                setLocal(() => _counts[type] = v);
-                if (_generated.isNotEmpty) {
-                  setState(_clearGenerated);
-                }
-              },
+                value: _counts[type] ?? 0,
+                min: 0,
+                max: 100,
+                onChanged: (int v) {
+                  setLocal(() => _counts[type] = v);
+                  if (_generated.isNotEmpty) {
+                    setState(_clearGenerated);
+                  }
+                },
               );
               return c.maxWidth < 430
-                  ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Row(children: [iconW, const SizedBox(width: 12), labelW]), Align(alignment: Alignment.centerRight, child: stepW)])
-                  : Row(children: [iconW, const SizedBox(width: 12), labelW, stepW]);
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                          Row(children: [
+                            iconW,
+                            const SizedBox(width: 12),
+                            labelW
+                          ]),
+                          Align(alignment: Alignment.centerRight, child: stepW)
+                        ])
+                  : Row(children: [
+                      iconW,
+                      const SizedBox(width: 12),
+                      labelW,
+                      stepW
+                    ]);
             }),
           ),
         ),
@@ -11094,21 +11179,40 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: LayoutBuilder(builder: (context, c) {
-            final labelW = Expanded(child: Text(label, softWrap: true, style: TextStyle(fontWeight: FontWeight.w700, color: kInk)));
-            final iconW = CircleAvatar(backgroundColor: kSoft, child: Icon(icon, color: kPrimary));
+            final labelW = Expanded(
+                child: Text(label,
+                    softWrap: true,
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, color: kInk)));
+            final iconW = CircleAvatar(
+                backgroundColor: kSoft, child: Icon(icon, color: kPrimary));
             // +/- আগের মতোই, সংখ্যায় tap করে numeric keyboard-এ
             // টাইপও করা যাবে, চেপে ধরে রাখলে বাড়তে/কমতে থাকবে।
             final stepW = NumericStepper(
-            value: value,
-            min: min,
-            max: max,
-            unit: unit,
-            fontSize: 15,
-            onChanged: (int v) => setState(() => set(v)),
+              value: value,
+              min: min,
+              max: max,
+              unit: unit,
+              fontSize: 15,
+              onChanged: (int v) => setState(() => set(v)),
             );
             return c.maxWidth < 430
-                ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Row(children: [iconW, const SizedBox(width: 12), labelW]), Align(alignment: Alignment.centerRight, child: stepW)])
-                : Row(children: [iconW, const SizedBox(width: 12), labelW, stepW]);
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                        Row(children: [
+                          iconW,
+                          const SizedBox(width: 12),
+                          labelW
+                        ]),
+                        Align(alignment: Alignment.centerRight, child: stepW)
+                      ])
+                : Row(children: [
+                    iconW,
+                    const SizedBox(width: 12),
+                    labelW,
+                    stepW
+                  ]);
           }),
         ),
       );
@@ -14970,110 +15074,108 @@ class _PassageFullscreenReadingScreenState
           ),
         ],
       ),
-      body: InteractiveViewer(
-        minScale: 1,
-        maxScale: 4,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 820),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(28, 32, 28, 36),
-                decoration: BoxDecoration(
-                  color: paper,
-                  borderRadius: BorderRadius.circular(4),
-                  boxShadow: const <BoxShadow>[
-                    BoxShadow(
-                        color: Colors.black45,
-                        blurRadius: 18,
-                        offset: Offset(0, 6)),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(widget.title,
-                        textAlign: TextAlign.center,
-                        style: passageStyle.copyWith(
-                            fontSize: _fontSize + 3,
-                            fontWeight: FontWeight.w800)),
-                    if (widget.labels.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 8),
-                      Center(
-                        child: Text(widget.labels.join(' · '),
-                            textAlign: TextAlign.center,
-                            style: passageStyle.copyWith(
-                                fontSize: 13,
-                                color: const Color(0xFF555555),
-                                fontWeight: FontWeight.w700)),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    const Divider(color: ink, thickness: 1.2),
-                    const SizedBox(height: 14),
-                    SelectableText(widget.passage,
-                        textAlign: TextAlign.justify, style: passageStyle),
-                    const SizedBox(height: 20),
-                    InkWell(
-                      onTap: () => setState(() => _showMeaning = !_showMeaning),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                                _showMeaning
-                                    ? tr('বাংলা অর্থ', 'Bangla Meaning')
-                                    : tr('বাংলা অর্থ দেখুন',
-                                        'Show Bangla meaning'),
-                                style: passageStyle.copyWith(
-                                    fontSize: 16, fontWeight: FontWeight.w800)),
-                          ),
-                          Icon(
-                              _showMeaning
-                                  ? Icons.expand_less
-                                  : Icons.expand_more,
-                              color: ink),
-                        ],
-                      ),
+      // Web mouse wheel = up/down scroll, not zoom (akter);
+      // text zoom stays on the +/- buttons above.
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(28, 32, 28, 36),
+              decoration: BoxDecoration(
+                color: paper,
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: const <BoxShadow>[
+                  BoxShadow(
+                      color: Colors.black45,
+                      blurRadius: 18,
+                      offset: Offset(0, 6)),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(widget.title,
+                      textAlign: TextAlign.center,
+                      style: passageStyle.copyWith(
+                          fontSize: _fontSize + 3,
+                          fontWeight: FontWeight.w800)),
+                  if (widget.labels.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Center(
+                      child: Text(widget.labels.join(' · '),
+                          textAlign: TextAlign.center,
+                          style: passageStyle.copyWith(
+                              fontSize: 13,
+                              color: const Color(0xFF555555),
+                              fontWeight: FontWeight.w700)),
                     ),
-                    if (_showMeaning) ...<Widget>[
-                      const SizedBox(height: 8),
-                      SelectableText(
-                          widget.meaning.isEmpty
-                              ? tr('অর্থ এখনো যোগ হয়নি।',
-                                  'Meaning not added yet.')
-                              : widget.meaning,
-                          textAlign: TextAlign.justify,
-                          style: passageStyle.copyWith(
-                              fontSize: _fontSize - 1, height: 1.6)),
-                    ],
-                    if (widget.words.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 22),
-                      Text(tr('Word Meaning', 'Word Meaning'),
-                          style: passageStyle.copyWith(
-                              fontSize: 16, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 8),
-                      for (final (String w, String m) in widget.words)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: SelectableText.rich(TextSpan(
-                            children: <InlineSpan>[
-                              TextSpan(
-                                  text: '$w — ',
-                                  style: passageStyle.copyWith(
-                                      fontSize: _fontSize - 2,
-                                      fontWeight: FontWeight.w800)),
-                              TextSpan(
-                                  text: m,
-                                  style: passageStyle.copyWith(
-                                      fontSize: _fontSize - 2)),
-                            ],
-                          )),
-                        ),
-                    ],
                   ],
-                ),
+                  const SizedBox(height: 10),
+                  const Divider(color: ink, thickness: 1.2),
+                  const SizedBox(height: 14),
+                  SelectableText(widget.passage,
+                      textAlign: TextAlign.justify, style: passageStyle),
+                  const SizedBox(height: 20),
+                  InkWell(
+                    onTap: () => setState(() => _showMeaning = !_showMeaning),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                              _showMeaning
+                                  ? tr('বাংলা অর্থ', 'Bangla Meaning')
+                                  : tr('বাংলা অর্থ দেখুন',
+                                      'Show Bangla meaning'),
+                              style: passageStyle.copyWith(
+                                  fontSize: 16, fontWeight: FontWeight.w800)),
+                        ),
+                        Icon(
+                            _showMeaning
+                                ? Icons.expand_less
+                                : Icons.expand_more,
+                            color: ink),
+                      ],
+                    ),
+                  ),
+                  if (_showMeaning) ...<Widget>[
+                    const SizedBox(height: 8),
+                    SelectableText(
+                        widget.meaning.isEmpty
+                            ? tr('অর্থ এখনো যোগ হয়নি।',
+                                'Meaning not added yet.')
+                            : widget.meaning,
+                        textAlign: TextAlign.justify,
+                        style: passageStyle.copyWith(
+                            fontSize: _fontSize - 1, height: 1.6)),
+                  ],
+                  if (widget.words.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 22),
+                    Text(tr('Word Meaning', 'Word Meaning'),
+                        style: passageStyle.copyWith(
+                            fontSize: 16, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 8),
+                    for (final (String w, String m) in widget.words)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: SelectableText.rich(TextSpan(
+                          children: <InlineSpan>[
+                            TextSpan(
+                                text: '$w — ',
+                                style: passageStyle.copyWith(
+                                    fontSize: _fontSize - 2,
+                                    fontWeight: FontWeight.w800)),
+                            TextSpan(
+                                text: m,
+                                style: passageStyle.copyWith(
+                                    fontSize: _fontSize - 2)),
+                          ],
+                        )),
+                      ),
+                  ],
+                ],
               ),
             ),
           ),
@@ -16378,8 +16480,8 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     Color(0xFF3A242C),
     Color(0xFF3A2C1C),
   ];
-  final Color cardColor = (kDarkMode ? pastelDark : pastelLight)[
-      index % pastelLight.length];
+  final Color cardColor =
+      (kDarkMode ? pastelDark : pastelLight)[index % pastelLight.length];
   return Container(
     margin: const EdgeInsets.only(bottom: 14),
     padding: const EdgeInsets.fromLTRB(16, 16, 16, 26),
@@ -16606,7 +16708,8 @@ Future<void> _editFormula(
       };
       done = true;
     }
-    if (!done) throw StateError(tr('সূত্র খুঁজে পাওয়া যায়নি', 'Formulas not found'));
+    if (!done)
+      throw StateError(tr('সূত্র খুঁজে পাওয়া যায়নি', 'Formulas not found'));
     pack['version'] = ((pack['version'] as num?)?.toInt() ?? 1) + 1;
     await AuthController.instance.authorSaveFormulaPack(classNo, subject, pack);
     await prefs.setString(key, jsonEncode(pack));

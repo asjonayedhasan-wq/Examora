@@ -382,8 +382,7 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f) {
             style: paperOptionStyle(f),
             textAlign: TextAlign.justify,
             exactStyle: true,
-            mathMaxWidth:
-                paperOptionWidth(f) - paperOptionCircleSize(f) - 6),
+            mathMaxWidth: paperOptionWidth(f) - paperOptionCircleSize(f) - 6),
       ),
     ],
   );
@@ -2014,8 +2013,9 @@ Future<Uint8List> buildOmrPdfBytes({
   String n(int v) => en
       ? '$v'
       : '$v'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
-  final List<String> letters =
-      en ? const <String>['A', 'B', 'C', 'D'] : const <String>['ক', 'খ', 'গ', 'ঘ'];
+  final List<String> letters = en
+      ? const <String>['A', 'B', 'C', 'D']
+      : const <String>['ক', 'খ', 'গ', 'ঘ'];
   pw.TextStyle st(double size, {bool b = false}) => pw.TextStyle(
       font: b ? fontBold : font, fontSize: size, color: PdfColors.black);
   pw.Widget bubble(String label, double size) => pw.Container(
@@ -2076,7 +2076,8 @@ Future<Uint8List> buildOmrPdfBytes({
         padding: const pw.EdgeInsets.symmetric(vertical: 4.2),
         child: pw.Row(children: <pw.Widget>[
           pw.SizedBox(
-              width: 30, child: pw.Text('${n(number)}.', style: st(11, b: true))),
+              width: 30,
+              child: pw.Text('${n(number)}.', style: st(11, b: true))),
           for (final String l in letters) ...<pw.Widget>[
             bubble(l, 15),
             pw.SizedBox(width: 30),
@@ -2086,8 +2087,8 @@ Future<Uint8List> buildOmrPdfBytes({
   pw.Widget page(List<int> pageNumbers) {
     final int half = (pageNumbers.length / 2).ceil();
     return pw.Container(
-      decoration:
-          pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black, width: 1.4)),
+      decoration: pw.BoxDecoration(
+          border: pw.Border.all(color: PdfColors.black, width: 1.4)),
       padding: const pw.EdgeInsets.fromLTRB(18, 12, 18, 10),
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
@@ -2127,8 +2128,8 @@ Future<Uint8List> buildOmrPdfBytes({
                       height: 18,
                       alignment: pw.Alignment.center,
                       decoration: pw.BoxDecoration(
-                          border:
-                              pw.Border.all(color: PdfColors.black, width: 0.9)),
+                          border: pw.Border.all(
+                              color: PdfColors.black, width: 0.9)),
                       child: pw.Text(options.setLabel, style: st(10, b: true))),
                   pw.SizedBox(height: 7),
                   for (final String l in letters)
@@ -2282,7 +2283,7 @@ Future<void> savePdfBytes(
   final String uniqueName = filename.replaceAll(
       '.pdf',
       '-${now.year}${two(now.month)}${two(now.day)}-'
-      '${two(now.hour)}${two(now.minute)}${two(now.second)}.pdf');
+          '${two(now.hour)}${two(now.minute)}${two(now.second)}.pdf');
   String? savedPath;
   try {
     savedPath = await const MethodChannel('examelia/downloads')
@@ -2406,6 +2407,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   /// পৃষ্ঠাই PDF-এ save হতো।
   int _capturePage = 0;
   bool _working = true;
+  // OMR (akter, ২০২৬-১২-২৪): Generate চাপলে সরাসরি
+  // download নয় — আগে app-এর ভিতরে পুরো OMR preview,
+  // ভিতরের Download icon/button চাপলেই download হবে।
+  bool _omrPreview = false;
   String? _error;
   // Web: PDF তৈরি হলে auto-download নয়, Download বাটন —
   // browser user-এর চাপ ছাড়া download আটকে দেয়।
@@ -2451,8 +2456,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                   stem: '',
                   options: const <String>['', '', '', '']))
           : widget.questions
-              .where((Question q) =>
-                  q.type.trim().toLowerCase() == 'mcq')
+              .where((Question q) => q.type.trim().toLowerCase() == 'mcq')
               .toList();
       // Board-এর মতো প্রতি পৃষ্ঠায় ৩০টা (১৫+১৫); MCQ বেশি
       // হলে পরের পৃষ্ঠায় নিজে নিজে বাড়ে।
@@ -2470,11 +2474,25 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   @override
   void initState() {
     super.initState();
+    _omrPreview = widget.omr && !widget.printMode;
+    if (_omrPreview) _working = false;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _spacing = await loadPaperSpacing();
       _flowPagesCache = null;
-      if (mounted) await _capture();
+      if (mounted && !_omrPreview) await _capture();
     });
+  }
+
+  Future<void> _startOmrDownload() async {
+    if (_working) return;
+    setState(() {
+      _working = true;
+      _error = null;
+      _readyBytes = null;
+      _capturePage = 0;
+    });
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) await _capture();
   }
 
   Future<void> _capture() async {
@@ -2564,6 +2582,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
             _readyBytes = bytes;
             _readyFilename = filename;
           });
+          // Preview-র Download চাপের পর তৈরি: সরাসরি নামানোর
+          // চেষ্টা, browser আটকালে ready card-এর বাটন আছেই।
+          if (widget.omr) downloadBytesWeb(bytes, filename);
         }
         return;
       }
@@ -2631,8 +2652,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
               ? List<int>.generate(o.count!.clamp(1, 500), (int i) => i + 1)
               : <int>[
                   for (int i = 0; i < widget.questions.length; i++)
-                    if (widget.questions[i].type.trim().toLowerCase() ==
-                        'mcq')
+                    if (widget.questions[i].type.trim().toLowerCase() == 'mcq')
                       i + 1,
                 ];
           final Uint8List bytes = await buildOmrPdfBytes(
@@ -2642,7 +2662,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
               subject: o.subject,
               date: o.date,
               setLabel: o.setLabel,
-              english: true,
+              english: o.english,
               count: o.count,
             ),
             numbers: numbers,
@@ -2652,11 +2672,14 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
             setState(() {
               _working = false;
               _readyBytes = bytes;
-              _readyFilename = 'OMR-omr.pdf';
+              _readyFilename =
+                  '${_fileName(widget.title, false).replaceAll('.pdf', '')}-omr.pdf';
             });
           } else {
             await savePdfBytes(context,
-                bytes: bytes, filename: 'OMR-omr.pdf');
+                bytes: bytes,
+                filename:
+                    '${_fileName(widget.title, false).replaceAll('.pdf', '')}-omr.pdf');
             if (mounted) Navigator.of(context).pop();
           }
           return;
@@ -2925,7 +2948,54 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       }
     }
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(
+        title: Text(widget.omr ? tr('OMR শিট', 'OMR sheet') : widget.title),
+        actions: <Widget>[
+          if (_omrPreview && !_working && _readyBytes == null)
+            IconButton(
+              tooltip: tr('Download করো', 'Download'),
+              icon: const Icon(Icons.download_outlined),
+              onPressed: _startOmrDownload,
+            ),
+        ],
+      ),
+      bottomNavigationBar: _omrPreview && !_working && _readyBytes == null
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(
+                  children: <Widget>[
+                    if (_pageCount > 1) ...<Widget>[
+                      IconButton(
+                        tooltip: tr('আগের পৃষ্ঠা', 'Previous page'),
+                        icon: const Icon(Icons.chevron_left),
+                        onPressed: pi <= 0
+                            ? null
+                            : () => setState(() => _capturePage = pi - 1),
+                      ),
+                      Text(tr('পৃষ্ঠা ${numStr(pi + 1)}/${numStr(_pageCount)}',
+                          'Page ${pi + 1}/$_pageCount')),
+                      IconButton(
+                        tooltip: tr('পরের পৃষ্ঠা', 'Next page'),
+                        icon: const Icon(Icons.chevron_right),
+                        onPressed: pi >= _pageCount - 1
+                            ? null
+                            : () => setState(() => _capturePage = pi + 1),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: _startOmrDownload,
+                        icon: const Icon(Icons.download_outlined),
+                        label: Text(tr('Download করো', 'Download')),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
       body: Stack(
         children: <Widget>[
           // পৃষ্ঠাগুলো আসল A4 অনুপাতে (794x1123) render হয়,
@@ -3038,8 +3108,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                           const Icon(Icons.download_done, size: 40),
                           const SizedBox(height: 12),
                           Text(tr('PDF তৈরি হয়ে গেছে ✓', 'PDF is ready ✓'),
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w800)),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w800)),
                           const SizedBox(height: 14),
                           ElevatedButton.icon(
                             onPressed: () async {

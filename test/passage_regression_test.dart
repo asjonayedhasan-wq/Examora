@@ -57,10 +57,11 @@ void main() {
     expect(auth, contains("'chapter': str"));
   });
 
-  test('fullscreen reading mode: PDF-like page, zoom, meaning hidden', () {
+  test('fullscreen reading mode: PDF-like page, wheel scroll, meaning hidden', () {
     expect(screens, contains('PassageFullscreenReadingScreen'));
     expect(screens, contains('Reading mode-এ পড়ো'));
-    expect(screens, contains('InteractiveViewer'));
+    expect(screens, isNot(contains('InteractiveViewer'))); // wheel=scroll
+    expect(screens, contains('Icons.text_increase'));
     expect(screens, contains('bool _showMeaning = false'));
     expect(screens, contains('TextAlign.justify'));
   });
