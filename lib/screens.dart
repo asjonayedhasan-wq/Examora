@@ -1677,6 +1677,63 @@ class ShelfHome extends StatelessWidget {
 /// ফোনে cache থাকে, ঢুকলেই সেটাই দেখায়; fresh server
 /// হিসাব এলে চুপচাপ বদলে যায়। Cache-ও নেই, fresh-ও নেই
 /// (প্রথম install) হলে ০ নয়, placeholder।
+/// মোট প্রশ্নের সংখ্যা speed-এ বেড়ে আসল total-এ থামে
+/// (akter, ২০২৬-১২-২৪)। Fresh total পরে এলে বর্তমান
+/// সংখ্যা থেকে সেটাতেই যায় — শেষ সংখ্যা সবসময় হুবহু total।
+class AnimatedCountText extends StatefulWidget {
+  const AnimatedCountText(this.value, {super.key, required this.style});
+  final int? value;
+  final TextStyle style;
+  @override
+  State<AnimatedCountText> createState() => _AnimatedCountTextState();
+}
+
+class _AnimatedCountTextState extends State<AnimatedCountText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1400));
+  int _from = 0;
+  int _to = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _to = widget.value ?? 0;
+    if (_to > 0) _c.forward();
+  }
+
+  @override
+  void didUpdateWidget(AnimatedCountText old) {
+    super.didUpdateWidget(old);
+    final int next = widget.value ?? 0;
+    if (next != _to) {
+      _from = _current;
+      _to = next;
+      _c.forward(from: 0);
+    }
+  }
+
+  int get _current {
+    final double t = Curves.easeOutCubic.transform(_c.value);
+    return (_from + (_to - _from) * t).round();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.value == null) return Text('…', style: widget.style);
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) => Text(numStr(_current), style: widget.style),
+    );
+  }
+}
+
 int? homeCountToShow({
   required int? fresh,
   required int? cached,
@@ -1856,7 +1913,7 @@ class _HomeTabState extends State<HomeTab> {
 
         // চারটা হিসাব-কার্ডই এখন ট্যাপ করা যায়।
         Widget stat(IconData icon, int? n, String label, Color color,
-            VoidCallback onTap) {
+            VoidCallback onTap, {bool animated = false}) {
           return Expanded(
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
@@ -1874,11 +1931,17 @@ class _HomeTabState extends State<HomeTab> {
                     Icon(icon, color: color, size: 22),
                     const SizedBox(height: 4),
                     // হিসাব এখনো জানা না থাকলে ০ নয়, …।
-                    Text(n == null ? '…' : numStr(n),
-                        style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
-                            color: kInk)),
+                    animated
+                        ? AnimatedCountText(n,
+                            style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900,
+                                color: kInk))
+                        : Text(n == null ? '…' : numStr(n),
+                            style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900,
+                                color: kInk)),
                     Text(label,
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 11, color: kMuted)),
@@ -1968,7 +2031,8 @@ class _HomeTabState extends State<HomeTab> {
                           () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
                                     builder: (_) => const SearchScreen()),
-                              )),
+                              ),
+                          animated: true),
                       const SizedBox(width: 8),
                       // বিষয় → প্র্যাকটিস ট্যাব (ক্লাস/বিষয় বেছে পড়া)
                       stat(
@@ -9515,10 +9579,25 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       if (!mounted || token != _genToken) return;
       await Future<void>.delayed(Duration.zero);
       final Map<String, bool> divisionOk = <String, bool>{};
-      final List<Question> pool = <Question>[
-        ...fetched,
-        ...Store.instance.questionsForSubject(classNo, subject),
-      ];
+      // Perf (akter, ২০২৬-১২-২৪ Auto আবার slow): cache-এর
+      // পুরো বিষয় (হাজার হাজার) pool-এ ঢুকিয়ে scan নয়।
+      // Database pool যথেষ্ট হলে cache ছোঁয়াই নয়; কম হলে
+      // cache থেকে stride-sample সর্বোচ্চ ৬০০টা।
+      final List<Question> cached =
+          Store.instance.questionsForSubject(classNo, subject);
+      final int poolCap = totalWant * 30 < 300 ? 300 : totalWant * 30;
+      final List<Question> pool = <Question>[...fetched];
+      if (pool.length < poolCap && cached.isNotEmpty) {
+        final int room = poolCap - pool.length;
+        if (cached.length <= room) {
+          pool.addAll(cached);
+        } else {
+          final double step = cached.length / room;
+          for (int i = 0; i < room; i++) {
+            pool.add(cached[(i * step).floor()]);
+          }
+        }
+      }
       final List<Question> out = autoPickQuestions(
         pool: pool,
         counts: counts,
@@ -14125,7 +14204,23 @@ const Map<int, List<String>> kFormulaSubjects = <int, List<String>>{
     'ফিন্যান্স, ব্যাংকিং ও বীমা ১ম পত্র',
     'ফিন্যান্স, ব্যাংকিং ও বীমা ২য় পত্র',
   ],
-  13: <String>['উচ্চতর গণিত', 'পদার্থবিজ্ঞান', 'রসায়ন'],
+  // Admission সূত্র Intermediate-এর pack থেকেই link করা
+  // (duplicate upload নয়); শর্টকাট আলাদা Admission pack-এ।
+  13: <String>[
+    'উচ্চতর গণিত ১ম পত্র',
+    'উচ্চতর গণিত ২য় পত্র',
+    'পদার্থবিজ্ঞান ১ম পত্র',
+    'পদার্থবিজ্ঞান ২য় পত্র',
+    'রসায়ন ১ম পত্র',
+    'রসায়ন ২য় পত্র',
+    'জীববিজ্ঞান ১ম পত্র',
+    'জীববিজ্ঞান ২য় পত্র',
+    'তথ্য ও যোগাযোগ প্রযুক্তি',
+    'হিসাববিজ্ঞান ১ম পত্র',
+    'হিসাববিজ্ঞান ২য় পত্র',
+    'ফিন্যান্স, ব্যাংকিং ও বীমা ১ম পত্র',
+    'ফিন্যান্স, ব্যাংকিং ও বীমা ২য় পত্র',
+  ],
 };
 
 /// সূত্রে দেখানো বিষয়: built-in সূত্রের বিষয় + bucket-এ
@@ -14156,6 +14251,16 @@ List<String> visibleFormulaSubjects({
 String formulaChapterKey(int classNo, String subject, String chapter) =>
     'formula_chapter_${classNo}_${subject}_$chapter';
 
+/// Admission শর্টকাট/ট্রিকস (akter, ২০২৬-১২-২৪): সূত্র pack-এর
+/// ভেতরেই kind='shortcut'/'trick' entry — আলাদা bucket/SQL
+/// লাগে না। Upload JSON-এ একই chapters[]-এ
+/// {"title":"...","formula":"ট্রিকসের লেখা","kind":"shortcut",
+///  "note":"...","example":"..."} দিলেই হবে।
+bool isShortcutEntry(Map<dynamic, dynamic> f) {
+  final String k = '${f['kind'] ?? f['type'] ?? ''}'.trim().toLowerCase();
+  return k == 'shortcut' || k == 'trick' || k == 'shortcuts' || k == 'tricks';
+}
+
 class FormulaHomeScreen extends StatefulWidget {
   const FormulaHomeScreen({super.key});
   @override
@@ -14175,6 +14280,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   int _classNo = 11;
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
+  bool _shortcutMode = false;
   final Set<String> _cached = <String>{};
   final Set<String> _busy = <String>{};
 
@@ -14187,6 +14293,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   static Color get _accent => kPrimary;
 
   String _key(int c, String sub) => 'formula_pack_${c}_$sub';
+
+  /// Admission সূত্র = Intermediate pack link; শর্টকাট =
+  /// Admission-এর নিজের pack (ভবিষ্যতের আসল Admission ট্রিকস)।
+  int get _packClassNo =>
+      (_classNo == 13 && !_shortcutMode) ? 11 : _classNo;
 
   List<String> _allSubjects(int classNo) {
     final Set<String> out = <String>{};
@@ -14323,7 +14434,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   /// refresh বাটন।
   Future<void> _openSubject(String subject,
       {bool forceDownload = false}) async {
-    final String key = _key(_classNo, subject);
+    final String key = _key(_packClassNo, subject);
     if (_busy.contains(key)) return;
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     String? cached = _sessionPacks[key] ?? prefs.getString(key);
@@ -14343,7 +14454,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     try {
       String? json;
       try {
-        json = await downloadFormulaPack(_classNo, subject)
+        json = await downloadFormulaPack(_packClassNo, subject)
             .timeout(const Duration(seconds: 30));
         if (json != null && json.isNotEmpty) jsonDecode(json);
       } catch (_) {
@@ -14383,7 +14494,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   Future<void> _refreshPackInBackground(
       String subject, String key, String cached) async {
     try {
-      final String? fresh = await downloadFormulaPack(_classNo, subject)
+      final String? fresh = await downloadFormulaPack(_packClassNo, subject)
           .timeout(const Duration(seconds: 30));
       if (fresh == null || fresh.isEmpty || fresh == cached) return;
       jsonDecode(fresh);
@@ -14395,7 +14506,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   }
 
   String? _packFromDownloadedChapters(SharedPreferences prefs, String subject) {
-    final String prefix = 'formula_chapter_${_classNo}_${subject}_';
+    final String prefix = 'formula_chapter_${_packClassNo}_${subject}_';
     final List<Map<String, dynamic>> chapters = <Map<String, dynamic>>[];
     for (final String k in prefs.getKeys()) {
       if (!k.startsWith(prefix)) continue;
@@ -14423,7 +14534,10 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   void _open(String subject, String json) {
     Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => FormulaPackScreen(
-            classNo: _classNo, subject: subject, json: json)));
+            classNo: _classNo,
+            subject: subject,
+            json: json,
+            shortcutMode: _classNo == 13 && _shortcutMode)));
   }
 
   Widget _subjectCard(String sub) {
@@ -14549,6 +14663,24 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                 }),
               ),
               const SizedBox(height: 14),
+              if (_classNo == 13) ...<Widget>[
+                SegmentedButton<bool>(
+                  segments: <ButtonSegment<bool>>[
+                    ButtonSegment<bool>(
+                        value: false,
+                        icon: const Icon(Icons.functions, size: 18),
+                        label: Text(tr('সূত্র', 'Formulas'))),
+                    ButtonSegment<bool>(
+                        value: true,
+                        icon: const Icon(Icons.bolt, size: 18),
+                        label: Text(tr('শর্টকাট/ট্রিকস', 'Shortcuts/Tricks'))),
+                  ],
+                  selected: <bool>{_shortcutMode},
+                  onSelectionChanged: (Set<bool> v) =>
+                      setState(() => _shortcutMode = v.first),
+                ),
+                const SizedBox(height: 14),
+              ],
               if (_loadingList && subjects.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 36),
@@ -14617,7 +14749,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                             fontWeight: FontWeight.w800),
                         side: BorderSide(color: kBorder),
                         backgroundColor: kSurface,
-                        onSelected: (_) => setState(() => _classNo = c),
+                        onSelected: (_) => setState(() { _classNo = c; if (c != 13) _shortcutMode = false; }),
                       ),
                   ],
                 ),
@@ -14646,17 +14778,20 @@ class _FormulaChapter {
 final Map<int, List<_FormulaChapter>> _formulaCache =
     <int, List<_FormulaChapter>>{};
 
-List<_FormulaChapter> _formulaChapters(String json) {
-  final int key = Object.hash(json.length, json.hashCode);
+List<_FormulaChapter> _formulaChapters(String json,
+    {bool shortcutMode = false}) {
+  final int key = Object.hash(json.length, json.hashCode, shortcutMode);
   final List<_FormulaChapter>? hit = _formulaCache[key];
   if (hit != null) return hit;
-  final List<_FormulaChapter> out = _parseFormulaChapters(json);
+  final List<_FormulaChapter> out =
+      _parseFormulaChapters(json, shortcutMode: shortcutMode);
   if (_formulaCache.length > 8) _formulaCache.clear();
   _formulaCache[key] = out;
   return out;
 }
 
-List<_FormulaChapter> _parseFormulaChapters(String json) {
+List<_FormulaChapter> _parseFormulaChapters(String json,
+    {bool shortcutMode = false}) {
   dynamic decoded;
   try {
     decoded = jsonDecode(json);
@@ -14666,6 +14801,8 @@ List<_FormulaChapter> _parseFormulaChapters(String json) {
   List<Map<dynamic, dynamic>> asFormulas(dynamic raw) =>
       (raw as List<dynamic>? ?? <dynamic>[])
           .whereType<Map<dynamic, dynamic>>()
+          .where((Map<dynamic, dynamic> f) =>
+              isShortcutEntry(f) == shortcutMode)
           .toList();
 
   if (decoded is Map && decoded['chapters'] is List) {
@@ -14722,10 +14859,12 @@ class FormulaPackScreen extends StatelessWidget {
       {super.key,
       required this.classNo,
       required this.subject,
-      required this.json});
+      required this.json,
+      this.shortcutMode = false});
   final int classNo;
   final String subject;
   final String json;
+  final bool shortcutMode;
 
   Widget _chapterRow(
       BuildContext context, int index, _FormulaChapter ch, Color color) {
@@ -14739,6 +14878,7 @@ class FormulaPackScreen extends StatelessWidget {
                 chapter: ch.name,
                 chapterIndex: index,
                 formulas: ch.formulas,
+                shortcutMode: shortcutMode,
               ))),
       child: Container(
         constraints: const BoxConstraints(minHeight: 84),
@@ -14801,8 +14941,11 @@ class FormulaPackScreen extends StatelessWidget {
                           height: 1.3)),
                   const SizedBox(height: 4),
                   Text(
-                      tr('${numStr(ch.formulas.length)}টি সূত্র',
-                          '${ch.formulas.length} formulas'),
+                      shortcutMode
+                          ? tr('${numStr(ch.formulas.length)}টি শর্টকাট',
+                              '${ch.formulas.length} shortcuts')
+                          : tr('${numStr(ch.formulas.length)}টি সূত্র',
+                              '${ch.formulas.length} formulas'),
                       style: TextStyle(
                           color: kMuted,
                           fontSize: 12.5,
@@ -14825,7 +14968,8 @@ class FormulaPackScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<_FormulaChapter> chapters = _formulaChapters(json);
+    final List<_FormulaChapter> chapters =
+        _formulaChapters(json, shortcutMode: shortcutMode);
     final int total = chapters.fold<int>(
         0, (int a, _FormulaChapter ch) => a + ch.formulas.length);
     final Color color = subjectIcon(subject).$2;
@@ -14843,7 +14987,11 @@ class FormulaPackScreen extends StatelessWidget {
                   Icon(Icons.functions,
                       size: 52, color: kMuted.withValues(alpha: 0.6)),
                   const SizedBox(height: 10),
-                  Text(tr('সূত্র পাওয়া যায়নি', 'No formulas'),
+                  Text(
+                      shortcutMode
+                          ? tr('এখনো শর্টকাট/ট্রিকস যোগ হয়নি',
+                              'No shortcuts/tricks yet')
+                          : tr('সূত্র পাওয়া যায়নি', 'No formulas'),
                       style: TextStyle(
                           color: kInk,
                           fontSize: 16,
@@ -14888,16 +15036,22 @@ class FormulaPackScreen extends StatelessWidget {
                                             height: 1.25)),
                                     const SizedBox(height: 3),
                                     Text(
-                                        tr('${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
-                                            '${className(classNo)} · ${chapters.length} chapters · $total formulas'),
+                                        shortcutMode
+                                            ? tr('${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি শর্টকাট',
+                                                '${className(classNo)} · ${chapters.length} chapters · $total shortcuts')
+                                            : tr('${className(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
+                                                '${className(classNo)} · ${chapters.length} chapters · $total formulas'),
                                         style: TextStyle(
                                             color: deep,
                                             fontSize: 13,
                                             fontWeight: FontWeight.w800)),
                                     const SizedBox(height: 3),
                                     Text(
-                                        tr('অধ্যায়ে চাপ দিলে শুধু ওই অধ্যায়ের সূত্র দেখাবে।',
-                                            'Tap a chapter to see only its formulas.'),
+                                        shortcutMode
+                                            ? tr('অধ্যায়ে চাপ দিলে শুধু ওই অধ্যায়ের শর্টকাট দেখাবে।',
+                                                'Tap a chapter to see only its shortcuts.')
+                                            : tr('অধ্যায়ে চাপ দিলে শুধু ওই অধ্যায়ের সূত্র দেখাবে।',
+                                                'Tap a chapter to see only its formulas.'),
                                         style: TextStyle(
                                             color: kMuted,
                                             fontSize: 12.5,
@@ -14941,12 +15095,14 @@ class FormulaChapterScreen extends StatefulWidget {
     required this.chapter,
     required this.chapterIndex,
     required this.formulas,
+    this.shortcutMode = false,
   });
   final int classNo;
   final String subject;
   final String chapter;
   final int chapterIndex;
   final List<Map<dynamic, dynamic>> formulas;
+  final bool shortcutMode;
   @override
   State<FormulaChapterScreen> createState() => _FormulaChapterScreenState();
 }
@@ -14990,7 +15146,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
             onProgress: onProgress),
       );
       if (json == null || json.isEmpty) throw Exception('empty');
-      final List<_FormulaChapter> chapters = _formulaChapters(json);
+      final List<_FormulaChapter> chapters =
+          _formulaChapters(json, shortcutMode: widget.shortcutMode);
       _FormulaChapter? mine;
       for (final _FormulaChapter ch in chapters) {
         if (ch.name == widget.chapter) mine = ch;
@@ -15115,8 +15272,11 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                         height: 1.3)),
                                 const SizedBox(height: 2),
                                 Text(
-                                    tr('${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি সূত্র',
-                                        '${className(classNo)} · $subject · ${allFormulas.length} formulas'),
+                                    widget.shortcutMode
+                                        ? tr('${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি শর্টকাট',
+                                            '${className(classNo)} · $subject · ${allFormulas.length} shortcuts')
+                                        : tr('${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি সূত্র',
+                                            '${className(classNo)} · $subject · ${allFormulas.length} formulas'),
                                     style: TextStyle(
                                         color: kMuted,
                                         fontSize: 12.5,
@@ -15158,7 +15318,11 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                     if (formulas.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 30),
-                        child: Text(tr('সূত্র পাওয়া যায়নি', 'No formulas'),
+                        child: Text(
+                            widget.shortcutMode
+                                ? tr('এখনো শর্টকাট/ট্রিকস যোগ হয়নি',
+                                    'No shortcuts/tricks yet')
+                                : tr('সূত্র পাওয়া যায়নি', 'No formulas'),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                                 color: kInk,
@@ -15338,6 +15502,26 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                           textAlign: TextAlign.center,
                         ),
                       ),
+                ],
+                // শর্টকাটের note/example থাকলে কার্ডের নিচে।
+                if ('${f['note'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 12),
+                  Text('${f['note']}'.trim(),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: kMuted, fontSize: 15, height: 1.45)),
+                ],
+                if ('${f['example'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Text(
+                      tr('উদাহরণ: ${'${f['example']}'.trim()}',
+                          'Example: ${'${f['example']}'.trim()}'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: kInk,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          height: 1.45)),
                 ],
               ],
             ),

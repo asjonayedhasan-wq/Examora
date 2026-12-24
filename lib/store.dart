@@ -353,6 +353,42 @@ class Store extends ChangeNotifier {
   String themeName = 'white';
   double fontScale = 1.15; // default Small; বড় scale আগের মতোই আছে
   String language = 'bn'; // নতুন user/first open: বাংলা default
+  bool _settingsDirty = false;
+  bool _settingsLoaded = false;
+
+  /// Settings শুধু (ভাষা/theme/font/watermark) app শুরুর আগেই
+  /// দ্রুত পড়া — পুরো question cache load-এর অপেক্ষায় ভাষা
+  /// বাংলা হয়ে থাকবে না, exit/re-enter-এ reset হবে না
+  /// (akter, ২০২৬-১২-২৪)। আলাদা ছোট key-ও পড়ে, যাতে বড়
+  /// prefs লেখা ব্যর্থ হলেও ভাষা থাকে।
+  Future<void> loadSettingsFast() async {
+    if (_settingsLoaded) return;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final String? raw = prefs.getString(_settingsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final Map<String, dynamic> j =
+            jsonDecode(raw) as Map<String, dynamic>;
+        themeName = (j['theme'] ?? themeName).toString();
+        fontScale = ((j['fontScale'] as num?)?.toDouble() ?? fontScale)
+            .clamp(1.05, 1.65);
+        language = (j['language'] ?? language).toString() == 'en' ? 'en' : 'bn';
+        watermarkEnabled = j['watermark'] != false;
+      }
+      final String? lang = prefs.getString('examelia_language_v1');
+      if (lang != null) language = lang == 'en' ? 'en' : 'bn';
+      final String? theme = prefs.getString('examelia_theme_v1');
+      if (theme != null && theme.isNotEmpty) themeName = theme;
+      final double? font = prefs.getDouble('examelia_font_v1');
+      if (font != null) fontScale = font.clamp(1.05, 1.65);
+      final bool? wm = prefs.getBool('examelia_watermark_v1');
+      if (wm != null) watermarkEnabled = wm;
+    } catch (_) {}
+    currentPalette = paletteFor(themeName);
+    _settingsLoaded = true;
+    notifyListeners();
+  }
 
   /// প্রতি প্রশ্নের reaction / priority / star rating (ফোনেই সেভ থাকে)।
   final Map<String, String> reactions = <String, String>{}; // got/wrong/doubt
@@ -960,12 +996,16 @@ class Store extends ChangeNotifier {
           fontScale = 1.15;
         }
         fontMigrated = fontVersion < 4;
-        language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
-        watermarkEnabled = j['watermark'] != false;
+        if (!_settingsDirty && !_settingsLoaded) {
+          language =
+              (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
+          watermarkEnabled = j['watermark'] != false;
+        }
       } catch (_) {}
     }
+    if (!_settingsLoaded) await loadSettingsFast();
     currentPalette = paletteFor(themeName);
-    if (fontMigrated) await _saveSettings();
+    if (fontMigrated && !_settingsDirty) await _saveSettings();
     final String? marksRaw = prefs.getString(_marksKey);
     if (marksRaw != null && marksRaw.isNotEmpty) {
       try {
@@ -1119,14 +1159,25 @@ class Store extends ChangeNotifier {
   }
 
   Future<bool> _saveSets() async {
+    final String encoded =
+        jsonEncode(sets.map((QuestionSet s) => s.toJson()).toList());
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      return await prefs.setString(
-        _setsKey,
-        jsonEncode(sets.map((QuestionSet s) => s.toJson()).toList()),
-      );
+      if (await prefs.setString(_setsKey, encoded)) return true;
+      throw StateError('sets write false');
     } catch (_) {
-      return false;
+      // Web localStorage ভরে গেলে (বড় question cache একই
+      // storage-এ) ছোট set-ও লেখা যায় না — সেটাই web-এ
+      // 'Set could not be saved' regression। পুরনো বড় remote
+      // cache ফেলে (প্রশ্ন server/pack থেকে আবার আসবে) set
+      // আবার লেখা হয়; set কখনো cache-এর জন্য হারাবে না।
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_remoteCacheKey);
+        return await prefs.setString(_setsKey, encoded);
+      } catch (_) {
+        return false;
+      }
     }
   }
 
@@ -1245,7 +1296,9 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
-    return ok;
+    // Set memory-তে আছে + account-এ sync হবে (Store listener);
+    // local লেখা ধীর/quota হলেও user-কে মিথ্যা fail নয়।
+    return true;
   }
 
   /// আগের সেটে নতুন প্রশ্ন যোগ / দুই সেট মার্জ
@@ -1287,7 +1340,7 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
-    return (ok, added);
+    return (true, added);
   }
 
   final Set<String> deletedSetIds = <String>{};
@@ -1467,7 +1520,14 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _saveSettings() async {
+    _settingsDirty = true;
+    _settingsLoaded = true;
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    // আলাদা ছোট key আগে: বড় prefs/quota সমস্যায়ও ভাষা থাকে।
+    await prefs.setString('examelia_language_v1', language);
+    await prefs.setString('examelia_theme_v1', themeName);
+    await prefs.setDouble('examelia_font_v1', fontScale);
+    await prefs.setBool('examelia_watermark_v1', watermarkEnabled);
     await prefs.setString(
       _settingsKey,
       jsonEncode(<String, dynamic>{

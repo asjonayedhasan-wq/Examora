@@ -28,6 +28,11 @@ Future<void> main() async {
   // এটা শুধু local prefs পড়া, network নয় — দ্রুত শেষ হয়;
   // কোনো কারণে আটকালে timeout-এ screen তবু আসবে।
   try {
+    await Store.instance
+        .loadSettingsFast()
+        .timeout(const Duration(milliseconds: 1500));
+  } catch (_) {}
+  try {
     await AuthController.instance
         .loadCachedSignedInFast()
         .timeout(const Duration(milliseconds: 1500));

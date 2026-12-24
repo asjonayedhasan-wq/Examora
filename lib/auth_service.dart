@@ -2990,7 +2990,7 @@ class AuthController extends ChangeNotifier {
     if (pages <= 1 || want <= 0) return const <int>[1];
     int take = (want * 3 + kQuestionsPerPage - 1) ~/ kQuestionsPerPage;
     if (take < 2) take = 2;
-    if (take > 6) take = 6;
+    if (take > 4) take = 4;
     if (take > pages) take = pages;
     final List<int> out = <int>[1];
     int cursor = seed.abs() % pages;
@@ -3083,7 +3083,7 @@ class AuthController extends ChangeNotifier {
           await Future.wait<List<Question>>(<Future<List<Question>>>[
         for (final MapEntry<String, int> e in counts.entries)
           if (e.value > 0) forType(e.key, e.value),
-      ]).timeout(const Duration(seconds: 25));
+      ]).timeout(const Duration(seconds: 12));
       final Set<String> seenIds = <String>{};
       return <Question>[
         for (final List<Question> part in parts)
@@ -5048,9 +5048,20 @@ class AuthController extends ChangeNotifier {
     }
     final String subChapter =
         normalizeSubChapter(f['subChapter'] ?? f['sub_chapter'] ?? '');
+    final String kind =
+        (f['kind'] ?? f['type'] ?? '').toString().trim().toLowerCase();
+    final String note = (f['note'] ?? '').toString().trim();
+    final String example = (f['example'] ?? '').toString().trim();
     return <String, dynamic>{
       'title': (f['title'] ?? '').toString().trim(),
-      'formula': (f['formula'] ?? '').toString().trim(),
+      // শর্টকাট/ট্রিকস: formula ঘরেই ট্রিকসের লেখা, kind দিয়ে
+      // সূত্র থেকে আলাদা (Admission)। note/example হারাবে না।
+      'formula': (f['formula'] ?? f['trick'] ?? f['shortcut'] ?? '')
+          .toString()
+          .trim(),
+      if (kind == 'shortcut' || kind == 'trick') 'kind': kind,
+      if (note.isNotEmpty) 'note': note,
+      if (example.isNotEmpty) 'example': example,
       // সূত্র pack-এ উপ-অধ্যায় tag থাকলে হারাবে না (গণিত/
       // উচ্চতর গণিতের সূত্র অধ্যায়ের ভেতরে ভাগ করা যাবে)।
       if (subChapter.isNotEmpty) 'subChapter': subChapter,

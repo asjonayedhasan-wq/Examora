@@ -139,13 +139,13 @@ void main() {
       final String body = auth.substring(i, auth.indexOf('\n  Set<String> _defaultPageSources', i));
       expect(body.contains('mergeRemotePack('), isFalse);
       expect(body.contains('Future.wait'), isTrue);
-      expect(body.contains('Duration(seconds: 25)'), isTrue);
+      expect(body.contains('Duration(seconds: 12)'), isTrue);
       expect(body.contains('notifyListeners'), isFalse);
     });
 
     test('generate-এ try/finally আর বাতিল বাটন আছে', () {
       final int i = screens.indexOf('Future<void> _generate()');
-      final String body = screens.substring(i, i + 6000);
+      final String body = screens.substring(i, i + 9000);
       expect(body.contains('} finally {'), isTrue);
       expect(body.contains('_generating = false'), isTrue);
       expect(screens.contains('_cancelGenerate'), isTrue);
