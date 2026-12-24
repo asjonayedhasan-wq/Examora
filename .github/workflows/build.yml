@@ -887,6 +887,46 @@ jobs:
               echo
             done
           done
+          # পুরনো versioned APK auto-delete (akter, 2026-12-24):
+          # প্রতি build-এ নতুন APK উঠত, পুরনো মোছা হতো না বলে
+          # Supabase file storage 1.11 GB / 1 GB full হয়ে গেছে।
+          # নতুন upload সফল হওয়ার পরই পুরনো versioned মুছি —
+          # শুধু এই build-এর দুটো + unversioned দুটো থাকে।
+          python3 - <<'PYEOF'
+          import json, os, re, urllib.request
+          base = os.environ['SUPABASE_URL'].rstrip('/')
+          key = os.environ['SUPABASE_SECRET_KEY']
+          run = os.environ['RUN_NUMBER']
+          keep = {
+              'app-arm64-v8a-release.apk',
+              'app-armeabi-v7a-release.apk',
+              f'app-arm64-v8a-release-{run}.apk',
+              f'app-armeabi-v7a-release-{run}.apk',
+          }
+          def req(method, path, body=None):
+              r = urllib.request.Request(
+                  base + path, method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+                  headers={'apikey': key, 'Content-Type': 'application/json'})
+              with urllib.request.urlopen(r, timeout=60) as resp:
+                  raw = resp.read().decode()
+                  return json.loads(raw) if raw else None
+          try:
+              items = req('POST', '/storage/v1/object/list/examelia-apk',
+                          {'prefix': '', 'limit': 1000, 'offset': 0}) or []
+              old = [i['name'] for i in items
+                     if re.fullmatch(r'app-(arm64-v8a|armeabi-v7a)-release-\d+\.apk', i.get('name', ''))
+                     and i['name'] not in keep]
+              print('পুরনো APK পাওয়া গেছে:', len(old))
+              if old:
+                  req('DELETE', '/storage/v1/object/examelia-apk',
+                      {'prefixes': old})
+                  print('মুছে ফেলা হলো:', len(old), 'টা পুরনো APK')
+          except Exception as e:
+              # Cleanup fail হলেও build fail নয় — পরের build-এ
+              # আবার চেষ্টা হবে, নতুন APK ইতিমধ্যে উঠে গেছে।
+              print('::warning::পুরনো APK cleanup হয়নি:', e)
+          PYEOF
           ls -lh apk-artifact/
           python3 - <<'PYEOF'
           import json, os, pathlib, re
