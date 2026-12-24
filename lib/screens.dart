@@ -9,7 +9,11 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
-    show Clipboard, ClipboardData, FilteringTextInputFormatter, TextInputFormatter;
+    show
+        Clipboard,
+        ClipboardData,
+        FilteringTextInputFormatter,
+        TextInputFormatter;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -574,6 +578,7 @@ class SubChapterChips extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     this.showTitle = true,
+    this.compact = false,
   });
 
   /// Canonical মানের তালিকা (যেমন ['8.1', '8.2'])।
@@ -584,11 +589,16 @@ class SubChapterChips extends StatelessWidget {
   final ValueChanged<String> onSelected;
   final bool showTitle;
 
+  /// প্রশ্নের তালিকার ওপরে ছোট chip (akter, ২০২৬-১২-২৪);
+  /// filter panel-এ আগের বড় আকারই থাকবে।
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
     // বাছা মান তালিকায় না থাকলেও chip থাকবে (taxonomy বদলালে
     // বাছাইটা হারিয়ে/ভুল দেখাবে না)।
-    final List<String> effective = mergeSubChapterOptions(options,
+    final List<String> effective = mergeSubChapterOptions(
+        options,
         selected.isEmpty || selected == kSubChapterGeneral
             ? const <String>[]
             : <String>[selected]);
@@ -599,9 +609,18 @@ class SubChapterChips extends StatelessWidget {
         label: Text(label),
         selected: on,
         selectedColor: kPrimary,
-        labelStyle: TextStyle(color: on ? kOnPrimary : kPrimary),
+        labelStyle: TextStyle(
+            color: on ? kOnPrimary : kPrimary, fontSize: compact ? 12 : null),
         backgroundColor: kSurface,
         side: BorderSide(color: kBorder),
+        visualDensity: compact ? VisualDensity.compact : null,
+        materialTapTargetSize:
+            compact ? MaterialTapTargetSize.shrinkWrap : null,
+        labelPadding:
+            compact ? const EdgeInsets.symmetric(horizontal: 4) : null,
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 6, vertical: 2)
+            : null,
         onSelected: (_) => onSelected(value),
       );
     }
@@ -609,11 +628,10 @@ class SubChapterChips extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        if (showTitle)
-          SectionTitle(tr('উপ-অধ্যায়', 'Sub-chapter')),
+        if (showTitle) SectionTitle(tr('উপ-অধ্যায়', 'Sub-chapter')),
         Wrap(
-          spacing: 6,
-          runSpacing: 6,
+          spacing: compact ? 5 : 6,
+          runSpacing: compact ? 5 : 6,
           children: <Widget>[
             chip(tr('সব উপ-অধ্যায়', 'All sub-chapters'), ''),
             for (final String v in effective)
@@ -770,8 +788,7 @@ class _NumericStepperState extends State<NumericStepper> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        _stepButton(Icons.remove_circle_outline, -1,
-            tr('কমাও', 'Decrease')),
+        _stepButton(Icons.remove_circle_outline, -1, tr('কমাও', 'Decrease')),
         if (_editing)
           SizedBox(
             width: 72,
@@ -802,8 +819,7 @@ class _NumericStepperState extends State<NumericStepper> {
             onTap: _beginEdit,
             child: Container(
               constraints: const BoxConstraints(minWidth: 56),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               decoration: BoxDecoration(
                 color: kSurface,
                 borderRadius: BorderRadius.circular(10),
@@ -821,8 +837,7 @@ class _NumericStepperState extends State<NumericStepper> {
               ),
             ),
           ),
-        _stepButton(
-            Icons.add_circle_outline, 1, tr('বাড়াও', 'Increase')),
+        _stepButton(Icons.add_circle_outline, 1, tr('বাড়াও', 'Increase')),
       ],
     );
   }
@@ -1656,6 +1671,19 @@ class ShelfHome extends StatelessWidget {
 
 /// Home — ভরা ডিজাইন: স্বাগতম, হিসাব, বড় বাটন,
 /// ক্লাস, সাম্প্রতিক সেট। ফাঁকা জায়গা নেই।
+/// Home-এর হিসাব কোনটা দেখাবে (akter, ২০২৬-১২-২৪): আগে
+/// ০ → ছোট → বড় হয়ে বাড়ত, কারণ server count আসার আগে
+/// local cache-এর আংশিক সংখ্যা দেখাত। এখন শেষ জানা হিসাব
+/// ফোনে cache থাকে, ঢুকলেই সেটাই দেখায়; fresh server
+/// হিসাব এলে চুপচাপ বদলে যায়। Cache-ও নেই, fresh-ও নেই
+/// (প্রথম install) হলে ০ নয়, placeholder।
+int? homeCountToShow({
+  required int? fresh,
+  required int? cached,
+  required int? localFallback,
+}) =>
+    fresh ?? cached ?? localFallback;
+
 class HomeTab extends StatefulWidget {
   const HomeTab({super.key});
   @override
@@ -1663,9 +1691,14 @@ class HomeTab extends StatefulWidget {
 }
 
 class _HomeTabState extends State<HomeTab> {
+  static const String _countsCacheKey = 'examelia_home_counts_v1';
+  Map<String, int> _cachedCounts = <String, int>{};
+  String _lastPersistedCounts = '';
+
   @override
   void initState() {
     super.initState();
+    unawaited(_loadCachedCounts());
     // Home খুললে শুধু দেখে নতুন প্রশ্ন আছে কিনা; থাকলে pill,
     // না থাকলে কিছুই নয়। প্রশ্ন টানা হয় pill/pull-down-এ।
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1676,6 +1709,47 @@ class _HomeTabState extends State<HomeTab> {
   Future<void> _refresh() async {
     // Pull-down refresh শুধু — কোনো banner/snackbar text নয়।
     await AuthController.instance.refreshQuestions(force: true);
+  }
+
+  Future<void> _loadCachedCounts() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString(_countsCacheKey);
+      if (raw == null || raw.isEmpty) return;
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final Map<String, int> counts = <String, int>{
+        for (final MapEntry<dynamic, dynamic> e in decoded.entries)
+          if (e.value is num) '${e.key}': (e.value as num).toInt(),
+      };
+      if (mounted && counts.isNotEmpty) {
+        setState(() => _cachedCounts = counts);
+      }
+    } catch (_) {
+      // Cache পড়া না গেলে placeholder/fresh হিসাবই চলবে।
+    }
+  }
+
+  /// Fresh হিসাব এলে ফোনে রেখে দেওয়া — পরেরবার ঢুকলেই
+  /// এটাই দেখাবে, ০/ছোট সংখ্যা নয়। একই হিসাব বারবার
+  /// লেখা হয় না।
+  void _persistCounts(Map<String, int?> fresh) {
+    final Map<String, int> merged = <String, int>{
+      ..._cachedCounts,
+      for (final MapEntry<String, int?> e in fresh.entries)
+        if (e.value != null) e.key: e.value!,
+    };
+    if (merged.isEmpty) return;
+    final String encoded = jsonEncode(merged);
+    if (encoded == _lastPersistedCounts) return;
+    _lastPersistedCounts = encoded;
+    _cachedCounts = merged;
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_countsCacheKey, encoded);
+      } catch (_) {}
+    }());
   }
 
   void _openClass(BuildContext context, int c) {
@@ -1737,13 +1811,51 @@ class _HomeTabState extends State<HomeTab> {
         // ৭৫ হাজার প্রশ্ন map করে set বানানো নয়।
         final int subjectTotal = store.subjectCount;
         final int chapterTotal = store.chapterCount;
+        // হিসাব: fresh server → শেষ cache → (cache load শেষ
+        // হলে) local। Load চলাকালীন আংশিক local সংখ্যা
+        // কখনো দেখাবে না।
+        final bool cacheReady = store.cacheLoaded;
+        final int? freshQuestions = AuthController.instance.serverQuestionCount;
+        final int? freshSubjects = AuthController.instance.serverSubjectCount ??
+            (cacheReady && subjectTotal > 0 ? subjectTotal : null);
+        final int? freshChapters = AuthController.instance.serverChapterCount ??
+            (cacheReady && chapterTotal > 0 ? chapterTotal : null);
+        final int? freshSets = cacheReady ? store.sets.length : null;
+        _persistCounts(<String, int?>{
+          'questions': freshQuestions,
+          'subjects': freshSubjects,
+          'chapters': freshChapters,
+          'sets': freshSets,
+        });
+        final int? showQuestions = homeCountToShow(
+          fresh: freshQuestions,
+          cached: _cachedCounts['questions'],
+          localFallback: cacheReady && store.questions.isNotEmpty
+              ? store.questions.length
+              : null,
+        );
+        final int? showSubjects = homeCountToShow(
+          fresh: freshSubjects,
+          cached: _cachedCounts['subjects'],
+          localFallback: null,
+        );
+        final int? showChapters = homeCountToShow(
+          fresh: freshChapters,
+          cached: _cachedCounts['chapters'],
+          localFallback: null,
+        );
+        final int? showSets = homeCountToShow(
+          fresh: freshSets,
+          cached: _cachedCounts['sets'],
+          localFallback: null,
+        );
         final String name = AuthController.instance.profile?.name ?? '';
         final List<QuestionSet> recent = List<QuestionSet>.of(store.sets)
           ..sort((QuestionSet a, QuestionSet b) =>
               b.createdAt.compareTo(a.createdAt));
 
         // চারটা হিসাব-কার্ডই এখন ট্যাপ করা যায়।
-        Widget stat(IconData icon, int n, String label, Color color,
+        Widget stat(IconData icon, int? n, String label, Color color,
             VoidCallback onTap) {
           return Expanded(
             child: InkWell(
@@ -1761,7 +1873,8 @@ class _HomeTabState extends State<HomeTab> {
                   children: <Widget>[
                     Icon(icon, color: color, size: 22),
                     const SizedBox(height: 4),
-                    Text(numStr(n),
+                    // হিসাব এখনো জানা না থাকলে ০ নয়, …।
+                    Text(n == null ? '…' : numStr(n),
                         style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w900,
@@ -1849,8 +1962,7 @@ class _HomeTabState extends State<HomeTab> {
                       // মোট প্রশ্ন → সব প্রশ্নে খোঁজা
                       stat(
                           Icons.quiz_outlined,
-                          AuthController.instance.serverQuestionCount ??
-                              store.questions.length,
+                          showQuestions,
                           tr('মোট প্রশ্ন', 'Questions'),
                           kPrimary,
                           () => Navigator.of(context).push(
@@ -1861,8 +1973,7 @@ class _HomeTabState extends State<HomeTab> {
                       // বিষয় → প্র্যাকটিস ট্যাব (ক্লাস/বিষয় বেছে পড়া)
                       stat(
                           Icons.menu_book_outlined,
-                          AuthController.instance.serverSubjectCount ??
-                              subjectTotal,
+                          showSubjects,
                           tr('বিষয়', 'Subjects'),
                           kAmber,
                           () => exameliaTab.value = 2),
@@ -1870,7 +1981,7 @@ class _HomeTabState extends State<HomeTab> {
                       // আমার সেট → সেভ করা ট্যাব
                       stat(
                           Icons.folder_special_outlined,
-                          store.sets.length,
+                          showSets,
                           tr('আমার সেট', 'My sets'),
                           modeColor(
                               const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
@@ -1879,8 +1990,7 @@ class _HomeTabState extends State<HomeTab> {
                       // অধ্যায় → প্র্যাকটিস ট্যাব (বিষয়ের ভেতরে অধ্যায়ের তালিকা)
                       stat(
                           Icons.bookmark_outline,
-                          AuthController.instance.serverChapterCount ??
-                              chapterTotal,
+                          showChapters,
                           tr('অধ্যায়', 'Chapters'),
                           kSky,
                           () => exameliaTab.value = 2),
@@ -2533,6 +2643,22 @@ String chapterDownloadState({
   return '';
 }
 
+/// প্রশ্নের তালিকা scroll-এ ওপরের bar লুকানো/দেখানো
+/// (akter, ২০২৬-১২-২৪): নিচে পড়তে scroll করলে search/count/
+/// download/উপ-অধ্যায় bar লুকিয়ে প্রশ্নের জায়গা বাড়বে; ওপরে
+/// scroll করলে বা একদম ওপরে এলে আবার দেখাবে। ছোট নড়াচড়ায়
+/// ঝলক নয় — জমা delta threshold পেরোলেই বদলায়।
+bool nextQuestionBarsVisible({
+  required bool visible,
+  required double offset,
+  required double accumulatedDelta,
+}) {
+  if (offset <= 8) return true;
+  if (accumulatedDelta > 48) return false;
+  if (accumulatedDelta < -32) return true;
+  return visible;
+}
+
 class QuestionScreen extends StatefulWidget {
   const QuestionScreen({
     super.key,
@@ -2592,7 +2718,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
   final Map<String, QuestionPageResult> _pageCache =
       <String, QuestionPageResult>{};
   final ScrollController _listScroll = ScrollController();
-  final TextEditingController _pageJumpCtl = TextEditingController();
+  // ওপরের compact bar দেখানো/লুকানো: শুধু এই notifier বদলালে
+  // bar অংশটাই rebuild হয়, প্রশ্নের তালিকা নয় (scroll-এ
+  // setState দিয়ে পুরো screen rebuild হলে পড়া আটকাত)।
+  final ValueNotifier<bool> _barsVisible = ValueNotifier<bool>(true);
+  double _lastScrollOffset = 0;
+  double _scrollDeltaAccum = 0;
   bool _downloadingChapter = false;
   // Download popup: বিষয়/অধ্যায়ে ১০ সেকেন্ড থাকার পর একবারই,
   // 'পরে করব' দিলে ৩ দিন আর নয় (একই অবস্থায়)। Timer ছাড়া
@@ -2704,9 +2835,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
       // পেজের প্রশ্ন cache-এ মেশে: select করে সেট বানানো,
       // offline-এ আবার দেখা — দুটোই চলবে।
       if (result.questions.isNotEmpty) {
-        unawaited(Store.instance.mergeRemotePack(
-            result.questions, Store.instance.tombstoneIds,
-            subjectPack: true));
+        // subjectPack নয়: পেজ দেখলেই পুরো বিষয় আবার encode
+        // করে SharedPreferences-এ লেখা হতো (বড় বিষয়ে সেটাই
+        // ধীর)। পেজের প্রশ্ন সাধারণ cache-এই থাকে — select
+        // করে সেট বানানো/offline আবার দেখা দুটোই চলবে;
+        // download করা বিষয় হলে Store নিজেই pack update করে।
+        unawaited(Store.instance
+            .mergeRemotePack(result.questions, Store.instance.tombstoneIds));
       }
       if (_type.isEmpty &&
           _search.isEmpty &&
@@ -2732,6 +2867,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         unawaited(_loadPage(page));
         return;
       }
+      _barsVisible.value = true;
       setState(() {
         _loadingPage = false;
         _loadedSig = sig;
@@ -2746,9 +2882,38 @@ class _QuestionScreenState extends State<QuestionScreen> {
     }
   }
 
+  void _onListScroll() {
+    if (!_listScroll.hasClients) return;
+    final double offset = _listScroll.offset;
+    final double delta = offset - _lastScrollOffset;
+    _lastScrollOffset = offset;
+    if (offset <= 8) {
+      _scrollDeltaAccum = 0;
+    } else if ((delta > 0) != (_scrollDeltaAccum > 0)) {
+      // দিক বদলালে আগের জমা বাদ — উল্টো দিকে একটু
+      // scroll করলেই bar ফিরবে/লুকাবে।
+      _scrollDeltaAccum = delta;
+    } else {
+      _scrollDeltaAccum += delta;
+    }
+    final bool next = nextQuestionBarsVisible(
+      visible: _barsVisible.value,
+      offset: offset,
+      accumulatedDelta: _scrollDeltaAccum,
+    );
+    if (next != _barsVisible.value) {
+      _barsVisible.value = next;
+      _scrollDeltaAccum = 0;
+    }
+  }
+
   void _goToPage(int page) {
     final int target = clampQuestionPage(page, _displayTotal);
     if (target == _page && _pageQuestions.isNotEmpty) return;
+    // নতুন পেজ একদম ওপর থেকে, bar-ও দেখা যাবে।
+    _barsVisible.value = true;
+    _scrollDeltaAccum = 0;
+    _lastScrollOffset = 0;
     if (_listScroll.hasClients) {
       _listScroll.jumpTo(0);
     }
@@ -2895,13 +3060,15 @@ class _QuestionScreenState extends State<QuestionScreen> {
   Widget _chapterDownloadBar() {
     if (_chapter.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
         child: Align(
           alignment: Alignment.centerLeft,
           child: Text(
             tr('Offline-এর জন্য অধ্যায় বেছে ওই অধ্যায়টাই download করো (বিষয় ধরে download নেই)।',
                 'For offline, pick a chapter and download just that chapter.'),
-            style: TextStyle(color: kMuted, fontSize: 12),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: kMuted, fontSize: 11.5),
           ),
         ),
       );
@@ -2914,7 +3081,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       localCount: downloaded ? _localCountForChapter() : 0,
     );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
       child: Row(
         children: <Widget>[
           Expanded(
@@ -2927,10 +3094,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
                           'This chapter is downloaded ✓ · works offline')
                       : tr('অফলাইনে দেখতে হলে ডাউনলোড করুন',
                           'Download to view offline'),
-              style: TextStyle(color: kMuted, fontSize: 12.5),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: kMuted, fontSize: 11.5),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           if (_downloadingChapter)
             ValueListenableBuilder<(int, int)>(
               valueListenable: AuthController.instance.packProgress,
@@ -2941,11 +3110,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     SizedBox(
-                      width: 90,
+                      width: 64,
                       child: LinearProgressIndicator(
-                          value: pr.$2 > 0 ? pct / 100 : null, minHeight: 7),
+                          value: pr.$2 > 0 ? pct / 100 : null, minHeight: 6),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Text(
                       pr.$2 > 0
                           ? tr(
@@ -2953,7 +3122,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                               '$pct% · ${pr.$1}/${pr.$2}')
                           : tr('download হচ্ছে…', 'Downloading…'),
                       style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 12.5),
+                          fontWeight: FontWeight.w800, fontSize: 11.5),
                     ),
                   ],
                 );
@@ -2961,12 +3130,20 @@ class _QuestionScreenState extends State<QuestionScreen> {
             )
           else
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: const TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
               onPressed: _downloadChapter,
               icon: Icon(
                   downloaded
                       ? Icons.download_done_outlined
                       : Icons.download_outlined,
-                  size: 18),
+                  size: 16),
               label: Text(dlState == 'update'
                   ? tr('আপডেট ডাউনলোড করুন', 'Download update')
                   : tr('ডাউনলোড করুন', 'Download')),
@@ -2976,115 +3153,65 @@ class _QuestionScreenState extends State<QuestionScreen> {
     );
   }
 
-  /// নিচে pagination এক লাইনে (akter preview অনুমোদন
-  /// ২০২৬-১২-২২): < যতগুলো নম্বর ধরে ততগুলো … শেষ পেজ >।
-  /// নম্বর কখনো দ্বিতীয় লাইনে নামে না; width অনুযায়ী সংখ্যা
-  /// বাড়ে/কমে। Page+Go চওড়া screen-এ একই সারিতে, সরু
-  /// ফোনে নম্বরের সারির নিচে ছোট করে।
+  /// নিচে pagination এক লাইনে, ছোট করে একদম নিচে
+  /// (akter, ২০২৬-১২-২৪): < যতগুলো নম্বর ধরে ততগুলো …
+  /// শেষ পেজ >। Page/Go input নেই — নম্বরেই পেজ বদলায়।
+  /// নম্বর কখনো দ্বিতীয় লাইনে নামে না; width অনুযায়ী
+  /// সংখ্যা বাড়ে/কমে।
   Widget _paginationBar() {
     final int totalPages = questionPageCount(_displayTotal);
     if (totalPages <= 1) return const SizedBox.shrink();
     Widget pageBtn(String label, int? target, {bool active = false}) {
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 1.5),
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
             backgroundColor: active ? kPrimary : null,
             foregroundColor: active ? kOnPrimary : kPrimary,
             side: BorderSide(color: active ? kPrimary : kBorder),
-            minimumSize: const Size(30, 38),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
+            minimumSize: const Size(28, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 3),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           onPressed:
               target == null || _loadingPage ? null : () => _goToPage(target),
           child: Text(label,
-              maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w800)),
+              maxLines: 1,
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
         ),
       );
     }
 
-    Widget jumpBox() {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          SizedBox(
-            width: 64,
-            child: TextField(
-              controller: _pageJumpCtl,
-              keyboardType: TextInputType.number,
-              textAlign: TextAlign.center,
-              decoration: InputDecoration(
-                hintText: tr('পেজ', 'Page'),
-                isDense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-              ),
-              onSubmitted: (String v) {
-                final int? target = int.tryParse(v.trim());
-                if (target != null) _goToPage(target);
-              },
-            ),
-          ),
-          const SizedBox(width: 4),
-          OutlinedButton(
-            onPressed: () {
-              final int? target = int.tryParse(_pageJumpCtl.text.trim());
-              if (target != null) _goToPage(target);
-            },
-            child: const Text('Go'),
-          ),
-        ],
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(6, 8, 6, 10),
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool wide = constraints.maxWidth >= 640;
-          // চওড়া screen-এ Page+Go-র জায়গা বাদ দিয়ে slots।
-          final double numbersWidth =
-              wide ? constraints.maxWidth - 150 : constraints.maxWidth;
-          final int slots = paginationSlotsForWidth(numbersWidth);
-          final Widget numberRow = Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              pageBtn('<', _page > 1 ? _page - 1 : null),
-              for (final int? n
-                  in paginationWindow(_page, totalPages, slots: slots))
-                if (n == null)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 3),
-                    child: Text('…', maxLines: 1),
-                  )
-                else
-                  pageBtn(numStr(n), n, active: n == _page),
-              pageBtn('>', _page < totalPages ? _page + 1 : null),
-            ],
-          );
-          if (wide) {
-            return Row(
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final int slots = paginationSlotsForWidth(constraints.maxWidth);
+            final Widget numberRow = Row(
               mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Flexible(child: numberRow),
-                const SizedBox(width: 8),
-                jumpBox(),
+                pageBtn('<', _page > 1 ? _page - 1 : null),
+                for (final int? n
+                    in paginationWindow(_page, totalPages, slots: slots))
+                  if (n == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 2),
+                      child: Text('…', maxLines: 1),
+                    )
+                  else
+                    pageBtn(numStr(n), n, active: n == _page),
+                pageBtn('>', _page < totalPages ? _page + 1 : null),
               ],
             );
-          }
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              // সরু ফোনেও এক লাইন: FittedBox শুধু নিরাপত্তা,
-              // slots হিসাবেই ধরার কথা।
-              FittedBox(fit: BoxFit.scaleDown, child: numberRow),
-              const SizedBox(height: 6),
-              jumpBox(),
-            ],
-          );
-        },
+            // সরু ফোনেও এক লাইন: FittedBox শুধু নিরাপত্তা,
+            // slots হিসাবেই ধরার কথা।
+            return FittedBox(fit: BoxFit.scaleDown, child: numberRow);
+          },
+        ),
       ),
     );
   }
@@ -3109,8 +3236,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _searchTimer?.cancel();
     _downloadPromptTimer?.cancel();
     _searchCtl.dispose();
+    _listScroll.removeListener(_onListScroll);
     _listScroll.dispose();
-    _pageJumpCtl.dispose();
+    _barsVisible.dispose();
     super.dispose();
   }
 
@@ -3124,6 +3252,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         !subjectInVersion(_subject, englishVersion: false);
     _chapter = widget.chapter;
     _sources.addAll(_defaultSources());
+    _listScroll.addListener(_onListScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadPage(1));
     });
@@ -3577,8 +3706,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 _chapter = '';
                 _subChapter = '';
               }),
-              ...chapters.map((String ch) => checkRow(
-                  ch, chapterCount[ch], _chapter == ch, () {
+              ...chapters.map((String ch) =>
+                  checkRow(ch, chapterCount[ch], _chapter == ch, () {
                     _chapter = ch;
                     _subChapter = '';
                   })),
@@ -3837,152 +3966,199 @@ class _QuestionScreenState extends State<QuestionScreen> {
           });
         }
         final List<Question> list = _displayQuestions;
+        final List<String> subChapterOptions = _chapter.isEmpty
+            ? const <String>[]
+            : Store.instance.subChaptersFor(_classNo, _subject, _chapter);
         final int total = _displayTotal;
         final String subtitle = _classNo > 8
             ? '${classLabel(_classNo)} · ${divisionLabel(_division)}'
             : classLabel(_classNo);
-        final Widget mainColumn = Column(
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Column(
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: _searchCtl,
-                          decoration: InputDecoration(
-                            hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
-                            prefixIcon: Icon(Icons.search, color: kMuted),
-                            suffixIcon: IconButton(
-                              tooltip: 'Filter',
-                              icon: Badge(
-                                isLabelVisible: _activeFilterCount > 0,
-                                label: Text('$_activeFilterCount'),
-                                backgroundColor: kAmber,
-                                textColor: kPrimary,
-                                child: Icon(Icons.filter_list, color: kPrimary),
-                              ),
-                              onPressed: _openFilter,
-                            ),
-                          ),
-                          onChanged: (String v) {
-                            // প্রতি keystroke-এ পুরো subject scan নয়।
-                            _searchTimer?.cancel();
-                            _searchTimer =
-                                Timer(const Duration(milliseconds: 250), () {
-                              if (mounted) {
-                                setState(() => _search = v);
-                              }
-                            });
-                          },
-                        ),
-                      ),
-                      if (widget.makeMode) ...<Widget>[
-                        const SizedBox(width: 10),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: kAmber,
-                            foregroundColor: kPrimary,
-                            minimumSize: const Size(0, 50),
-                          ),
-                          onPressed: _addQuestion,
-                          icon: Icon(Icons.add),
-                          label: Text(tr('প্রশ্ন যোগ করো', 'Add question')),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                        tr('মোট ${numStr(total)}টি প্রশ্ন · পেজ ${numStr(_page)}/${numStr(questionPageCount(total))} · একবারে ${numStr(kQuestionsPerPage)}টা',
-                            'Total ${numStr(total)} questions · page $_page/${questionPageCount(total)} · $kQuestionsPerPage at a time'),
-                        style: TextStyle(color: kMuted, fontSize: 12)),
-                  ),
-                ],
-              ),
-            ),
-            _chapterDownloadBar(),
-            if (_chapter.isNotEmpty &&
-                Store.instance
-                    .subChaptersFor(_classNo, _subject, _chapter)
-                    .isNotEmpty)
+        // ওপরের compact bar (search/count/download/উপ-অধ্যায়):
+        // প্রথমে দেখা যাবে, নিচে পড়তে scroll করলে লুকিয়ে
+        // প্রশ্নের জায়গা বাড়বে, ওপরে scroll করলে ফিরবে
+        // (akter, ২০২৬-১২-২৪)। শুধু bar অংশটাই rebuild হয়।
+        final Widget topBars = ValueListenableBuilder<bool>(
+          valueListenable: _barsVisible,
+          builder: (BuildContext context, bool visible, Widget? child) {
+            return AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: visible ? child! : const SizedBox(width: double.infinity),
+            );
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: SubChapterChips(
-                    showTitle: false,
-                    options: Store.instance
-                        .subChaptersFor(_classNo, _subject, _chapter),
-                    selected: _subChapter,
-                    onSelected: (String v) =>
-                        setState(() => _subChapter = v),
-                  ),
-                ),
-              ),
-            if (_pageError.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Row(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Column(
                   children: <Widget>[
-                    Expanded(
-                      child: Text(_pageError,
-                          style: TextStyle(color: kMuted, fontSize: 12.5)),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            controller: _searchCtl,
+                            style: const TextStyle(fontSize: 14),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText:
+                                  tr('প্রশ্ন খুঁজো…', 'Search questions…'),
+                              prefixIcon:
+                                  Icon(Icons.search, color: kMuted, size: 20),
+                              prefixIconConstraints: const BoxConstraints(
+                                  minWidth: 36, minHeight: 36),
+                              suffixIcon: IconButton(
+                                tooltip: 'Filter',
+                                visualDensity: VisualDensity.compact,
+                                icon: Badge(
+                                  isLabelVisible: _activeFilterCount > 0,
+                                  label: Text('$_activeFilterCount'),
+                                  backgroundColor: kAmber,
+                                  textColor: kPrimary,
+                                  child: Icon(Icons.filter_list,
+                                      color: kPrimary, size: 21),
+                                ),
+                                onPressed: _openFilter,
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 9),
+                            ),
+                            onChanged: (String v) {
+                              // প্রতি keystroke-এ পুরো subject scan নয়।
+                              _searchTimer?.cancel();
+                              _searchTimer =
+                                  Timer(const Duration(milliseconds: 250), () {
+                                if (mounted) {
+                                  setState(() => _search = v);
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        if (widget.makeMode) ...<Widget>[
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: kAmber,
+                              foregroundColor: kPrimary,
+                              minimumSize: const Size(0, 40),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              textStyle: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w700),
+                            ),
+                            onPressed: _addQuestion,
+                            icon: const Icon(Icons.add, size: 18),
+                            label: Text(tr('প্রশ্ন যোগ করো', 'Add question')),
+                          ),
+                        ],
+                      ],
                     ),
-                    TextButton.icon(
-                      onPressed: () => unawaited(_loadPage(_page, force: true)),
-                      icon: const Icon(Icons.refresh, size: 17),
-                      label: Text(tr('আবার চেষ্টা করো', 'Try again')),
+                    const SizedBox(height: 3),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                          tr('মোট ${numStr(total)}টি প্রশ্ন · পেজ ${numStr(_page)}/${numStr(questionPageCount(total))} · একবারে ${numStr(kQuestionsPerPage)}টা',
+                              'Total ${numStr(total)} questions · page $_page/${questionPageCount(total)} · $kQuestionsPerPage at a time'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: kMuted, fontSize: 11.5)),
                     ),
                   ],
                 ),
               ),
-            if (_loadingPage)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: LinearProgressIndicator(minHeight: 4),
-              ),
-            if (widget.makeMode && list.isNotEmpty)
-              ValueListenableBuilder<int>(
-                valueListenable: Store.instance.selectionVersion,
-                builder: (BuildContext context, int _, Widget? child) =>
-                    Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              _chapterDownloadBar(),
+              if (subChapterOptions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: SubChapterChips(
+                      showTitle: false,
+                      compact: true,
+                      options: subChapterOptions,
+                      selected: _subChapter,
+                      onSelected: (String v) => setState(() => _subChapter = v),
+                    ),
+                  ),
+                ),
+              if (_pageError.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
                   child: Row(
                     children: <Widget>[
-                      Checkbox(
-                        // selected সংখ্যা তালিকার চেয়ে কম হলে পুরো
-                        // তালিকা scan না করেই false (instant)।
-                        value: Store.instance
-                                    .selectedCountFor(_classNo, _subject) >=
-                                list.length &&
-                            list.every((Question q) =>
-                                Store.instance.selectedIds.contains(q.id)),
-                        activeColor: kPrimary,
-                        onChanged: (bool? v) {
-                          if (v == true) {
-                            Store.instance.selectAll(
-                                list.map((Question q) => q.id),
-                                classNo: _classNo,
-                                subject: _subject);
-                          } else {
-                            Store.instance
-                                .deselectAll(list.map((Question q) => q.id));
-                          }
-                        },
-                      ),
                       Expanded(
-                          child: Text(tr('এই পেজের সব সিলেক্ট করো',
-                              'Select all on this page'))),
-                      Icon(Icons.checklist, color: kMuted, size: 19),
+                        child: Text(_pageError,
+                            style: TextStyle(color: kMuted, fontSize: 12)),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () =>
+                            unawaited(_loadPage(_page, force: true)),
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: Text(tr('আবার চেষ্টা করো', 'Try again')),
+                      ),
                     ],
                   ),
                 ),
-              ),
+              if (_loadingPage)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  child: LinearProgressIndicator(minHeight: 3),
+                ),
+              if (widget.makeMode && list.isNotEmpty)
+                ValueListenableBuilder<int>(
+                  valueListenable: Store.instance.selectionVersion,
+                  builder: (BuildContext context, int _, Widget? child) =>
+                      Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 12, 0),
+                    child: Row(
+                      children: <Widget>[
+                        Checkbox(
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          // selected সংখ্যা তালিকার চেয়ে কম হলে পুরো
+                          // তালিকা scan না করেই false (instant)।
+                          value: Store.instance
+                                      .selectedCountFor(_classNo, _subject) >=
+                                  list.length &&
+                              list.every((Question q) =>
+                                  Store.instance.selectedIds.contains(q.id)),
+                          activeColor: kPrimary,
+                          onChanged: (bool? v) {
+                            if (v == true) {
+                              Store.instance.selectAll(
+                                  list.map((Question q) => q.id),
+                                  classNo: _classNo,
+                                  subject: _subject);
+                            } else {
+                              Store.instance
+                                  .deselectAll(list.map((Question q) => q.id));
+                            }
+                          },
+                        ),
+                        Expanded(
+                            child: Text(
+                                tr('এই পেজের সব সিলেক্ট করো',
+                                    'Select all on this page'),
+                                style: const TextStyle(fontSize: 13))),
+                        Icon(Icons.checklist, color: kMuted, size: 18),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+        final Widget mainColumn = Column(
+          children: <Widget>[
+            topBars,
             Expanded(
               child: list.isEmpty && _loadingPage
                   ? const Center(child: CircularProgressIndicator())
@@ -5059,6 +5235,69 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
   }
 }
 
+/// আগের সেভ করা সেট বাছাই (সেটে যোগ / সেট মার্জের জন্য,
+/// akter ২০২৬-১২-২৪)। সেট না থাকলে plain বার্তা, null।
+Future<QuestionSet?> pickSavedSet(
+  BuildContext context, {
+  required String title,
+  String? excludeId,
+}) async {
+  final List<QuestionSet> sets =
+      Store.instance.sets.where((QuestionSet e) => e.id != excludeId).toList();
+  if (sets.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tr('আগে একটা সেট সেভ করো, তারপর তাতে যোগ করা যাবে',
+            'Save a set first, then you can add to it'))));
+    return null;
+  }
+  return showModalBottomSheet<QuestionSet>(
+    context: context,
+    isScrollControlled: true,
+    builder: (BuildContext c) => SafeArea(
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.of(c).size.height * 0.7),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(title,
+                  style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: kPrimary)),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: sets.length,
+                itemBuilder: (BuildContext c, int i) {
+                  final QuestionSet set = sets[i];
+                  return ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: kAmberSoft,
+                      child: Icon(Icons.folder_open, color: kPrimary),
+                    ),
+                    title: Text(set.name,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(tr(
+                        '${numStr(set.questionIds.length)}টি প্রশ্ন আছে',
+                        '${set.questionIds.length} questions')),
+                    onTap: () => Navigator.of(c).pop(set),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 /// সিলেক্ট করা প্রশ্ন সাজানো + নাম দিয়ে সেট সেভ করা।
 class SortScreen extends StatefulWidget {
   const SortScreen({super.key, this.classNo, this.subject});
@@ -5684,6 +5923,47 @@ class _SortScreenState extends State<SortScreen> {
     }
   }
 
+  /// সিলেক্ট করা প্রশ্ন আগের সেভ করা সেটে যোগ (নতুন সেট নয়)।
+  Future<void> _addToExistingSet() async {
+    if (_saving) return;
+    if (_list.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              tr('কোনো প্রশ্ন সিলেক্ট করা হয়নি', 'No questions selected'))));
+      return;
+    }
+    final QuestionSet? target = await pickSavedSet(context,
+        title: tr('কোন সেটে যোগ করবে?', 'Add to which set?'));
+    if (target == null || !mounted) return;
+    _saving = true;
+    final (bool ok, int added) = await Store.instance
+        .addQuestionsToSet(target.id, _list.map((Question q) => q.id));
+    _saving = false;
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('সেটে যোগ সেভ হয়নি — আবার চেষ্টা করো',
+              'Could not save the addition — please try again'))));
+      return;
+    }
+    final int total = Store.instance.sets
+        .firstWhere((QuestionSet e) => e.id == target.id)
+        .questionIds
+        .length;
+    Store.instance.clearSelected(classNo: _scopeClass, subject: _scopeSubject);
+    exameliaTab.value = 3;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
+    messenger.showSnackBar(SnackBar(
+        content: Text(added == 0
+            ? tr(
+                '“${target.name}” সেটে এই প্রশ্নগুলো আগেই আছে — মোট ${numStr(total)}টি',
+                'These questions are already in “${target.name}” — $total total')
+            : tr(
+                '“${target.name}” সেটে ${numStr(added)}টি যোগ হয়েছে ✓ মোট ${numStr(total)}টি',
+                'Added $added to “${target.name}” ✓ $total total'))));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -5959,13 +6239,22 @@ class _SortScreenState extends State<SortScreen> {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: ElevatedButton.icon(
                       // সবসময় চাপা যায়: নাম না থাকলে চাপলেই কারণ বলবে,
                       // নীরব disabled বাটন নয়।
                       onPressed: _save,
                       icon: const Icon(Icons.save),
                       label: Text(tr('সেট সেভ করো', 'Save set')),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: OutlinedButton.icon(
+                      onPressed: _addToExistingSet,
+                      icon: const Icon(Icons.playlist_add),
+                      label:
+                          Text(tr('আগের সেটে যোগ করো', 'Add to a saved set')),
                     ),
                   ),
                 ],
@@ -6076,6 +6365,46 @@ class _SavedTabState extends State<SavedTab> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
+                          IconButton(
+                            tooltip: tr('সেট মার্জ করো', 'Merge sets'),
+                            icon:
+                                Icon(Icons.call_merge, color: kMuted, size: 20),
+                            onPressed: () async {
+                              final QuestionSet? other = await pickSavedSet(
+                                context,
+                                title: tr(
+                                    '“${set.name}”-এর সঙ্গে কোন সেট মার্জ করবে?',
+                                    'Merge which set into “${set.name}”?'),
+                                excludeId: set.id,
+                              );
+                              if (other == null || !context.mounted) return;
+                              final (bool ok, int added) =
+                                  await Store.instance.addQuestionsToSet(
+                                set.id,
+                                other.questionIds,
+                                optionOrder: other.optionOrder,
+                              );
+                              if (!context.mounted) return;
+                              final int total = Store.instance.sets
+                                  .firstWhere((QuestionSet e) => e.id == set.id)
+                                  .questionIds
+                                  .length;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                    content: Text(!ok
+                                        ? tr(
+                                            'মার্জ সেভ হয়নি — আবার চেষ্টা করো',
+                                            'Merge could not be saved — please try again')
+                                        : added == 0
+                                            ? tr(
+                                                '“${other.name}”-এর সব প্রশ্ন আগেই “${set.name}”-এ আছে — মোট ${numStr(total)}টি',
+                                                'All questions of “${other.name}” are already in “${set.name}” — $total total')
+                                            : tr(
+                                                '“${other.name}” মার্জ হয়েছে ✓ “${set.name}”-এ মোট ${numStr(total)}টি প্রশ্ন',
+                                                '“${other.name}” merged ✓ “${set.name}” now has $total questions'))),
+                              );
+                            },
+                          ),
                           IconButton(
                             tooltip: tr('Duplicate (কপি বানাও)', 'Duplicate'),
                             icon: Icon(Icons.copy, color: kMuted, size: 20),
@@ -9298,6 +9627,47 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     }
   }
 
+  /// Auto-র প্রশ্ন আগের সেভ করা সেটে যোগ (যেমন ৪.১-এর
+  /// সেটে ৪.২-এর প্রশ্ন — মোট বাড়বে, duplicate নয়)।
+  Future<void> _addToExistingSet() async {
+    if (_savingSet) return;
+    if (_generated.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              tr('কোনো প্রশ্ন বানানো হয়নি', 'No questions generated yet'))));
+      return;
+    }
+    final QuestionSet? target = await pickSavedSet(context,
+        title: tr('কোন সেটে যোগ করবে?', 'Add to which set?'));
+    if (target == null || !mounted) return;
+    _savingSet = true;
+    final (bool ok, int added) = await Store.instance
+        .addQuestionsToSet(target.id, _generated.map((Question q) => q.id));
+    _savingSet = false;
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('সেটে যোগ সেভ হয়নি — আবার চেষ্টা করো',
+              'Could not save the addition — please try again'))));
+      return;
+    }
+    final int total = Store.instance.sets
+        .firstWhere((QuestionSet e) => e.id == target.id)
+        .questionIds
+        .length;
+    exameliaTab.value = 3;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
+    messenger.showSnackBar(SnackBar(
+        content: Text(added == 0
+            ? tr(
+                '“${target.name}” সেটে এই প্রশ্নগুলো আগেই আছে — মোট ${numStr(total)}টি',
+                'These questions are already in “${target.name}” — $total total')
+            : tr(
+                '“${target.name}” সেটে ${numStr(added)}টি যোগ হয়েছে ✓ মোট ${numStr(total)}টি',
+                'Added $added to “${target.name}” ✓ $total total'))));
+  }
+
   void _swapGenerated(int i) {
     final Question old = _generated[i];
     final Set<String> have = _generated.map((Question q) => q.id).toSet();
@@ -9574,8 +9944,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                             if (!chapterMatches(q.chapter, _chapter)) {
                               continue;
                             }
-                            if (!subChapterMatches(
-                                q.subChapter, _subChapter)) {
+                            if (!subChapterMatches(q.subChapter, _subChapter)) {
                               continue;
                             }
                             if (_classNo > 8 &&
@@ -9756,6 +10125,13 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                           onPressed: _saveSet,
                           icon: const Icon(Icons.save),
                           label: Text(tr('সেট সেভ করো', 'Save set')),
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _addToExistingSet,
+                          icon: const Icon(Icons.playlist_add),
+                          label: Text(
+                              tr('আগের সেটে যোগ করো', 'Add to a saved set')),
                         ),
                       ],
                     ],
@@ -10222,8 +10598,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                   options: Store.instance
                       .subChaptersFor(_classNo, _subject, _chapter),
                   selected: _subChapter,
-                  onSelected: (String v) =>
-                      setState(() => _subChapter = v),
+                  onSelected: (String v) => setState(() => _subChapter = v),
                 ),
               if (_chapter.isNotEmpty &&
                   !Store.instance
@@ -12905,7 +13280,8 @@ class PassagePackScreen extends StatelessWidget {
               () => <Map<dynamic, dynamic>>[])
           .add(p);
     }
-    final List<String> chapters = byChapter.keys.toList();
+    // Unit/অধ্যায় স্বাভাবিক ক্রমে (Unit 1, 2, …, 10)।
+    final List<String> chapters = sortChapterNames(byChapter.keys);
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -12988,8 +13364,20 @@ class PassageLessonScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<Map<dynamic, dynamic>> list =
+    // Lesson স্বাভাবিক ক্রমে (Lesson 1, 2, …, 10), সমান
+    // হলে pack-এর ক্রমই থাকে।
+    final List<Map<dynamic, dynamic>> rawList =
         passages.where(_hasPassageText).toList();
+    final List<int> lessonOrder =
+        List<int>.generate(rawList.length, (int i) => i);
+    lessonOrder.sort((int x, int y) {
+      final int c = compareChapterNames(
+          _passageLesson(rawList[x]), _passageLesson(rawList[y]));
+      return c != 0 ? c : x.compareTo(y);
+    });
+    final List<Map<dynamic, dynamic>> list = <Map<dynamic, dynamic>>[
+      for (final int i in lessonOrder) rawList[i]
+    ];
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -13775,6 +14163,15 @@ class FormulaHomeScreen extends StatefulWidget {
 }
 
 class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
+  // Session cache: সূত্রে আবার ঢুকলে bucket list (৬টা network
+  // call) আবার নয়, আর খোলা বিষয়ের pack-ও memory থেকে —
+  // আগে প্রতি entry-তে list + প্রতি বিষয়ে পুরো pack আবার
+  // download হতো, সেটাই সূত্রে ঢোকা ধীর করত
+  // (akter, ২০২৬-১২-২৪)। Refresh বাটনে জোর করে নতুন list।
+  static final Map<int, Set<String>> _sessionUploaded = <int, Set<String>>{};
+  static final Map<String, String> _sessionPacks = <String, String>{};
+  static bool _sessionListLoaded = false;
+
   int _classNo = 11;
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
@@ -13835,6 +14232,18 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
 
   Future<void> _load() async {
     await _loadCached();
+    if (_sessionListLoaded) {
+      // এই session-এ list একবার এসেছে — আবার network নয়।
+      if (mounted) {
+        setState(() {
+          _uploaded.addAll(_sessionUploaded);
+          _loadingList = false;
+          _listFailed = false;
+          _pickVisibleClass();
+        });
+      }
+      return;
+    }
     await _refreshUploaded();
   }
 
@@ -13883,10 +14292,16 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
           await prefs.setStringList(
               'formula_uploaded_$c', names.toList()..sort());
         }
-      })).timeout(const Duration(seconds: 20), onTimeout: () => <void>[]);
+      })).timeout(const Duration(seconds: 12), onTimeout: () => <void>[]);
     } catch (_) {
       // যাই হোক, loading চিরকাল ঘুরবে না।
     } finally {
+      if (anyOk) {
+        _sessionUploaded
+          ..clear()
+          ..addAll(_uploaded);
+        _sessionListLoaded = true;
+      }
       if (mounted) {
         setState(() {
           _loadingList = false;
@@ -13897,13 +14312,33 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     }
   }
 
-  /// বিষয় খোলা: সরাসরি load হয়ে ভিতরে ঢুকবে, জোর করে
-  /// download নয় (akter, ২০২৬-১২-২২)। Download শুধু
-  /// অধ্যায়ের ভিতরের বাটনে, চাইলে। ফোনে pack/অধ্যায় থাকলে
-  /// অফলাইনেও খুলবে; online-এ নতুনটাই আসবে।
-  Future<void> _openSubject(String subject) async {
+  /// বিষয় খোলা: ফোনে/memory-তে pack থাকলে সঙ্গে সঙ্গে
+  /// খুলবে, network-এর অপেক্ষা নয় (akter, ২০২৬-১২-২৪:
+  /// সূত্রে ঢোকা খুব ধীর)। আগে প্রতি tap-এ পুরো pack আবার
+  /// download হতো আর cache-এ লেখাই হতো না, তাই প্রতিবারই
+  /// একই অপেক্ষা। এখন download করা pack cache-এ থাকে,
+  /// পেছনে চুপচাপ নতুন version এলে cache বদলে যায় —
+  /// পরেরবার খুললে নতুনটাই দেখাবে। Cache না থাকলেই শুধু
+  /// download-এর অপেক্ষা। জোর করে নতুন আনতে বিষয়ের পাশের
+  /// refresh বাটন।
+  Future<void> _openSubject(String subject,
+      {bool forceDownload = false}) async {
     final String key = _key(_classNo, subject);
     if (_busy.contains(key)) return;
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    String? cached = _sessionPacks[key] ?? prefs.getString(key);
+    if ((cached == null || cached.isEmpty) && !forceDownload) {
+      // পুরনো download করা অধ্যায়গুলো মিলিয়ে (offline)।
+      cached = _packFromDownloadedChapters(prefs, subject);
+    }
+    if (!forceDownload && cached != null && cached.isNotEmpty) {
+      _sessionPacks[key] = cached;
+      if (mounted) _open(subject, cached);
+      // পেছনে নতুন version দেখা: screen আটকায় না, ব্যর্থ
+      // হলে cache-এরটাই থাকে।
+      unawaited(_refreshPackInBackground(subject, key, cached));
+      return;
+    }
     setState(() => _busy.add(key));
     try {
       String? json;
@@ -13915,38 +14350,10 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
         json = null;
       }
       if (json == null || json.isEmpty) {
-        // অফলাইন: ফোনে থাকা pack, না থাকলে download করা
-        // অধ্যায়গুলো মিলিয়ে।
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        json = prefs.getString(key);
-        if (json == null || json.isEmpty) {
-          final String prefix = 'formula_chapter_${_classNo}_${subject}_';
-          final List<Map<String, dynamic>> chapters = <Map<String, dynamic>>[];
-          for (final String k in prefs.getKeys()) {
-            if (!k.startsWith(prefix)) continue;
-            final String? raw = prefs.getString(k);
-            if (raw == null) continue;
-            try {
-              final Object? d = jsonDecode(raw);
-              if (d is Map && d['chapters'] is List) {
-                for (final Object? ch in d['chapters'] as List) {
-                  if (ch is Map) {
-                    chapters.add(Map<String, dynamic>.from(ch));
-                  }
-                }
-              }
-            } catch (_) {}
-          }
-          if (chapters.isNotEmpty) {
-            json = jsonEncode(<String, dynamic>{
-              'classNo': _classNo,
-              'subject': subject,
-              'chapters': chapters,
-            });
-          }
-        }
+        json = cached ?? _packFromDownloadedChapters(prefs, subject);
       }
       if (json == null || json.isEmpty) throw Exception('empty');
+      await _savePackCache(prefs, key, json);
       if (mounted) _open(subject, json);
     } catch (_) {
       if (mounted) {
@@ -13958,6 +14365,59 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     } finally {
       if (mounted) setState(() => _busy.remove(key));
     }
+  }
+
+  Future<void> _savePackCache(
+      SharedPreferences prefs, String key, String json) async {
+    _sessionPacks[key] = json;
+    try {
+      await prefs.setString(key, json);
+    } catch (_) {
+      // Cache লেখা ব্যর্থ হলেও এই session-এ memory-তে আছে।
+    }
+    if (mounted && !_cached.contains(key)) {
+      setState(() => _cached.add(key));
+    }
+  }
+
+  Future<void> _refreshPackInBackground(
+      String subject, String key, String cached) async {
+    try {
+      final String? fresh = await downloadFormulaPack(_classNo, subject)
+          .timeout(const Duration(seconds: 30));
+      if (fresh == null || fresh.isEmpty || fresh == cached) return;
+      jsonDecode(fresh);
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await _savePackCache(prefs, key, fresh);
+    } catch (_) {
+      // Offline/ধীর server: cache-এর pack-ই চলবে।
+    }
+  }
+
+  String? _packFromDownloadedChapters(SharedPreferences prefs, String subject) {
+    final String prefix = 'formula_chapter_${_classNo}_${subject}_';
+    final List<Map<String, dynamic>> chapters = <Map<String, dynamic>>[];
+    for (final String k in prefs.getKeys()) {
+      if (!k.startsWith(prefix)) continue;
+      final String? raw = prefs.getString(k);
+      if (raw == null) continue;
+      try {
+        final Object? d = jsonDecode(raw);
+        if (d is Map && d['chapters'] is List) {
+          for (final Object? ch in d['chapters'] as List) {
+            if (ch is Map) {
+              chapters.add(Map<String, dynamic>.from(ch));
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (chapters.isEmpty) return null;
+    return jsonEncode(<String, dynamic>{
+      'classNo': _classNo,
+      'subject': subject,
+      'chapters': chapters,
+    });
   }
 
   void _open(String subject, String json) {
@@ -13984,8 +14444,20 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
               width: 20,
               height: 20,
               child: CircularProgressIndicator(strokeWidth: 2))
-          : Icon(cached ? Icons.offline_pin : Icons.chevron_right,
-              size: 20, color: cached ? kGood : kMuted),
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (cached)
+                  IconButton(
+                    tooltip: tr('নতুন সূত্র আনো', 'Fetch latest formulas'),
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.refresh, size: 19, color: kMuted),
+                    onPressed: () => _openSubject(sub, forceDownload: true),
+                  ),
+                Icon(cached ? Icons.offline_pin : Icons.chevron_right,
+                    size: 20, color: cached ? kGood : kMuted),
+              ],
+            ),
     );
   }
 
@@ -14207,7 +14679,7 @@ List<_FormulaChapter> _parseFormulaChapters(String json) {
       if (name.isEmpty) name = tr('সাধারণ সূত্র', 'General formulas');
       out.add(_FormulaChapter(name, formulas));
     }
-    if (out.isNotEmpty) return out;
+    if (out.isNotEmpty) return _sortFormulaChapters(out);
   }
 
   final List<Map<dynamic, dynamic>> flat = decoded is Map
@@ -14223,10 +14695,21 @@ List<_FormulaChapter> _parseFormulaChapters(String json) {
     if (name.isEmpty) name = tr('সব সূত্র', 'All formulas');
     grouped.putIfAbsent(name, () => <Map<dynamic, dynamic>>[]).add(f);
   }
-  return grouped.entries
+  return _sortFormulaChapters(grouped.entries
       .map((MapEntry<String, List<Map<dynamic, dynamic>>> e) =>
           _FormulaChapter(e.key, e.value))
-      .toList();
+      .toList());
+}
+
+/// সূত্রের অধ্যায় স্বাভাবিক ক্রমে (pack-এ যে ক্রমেই থাকুক):
+/// অধ্যায় ১, ২, …, ১০। সমান হলে pack-এর ক্রমই থাকে।
+List<_FormulaChapter> _sortFormulaChapters(List<_FormulaChapter> chapters) {
+  final List<int> order = List<int>.generate(chapters.length, (int i) => i);
+  order.sort((int x, int y) {
+    final int c = compareChapterNames(chapters[x].name, chapters[y].name);
+    return c != 0 ? c : x.compareTo(y);
+  });
+  return <_FormulaChapter>[for (final int i in order) chapters[i]];
 }
 
 /// বিষয়ে ঢুকলে প্রথমে শুধু অধ্যায়গুলো — একটার নিচে আরেকটা
@@ -14473,6 +14956,11 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   bool _downloaded = false;
   bool _downloading = false;
   String _subChapter = '';
+  // উপ-অধ্যায় chip/filter হিসাব প্রতি rebuild-এ নয় — একবার
+  // হিসাব করে cache (scroll/theme বদলে আবার scan নয়)।
+  List<String>? _subOptionsCache;
+  List<Map<dynamic, dynamic>>? _filteredCache;
+  String _filteredCacheKey = '\u0000';
 
   String get _chapterKey =>
       formulaChapterKey(widget.classNo, widget.subject, widget.chapter);
@@ -14553,18 +15041,25 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
     final List<Map<dynamic, dynamic>> allFormulas = widget.formulas;
     // উপ-অধ্যায়: শুধু গণিত/উচ্চতর গণিতে, সূত্রের tag বা
     // taxonomy থাকলেই chip; নাহলে আগের মতোই সব সূত্র।
-    final List<String> subOptions = subChapterScope(classNo, subject)
+    final List<String> subOptions = _subOptionsCache ??= subChapterScope(
+            classNo, subject)
         ? mergeSubChapterOptions(
             taxonomySubChapters(classNo, subject, chapter),
             allFormulas.map((Map<dynamic, dynamic> f) =>
                 normalizeSubChapter(f['subChapter'] ?? f['sub_chapter'] ?? '')))
         : const <String>[];
-    final List<Map<dynamic, dynamic>> formulas = _subChapter.isEmpty
-        ? allFormulas
-        : allFormulas
-            .where((Map<dynamic, dynamic> f) => subChapterMatches(
-                '${f['subChapter'] ?? f['sub_chapter'] ?? ''}', _subChapter))
-            .toList();
+    if (_filteredCache == null || _filteredCacheKey != _subChapter) {
+      _filteredCacheKey = _subChapter;
+      _filteredCache = _subChapter.isEmpty
+          ? allFormulas
+          : allFormulas
+              .where((Map<dynamic, dynamic> f) => subChapterMatches(
+                  '${f['subChapter'] ?? f['sub_chapter'] ?? ''}', _subChapter))
+              .toList();
+    }
+    final List<Map<dynamic, dynamic>> formulas = _filteredCache!;
+    final int shownCount =
+        _showCount < formulas.length ? _showCount : formulas.length;
     final Color color = subjectIcon(subject).$2;
     return Scaffold(
       backgroundColor: kBg,
@@ -14580,106 +15075,120 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView(
-            scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
+          // Lazy builder: আগে ListView(children) দিয়ে ৩০টা
+          // বড় MathText card একবারে তৈরি হতো — অধ্যায়ে
+          // ঢুকলেই আটকাত। এখন শুধু পর্দায় দেখা card-ই
+          // তৈরি হয়, scroll-এ পরেরগুলো আসে।
+          child: ListView.builder(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
-            children: <Widget>[
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: color.withValues(alpha: 0.25)),
-                ),
-                child: Row(
+            itemCount: 1 + shownCount + (_showCount < formulas.length ? 1 : 0),
+            itemBuilder: (BuildContext context, int i) {
+              if (i == 0) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    subjectTile(subject, size: 32),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(18),
+                        border:
+                            Border.all(color: color.withValues(alpha: 0.25)),
+                      ),
+                      child: Row(
                         children: <Widget>[
-                          Text(
-                              tr('অধ্যায় ${numStr(chapterIndex + 1)} · $chapter',
-                                  'Chapter ${chapterIndex + 1} · $chapter'),
-                              style: TextStyle(
-                                  color: kInk,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                  height: 1.3)),
-                          const SizedBox(height: 2),
-                          Text(
-                              tr('${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি সূত্র',
-                                  '${className(classNo)} · $subject · ${allFormulas.length} formulas'),
-                              style: TextStyle(
-                                  color: kMuted,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700)),
+                          subjectTile(subject, size: 32),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                    tr('অধ্যায় ${numStr(chapterIndex + 1)} · $chapter',
+                                        'Chapter ${chapterIndex + 1} · $chapter'),
+                                    style: TextStyle(
+                                        color: kInk,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w900,
+                                        height: 1.3)),
+                                const SizedBox(height: 2),
+                                Text(
+                                    tr('${className(classNo)} · $subject · ${numStr(allFormulas.length)}টি সূত্র',
+                                        '${className(classNo)} · $subject · ${allFormulas.length} formulas'),
+                                    style: TextStyle(
+                                        color: kMuted,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              // অধ্যায় download বাটন — তালিকার ওপরে, প্রশ্নের
-              // অধ্যায়ের মতোই। চাইলে download, না চাইলে নয়।
-              Align(
-                alignment: Alignment.centerLeft,
-                child: _downloaded
-                    ? Chip(
-                        avatar: Icon(Icons.offline_pin, size: 18, color: kGood),
-                        label: Text(tr('Download করা ✓', 'Downloaded ✓')),
-                      )
-                    : FilledButton.icon(
-                        onPressed: _downloading ? null : _downloadChapter,
-                        icon: const Icon(Icons.download, size: 18),
-                        label: Text(tr('অধ্যায় download', 'Download chapter')),
+                    const SizedBox(height: 10),
+                    // অধ্যায় download বাটন — তালিকার ওপরে, প্রশ্নের
+                    // অধ্যায়ের মতোই। চাইলে download, না চাইলে নয়।
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: _downloaded
+                          ? Chip(
+                              avatar: Icon(Icons.offline_pin,
+                                  size: 18, color: kGood),
+                              label: Text(tr('Download করা ✓', 'Downloaded ✓')),
+                            )
+                          : FilledButton.icon(
+                              onPressed: _downloading ? null : _downloadChapter,
+                              icon: const Icon(Icons.download, size: 18),
+                              label: Text(
+                                  tr('অধ্যায় download', 'Download chapter')),
+                            ),
+                    ),
+                    if (subOptions.isNotEmpty)
+                      SubChapterChips(
+                        options: subOptions,
+                        selected: _subChapter,
+                        onSelected: (String v) => setState(() {
+                          _subChapter = v;
+                          _showCount = 30;
+                        }),
                       ),
-              ),
-              if (subOptions.isNotEmpty)
-                SubChapterChips(
-                  options: subOptions,
-                  selected: _subChapter,
-                  onSelected: (String v) => setState(() {
-                    _subChapter = v;
-                    _showCount = 30;
-                  }),
-                ),
-              const SizedBox(height: 14),
-              if (formulas.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 30),
-                  child: Text(tr('সূত্র পাওয়া যায়নি', 'No formulas'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: kInk,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800)),
-                )
-              else
-                // সব formula card একবারে নয়: ৩০টা করে।
-                for (int fi = 0; fi < min(_showCount, formulas.length); fi++)
-                  // RepaintBoundary: scroll-এর সময় প্রতিটা card
-                  // আলাদা layer-এ paint হয় — web-এ পুরো screen
-                  // বারবার repaint হয়ে কালো ঝলক (flicker) কমে
-                  // (akter, ২০২৬-১২-২৩)।
-                  RepaintBoundary(
-                    child: _formulaCard(context, formulas[fi],
-                        classNo: classNo,
-                        subject: subject,
-                        chapter: chapter,
-                        index: fi),
-                  ),
-              if (_showCount < formulas.length)
-                OutlinedButton(
-                  onPressed: () => setState(() => _showCount += 30),
-                  child: Text(tr(
-                      'আরো সূত্র দেখাও (${numStr(formulas.length - _showCount)}টি বাকি)',
-                      'Show more formulas (${formulas.length - _showCount} left)')),
-                ),
-            ],
+                    const SizedBox(height: 14),
+                    if (formulas.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 30),
+                        child: Text(tr('সূত্র পাওয়া যায়নি', 'No formulas'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: kInk,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800)),
+                      ),
+                  ],
+                );
+              }
+              final int fi = i - 1;
+              if (fi < shownCount) {
+                // RepaintBoundary: scroll-এর সময় প্রতিটা card
+                // আলাদা layer-এ paint হয় — web-এ পুরো screen
+                // বারবার repaint হয়ে কালো ঝলক (flicker) কমে
+                // (akter, ২০২৬-১২-২৩)।
+                return RepaintBoundary(
+                  child: _formulaCard(context, formulas[fi],
+                      classNo: classNo,
+                      subject: subject,
+                      chapter: chapter,
+                      index: fi),
+                );
+              }
+              return OutlinedButton(
+                onPressed: () => setState(() => _showCount += 30),
+                child: Text(tr(
+                    'আরো সূত্র দেখাও (${numStr(formulas.length - _showCount)}টি বাকি)',
+                    'Show more formulas (${formulas.length - _showCount} left)')),
+              );
+            },
           ),
         ),
       ),

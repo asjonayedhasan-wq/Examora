@@ -209,6 +209,81 @@ int compareSubChapters(String a, String b) {
   return a.compareTo(b);
 }
 
+/// অধ্যায়ের নাম থেকে ক্রমিক নম্বর: 'অধ্যায় ৮' / 'অধ্যায় ১০: …' /
+/// 'Unit 3' / 'Lesson 2' / 'অনুশীলনী ৮.১' / '8.1' / '৮ম অধ্যায়'
+/// — বাংলা ও ইংরেজি সংখ্যা দুটোই। নম্বর না থাকলে null
+/// (গল্প/কবিতার নামের অধ্যায় বইয়ের ক্রমেই থাকবে)।
+List<int>? chapterNumberKey(String name) {
+  const Map<String, String> bn = <String, String>{
+    '০': '0',
+    '১': '1',
+    '২': '2',
+    '৩': '3',
+    '৪': '4',
+    '৫': '5',
+    '৬': '6',
+    '৭': '7',
+    '৮': '8',
+    '৯': '9',
+  };
+  String t = name.trim();
+  bn.forEach((String k, String v) => t = t.replaceAll(k, v));
+  List<int> parse(String raw) =>
+      raw.split('.').map((String e) => int.tryParse(e) ?? 0).toList();
+  // অধ্যায়/Unit/Lesson/পাঠ/অনুশীলনী-র পরের নম্বরই আসল ক্রম।
+  final RegExpMatch? labelled = RegExp(
+          r'(?:অধ্যায়|অধ্যায়|পরিচ্ছেদ|পাঠ|অনুশীলনী|chapter|unit|lesson|exercise|part|খণ্ড)\s*[:\-]?\s*(\d+(?:\.\d+)?)',
+          caseSensitive: false)
+      .firstMatch(t);
+  if (labelled != null) return parse(labelled.group(1)!);
+  // '৮ম অধ্যায়' / '8th chapter' — নম্বর আগে।
+  final RegExpMatch? before = RegExp(
+          r'^(\d+(?:\.\d+)?)\s*(?:ম|য়|র্থ|st|nd|rd|th)?\s*(?:অধ্যায়|অধ্যায়|পরিচ্ছেদ|পাঠ|chapter|unit|lesson)',
+          caseSensitive: false)
+      .firstMatch(t);
+  if (before != null) return parse(before.group(1)!);
+  // শুরুতেই নম্বর: '৮.১ …' / '8. জ্যামিতি' / '৮: …'।
+  final RegExpMatch? leading =
+      RegExp(r'^(\d+(?:\.\d+)?)(?:\s*[.:\)\-]|\s|$)').firstMatch(t);
+  if (leading != null) return parse(leading.group(1)!);
+  return null;
+}
+
+/// অধ্যায়ের স্বাভাবিক ক্রম (akter, ২০২৬-১২-২৪: ক্লাস ৬ গণিতে
+/// ১-এর পর ৮,৭,৬… আসত): নম্বর ধরে ১,২,…,১০ (বর্ণানুক্রমে
+/// ১০ আগে নয়), উপ-অধ্যায় ৮.১ < ৮.২ < ৮.১০। নম্বর-ছাড়া
+/// অধ্যায় নম্বরওয়ালাদের পরে, নিজেদের মধ্যে আগের ক্রমেই
+/// (sortChapterNames stable বলে বইয়ের ক্রম থাকে)।
+int compareChapterNames(String a, String b) {
+  final List<int>? na = chapterNumberKey(a);
+  final List<int>? nb = chapterNumberKey(b);
+  if (na != null && nb != null) {
+    final int len = na.length > nb.length ? na.length : nb.length;
+    for (int i = 0; i < len; i++) {
+      final int va = i < na.length ? na[i] : 0;
+      final int vb = i < nb.length ? nb[i] : 0;
+      if (va != vb) return va.compareTo(vb);
+    }
+    return 0;
+  }
+  if (na != null) return -1;
+  if (nb != null) return 1;
+  return 0;
+}
+
+/// অধ্যায়ের তালিকা স্বাভাবিক ক্রমে, stable (সমান হলে আগের
+/// ক্রমই থাকে)। সব জায়গায় (Practice/Make/Auto/Self Test/
+/// Live/সূত্র/dashboard) এটাই ব্যবহার হবে।
+List<String> sortChapterNames(Iterable<String> names) {
+  final List<String> list = names.toList();
+  final List<int> order = List<int>.generate(list.length, (int i) => i);
+  order.sort((int x, int y) {
+    final int c = compareChapterNames(list[x], list[y]);
+    return c != 0 ? c : x.compareTo(y);
+  });
+  return <String>[for (final int i in order) list[i]];
+}
+
 /// প্রশ্নটা বাছা উপ-অধ্যায় filter-এ পড়ে কিনা।
 /// filter '' = সবাই, [kSubChapterGeneral] = শুধু untagged,
 /// নির্দিষ্ট মান = শুধু হুবহু ওই tag।
@@ -882,7 +957,7 @@ List<String>? knownChapters(String subject, int classNo) {
 
 List<String> chaptersFor(String subject, [int classNo = 0]) {
   final List<String>? known = knownChapters(subject, classNo);
-  if (known != null) return known;
+  if (known != null) return sortChapterNames(known);
   return List<String>.generate(12, (int i) => 'অধ্যায় ${bnNum(i + 1)}');
 }
 

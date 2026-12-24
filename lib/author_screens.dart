@@ -1544,6 +1544,17 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     final List<(String, int)> all = _facets.isNotEmpty
         ? _facetOptions(field, except)
         : _staticOptions(field);
+    // অধ্যায় স্বাভাবিক ক্রমে (অধ্যায় ১, ২, …, ১০) — server
+    // facet যে ক্রমেই দিক।
+    if (field == 'chapter') {
+      final Map<String, int> counts = <String, int>{
+        for (final (String, int) e in all) e.$1: e.$2,
+      };
+      return <(String, int)>[
+        for (final String name in sortChapterNames(counts.keys))
+          (name, counts[name] ?? 0),
+      ];
+    }
     // বিষয় শুধু বাছা version-এর (বাংলা/English মিশবে না)।
     if (field != 'subject') return all;
     return all

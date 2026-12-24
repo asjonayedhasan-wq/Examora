@@ -6,8 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   group('pagination এক লাইনে (akter preview ২০২৬-১২-২২)', () {
     test('প্রথম পেজ: 1 2 3 4 5 6 7 … 49', () {
-      expect(paginationWindow(1, 49),
-          <int?>[1, 2, 3, 4, 5, 6, 7, null, 49]);
+      expect(paginationWindow(1, 49), <int?>[1, 2, 3, 4, 5, 6, 7, null, 49]);
     });
 
     test('মাঝের পেজ 10: 1 … 8 9 10 11 12 … 49', () {
@@ -32,8 +31,7 @@ void main() {
           final List<int?> w = paginationWindow(page, 49, slots: slots);
           expect(w.length, lessThanOrEqualTo(slots),
               reason: 'slots=$slots page=$page');
-          expect(w.contains(page), isTrue,
-              reason: 'slots=$slots page=$page');
+          expect(w.contains(page), isTrue, reason: 'slots=$slots page=$page');
           expect(w.first, 1);
           expect(w.last, 49);
         }
@@ -58,16 +56,16 @@ void main() {
       expect(bar.contains('paginationSlotsForWidth'), isTrue);
       expect(bar.contains('slots: slots'), isTrue);
       // আগের/পরের শুধু তীর, প্রথম/শেষ পেজে disabled (null target)।
-      expect(bar.contains("pageBtn('<', _page > 1 ? _page - 1 : null)"),
-          isTrue);
       expect(
-          bar.contains(
-              "pageBtn('>', _page < totalPages ? _page + 1 : null)"),
+          bar.contains("pageBtn('<', _page > 1 ? _page - 1 : null)"), isTrue);
+      expect(
+          bar.contains("pageBtn('>', _page < totalPages ? _page + 1 : null)"),
           isTrue);
       // বর্তমান পেজ highlighted।
       expect(bar.contains('active: n == _page'), isTrue);
-      // Page+Go আছে।
-      expect(bar.contains("const Text('Go')"), isTrue);
+      // Page/Go input নেই (akter, ২০২৬-১২-২৪: ছোট pagination,
+      // নম্বরেই পেজ বদলায়)।
+      expect(bar.contains("const Text('Go')"), isFalse);
     });
   });
 }

@@ -71,12 +71,13 @@ void main() {
       expect(auth.contains('if (chapter.isEmpty) {'), isTrue);
     });
 
-    test('pagination UI: আগের/পরের/নম্বর/Page Go, append নয়', () {
+    test('pagination UI: আগের/পরের/নম্বর, Page/Go নেই, append নয়', () {
       expect(screens.contains('_paginationBar()'), isTrue);
       // এক লাইনের preview ধাঁচে আগের/পরের শুধু < > তীর।
       expect(screens.contains("pageBtn('<'"), isTrue);
       expect(screens.contains("pageBtn('>'"), isTrue);
-      expect(screens.contains("child: const Text('Go')"), isTrue);
+      // Page/Go input সরানো (akter, ২০২৬-১২-২৪)।
+      expect(screens.contains("child: const Text('Go')"), isFalse);
       expect(screens.contains('fetchQuestionPage('), isTrue);
       // পুরনো append বাটন প্রশ্নের তালিকায় নেই (অন্য screen-এ
       // থাকতে পারে, QuestionScreen অংশে নয়)।

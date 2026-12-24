@@ -269,6 +269,19 @@ class QuestionSet {
 /// ভাঙে সেজন্য ফাঁকা তালিকা ফেরত দেয়।
 List<Question> allBuiltInQuestions() => const <Question>[];
 
+/// সেট মার্জের প্রশ্ন ক্রম: আগেরগুলো আগে, নতুনগুলো শেষে,
+/// একই id একবারই (পুরনো c10/c12 id-ও remap হয়ে মিলবে)।
+List<String> mergedSetQuestionIds(
+    Iterable<String> existing, Iterable<String> incoming) {
+  final List<String> out = <String>[];
+  final Set<String> seen = <String>{};
+  for (final String id in <String>[...existing, ...incoming]) {
+    final String mapped = remapQuestionId(id);
+    if (mapped.isNotEmpty && seen.add(mapped)) out.add(mapped);
+  }
+  return out;
+}
+
 class Store extends ChangeNotifier {
   Store._();
   static final Store instance = Store._();
@@ -396,6 +409,15 @@ class Store extends ChangeNotifier {
   int subjectCount = 0;
   int chapterCount = 0;
 
+  // Incremental merge-এর index (akter, ২০২৬-১২-২৪): পেজের
+  // ২৫টা প্রশ্ন merge হলেই আগে পুরো cache (২৫ হাজার+) আবার
+  // rebuild হতো — প্রশ্নের পেজ বদলালেই app ধীর লাগত। এখন
+  // ছোট pack শুধু নিজের জায়গায় বসে, বাকি index অক্ষত।
+  Map<String, int> _questionPos = <String, int>{};
+  Map<String, int> _remotePos = <String, int>{};
+  Map<String, int> _subjectRefCount = <String, int>{};
+  Map<String, int> _chapterRefCount = <String, int>{};
+
   final Map<String, List<String>> _subjectsCache = <String, List<String>>{};
   final Map<String, List<String>> _chaptersCache = <String, List<String>>{};
 
@@ -469,28 +491,104 @@ class Store extends ChangeNotifier {
     }
     _byId = byId;
     questions = byId.values.toList();
+    _questionPos = <String, int>{
+      for (int i = 0; i < questions.length; i++) questions[i].id: i,
+    };
+    _remotePos = <String, int>{
+      for (int i = 0; i < _remoteQuestions.length; i++)
+        _remoteQuestions[i].id: i,
+    };
     // Index/count এক pass-এ; screen build-এ আর পুরো scan নয়।
     _subjectIndex = <String, List<Question>>{};
     _subjectDivisions = <String, Set<String>>{};
     groupCounts = <(String, bool, int, String), int>{};
-    final Set<String> subs = <String>{};
-    final Set<String> chaps = <String>{};
+    _subjectRefCount = <String, int>{};
+    _chapterRefCount = <String, int>{};
     for (final Question q in questions) {
-      final int c = normalizeClassNo(q.classNo);
-      (_subjectIndex['$c|${q.subject}'] ??= <Question>[]).add(q);
-      (_subjectDivisions['$c|${q.subject}'] ??= <String>{}).add(q.division);
-      final (String, bool, int, String) key = (
-        q.subject,
-        questionIsEnglishVersion(q.subject, q.sourceLabel, q.division),
-        c,
-        q.division,
-      );
-      groupCounts[key] = (groupCounts[key] ?? 0) + 1;
-      if (q.subject.isNotEmpty) subs.add(q.subject);
-      chaps.add('${q.subject}|${q.chapter}');
+      _indexDelta(q, 1);
     }
-    subjectCount = subs.length;
-    chapterCount = chaps.length;
+    subjectCount = _subjectRefCount.length;
+    chapterCount = _chapterRefCount.length;
+    _subjectsCache.clear();
+    _chaptersCache.clear();
+    dataVersion.value++;
+  }
+
+  /// একটা প্রশ্ন index/count-এ যোগ (+1) বা বাদ (-1)।
+  /// _rebuildQuestions আর incremental merge দুটোই এটাই
+  /// ব্যবহার করে, তাই দুই পথের হিসাব কখনো আলাদা হবে না।
+  void _indexDelta(Question q, int delta) {
+    final int c = normalizeClassNo(q.classNo);
+    final String subjectKey = '$c|${q.subject}';
+    if (delta > 0) {
+      (_subjectIndex[subjectKey] ??= <Question>[]).add(q);
+      (_subjectDivisions[subjectKey] ??= <String>{}).add(q.division);
+    } else {
+      _subjectIndex[subjectKey]?.remove(q);
+      // Division set থেকে বাদ নয়: ওই division-এ আর প্রশ্ন
+      // না থাকলেও বিষয় তালিকায় বাড়তি দেখাতে পারে শুধু,
+      // পরের পুরো rebuild-এ ঠিক হয়ে যায়।
+    }
+    final (String, bool, int, String) key = (
+      q.subject,
+      questionIsEnglishVersion(q.subject, q.sourceLabel, q.division),
+      c,
+      q.division,
+    );
+    final int groupNext = (groupCounts[key] ?? 0) + delta;
+    if (groupNext <= 0) {
+      groupCounts.remove(key);
+    } else {
+      groupCounts[key] = groupNext;
+    }
+    if (q.subject.isNotEmpty) {
+      final int next = (_subjectRefCount[q.subject] ?? 0) + delta;
+      if (next <= 0) {
+        _subjectRefCount.remove(q.subject);
+      } else {
+        _subjectRefCount[q.subject] = next;
+      }
+    }
+    final String chapterKey = '${q.subject}|${q.chapter}';
+    final int chapterNext = (_chapterRefCount[chapterKey] ?? 0) + delta;
+    if (chapterNext <= 0) {
+      _chapterRefCount.remove(chapterKey);
+    } else {
+      _chapterRefCount[chapterKey] = chapterNext;
+    }
+  }
+
+  /// ছোট pack (পেজের ২৫টা / search-এর ফল) পুরো cache
+  /// rebuild না করে জায়গায় বসায়। Tombstone বদলালে বা
+  /// বড় download/sync pack হলে আগের পুরো rebuild-ই চলে।
+  void _mergeIncremental(List<Question> pack) {
+    for (final Question q in pack) {
+      final Question? old = _byId[q.id];
+      final int? remoteAt = _remotePos[q.id];
+      if (remoteAt != null) {
+        _remoteQuestions[remoteAt] = q;
+      } else {
+        _remotePos[q.id] = _remoteQuestions.length;
+        _remoteQuestions.add(q);
+      }
+      if (old != null) {
+        _indexDelta(old, -1);
+        final int? at = _questionPos[q.id];
+        if (at != null) {
+          questions[at] = q;
+        } else {
+          _questionPos[q.id] = questions.length;
+          questions.add(q);
+        }
+      } else {
+        _questionPos[q.id] = questions.length;
+        questions.add(q);
+      }
+      _byId[q.id] = q;
+      _indexDelta(q, 1);
+    }
+    subjectCount = _subjectRefCount.length;
+    chapterCount = _chapterRefCount.length;
     _subjectsCache.clear();
     _chaptersCache.clear();
     dataVersion.value++;
@@ -638,15 +736,26 @@ class Store extends ChangeNotifier {
       }
       return;
     }
-    final Map<String, Question> byId = <String, Question>{
-      for (final Question q in _remoteQuestions) q.id: q,
-    };
-    for (final Question q in pack) {
-      byId[q.id] = q;
+    // ছোট pack + নতুন tombstone নেই: পুরো cache rebuild নয়,
+    // শুধু এই প্রশ্নগুলোই index-এ বসবে (পেজ বদল/search)।
+    final bool canIncremental = pack.length <= 400 &&
+        _tombstoneIds.containsAll(tombstones) &&
+        !pack.any((Question q) => _tombstoneIds.contains(q.id));
+    if (canIncremental) {
+      _mergeIncremental(pack);
+      notifyListeners();
+      if (persist) _scheduleCachePersist();
+    } else {
+      final Map<String, Question> byId = <String, Question>{
+        for (final Question q in _remoteQuestions) q.id: q,
+      };
+      for (final Question q in pack) {
+        byId[q.id] = q;
+      }
+      await applyRemoteQuestions(
+          byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
+          persist: persist);
     }
-    await applyRemoteQuestions(
-        byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
-        persist: persist);
     if (subjectPack ||
         pack.any((Question q) => _completeSubjects
             .contains(subjectCacheKey(q.classNo, q.subject)))) {
@@ -1139,6 +1248,48 @@ class Store extends ChangeNotifier {
     return ok;
   }
 
+  /// আগের সেটে নতুন প্রশ্ন যোগ / দুই সেট মার্জ
+  /// (akter, ২০২৬-১২-২৪): যেমন SSC অধ্যায় ৪-এর ৪.১ থেকে
+  /// Auto ৪টা CQ সেভ, পরে ৪.২ থেকে আরো ৪টা একই সেটে —
+  /// মোট ৮টা। একই প্রশ্ন দুইবার নয় (id ধরে dedupe),
+  /// আগের ক্রম থাকে, নতুনগুলো শেষে যোগ হয়। ফেরত:
+  /// (disk-এ সেভ হলো কিনা, কয়টা নতুন যোগ হলো)।
+  Future<(bool, int)> addQuestionsToSet(
+    String setId,
+    Iterable<String> questionIds, {
+    Map<String, List<int>> optionOrder = const <String, List<int>>{},
+  }) async {
+    final int at = sets.indexWhere((QuestionSet e) => e.id == setId);
+    if (at < 0) return (false, 0);
+    final QuestionSet old = sets[at];
+    final List<String> merged =
+        mergedSetQuestionIds(old.questionIds, questionIds);
+    final int added = merged.length - old.questionIds.length;
+    if (added == 0) return (true, 0);
+    final Map<String, List<int>> order = <String, List<int>>{
+      ...optionOrder,
+      // আগের সেটের অপশন ক্রমই জিতবে (ছাপানো paper-এর
+      // উত্তরমালা যেন না বদলায়)।
+      ...old.optionOrder,
+    };
+    sets[at] = QuestionSet(
+      id: old.id,
+      name: old.name,
+      questionIds: merged,
+      createdAt: old.createdAt,
+      optionOrder: order,
+    );
+    notifyListeners();
+    bool ok = false;
+    try {
+      ok = await _saveSets().timeout(const Duration(seconds: 8));
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) _persistSetsInBackground();
+    return (ok, added);
+  }
+
   final Set<String> deletedSetIds = <String>{};
 
   Future<void> deleteSet(String id) async {
@@ -1524,12 +1675,14 @@ class Store extends ChangeNotifier {
     } else {
       out = chaptersFor(subject, classNo);
     }
-    _chaptersCache[cacheKey] = out;
-    return List<String>.of(out);
+    // স্বাভাবিক ক্রমে: cache-এ প্রশ্ন যে ক্রমে এসেছে সেই
+    // ক্রমে অধ্যায় দেখাবে না (১-এর পর ৮,৭,৬… নয়)।
+    final List<String> sorted = sortChapterNames(out);
+    _chaptersCache[cacheKey] = sorted;
+    return List<String>.of(sorted);
   }
 
-  final Map<String, List<String>> _subChaptersCache =
-      <String, List<String>>{};
+  final Map<String, List<String>> _subChaptersCache = <String, List<String>>{};
   int _subChaptersCacheVersion = -1;
 
   /// এই অধ্যায়ের উপ-অধ্যায় chip তালিকা: taxonomy (data.dart)
