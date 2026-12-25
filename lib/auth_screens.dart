@@ -12,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'auth_service.dart';
 import 'i18n.dart';
 import 'legal_screens.dart';
-import 'screens.dart' show SettingsScreen, exameliaTab;
+import 'screens.dart' show exameliaTab;
 import 'store.dart';
 import 'theme.dart';
 
@@ -2369,6 +2369,83 @@ Future<void> showLogoutDialog(BuildContext context) async {
   password.dispose();
 }
 
+/// About পরিচিতি (akter, 2026-12-25): hamburger About tap-এ
+/// Settings-এ না গিয়ে ছোট রঙিন popup card — app পরিচিতি,
+/// developer mail, version/marker।
+Future<void> showAboutIntroDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (BuildContext c) => Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Container(
+            color: kPrimary,
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(Icons.school_rounded, color: kOnPrimary, size: 34),
+                const SizedBox(height: 8),
+                Text('Examelia',
+                    style: TextStyle(
+                        color: kOnPrimary,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900)),
+                Text(tr('প্রশ্ন বানানোর সহজ সঙ্গী', 'Your question-making companion'),
+                    style: TextStyle(
+                        color: kOnPrimary.withValues(alpha: 0.88),
+                        fontSize: 13)),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  tr(
+                      'Examelia শিক্ষকদের জন্য প্রশ্ন বানানোর app — Class 1 থেকে Admission পর্যন্ত MCQ, সৃজনশীল ও সংক্ষিপ্ত প্রশ্ন, সূত্র, OMR sheet আর পরীক্ষা এক জায়গায়।',
+                      'Examelia is a question-making app for tutors — MCQ, creative and short questions, formulas, OMR sheets and exams from Class 1 to Admission, all in one place.'),
+                  style: const TextStyle(fontSize: 14, height: 1.45),
+                ),
+                const SizedBox(height: 14),
+                Row(children: <Widget>[
+                  Icon(Icons.mail_outline, size: 18, color: kPrimary),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                      child: Text('rajonayed@gmail.com',
+                          style: TextStyle(fontWeight: FontWeight.w700))),
+                ]),
+                const SizedBox(height: 6),
+                Row(children: <Widget>[
+                  Icon(Icons.info_outline, size: 18, color: kPrimary),
+                  const SizedBox(width: 8),
+                  const Text(kBuildMarker),
+                ]),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(c).pop(),
+                child: Text(tr('বন্ধ করো', 'Close')),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// Drawer-এর ভিতরের অংশ (main.dart থেকে ব্যবহার হয়)।
 Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
     [VoidCallback? checkUpdate]) {
@@ -2503,8 +2580,11 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
           ListTile(
             leading: const Icon(Icons.info_outline),
             title: const Text('About'),
-            subtitle: const Text('Developer · asjonayedhasan@gmail.com'),
-            onTap: () => go(const SettingsScreen()),
+            subtitle: const Text('Developer · rajonayed@gmail.com'),
+            onTap: () {
+              Navigator.of(context).pop();
+              showAboutIntroDialog(context);
+            },
           ),
           ListTile(
             leading: const Icon(Icons.logout),

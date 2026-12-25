@@ -720,8 +720,39 @@ const Map<String, String> sourceNames = <String, String>{
 /// HSC: টেক্সটবুক / বোর্ড / কলেজ / এক্সট্রা প্রশ্ন।
 /// Admission: সাধারণ / এক্সট্রা প্রশ্ন।
 /// বিষয়ভেদে source: উচ্চতর গণিত ১ম ও ২য় পত্রে (HSC) বইয়ের প্রশ্ন অক্ষরপত্র নামে।
+/// English 1st/2nd Paper (Class 6+): বইয়ের ভেতরের
+/// textbook-internal exercise প্রশ্ন দেখানো যাবে না
+/// (akter, ২০২৬-১২-২৫) — শুধু board + test-paper
+/// (school/college) + extra। Data server-এ থাকবে,
+/// app-এ filter। Class 1-5 unit textbook প্রশ্ন আগের মতোই।
+bool isEnglishPaperSubject(int classNo, String subject) {
+  if (normalizeClassNo(classNo) < 6) return false;
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  return sub == 'english 1st paper' ||
+      sub == 'english first paper' ||
+      sub == 'english 2nd paper' ||
+      sub == 'english second paper' ||
+      sub.contains('ইংরেজি ১ম') ||
+      sub.contains('ইংরেজি ২য়') ||
+      sub.contains('english ১ম') ||
+      sub.contains('english ২য়');
+}
+
+const List<String> kEnglishPaperSources = <String>[
+  'board',
+  'school',
+  'college',
+  'extra',
+];
+
+bool isTextbookInternalSource(String source) =>
+    source == 'textbook' || source == 'book' || source == 'general';
+
 List<String> sourcesForSubject(int classNo, String subject) {
   classNo = normalizeClassNo(classNo);
+  if (isEnglishPaperSubject(classNo, subject)) {
+    return kEnglishPaperSources;
+  }
   if (classNo >= 11 &&
       (subject == 'উচ্চতর গণিত ১ম পত্র' || subject == 'উচ্চতর গণিত ২য় পত্র')) {
     return const <String>[

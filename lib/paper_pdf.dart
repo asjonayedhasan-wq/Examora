@@ -1964,6 +1964,37 @@ String _fileName(String title, bool answerKeyOnly) {
 /// যায়। Generate চাপলেই তৈরি হয়, auto নয়; পুরোপুরি offline।
 /// OMR প্রশ্ন সংখ্যা পড়া — বাংলা অঙ্ক (৩৭) দিলেও চলবে,
 /// নাহলে int.tryParse fail করে চুপচাপ ৩০ হয়ে যেত।
+/// OMR প্রশ্ন সংখ্যা শুধু তিন ধাপে (akter, ২০২৬-১২-২৫):
+/// ৩০ -> ৪০ -> ৫০, সর্বনিম্ন ৩০, সর্বোচ্চ ৫০। টাইপ করে
+/// সংখ্যা দেওয়া যাবে না, শুধু +/- stepper। Paper-এ MCQ
+/// মাঝামাঝি (যেমন ৩৭) হলে পরের ধাপ (৪০) — সব প্রশ্নের
+/// জায়গা থাকবে; ৫০-এর বেশি হলেও সর্বোচ্চ ৫০।
+const List<int> kOmrCountStops = <int>[30, 40, 50];
+
+int snapOmrCount(int n) {
+  for (final int s in kOmrCountStops) {
+    if (n <= s) return s;
+  }
+  return kOmrCountStops.last;
+}
+
+/// এক পৃষ্ঠায় সব (৩০/৪০/৫০): সংখ্যা বাড়লে row spacing ও
+/// বৃত্ত সামান্য ছোট। বৃত্তের ভেতরের অক্ষর বৃত্তের অনুপাতে
+/// (bubble-এ size * 0.42) — ছোট অক্ষর বড় খালি বৃত্তে নয়।
+/// PDF মাপ: (বৃত্ত, row-এর উপর-নিচ padding)।
+(double, double) omrPdfRowMetrics(int count) {
+  if (count <= 30) return (15, 4.2);
+  if (count <= 40) return (13.5, 3);
+  return (12, 2);
+}
+
+/// Preview widget মাপ (PDF-এর চেয়ে বড় scale)।
+(double, double) omrPreviewRowMetrics(int count) {
+  if (count <= 30) return (21, 4);
+  if (count <= 40) return (19, 2.5);
+  return (17, 1.5);
+}
+
 int parseOmrCount(String text, {int fallback = 30}) {
   const String bn = '০১২৩৪৫৬৭৮৯';
   final String ascii = text.trim().split('').map((String c) {
@@ -2082,20 +2113,24 @@ Future<Uint8List> buildOmrPdfBytes({
           ],
         ),
       );
-  pw.Widget questionRow(int number) => pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(vertical: 4.2),
+  pw.Widget questionRow(int number, double bubbleSize, double vPad) =>
+      pw.Padding(
+        padding: pw.EdgeInsets.symmetric(vertical: vPad),
         child: pw.Row(children: <pw.Widget>[
           pw.SizedBox(
               width: 30,
-              child: pw.Text('${n(number)}.', style: st(11, b: true))),
+              child: pw.Text('${n(number)}.',
+                  style: st(bubbleSize * 0.73, b: true))),
           for (final String l in letters) ...<pw.Widget>[
-            bubble(l, 15),
+            bubble(l, bubbleSize),
             pw.SizedBox(width: 30),
           ],
         ]),
       );
   pw.Widget page(List<int> pageNumbers) {
     final int half = (pageNumbers.length / 2).ceil();
+    final (double omrBubble, double omrVPad) =
+        omrPdfRowMetrics(pageNumbers.length);
     return pw.Container(
       decoration: pw.BoxDecoration(
           border: pw.Border.all(color: PdfColors.black, width: 1.4)),
@@ -2196,14 +2231,15 @@ Future<Uint8List> buildOmrPdfBytes({
                 children: <pw.Widget>[
                   pw.Expanded(
                       child: pw.Column(children: <pw.Widget>[
-                    for (int i = 0; i < half; i++) questionRow(pageNumbers[i]),
+                    for (int i = 0; i < half; i++)
+                        questionRow(pageNumbers[i], omrBubble, omrVPad),
                   ])),
                   pw.Container(width: 0.8, color: PdfColors.grey700),
                   pw.SizedBox(width: 18),
                   pw.Expanded(
                       child: pw.Column(children: <pw.Widget>[
                     for (int i = half; i < pageNumbers.length; i++)
-                      questionRow(pageNumbers[i]),
+                      questionRow(pageNumbers[i], omrBubble, omrVPad),
                   ])),
                 ]),
           ),
@@ -2226,9 +2262,11 @@ Future<Uint8List> buildOmrPdfBytes({
 
   final pw.Document doc = pw.Document(title: 'OMR');
   final List<int> all = numbers.isEmpty ? const <int>[1] : numbers;
-  for (int i = 0; i < all.length; i += 30) {
+  // ৩০/৪০/৫০ সব এক পৃষ্ঠায় (akter); ৫০-এর বেশি এলে
+  // প্রতি পৃষ্ঠায় ৫০ করে পরের পৃষ্ঠা।
+  for (int i = 0; i < all.length; i += 50) {
     final List<int> chunk =
-        all.sublist(i, i + 30 > all.length ? all.length : i + 30);
+        all.sublist(i, i + 50 > all.length ? all.length : i + 50);
     doc.addPage(pw.Page(
       pageFormat: PdfPageFormat.a4,
       margin: const pw.EdgeInsets.all(28),
@@ -2569,9 +2607,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           : widget.questions
               .where((Question q) => q.type.trim().toLowerCase() == 'mcq')
               .toList();
-      // Board-এর মতো প্রতি পৃষ্ঠায় ৩০টা (১৫+১৫); MCQ বেশি
-      // হলে পরের পৃষ্ঠায় নিজে নিজে বাড়ে।
-      const int perPage = 30;
+      // ৩০/৪০/৫০ সব এক পৃষ্ঠায় (akter, ২০২৬-১২-২৫);
+      // ৫০-এর বেশি হলে প্রতি পৃষ্ঠায় ৫০।
+      const int perPage = 50;
       final List<List<Question>> omrPages = <List<Question>>[];
       for (int i = 0; i < mcqs.length; i += perPage) {
         omrPages.add(mcqs.sublist(
@@ -2933,21 +2971,23 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     final List<int> numbers = o.count != null
         ? List<int>.generate(page.length, (int i) => startSerial + i + 1)
         : page.map((Question q) => widget.questions.indexOf(q) + 1).toList();
+    final (double omrBubble, double omrVPad) =
+        omrPreviewRowMetrics(page.length);
     Widget questionRow(int idx) {
       final int opts =
           o.count != null ? 4 : page[idx].options.length.clamp(2, 4);
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: EdgeInsets.symmetric(vertical: omrVPad),
         child: Row(children: <Widget>[
           SizedBox(
               width: 42,
               child: Text('${n(numbers[idx])}.',
                   style: ink.copyWith(
-                      fontSize: 15.5,
+                      fontSize: omrBubble * 0.74,
                       fontWeight: FontWeight.w800,
                       height: 1.15))),
           for (int j = 0; j < opts; j++) ...<Widget>[
-            bubble(letters[j], 21),
+            bubble(letters[j], omrBubble),
             const SizedBox(width: 42),
           ],
         ]),
@@ -3093,7 +3133,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                 child: Column(children: <Widget>[
               for (int i = 0; i < half; i++) questionRow(i),
             ])),
-            Container(width: 1.2, height: half * 29.0, color: Colors.black54),
+            Container(
+                width: 1.2,
+                height: half * (omrBubble + omrVPad * 2),
+                color: Colors.black54),
             const SizedBox(width: 26),
             Expanded(
                 child: Column(children: <Widget>[

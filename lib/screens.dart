@@ -3155,7 +3155,12 @@ class ChapterShelfScreen extends StatelessWidget {
                       )
                     : const SizedBox.shrink(),
               ),
-              if (isEnglishFirstPaper(classNo, subject))
+              if (isEnglishFirstPaper(classNo, subject) ||
+                  (normalizeClassNo(classNo) >= 1 &&
+                      normalizeClassNo(classNo) <= 5 &&
+                      canonicalSubject(subject)
+                          .toLowerCase()
+                          .contains('english')))
                 EnglishPassageEntry(
                     classNo: classNo, subject: subject, makeMode: makeMode),
               if ((normalizeClassNo(classNo) == 1 ||
@@ -3173,19 +3178,22 @@ class ChapterShelfScreen extends StatelessWidget {
               // English 1st: নিচে আবার অধ্যায় ১,২ duplicate
               // তালিকা নয় (akter, 2026-12-25) — Seen/Unseen
               // ভেতরেই Chapter/Lesson; এখানে শুধু সব প্রশ্ন।
-              SectionTitle(isEnglishFirstPaper(classNo, subject)
-                  ? tr('সব প্রশ্ন', 'All questions')
-                  : tr('অধ্যায় বেছে নাও', 'Choose a chapter')),
-              Card(
-                child: ListTile(
-                  leading: Icon(Icons.library_books, color: kPrimary),
-                  title: Text(tr('সব অধ্যায়ের প্রশ্ন', 'All chapters'),
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  trailing: Icon(Icons.chevron_right, color: kMuted),
-                  onTap: () => openChapter(''),
+              // English 1st (Class 6+): শুধু Seen|Unseen
+              // structure — All Chapters / textbook প্রশ্নের
+              // তালিকা নয় (akter, ২০২৬-১২-২৫)।
+              if (!isEnglishFirstPaper(classNo, subject)) ...<Widget>[
+                SectionTitle(tr('অধ্যায় বেছে নাও', 'Choose a chapter')),
+                Card(
+                  child: ListTile(
+                    leading: Icon(Icons.library_books, color: kPrimary),
+                    title: Text(tr('সব অধ্যায়ের প্রশ্ন', 'All chapters'),
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    trailing: Icon(Icons.chevron_right, color: kMuted),
+                    onTap: () => openChapter(''),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
+                const SizedBox(height: 8),
+              ],
               if (!isEnglishFirstPaper(classNo, subject))
                 for (final String ch in chapters)
                 subjectRow(
@@ -4560,6 +4568,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
               _classNo, e.subject, e.division, _division)) {
         continue;
       }
+      // English 1st/2nd: textbook-internal source filter-এও
+      // আসবে না (akter, ২০২৬-১২-২৫)।
+      if (isEnglishPaperSubject(_classNo, _subject) &&
+          isTextbookInternalSource(e.source)) {
+        continue;
+      }
       if (e.source.isNotEmpty && !result.contains(e.source)) {
         result.add(e.source);
       }
@@ -4609,6 +4623,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (evQ && !_sources.contains('english_version')) return false;
       if (!chapterMatches(e.chapter, _chapter)) return false;
       if (!subChapterMatches(e.subChapter, _subChapter)) return false;
+      if (isEnglishPaperSubject(_classNo, _subject) &&
+          isTextbookInternalSource(e.source)) {
+        return false;
+      }
       if (!_sources.contains(isAdmissionInHsc ? 'admission' : e.source)) {
         return false;
       }
@@ -9868,8 +9886,9 @@ class _OmrGenerateDialogState extends State<_OmrGenerateDialog> {
   final TextEditingController _subject = TextEditingController();
   final TextEditingController _date = TextEditingController();
   final TextEditingController _setLabel = TextEditingController();
-  late final TextEditingController _count =
-      TextEditingController(text: '${widget.initialCount}');
+  // প্রশ্ন সংখ্যা শুধু stepper-এ ৩০/৪০/৫০ (akter,
+  // ২০২৬-১২-২৫) — টাইপ করে সংখ্যা দেওয়া যাবে না।
+  late int _countStop = snapOmrCount(widget.initialCount);
   late bool _english = widget.initialEnglish;
   String? _error;
 
@@ -9880,14 +9899,13 @@ class _OmrGenerateDialogState extends State<_OmrGenerateDialog> {
     _subject.dispose();
     _date.dispose();
     _setLabel.dispose();
-    _count.dispose();
     super.dispose();
   }
 
   void _generate() {
     final OmrOptions options;
     try {
-      final int n = parseOmrCount(_count.text, fallback: widget.initialCount);
+      final int n = _countStop;
       options = OmrOptions(
         institution: _institution.text.trim(),
         examName: _examName.text.trim(),
@@ -9954,17 +9972,63 @@ class _OmrGenerateDialogState extends State<_OmrGenerateDialog> {
                     decoration:
                         InputDecoration(labelText: tr('সেট কোড', 'Set code')))),
           ]),
-          TextField(
-            controller: _count,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-                labelText: tr('প্রশ্ন সংখ্যা', 'Number of questions'),
-                helperText: widget.paperMcq > 0
-                    ? tr(
-                        'প্রশ্নপত্রে MCQ ${numStr(widget.paperMcq)}টা — চাইলে বদলাতে পারো',
-                        'Paper has ${widget.paperMcq} MCQ — you can change it')
-                    : tr('সাধারণত ৩০টা', 'Usually 30')),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(tr('প্রশ্ন সংখ্যা', 'Number of questions'),
+                style: TextStyle(
+                    color: kMuted,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700)),
           ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              IconButton.filledTonal(
+                tooltip: tr('কমাও', 'Decrease'),
+                onPressed: _countStop <= kOmrCountStops.first
+                    ? null
+                    : () => setState(() => _countStop =
+                        kOmrCountStops[kOmrCountStops.indexOf(_countStop) - 1]),
+                icon: const Icon(Icons.remove),
+              ),
+              SizedBox(
+                width: 72,
+                child: Text(numStr(_countStop),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: kInk,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900)),
+              ),
+              IconButton.filledTonal(
+                tooltip: tr('বাড়াও', 'Increase'),
+                onPressed: _countStop >= kOmrCountStops.last
+                    ? null
+                    : () => setState(() => _countStop =
+                        kOmrCountStops[kOmrCountStops.indexOf(_countStop) + 1]),
+                icon: const Icon(Icons.add),
+              ),
+            ],
+          ),
+          Text(
+            tr('সর্বনিম্ন ৩০, সর্বোচ্চ ৫০', 'Minimum 30, maximum 50'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                color: Colors.red,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700),
+          ),
+          if (widget.paperMcq > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                tr('প্রশ্নপত্রে MCQ ${numStr(widget.paperMcq)}টা',
+                    'Paper has ${widget.paperMcq} MCQ'),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: kMuted, fontSize: 12),
+              ),
+            ),
           const SizedBox(height: 12),
           SegmentedButton<bool>(
             segments: const <ButtonSegment<bool>>[
@@ -10438,7 +10502,7 @@ List<Widget> _aboutSettings(BuildContext context, Store store) {
         ),
         title: Text(tr('Developer', 'Developer'),
             style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-        subtitle: const Text('asjonayedhasan@gmail.com\n$kBuildMarker'),
+        subtitle: const Text('rajonayed@gmail.com\n$kBuildMarker'),
       ),
     ),
   ];
@@ -15436,7 +15500,7 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
         prefs.containsKey(_passageCacheKey(widget.classNo, widget.subject)));
   }
 
-  Future<void> _open({bool forceDownload = false}) async {
+  Future<void> _open({bool forceDownload = false, bool unseen = false}) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
@@ -15467,6 +15531,7 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
           subject: widget.subject,
           json: json!,
           makeMode: widget.makeMode,
+          initialUnseen: unseen,
         ),
       ));
     } catch (_) {
@@ -15483,6 +15548,79 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
   @override
   Widget build(BuildContext context) {
     final bool isSsc = normalizeClassNo(widget.classNo) == 9;
+    // Class 1-5: Seen/Unseen নয়, Unit অনুযায়ী passage
+    // (akter, ২০২৬-১২-২৫)।
+    final bool unitMode = normalizeClassNo(widget.classNo) <= 5;
+    if (!unitMode) {
+      // English 1st Class 6+: শুধু Seen | Unseen দুই box
+      // (akter, ২০২৬-১২-২৫) — পুরনো download-passage card
+      // নয়। Tap করলেই pack load/download হয়ে ওই ভাগ খুলবে।
+      Widget box(String label, String sub, bool unseen) => Expanded(
+            child: InkWell(
+              onTap: _busy ? null : () => _open(unseen: unseen),
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
+                decoration: BoxDecoration(
+                  color: kSurface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: kPrimary, width: 1.6),
+                ),
+                child: Column(
+                  children: <Widget>[
+                    Icon(Icons.menu_book, color: kPrimary, size: 26),
+                    const SizedBox(height: 6),
+                    Text(label,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 2),
+                    Text(sub,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: kMuted, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ),
+          );
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Column(
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                box(
+                    'Seen Passage',
+                    tr('Chapter → Lesson → Passage',
+                        'Chapter → Lesson → Passage'),
+                    false),
+                const SizedBox(width: 10),
+                box(
+                    'Unseen Passage',
+                    tr('Passage · অর্থ · Word Meaning',
+                        'Passage · Meaning · Word Meaning'),
+                    true),
+              ],
+            ),
+            if (_busy) ...<Widget>[
+              const SizedBox(height: 10),
+              const LinearProgressIndicator(),
+            ] else if (_cached)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => _open(forceDownload: true),
+                  icon: const Icon(Icons.refresh, size: 17),
+                  label: Text(tr('Passage আপডেট', 'Update passages')),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
       child: Padding(
@@ -15507,8 +15645,12 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
                               fontWeight: FontWeight.w900)),
                       const SizedBox(height: 2),
                       Text(
-                          isSsc
+                          unitMode
                               ? tr(
+                                  'Unit → Passage · বাংলা অর্থ · শব্দার্থ table · একবার download করলেই offline',
+                                  'Unit → Passage · Bangla meaning · word-meaning table · download once, read offline')
+                              : isSsc
+                                  ? tr(
                                   'Chapter → Lesson → Passage · Part A Reading ৭০ + Part B Writing ৩০ = ১০০ নম্বর · একবার download করলেই offline',
                                   'Chapter → Lesson → Passage · Part A Reading 70 + Part B Writing 30 = 100 marks · download once, read offline')
                               : tr(
@@ -15538,8 +15680,11 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
                 onPressed: _busy ? null : () => _open(),
                 icon: Icon(_cached ? Icons.menu_book : Icons.download),
                 label: Text(_cached
-                    ? tr('Chapter বেছে Passage পড়ো (offline)',
-                        'Choose a chapter and read passages (offline)')
+                    ? (unitMode
+                        ? tr('Unit বেছে Passage পড়ো (offline)',
+                            'Choose a unit and read passages (offline)')
+                        : tr('Chapter বেছে Passage পড়ো (offline)',
+                            'Choose a chapter and read passages (offline)'))
                     : tr('Passage download করো', 'Download passages')),
               ),
             ),
@@ -15808,30 +15953,37 @@ class PassagePackScreen extends StatefulWidget {
     required this.subject,
     required this.json,
     required this.makeMode,
+    this.initialUnseen = false,
   });
   final int classNo;
   final String subject;
   final String json;
   final bool makeMode;
+  final bool initialUnseen;
 
   @override
   State<PassagePackScreen> createState() => _PassagePackScreenState();
 }
 
 class _PassagePackScreenState extends State<PassagePackScreen> {
-  bool _unseen = false;
+  late bool _unseen = widget.initialUnseen;
 
   @override
   Widget build(BuildContext context) {
     final List<Map<dynamic, dynamic>> all = _passagesCached(widget.json);
+    // Class 1-5: Seen/Unseen ভাগ নেই — সব passage Unit
+    // (chapter) অনুযায়ী এক তালিকায় (akter, ২০২৬-১২-২৫)।
+    final bool unitMode = normalizeClassNo(widget.classNo) <= 5;
     final List<Map<dynamic, dynamic>> seen = <Map<dynamic, dynamic>>[
       for (final Map<dynamic, dynamic> p in all)
-        if (!_passageIsUnseen(p)) p,
+        if (unitMode || !_passageIsUnseen(p)) p,
     ];
-    final List<Map<dynamic, dynamic>> unseen = <Map<dynamic, dynamic>>[
-      for (final Map<dynamic, dynamic> p in all)
-        if (_passageIsUnseen(p)) p,
-    ];
+    final List<Map<dynamic, dynamic>> unseen = unitMode
+        ? const <Map<dynamic, dynamic>>[]
+        : <Map<dynamic, dynamic>>[
+            for (final Map<dynamic, dynamic> p in all)
+              if (_passageIsUnseen(p)) p,
+          ];
     final Map<String, List<Map<dynamic, dynamic>>> byChapter =
         <String, List<Map<dynamic, dynamic>>>{};
     for (final Map<dynamic, dynamic> p in seen) {
@@ -15893,22 +16045,27 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  box('Seen Passage', seen.length, !_unseen,
-                      () => setState(() => _unseen = false)),
-                  const SizedBox(width: 10),
-                  box('Unseen Passage', unseen.length, _unseen,
-                      () => setState(() => _unseen = true)),
-                ],
-              ),
-              const SizedBox(height: 14),
+              if (!unitMode) ...<Widget>[
+                Row(
+                  children: <Widget>[
+                    box('Seen Passage', seen.length, !_unseen,
+                        () => setState(() => _unseen = false)),
+                    const SizedBox(width: 10),
+                    box('Unseen Passage', unseen.length, _unseen,
+                        () => setState(() => _unseen = true)),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ],
               if (!_unseen) ...<Widget>[
                 if (chapters.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                        tr('Seen passage এখনো আপলোড হয়নি।',
+                        unitMode
+                        ? tr('এই class-এর passage এখনো আপলোড হয়নি — শীঘ্রই আসবে।',
+                            'Passages for this class are not uploaded yet — coming soon.')
+                        : tr('Seen passage এখনো আপলোড হয়নি।',
                             'No seen passage uploaded yet.'),
                         textAlign: TextAlign.center,
                         style: TextStyle(color: kMuted, height: 1.5)),
@@ -15917,7 +16074,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                   Card(
                     child: ListTile(
                       leading: Icon(Icons.library_books, color: kPrimary),
-                      title: Text(_seenChapterLabel(chapter),
+                      title: Text(unitMode ? chapter : _seenChapterLabel(chapter),
                           style: const TextStyle(fontWeight: FontWeight.w800)),
                       subtitle: Text(tr(
                           '${numStr(byChapter[chapter]!.map(_passageLesson).where((String l) => l.isNotEmpty).toSet().length)}টি lesson · ${numStr(byChapter[chapter]!.length)}টি passage',
@@ -15928,7 +16085,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                           builder: (_) => PassageLessonScreen(
                             classNo: widget.classNo,
                             subject: widget.subject,
-                            chapter: _seenChapterLabel(chapter),
+                            chapter: unitMode ? chapter : _seenChapterLabel(chapter),
                             passages: byChapter[chapter]!,
                             makeMode: widget.makeMode,
                           ),
@@ -16111,6 +16268,64 @@ String _stablePassageId(int classNo, String text, int index) {
     h = ((h ^ c) * 16777619) & 0xffffffff;
   }
   return 'passage-$classNo-${h.toRadixString(16)}-$index';
+}
+
+
+/// শব্দার্থ table (akter, ২০২৬-১২-২৫, সব class): দুটো
+/// table পাশাপাশি, প্রতি table-এ শব্দ | অর্থ দুটো column,
+/// প্রতিটা শব্দ/অর্থ bordered cell-এর ভেতরে (Excel-এর
+/// মতো)। সরু ফোনে table ছোট হবে, লেখা wrap হবে —
+/// overflow নয়। Data আগের pack format-ই (word/meaning
+/// জোড়া), শুধু দেখানোর ধরন বদল।
+Widget wordMeaningTables(
+  List<(String, String)> words, {
+  required Color ink,
+  required Color border,
+  required Color headerBg,
+  double fontSize = 15,
+}) {
+  final int half = (words.length / 2).ceil();
+  Widget oneTable(List<(String, String)> part) {
+    Widget cell(String text, {bool header = false, bool bold = false}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          child: SelectableText(text,
+              style: TextStyle(
+                  color: ink,
+                  fontSize: header ? fontSize - 1 : fontSize,
+                  fontWeight:
+                      header || bold ? FontWeight.w800 : FontWeight.w500,
+                  height: 1.35)),
+        );
+    return Table(
+      border: TableBorder.all(color: border, width: 1),
+      columnWidths: const <int, TableColumnWidth>{
+        0: FlexColumnWidth(1),
+        1: FlexColumnWidth(1.15),
+      },
+      children: <TableRow>[
+        TableRow(
+          decoration: BoxDecoration(color: headerBg),
+          children: <Widget>[
+            cell(tr('শব্দ', 'Word'), header: true),
+            cell(tr('অর্থ', 'Meaning'), header: true),
+          ],
+        ),
+        for (final (String w, String m) in part)
+          TableRow(children: <Widget>[cell(w, bold: true), cell(m)]),
+      ],
+    );
+  }
+
+  if (words.length <= 2) return oneTable(words);
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Expanded(child: oneTable(words.sublist(0, half))),
+      const SizedBox(width: 10),
+      Expanded(child: oneTable(words.sublist(half))),
+    ],
+  );
 }
 
 class PassageReadingScreen extends StatefulWidget {
@@ -16381,27 +16596,8 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                                 fontSize: 15,
                                 fontWeight: FontWeight.w900)),
                         const SizedBox(height: 8),
-                        for (final (String w, String m) in words)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 3),
-                            child: SelectableText.rich(TextSpan(
-                              children: <InlineSpan>[
-                                TextSpan(
-                                    text: '$w — ',
-                                    style: TextStyle(
-                                        color: kInk,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
-                                        height: 1.5)),
-                                TextSpan(
-                                    text: m,
-                                    style: TextStyle(
-                                        color: kInk,
-                                        fontSize: 16,
-                                        height: 1.5)),
-                              ],
-                            )),
-                          ),
+                        wordMeaningTables(words,
+                            ink: kInk, border: kBorder, headerBg: kSoft),
                       ],
                     ),
                   ),
@@ -16701,23 +16897,11 @@ class _PassageFullscreenReadingScreenState
                         style: passageStyle.copyWith(
                             fontSize: 16, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 8),
-                    for (final (String w, String m) in widget.words)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: SelectableText.rich(TextSpan(
-                          children: <InlineSpan>[
-                            TextSpan(
-                                text: '$w — ',
-                                style: passageStyle.copyWith(
-                                    fontSize: _fontSize - 2,
-                                    fontWeight: FontWeight.w800)),
-                            TextSpan(
-                                text: m,
-                                style: passageStyle.copyWith(
-                                    fontSize: _fontSize - 2)),
-                          ],
-                        )),
-                      ),
+                    wordMeaningTables(widget.words,
+                        ink: ink,
+                        border: const Color(0xFF9A9A9A),
+                        headerBg: const Color(0xFFF0F0F0),
+                        fontSize: _fontSize - 3),
                   ],
                 ],
               ),

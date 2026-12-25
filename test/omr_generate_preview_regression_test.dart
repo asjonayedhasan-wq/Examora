@@ -162,7 +162,9 @@ void main() {
     expect(body, isNot(contains('PaperFormat.load')));
     // Controllers disposed by dialog State.
     expect(body, contains('_institution.dispose()'));
-    expect(body, contains('_count.dispose()'));
+    // Count is stepper-only 30/40/50 now (no text controller).
+    expect(body, contains('snapOmrCount(widget.initialCount)'));
+    expect(body, isNot(contains('_count.dispose()')));
 
     final String paper = File('lib/paper_pdf.dart').readAsStringSync();
     final int dl = paper.indexOf('Future<void> downloadPaperPdf(');
