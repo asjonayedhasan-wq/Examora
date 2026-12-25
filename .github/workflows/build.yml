@@ -5,6 +5,17 @@ on:
   push:
     branches: [main]
 
+# Publish race guard (akter, 2026-12-25): দুটো upload কাছাকাছি
+# হলে run দুটো একসাথে চলত; ধীরে শেষ হওয়া পুরনো run পরে
+# publish হয়ে update.json/APK পুরনো build-এ ফিরিয়ে দিত
+# (#148/#149)। Concurrency group run গুলোকে serial করে —
+# একটা শেষ না হলে পরেরটা শুরুই হবে না, তাই পুরনো publish
+# নতুনটাকে overwrite করতে পারবে না। cancel-in-progress
+# false: চলমান run বাতিল হবে না, queue-তে অপেক্ষা করবে।
+concurrency:
+  group: examelia-build-publish
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -85,7 +96,7 @@ jobs:
           manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
           if manifest.exists():
               text = manifest.read_text(encoding="utf-8")
-              text = re.sub(r'android:label="[^"]*"', 'android:label="Examelia"', text, count=1)
+              text = re.sub(r'android:label="[^"]*"', 'android:label="Examelia"', text)
               if "android.permission.INTERNET" not in text:
                   text = text.replace(
                       "<application",
@@ -106,7 +117,7 @@ jobs:
               # না থাকলে browser থেকে app-এ ফিরে login হয় না।
               text = re.sub(r'android:launchMode="[^"]*"', 'android:launchMode="singleTop"', text)
               if 'android:exported=' in text:
-                  text = re.sub(r'android:exported="[^"]*"', 'android:exported="true"', text, count=1)
+                  text = re.sub(r'android:exported="[^"]*"', 'android:exported="true"', text)
               if 'android:launchMode=' not in text:
                   text = text.replace(
                       'android:name=".MainActivity"',
@@ -580,7 +591,7 @@ jobs:
                   if "ndkVersion" in text:
                       text = re.sub(r'ndkVersion\s*=.*',
                                     'ndkVersion = "28.2.13676358"',
-                                    text, count=1)
+                                    text)
                   else:
                       text = text.replace(
                           "android {",
@@ -868,6 +879,29 @@ jobs:
               if 'examelia-build' not in text:
                   text = text.replace('</head>',
                       '<meta name="examelia-build" content="' + build + '"></head>', 1)
+                  idx.write_text(text, encoding='utf-8')
+
+          # Web zoom (akter, 2026-12-25): Flutter viewport-এ
+          # maximum-scale=1/user-scalable=no বসিয়ে browser
+          # zoom বন্ধ রাখে। Viewport unlock + Ctrl+wheel/pinch
+          # script — layout ভাঙে না, browser নিজে zoom করে।
+          if idx.exists():
+              text = idx.read_text(encoding='utf-8')
+              if 'examelia-zoom' not in text:
+                  import re as _re
+                  text = _re.sub(r'<meta name="viewport"[^>]*>',
+                      '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">',
+                      text)
+                  if 'name="viewport"' not in text:
+                      text = text.replace('</head>',
+                          '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes"></head>', 1)
+                  zoom_js = ("<script>// examelia-zoom\n"
+                      "(function(){function unlock(){var m=document.querySelector('meta[name=viewport]');"
+                      "if(m){m.setAttribute('content','width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes');}}"
+                      "unlock();new MutationObserver(unlock).observe(document.head,{childList:true,subtree:true,attributes:true});"
+                      "document.addEventListener('wheel',function(e){if(e.ctrlKey){e.stopPropagation();}},{capture:true,passive:true});"
+                      "})();</script>")
+                  text = text.replace('</body>', zoom_js + '</body>', 1)
                   idx.write_text(text, encoding='utf-8')
           print('web build stamp', build)
           PYEOF
