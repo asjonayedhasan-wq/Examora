@@ -1489,6 +1489,27 @@ String resolveEnglishTopicChapter(
       'Passages could not be saved on the phone (PSAVE) — check space and retry.'
     );
   }
+  if (msg.contains('DL-TRUNCATED')) {
+    return (
+      'PTRUNC',
+      'Passage অর্ধেক এসে থেমেছে (PTRUNC) — net দেখে Retry করো, পুরোটা আবার নামবে।',
+      'The passage download stopped halfway (PTRUNC) — check internet and retry.'
+    );
+  }
+  if (msg.contains('DL-PLATFORM')) {
+    return (
+      'PPLAT',
+      'ফোনের storage পড়া যায়নি (PPLAT) — Retry করো; বারবার হলে code-টা জানাও।',
+      'Phone storage could not be read (PPLAT) — retry; if it repeats, report the code.'
+    );
+  }
+  if (msg.contains('DL-FAILED') || msg.trim() == 'Bad state:') {
+    return (
+      'PFAIL',
+      'Passage download শেষ হয়নি (PFAIL) — Retry করো।',
+      'The passage download did not finish (PFAIL) — retry.'
+    );
+  }
   if (msg.contains('DL-HTTP-')) {
     final String code =
         'P${msg.substring(msg.indexOf('DL-HTTP-') + 8).split(RegExp(r'[^0-9]')).first}';
@@ -1498,10 +1519,17 @@ String resolveEnglishTopicChapter(
       'The server refused the passage pack ($code) — try again shortly.'
     );
   }
+  // Generic হলেও আসল detail code-এ থাকবে, যাতে screenshot
+  // দেখেই কারণ বোঝা যায় (শুধু PERR নয়)।
+  final String detail = msg
+      .replaceAll(RegExp(r'[^A-Za-z0-9:_./-]'), '')
+      .trim();
+  final String suffix =
+      detail.isEmpty ? '' : '-${detail.length > 40 ? detail.substring(0, 40) : detail}';
   return (
-    'PERR',
-    'Passage load হয়নি (PERR) — আবার চেষ্টা করো; বারবার হলে code-টা জানাও।',
-    'Passages did not load (PERR) — retry; if it repeats, report the code.'
+    'PERR$suffix',
+    'Passage load হয়নি (PERR$suffix) — আবার চেষ্টা করো; বারবার হলে code-টা জানাও।',
+    'Passages did not load (PERR$suffix) — retry; if it repeats, report the code.'
   );
 }
 

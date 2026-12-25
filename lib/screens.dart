@@ -16,6 +16,7 @@ import 'package:flutter/services.dart'
         FilteringTextInputFormatter,
         TextInputFormatter;
 import 'package:file_picker/file_picker.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +27,8 @@ import 'data.dart';
 import 'download_engine.dart';
 import 'i18n.dart';
 import 'math_text.dart';
+import 'pack_file_stub.dart'
+    if (dart.library.io) 'pack_file_io.dart';
 import 'paper_pdf.dart';
 import 'periodic_table.dart';
 import 'store.dart';
@@ -760,7 +763,10 @@ Future<T> showFilePackDownloading<T>(
         Navigator.of(dc).pop();
       }
     }
-    progress.dispose();
+    // Dialog pop animation শেষ হওয়ার আগে dispose করলে
+    // builder disposed notifier ছুঁয়ে generic error ছোড়ে।
+    Future<void>.delayed(
+        const Duration(milliseconds: 600), progress.dispose);
   }
 }
 
@@ -16771,18 +16777,102 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
   String get _destName =>
       'passage_${passagePackPath(widget.classNo, widget.subject).replaceAll('/', '_')}';
 
-  Future<void> _checkCache() async {
-    // Cache আসল ঘর download করা pack file (engine-এর dest);
-    // পুরনো prefs string থাকলেও cached ধরা হবে।
-    final String? fileJson =
-        await AuthController.instance.readDownloadedPackFile(_destName);
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() => _cached = (fileJson != null && fileJson.isNotEmpty) ||
-        prefs.containsKey(_passageCacheKey(widget.classNo, widget.subject)));
+  // Round -p: passage খোলা engine queue / বড় prefs XML-এর
+  // ওপর নির্ভর নয়। আগের পথে prefs getInstance, stale
+  // .part/queue job, dialog dispose — যেকোনো একটা generic
+  // PERR ছুড়লেই Seen/Unseen আটকে যেত, server-এ pack
+  // থাকলেও। এখন: pack file -> memory -> সরাসরি HTTP
+  // download (retry + byte-count যাচাই) -> isolate parse।
+  static final Map<String, String> _passageMemoryCache =
+      <String, String>{};
+
+  Future<int> _countSafe(String? json) async {
+    if (json == null || json.isEmpty) return 0;
+    try {
+      return await compute(passageCountInJson, json);
+    } catch (_) {
+      // Isolate ব্যর্থ হলেও passage আটকাবে না।
+      return passageCountInJson(json);
+    }
   }
 
-  Future<void> _open({bool forceDownload = false, bool unseen = false}) async {
+  Future<String> _downloadDirect(
+      PackDownloadProgress? onProgress) async {
+    final String path =
+        passagePackPath(widget.classNo, widget.subject);
+    Object? last;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final Uri uri = Uri.parse(
+            '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path'
+            '?v=${DateTime.now().millisecondsSinceEpoch}');
+        final http.Client client = http.Client();
+        try {
+          final http.Request request = http.Request('GET', uri)
+            ..headers['apikey'] = kSupabaseAnonKey;
+          final http.StreamedResponse response = await client
+              .send(request)
+              .timeout(const Duration(seconds: 30));
+          if (response.statusCode != 200) {
+            throw StateError('DL-HTTP-${response.statusCode}');
+          }
+          final int? total = response.contentLength;
+          final List<int> bytes = <int>[];
+          onProgress?.call(0, total);
+          await for (final List<int> chunk in response.stream
+              .timeout(const Duration(seconds: 45))) {
+            bytes.addAll(chunk);
+            onProgress?.call(bytes.length, total);
+          }
+          if (bytes.isEmpty) throw StateError('DL-EMPTY');
+          if (total != null && bytes.length != total) {
+            throw StateError(
+                'DL-TRUNCATED-${bytes.length}/$total');
+          }
+          final String json;
+          try {
+            json = utf8.decode(bytes);
+          } catch (_) {
+            throw StateError('DL-PARSE');
+          }
+          if (await _countSafe(json) == 0) {
+            throw StateError('DL-PARSE');
+          }
+          return json;
+        } finally {
+          client.close();
+        }
+      } catch (e) {
+        last = e;
+        final String m = e.toString();
+        // 404 হলে retry করে লাভ নেই।
+        if (m.contains('DL-HTTP-404')) rethrow;
+        if (attempt < 2) {
+          await Future<void>.delayed(
+              Duration(milliseconds: 600 * (attempt + 1)));
+        }
+      }
+    }
+    final String m = '${last ?? ''}';
+    if (m.contains('DL-')) throw StateError(m);
+    throw StateError('DL-NET');
+  }
+
+  Future<void> _checkCache() async {
+    bool cached = _passageMemoryCache.containsKey(_destName);
+    if (!cached) {
+      try {
+        final String? fileJson = await AuthController.instance
+            .readDownloadedPackFile(_destName)
+            .timeout(const Duration(seconds: 5));
+        cached = fileJson != null && fileJson.isNotEmpty;
+      } catch (_) {}
+    }
+    if (mounted) setState(() => _cached = cached);
+  }
+
+  Future<void> _open(
+      {bool forceDownload = false, bool unseen = false}) async {
     if (_busy) return;
     _lastUnseen = unseen;
     setState(() {
@@ -16792,49 +16882,56 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
       _errorEn = null;
     });
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      // আগে download করা pack file (offline, সঙ্গে সঙ্গে);
-      // তারপর পুরনো prefs cache। বড় pack (SSC ~2MB) prefs-এ
-      // লিখতে গিয়ে ব্যর্থ হয়ে PERR হতো (akter ২০২৬-১২-২৫
-      // screenshot) — prefs-এ আর বড় pack লেখা হয় না।
-      String? json = forceDownload
-          ? null
-          : await AuthController.instance.readDownloadedPackFile(_destName);
-      if (json == null || await compute(passageCountInJson, json) == 0) {
-        json = forceDownload
-            ? null
-            : prefs.getString(
+      String? json;
+      if (!forceDownload) {
+        json = _passageMemoryCache[_destName];
+        if (await _countSafe(json) == 0) {
+          try {
+            json = await AuthController.instance
+                .readDownloadedPackFile(_destName)
+                .timeout(const Duration(seconds: 5));
+          } catch (_) {
+            json = null;
+          }
+        }
+        if (await _countSafe(json) == 0) {
+          // পুরনো prefs cache শুধু শেষ চেষ্টা; ব্যর্থ হলে
+          // download-ই হবে, PERR নয়।
+          try {
+            final SharedPreferences prefs =
+                await SharedPreferences.getInstance()
+                    .timeout(const Duration(seconds: 5));
+            json = prefs.getString(
                 _passageCacheKey(widget.classNo, widget.subject));
+          } catch (_) {
+            json = null;
+          }
+        }
+        if (await _countSafe(json) == 0) json = null;
       }
-      if (json != null && await compute(passageCountInJson, json) == 0) {
-        json = null;
-      }
-      if (json == null || forceDownload) {
+      if (json == null) {
         json = mounted
-            ? await showFilePackDownloading<String?>(
+            ? await showFilePackDownloading<String>(
                 context,
                 tr('Passage', 'Passages'),
-                (PackDownloadProgress onProgress) => downloadPassagePack(
-                    widget.classNo, widget.subject,
-                    onProgress: onProgress),
+                (PackDownloadProgress onProgress) =>
+                    _downloadDirect(onProgress),
               )
-            : await downloadPassagePack(widget.classNo, widget.subject);
-        if (json == null || json.isEmpty) throw Exception('empty');
-        final int passageCount;
-        try {
-          passageCount = await compute(passageCountInJson, json);
-        } catch (_) {
-          throw StateError('DL-PARSE');
-        }
-        if (passageCount == 0) throw Exception('empty');
-        // Engine pack file-এই সেভ করেছে (mobile); web-এ
-        // memory cache। পুরনো বড় prefs string থাকলে মুছে
-        // prefs হালকা করা — cache সেভ ব্যর্থ হলেও passage
-        // খুলবে, PERR দিয়ে আটকানো নয়।
-        try {
-          await prefs.remove(
-              _passageCacheKey(widget.classNo, widget.subject));
-        } catch (_) {}
+            : await _downloadDirect(null);
+        _passageMemoryCache[_destName] = json;
+        // Offline-এর জন্য pack file-এ সেভ background-এ;
+        // সেভ ব্যর্থ হলেও passage এখনই খুলবে।
+        unawaited(() async {
+          try {
+            if (packFilesSupported) {
+              await writePackFileAtomic(_destName, json!);
+            }
+            final SharedPreferences prefs =
+                await SharedPreferences.getInstance();
+            await prefs.remove(
+                _passageCacheKey(widget.classNo, widget.subject));
+          } catch (_) {}
+        }());
         if (mounted) setState(() => _cached = true);
       }
       if (!mounted) return;
@@ -16849,14 +16946,13 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
       ));
     } catch (e) {
       if (mounted) {
-        final (String code, String bn, String en) = passagePackErrorInfo(e);
+        final (String code, String bn, String en) =
+            passagePackErrorInfo(e);
         setState(() {
           _errorCode = code;
           _errorBn = bn;
           _errorEn = en;
         });
-        // একটাই error জায়গা (নিচের row + Retry); snackbar-এ
-        // একই PERR আবার নয় (akter screenshot)।
       }
     } finally {
       if (mounted) setState(() => _busy = false);
