@@ -2546,12 +2546,12 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       setState(() => _working = false);
       await savePdfBytes(context, bytes: bytes, filename: _omrFilename);
       if (mounted) Navigator.of(context).pop();
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           _working = false;
-          _error = tr('PDF বানানো যায়নি — আবার চেষ্টা করো',
-              'Could not make the PDF — please try again');
+          _error = tr('PDF বানানো যায়নি — আবার চেষ্টা করো (OMR-${e.runtimeType})',
+              'Could not make the PDF — please try again (OMR-${e.runtimeType})');
         });
       }
     }

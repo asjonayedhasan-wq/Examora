@@ -3468,8 +3468,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
             ? tr(
                 'লগইন session-এর সমস্যায় download হয়নি। Logout করে আবার Login করে চেষ্টা করো।',
                 'Download failed because of a login session problem. Log out, log in again and retry.')
-            : tr('অধ্যায় download হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো।',
-                'Chapter download failed — check internet and retry.')),
+            : tr(
+                'অধ্যায় download হয়নি — আবার চেষ্টা করো। (${e is PackDownloadException ? '${e.kind} ${e.detail}' : e.runtimeType})',
+                'Chapter download failed — retry. (${e is PackDownloadException ? '${e.kind} ${e.detail}' : e.runtimeType})')),
       ));
     } finally {
       if (mounted) setState(() => _downloadingChapter = false);
@@ -10404,7 +10405,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       // পুরো বিষয় download নয় (akter, ২০২৬-১২-২২): অধ্যায়
       // বাছা থাকলে শুধু ওই অধ্যায় download-এর প্রস্তাব
       // (percentসহ), নাহলে database থেকে পেজ ধরে pool আসবে।
-      if (chapter.isNotEmpty &&
+      if (false && chapter.isNotEmpty &&
           !Store.instance.isChapterDownloaded(classNo, subject, chapter)) {
         final bool? want = await showDialog<bool>(
           context: context,

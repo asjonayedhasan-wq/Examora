@@ -306,8 +306,9 @@ List<int> visibleClassNos(int wantClassNo) {
 /// ২০২৬-১২-২২: download popup -> সব অধ্যায়ে 'Download করলেই
 /// প্রশ্ন আসবে' -> মোট ০টি -> আবার download, loop)।
 class PackDownloadException implements Exception {
-  const PackDownloadException(this.kind);
+  const PackDownloadException(this.kind, [this.detail = '']);
   final String kind; // session | empty | network
+  final String detail;
   @override
   String toString() => 'PackDownloadException($kind)';
 }
@@ -2983,14 +2984,83 @@ class AuthController extends ChangeNotifier {
   /// অধ্যায় download (শুধু অধ্যায় ধরে, বিষয় ধরে নয় —
   /// akter ২০২৬-১২-২২): percent packProgress-এ আসে,
   /// শেষ হলে অধ্যায় offline marker বসে।
+  /// Chapter download via the SAME page RPC that loads the
+  /// question list (proven working on phone: list loads, total
+  /// shows). The separate pack query timed out server-side
+  /// (akter 2026-12-25 screenshot: total 1347, download failed
+  /// while questions loaded). Pages fetched 4-parallel, merged
+  /// once, progress reported.
+  Future<int> _downloadChapterViaPages(
+      int classNo, String subject, String chapter,
+      {String division = ''}) async {
+    await Store.instance.load();
+    final Set<String> sources = _defaultPageSources(classNo, subject);
+    Future<QuestionPageResult> page(int pg) => fetchQuestionPage(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          chapter: chapter,
+          sources: sources,
+          type: '',
+          boards: const <String>{},
+          year: '',
+          search: '',
+          page: pg,
+        );
+    final QuestionPageResult first = await page(1);
+    if (first.total <= 0 || first.questions.isEmpty) {
+      throw const PackDownloadException('empty', 'D0');
+    }
+    final int pages = questionPageCount(first.total);
+    final Map<String, Question> byId = <String, Question>{
+      for (final Question q in first.questions) q.id: q,
+    };
+    packProgress.value = (byId.length, first.total);
+    packDownloaded.value = byId.length;
+    for (int start = 2; start <= pages; start += 4) {
+      final List<int> batch = <int>[
+        for (int pg = start; pg < start + 4 && pg <= pages; pg++) pg,
+      ];
+      final List<QuestionPageResult> results =
+          await Future.wait<QuestionPageResult>(batch.map(page));
+      for (final QuestionPageResult r in results) {
+        for (final Question q in r.questions) {
+          byId[q.id] = q;
+        }
+      }
+      packProgress.value = (byId.length, first.total);
+      packDownloaded.value = byId.length;
+    }
+    final List<Question> all = byId.values.toList();
+    await Store.instance.mergeRemotePack(
+        all, await _tombstonesSafe(),
+        subjectPack: true);
+    notifyListeners();
+    packProgress.value = (all.length, first.total);
+    return all.length;
+  }
+
   Future<int> downloadChapter(
     int classNo,
     String subject,
     String chapter, {
     String division = '',
   }) async {
-    final int n = await downloadPack(classNo, subject,
-        division: division, chapter: chapter);
+    int n;
+    try {
+      n = await _downloadChapterViaPages(classNo, subject, chapter,
+          division: division);
+    } catch (e) {
+      if (e is PackDownloadException && e.kind == 'session') rethrow;
+      try {
+        n = await downloadPack(classNo, subject,
+            division: division, chapter: chapter);
+      } catch (e2) {
+        throw PackDownloadException(
+            e2 is PackDownloadException ? e2.kind : 'network',
+            'D1:${e.runtimeType} D2:${e2.runtimeType}');
+      }
+    }
     if (n > 0 || Store.instance.hasSubjectQuestions(classNo, subject)) {
       await Store.instance.markChapterDownloaded(classNo, subject, chapter);
     }
