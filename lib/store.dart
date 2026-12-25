@@ -559,6 +559,7 @@ class Store extends ChangeNotifier {
     try {
       for (final String key in prefs.getKeys().toList()) {
         final bool regenerable = key == _remoteCacheKey ||
+            key.startsWith('passage_pack_') ||
             key.startsWith('examelia_pack_cache_v2_') ||
             (packFilesSupported &&
                 key.startsWith('examelia_chapter_pack_v1_'));
@@ -1762,7 +1763,18 @@ class Store extends ChangeNotifier {
       // এর মধ্যে নতুন persist শুরু হলে পুরনো encode লিখবে না।
       if (gen != _cachePersistGen) return;
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final bool ok = await prefs.setString(_remoteCacheKey, encoded);
+      bool ok;
+      if (packFilesSupported) {
+        // General cache pack file-এ (akter ২০২৬-১২-২৫:
+        // ~2MB prefs string লিখতে গিয়ে cache save ব্যর্থ +
+        // warning)। Prefs-এ শুধু ছোট marker/settings থাকে।
+        final (bool wrote, String _) =
+            await _writePack('remote_cache_v1.json', encoded);
+        ok = wrote;
+        if (ok) await prefs.remove(_remoteCacheKey);
+      } else {
+        ok = await prefs.setString(_remoteCacheKey, encoded);
+      }
       cacheSaveFailed.value = !ok;
     } catch (_) {
       // Cache ব্যর্থ হলে (web quota) নীরবে নয় — flag দিয়ে জানানো হয়।
@@ -2130,7 +2142,10 @@ class Store extends ChangeNotifier {
         _localQuestions = <Question>[];
       }
     }
-    final String? remoteRaw = prefs.getString(_remoteCacheKey);
+    String? remoteRaw = packFilesSupported
+        ? await readPackFile('remote_cache_v1.json')
+        : null;
+    remoteRaw ??= prefs.getString(_remoteCacheKey);
     if (remoteRaw != null && remoteRaw.length > 25 * 1024 * 1024) {
       // পুরনো giant cache decode করলে OOM — ফেলে দাও, বিষয়
       // খুললে pack download হবে।

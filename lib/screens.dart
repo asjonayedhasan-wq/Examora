@@ -7,7 +7,7 @@ import 'web_update_stub.dart'
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting, compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show
@@ -2514,16 +2514,12 @@ class _HomeTabState extends State<HomeTab> {
           );
         }
 
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 980),
-            child: RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                cacheExtent: 600,
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                children: <Widget>[
+        // Lazy builder (akter ২০২৬-১২-২৫ Home scroll আটকে
+        // যাওয়া): আগে non-builder ListView-তে Store/Auth-এর
+        // প্রতি notify-তে সব Home card আবার build/layout হতো,
+        // cacheExtent 600-এ off-screen card-ও। এখন visible+
+        // ছোট cache-ই build হয়, scroll-এ rebuild আটকায় না।
+        final List<Widget> homeItems = <Widget>[
                   // স্বাগতম কার্ড
                   Container(
                     padding: const EdgeInsets.all(18),
@@ -2721,7 +2717,20 @@ class _HomeTabState extends State<HomeTab> {
                   // Download centre Home-এ নয়, পরিচালনার ভেতরে
                   // (akter, ২০২৬-১২-২৫) — Home হালকা থাকে,
                   // ওর data খুললেই background-এ load হয়।
-                ],
+        ];
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(
+                    parent: ClampingScrollPhysics()),
+                cacheExtent: 250,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                itemCount: homeItems.length,
+                itemBuilder: (BuildContext context, int i) =>
+                    RepaintBoundary(child: homeItems[i]),
               ),
             ),
           ),
@@ -3386,16 +3395,13 @@ class _CacheSaveWarning extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: Store.instance.cacheSaveFailed,
       builder: (BuildContext c, bool failed, Widget? _) => failed
-          ? Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                  color: kAmberSoft,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: kAmber)),
-              child: Text(tr(
-                  'সতর্কতা: offline cache সেভ হয়নি — ইন্টারনেট ছাড়া প্রশ্ন নাও থাকতে পারে।',
-                  'Warning: offline cache could not be saved — questions may not be available offline.')),
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                tr('Offline cache সেভ হয়নি — internet থাকলে সব চলবে।',
+                    'Offline cache not saved — everything works with internet.'),
+                style: TextStyle(color: kMuted, fontSize: 12),
+              ),
             )
           : const SizedBox.shrink(),
     );
@@ -15731,7 +15737,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                 padding: const EdgeInsets.all(16),
                 // কম cacheExtent: tap-এর সময় পর্দার বাইরের
                 // অনেক MathText card build-এর চাপ নয়।
-                cacheExtent: 400,
+                cacheExtent: 250,
                 itemCount: _flatItems.length,
                 itemBuilder: (BuildContext context, int index) {
                   final (
@@ -16603,6 +16609,11 @@ List<Map<dynamic, dynamic>> _parsePassages(String json) {
   return const <Map<dynamic, dynamic>>[];
 }
 
+/// বড় passage pack (SSC ~2MB) UI thread-এ parse নয় —
+/// compute isolate-এ শুধু count যাচাই (akter slowness audit)।
+int passageCountInJson(String json) =>
+    _parsePassages(json).where(_hasPassageText).length;
+
 final Map<int, List<Map<dynamic, dynamic>>> _passageCache =
     <int, List<Map<dynamic, dynamic>>>{};
 
@@ -16757,10 +16768,17 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
     _checkCache();
   }
 
+  String get _destName =>
+      'passage_${passagePackPath(widget.classNo, widget.subject).replaceAll('/', '_')}';
+
   Future<void> _checkCache() async {
+    // Cache আসল ঘর download করা pack file (engine-এর dest);
+    // পুরনো prefs string থাকলেও cached ধরা হবে।
+    final String? fileJson =
+        await AuthController.instance.readDownloadedPackFile(_destName);
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    setState(() => _cached =
+    setState(() => _cached = (fileJson != null && fileJson.isNotEmpty) ||
         prefs.containsKey(_passageCacheKey(widget.classNo, widget.subject)));
   }
 
@@ -16775,9 +16793,20 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
     });
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      String? json =
-          prefs.getString(_passageCacheKey(widget.classNo, widget.subject));
-      if (json != null && !forceDownload && _passagesCached(json).isEmpty) {
+      // আগে download করা pack file (offline, সঙ্গে সঙ্গে);
+      // তারপর পুরনো prefs cache। বড় pack (SSC ~2MB) prefs-এ
+      // লিখতে গিয়ে ব্যর্থ হয়ে PERR হতো (akter ২০২৬-১২-২৫
+      // screenshot) — prefs-এ আর বড় pack লেখা হয় না।
+      String? json = forceDownload
+          ? null
+          : await AuthController.instance.readDownloadedPackFile(_destName);
+      if (json == null || await compute(passageCountInJson, json) == 0) {
+        json = forceDownload
+            ? null
+            : prefs.getString(
+                _passageCacheKey(widget.classNo, widget.subject));
+      }
+      if (json != null && await compute(passageCountInJson, json) == 0) {
         json = null;
       }
       if (json == null || forceDownload) {
@@ -16791,11 +16820,21 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
               )
             : await downloadPassagePack(widget.classNo, widget.subject);
         if (json == null || json.isEmpty) throw Exception('empty');
-        jsonDecode(json);
-        if (_passagesCached(json).isEmpty) throw Exception('empty');
-        final bool saved = await prefs.setString(
-            _passageCacheKey(widget.classNo, widget.subject), json);
-        if (!saved) throw Exception('cache save failed');
+        final int passageCount;
+        try {
+          passageCount = await compute(passageCountInJson, json);
+        } catch (_) {
+          throw StateError('DL-PARSE');
+        }
+        if (passageCount == 0) throw Exception('empty');
+        // Engine pack file-এই সেভ করেছে (mobile); web-এ
+        // memory cache। পুরনো বড় prefs string থাকলে মুছে
+        // prefs হালকা করা — cache সেভ ব্যর্থ হলেও passage
+        // খুলবে, PERR দিয়ে আটকানো নয়।
+        try {
+          await prefs.remove(
+              _passageCacheKey(widget.classNo, widget.subject));
+        } catch (_) {}
         if (mounted) setState(() => _cached = true);
       }
       if (!mounted) return;
@@ -16816,8 +16855,8 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
           _errorBn = bn;
           _errorEn = en;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${tr(bn, en)} ($code)')));
+        // একটাই error জায়গা (নিচের row + Retry); snackbar-এ
+        // একই PERR আবার নয় (akter screenshot)।
       }
     } finally {
       if (mounted) setState(() => _busy = false);

@@ -1377,6 +1377,42 @@ String resolveEnglishTopicChapter(
   }
   if (exact != null) return exact;
   if (prefix != null) return prefix;
+  // Alias: import-এ chapter নাম ভিন্ন আকারে থাকলেও section
+  // item-এ প্রশ্ন আসবে (akter ২০২৬-১২-২৫: 'Poems (Q.8)',
+  // 'Stories (Q.9)', 'Matching (Q.6)' জাতীয় নাম)। চিহ্ন/space
+  // বাদ দিয়ে মেলানো হয়, যাতে Q.8 = Q8 = q 8 একই হয়।
+  String norm(String x) =>
+      x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0980-\u09ff]'), '');
+  final String wantNorm = norm(want);
+  final List<String> aliases = <String>[
+    wantNorm,
+    ...topic.keywords.map(norm),
+    if (wantNorm.contains('matching')) ...<String>['matching', 'q6'],
+    if (wantNorm.contains('rearrang')) ...<String>['rearrang', 'q7'],
+    if (wantNorm.contains('cloze') && wantNorm.contains('without'))
+      ...<String>['clozewithout', 'gapfillingwithout', 'withoutclues'],
+    if (wantNorm.contains('cloze') && !wantNorm.contains('without'))
+      ...<String>['clozewith', 'gapfillingwith', 'withclues'],
+    if (wantNorm.contains('poem')) ...<String>['poems', 'q8'],
+    if (wantNorm.contains('stor')) ...<String>['stories', 'q9'],
+  ].where((String a) => a.length >= 2).toList();
+  String? aliasHit;
+  for (final String ch in availableChapters) {
+    final String chNorm = norm(ch);
+    // Cloze with/without আলাদা রাখা: without-এর chapter
+    // with-এর item-এ আসবে না, উল্টোটাও নয়।
+    if (wantNorm.contains('cloze')) {
+      final bool wantWithout = wantNorm.contains('without');
+      if (chNorm.contains('without') != wantWithout &&
+          chNorm.contains('cloze')) {
+        continue;
+      }
+    }
+    if (aliases.any((String a) => chNorm.contains(a))) {
+      if (aliasHit == null || ch.length < aliasHit.length) aliasHit = ch;
+    }
+  }
+  if (aliasHit != null) return aliasHit;
   final List<String> kws = <String>[
     ...topic.keywords,
     want.toLowerCase(),
@@ -1437,6 +1473,20 @@ String resolveEnglishTopicChapter(
       'PEMPTY',
       'Passage pack ফাঁকা/ভাঙা এসেছে (PEMPTY) — ঠিক JSON আবার upload করতে হবে।',
       'The passage pack arrived empty/broken (PEMPTY) — the JSON needs re-uploading.'
+    );
+  }
+  if (msg.contains('DL-PARSE') || error is FormatException) {
+    return (
+      'PPARSE',
+      'Passage pack পড়া যায়নি (PPARSE) — Retry চাপলে নতুন করে download হবে।',
+      'The passage pack could not be read (PPARSE) — tap Retry to download it again.'
+    );
+  }
+  if (msg.contains('DL-SAVE') || low.contains('cache save')) {
+    return (
+      'PSAVE',
+      'Passage ফোনে সেভ হয়নি (PSAVE) — জায়গা দেখে Retry করো।',
+      'Passages could not be saved on the phone (PSAVE) — check space and retry.'
     );
   }
   if (msg.contains('DL-HTTP-')) {
