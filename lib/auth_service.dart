@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
@@ -238,6 +239,15 @@ String? genericChapterPrefix(String chapter) {
 
 bool packSessionUsable({required bool hasSession, required bool isExpired}) =>
     hasSession && !isExpired;
+
+/// Pack RPC প্রথম page-এ খালি list দিলে সেটা "বিষয় ফাঁকা"
+/// প্রমাণ নয় (akter, ২০২৬-১২-২৫: author পুরো-class download-এ
+/// সব subject 0%-এ failed, অথচ সাধারণ অধ্যায় download চলছিল)।
+/// RPC-র auth/RLS/filter-এ ০ এলে direct table query-তেই
+/// যাচাই হবে — অধ্যায় download-এর প্রমাণিত পথ। মাঝপথের
+/// page (afterId আছে) খালি মানেই সত্যিই শেষ।
+bool packRpcEmptyNeedsDirectFallback(Object? res, String afterId) =>
+    res is List && res.isEmpty && afterId.isEmpty;
 
 /// উপ-অধ্যায় SQL (examelia-subchapter-run-once.sql) চালানোর
 /// আগের অবস্থা চেনা: column-ই নেই (PGRST204/42703/schema
@@ -3360,10 +3370,21 @@ class AuthController extends ChangeNotifier {
       rethrow;
     } on DownloadPausedException {
       rethrow;
+    } on PlatformException catch (e) {
+      // শুধু 'PlatformException' নয় — code+messageসহ,
+      // screenshot দেখেই কারণ বোঝা যাবে।
+      final String msg = (e.message ?? '').trim();
+      throw StateError(
+          'DL-PLATFORM-${e.code}${msg.isEmpty ? '' : ': $msg'}');
     } on PackDownloadException catch (e) {
       if (e.kind == 'network' || _isNetworkError(e)) {
         throw const DownloadNetworkException('DL-NET');
       }
+      // Screenshot-এ পড়া যায় এমন স্পষ্ট code: session মানে
+      // login session মেয়াদ শেষ (আবার login লাগতে পারে),
+      // empty মানে server-এ ওই বিষয়ে প্রশ্ন মেলেনি।
+      if (e.kind == 'session') throw StateError('DL-SESSION');
+      if (e.kind == 'empty') throw StateError('DL-EMPTY');
       // Code সংরক্ষণ: caller/UI আসল কারণ দেখবে, raw error নয়।
       throw StateError('${e.kind}:${e.detail}');
     } catch (e) {
@@ -3482,8 +3503,26 @@ class AuthController extends ChangeNotifier {
   Future<void> _downloadSubjectDbUnit(
       DownloadUnit unit, DownloadProgressSink sink) async {
     sink.throwIfStopped();
-    final int n = await downloadPack(unit.classNo, unit.subject,
-        division: unit.division);
+    // Database পথের আসল progress engine-এ: percent 0%-এ
+    // আটকে থেকে হঠাৎ শেষ নয়, প্রশ্ন আসার সঙ্গে সঙ্গে বাড়বে।
+    void forward() {
+      final (int done, int total) = packProgress.value;
+      if (total > 0) {
+        sink.report(doneQuestions: done, totalQuestions: total);
+      } else if (done > 0) {
+        sink.report(doneQuestions: done);
+      }
+    }
+
+    packProgress.addListener(forward);
+    final int n;
+    try {
+      n = await downloadPack(unit.classNo, unit.subject,
+          division: unit.division);
+    } finally {
+      packProgress.removeListener(forward);
+    }
+    sink.throwIfStopped();
     if (n <= 0) throw StateError('DL-EMPTY');
     final List<Question> questions =
         Store.instance.questionsForSubject(unit.classNo, unit.subject);
@@ -4006,6 +4045,26 @@ class AuthController extends ChangeNotifier {
           await _db.auth.refreshSession().timeout(const Duration(seconds: 10));
         } catch (_) {}
         session = _db.auth.currentSession;
+        if (!packSessionUsable(
+          hasSession: session != null,
+          isExpired: session?.isExpired ?? true,
+        )) {
+          // Refresh ব্যর্থ হলে stored backup session থেকে
+          // recover করে আবার refresh (author login-এ cached
+          // Home খুললেও মেয়াদ-শেষ session-এ download-এর সব
+          // subject failed হতো; সাধারণ login-এর টাটকা
+          // session-এ অধ্যায় download চলত)।
+          await _recoverSession();
+          for (int i = 0; i < 20 && _recovering; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+          }
+          try {
+            await _db.auth
+                .refreshSession()
+                .timeout(const Duration(seconds: 10));
+          } catch (_) {}
+          session = _db.auth.currentSession;
+        }
       }
       return packSessionUsable(
         hasSession: session != null,
@@ -4134,11 +4193,13 @@ class AuthController extends ChangeNotifier {
           }
         }
         if (res is List<dynamic> &&
-            !(res.isEmpty && chapterFilter.isNotEmpty && afterId.isEmpty)) {
+            !packRpcEmptyNeedsDirectFallback(res, afterId)) {
           return res;
         }
-        // পুরনো RPC-র হুবহু অধ্যায় মিলে ০ এলে direct query-তে
-        // সীমানা-prefix মিল (সাধারণ অধ্যায় নামের জন্য)।
+        // RPC প্রথম page-এ ০ দিলে direct query-তে যাচাই
+        // (অধ্যায়/পুরো-বিষয় দুটোতেই): RPC-র ০ মানেই বিষয়
+        // ফাঁকা নয় — এটাই পুরো-class download সব subject-এ
+        // 0%-এ failed হওয়ার পথ ছিল, direct চেষ্টাই হতো না।
         if (res is! List<dynamic>) _packRpcUsable = false;
       } catch (e) {
         // শুধু নতুন param নেই + filter আছে: direct query-তে
@@ -4419,7 +4480,18 @@ class AuthController extends ChangeNotifier {
     final List<String> subjects = _subjectVariants(subject);
     final List<String>? divisions =
         packDivisionsFor(classNo, subject, division);
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    // Legacy prefs platform channel ব্যর্থ হলেও (author
+    // ফোনে PlatformException, ২০২৬-১২-২৫: পুরো-class-এর
+    // সব subject failed, অধ্যায় download চলছিল) download
+    // আটকাবে না — cursor/stamp শুধু সুবিধা, আসল data
+    // pack file-এ। এই getInstance-ই class পথে একমাত্র
+    // uncaught platform call ছিল।
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      prefs = null;
+    }
     final String cursorKey = '$classNo|$division|$subject';
     // আংশিক download থাকলে সেখান থেকে resume (পুরো বিষয়ের
     // download-এই; chapter-only download-এ cursor নয়)।
@@ -4431,7 +4503,8 @@ class AuthController extends ChangeNotifier {
     int alreadyFetched = 0;
     if (chapter.isEmpty &&
         !Store.instance.isSubjectDownloaded(classNo, subject)) {
-      final Map<String, dynamic> cursors = await _packCursors(prefs);
+      final Map<String, dynamic> cursors =
+          prefs == null ? <String, dynamic>{} : await _packCursors(prefs);
       final dynamic saved = cursors[cursorKey];
       if (saved is Map) {
         lastId = (saved['id'] ?? '').toString();
@@ -4497,11 +4570,24 @@ cq = cq.eq('chapter', chapter);
     // হলেই save, percent মোট count ধরে। অধ্যায়ের নাম না
     // মিললে/কিছু না এলে পুরো-subject, তারপর division ছাড়া
     // fallback। Resume cursor থাকলে পুরো-subject ordering-ই।
-    final List<String> knownChapters = chapter.isEmpty
+    // অধ্যায়-stage শুধু আসল বইয়ের অধ্যায় তালিকা থাকলেই।
+    // chaptersWithRemote-এর generic fallback ('অধ্যায় ১..১২')
+    // Class 1-এর মতো lesson-নামের বিষয়ে প্রতিটা generic
+    // নামে exact+regex+RPC query চালিয়ে সব ০ আনত — পুরো
+    // class download-এ প্রতি subject-এ এই অকেজো ঘূর্ণি
+    // (akter, ২০২৬-১২-২৫)। আসল তালিকা না থাকলে সরাসরি
+    // পুরো-বিষয় keyset পথ।
+    final bool hasRealChapterList =
+        subjectChapters['$subject|${normalizeClassNo(classNo)}'] != null ||
+            (normalizeClassNo(classNo) == 13 &&
+                subjectChapters['$subject|11'] != null) ||
+            (normalizeClassNo(classNo) == 11 &&
+                subjectChapters['$subject|13'] != null);
+    final List<String> stageChapterList = chapter.isEmpty && hasRealChapterList
         ? Store.instance.chaptersWithRemote(subject, classNo)
         : <String>[];
     final List<int> stageSeq =
-        (chapter.isEmpty && alreadyFetched == 0 && knownChapters.isNotEmpty)
+        (chapter.isEmpty && alreadyFetched == 0 && stageChapterList.isNotEmpty)
             ? <int>[2, 0, 1]
             : <int>[0, 1, 2];
     int stagePos = 0;
@@ -4511,7 +4597,7 @@ cq = cq.eq('chapter', chapter);
     int stageChapterIdx = 0;
     bool sessionRefreshed = false;
     if (stage == 2) {
-      stageChapters = knownChapters;
+      stageChapters = stageChapterList;
       chapterFilter = stageChapters.first;
       pageSize = 200;
     }
@@ -4523,7 +4609,7 @@ cq = cq.eq('chapter', chapter);
       lastId = '';
       pageSize = 200;
       if (stage == 2) {
-        stageChapters = knownChapters;
+        stageChapters = stageChapterList;
         stageChapterIdx = 0;
         if (stageChapters.isEmpty) return advanceStage();
         chapterFilter = stageChapters.first;
@@ -4595,7 +4681,7 @@ cq = cq.eq('chapter', chapter);
         }
         notifyListeners();
       }
-      if (chapter.isEmpty && stage != 2) {
+      if (chapter.isEmpty && stage != 2 && prefs != null) {
         await _savePackCursor(prefs, cursorKey, markComplete ? '' : lastId,
             alreadyFetched + fetched);
       }
@@ -4724,6 +4810,7 @@ cq = cq.eq('chapter', chapter);
     // mark করবে না।
     if (!markComplete || alreadyFetched + fetched == 0) return fetched;
     try {
+      if (prefs == null) return fetched;
       final Map<String, dynamic> stamps = <String, dynamic>{};
       final String? raw = prefs.getString(_packStampKey);
       if (raw != null && raw.isNotEmpty) {
@@ -5956,14 +6043,27 @@ cq = cq.eq('chapter', chapter);
   Future<Map<int, Map<String, dynamic>>> loadPeriodicOverrides() async {
     Map<int, Map<String, dynamic>> cached =
         <int, Map<String, dynamic>>{};
+    // প্রথমবার খুললেই override ফোনে স্থায়ী file-এ cache
+    // (akter, ২০২৬-১২-২৫): পরে airplane mode-এও table+
+    // list+edit চলবে, আলাদা offline download লাগবে না।
+    // Legacy prefs শুধু fallback — বড় prefs-এ platform
+    // ব্যর্থ হলেও file cache থাকবে।
     try {
-      final SharedPreferences prefs =
-          await SharedPreferences.getInstance();
-      final String? raw = prefs.getString(_periodicOverridesCacheKey);
-      if (raw != null && raw.isNotEmpty) {
-        cached = _parsePeriodicOverrides(jsonDecode(raw));
+      final String? fileRaw = await readPackFile('periodic_overrides.json');
+      if (fileRaw != null && fileRaw.isNotEmpty) {
+        cached = _parsePeriodicOverrides(jsonDecode(fileRaw));
       }
     } catch (_) {}
+    if (cached.isEmpty) {
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        final String? raw = prefs.getString(_periodicOverridesCacheKey);
+        if (raw != null && raw.isNotEmpty) {
+          cached = _parsePeriodicOverrides(jsonDecode(raw));
+        }
+      } catch (_) {}
+    }
     try {
       final http.Response res = await http.get(
         Uri.parse(
@@ -5974,6 +6074,10 @@ cq = cq.eq('chapter', chapter);
         final Object? decoded = jsonDecode(utf8.decode(res.bodyBytes));
         final Map<int, Map<String, dynamic>> fresh =
             _parsePeriodicOverrides(decoded);
+        try {
+          await writePackFileAtomic(
+              'periodic_overrides.json', utf8.decode(res.bodyBytes));
+        } catch (_) {}
         try {
           final SharedPreferences prefs =
               await SharedPreferences.getInstance();
@@ -6020,6 +6124,9 @@ cq = cq.eq('chapter', chapter);
     } catch (e) {
       throw StateError('DL-PERIODIC-UPLOAD-${e.runtimeType}');
     }
+    try {
+      await writePackFileAtomic('periodic_overrides.json', raw);
+    } catch (_) {}
     try {
       final SharedPreferences prefs =
           await SharedPreferences.getInstance();

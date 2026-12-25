@@ -269,6 +269,16 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
           final bool updateAvailable =
               downloaded && plan != null && plan.mode.isNotEmpty;
           final bool running = job != null && job.isRunning;
+          String firstError = 'DL-FAILED';
+          if (job != null) {
+            for (final DownloadUnit u in job.units) {
+              if (u.state == DownloadUnitState.failed &&
+                  u.lastError.isNotEmpty) {
+                firstError = u.lastError;
+                break;
+              }
+            }
+          }
           return Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -312,8 +322,8 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
                                 '${job.percent}% · paused')
                             : job.state == DownloadJobState.failed
                                 ? tr(
-                                    '${numStr(job.percent)}% · ${numStr(job.failedUnits)}টা বিষয় হয়নি — আবার চেষ্টা করো',
-                                    '${job.percent}% · ${job.failedUnits} subjects failed — retry')
+                                    '${numStr(job.percent)}% · ${numStr(job.failedUnits)}টা বিষয় হয়নি — আবার চেষ্টা করো ($firstError)',
+                                    '${job.percent}% · ${job.failedUnits} subjects failed — retry ($firstError)')
                                 : tr(
                                     '${numStr(job.percent)}% · ${numStr(job.doneQuestions)}/${numStr(job.totalQuestions)}টি প্রশ্ন · ${_mbText(job.doneBytes)}/${_mbText(job.totalBytes)}',
                                     '${job.percent}% · ${job.doneQuestions}/${job.totalQuestions} questions · ${_mbText(job.doneBytes)}/${_mbText(job.totalBytes)}'),
@@ -348,8 +358,12 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: <Widget>[
+                    // Failed/paused/waiting job-এ একটাই কাজ:
+                    // Resume। Download+Resume একসঙ্গে নয়।
                     if (!running &&
-                        job?.state != DownloadJobState.paused)
+                        job?.state != DownloadJobState.paused &&
+                        job?.state != DownloadJobState.failed &&
+                        job?.state != DownloadJobState.waitingNetwork)
                       ElevatedButton.icon(
                         onPressed: () => _startDownload(classNo, totalB),
                         icon: const Icon(Icons.download_outlined, size: 18),
@@ -373,7 +387,9 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
                         child: Text(
                             job!.state == DownloadJobState.waitingNetwork
                                 ? tr('এখনই চেষ্টা করো', 'Try now')
-                                : tr('আবার চালাও', 'Resume')),
+                                : job.state == DownloadJobState.failed
+                                    ? tr('আবার চেষ্টা করো', 'Retry')
+                                    : tr('আবার চালাও', 'Resume')),
                       ),
                     if (running || job?.state == DownloadJobState.paused)
                       OutlinedButton(
@@ -391,6 +407,10 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
                 ),
                 if (job != null && job.units.length > 1)
                   ExpansionTile(
+                    // Failed হলে নিজে খুলে থাকবে: কোন subject
+                    // কোন code-এ আটকাল screenshot-এই দেখা যাবে।
+                    initiallyExpanded:
+                        job.state == DownloadJobState.failed,
                     tilePadding: EdgeInsets.zero,
                     title: Text(
                         tr('বিষয় ধরে অবস্থা (${numStr(job.doneUnits)}/${numStr(job.units.length)})',
@@ -2662,8 +2682,6 @@ class _HomeTabState extends State<HomeTab> {
                     padding: EdgeInsets.fromLTRB(16, 12, 16, 2),
                     child: PeriodicTableCard(),
                   ),
-                  // Author-only Download মেনু (akter, ২০২৬-১২-২৫)
-                  authorDownloadButton(context),
                   // Website থেকে মোবাইলে app download (akter,
                   // ২০২৬-১২-২৪): web Home-এ এই card, app-এর
                   // ভেতরে দেখায় না।
@@ -2727,6 +2745,10 @@ class _HomeTabState extends State<HomeTab> {
                         style: TextStyle(color: kMuted, height: 1.5),
                       ),
                     ),
+                  // Author-only Download মেনু Home-এর একদম
+                  // নিচে, সাম্প্রতিক সেটেরও পরে, সবার শেষে
+                  // (akter, ২০২৬-১২-২৫)।
+                  authorDownloadButton(context),
                 ],
               ),
             ),

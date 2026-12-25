@@ -11,7 +11,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
 import 'auth_service.dart';
+import 'paper_pdf.dart' show savePdfBytes;
 import 'i18n.dart';
 import 'theme.dart';
 
@@ -37,10 +41,28 @@ class _El {
 /// Cell-এর round figure ভর (testable): edit না হলে Cl=35.5,
 /// Cu=63.5 (SSC বই); edit হলে edited mass থেকেই round
 /// figure (.5 থাকলে .5-ই দেখাবে)।
+/// Pinch zoom range: initial fit = scale 1, তাই min তার
+/// অনেক নিচে — zoom in-এর পর pinch out-এ পুরো সারণী
+/// আবার ছোট হয়ে ফিরবে (আগে min 0.8 + boundary-তে
+/// আটকে যেত, akter ২০২৬-১২-২৫)।
+const double periodicMinScale = 0.3;
+const double periodicMaxScale = 6;
+
 String periodicCellMassLabel(String sym, double mass,
     {bool edited = false}) {
-  if (!edited && sym == 'Cl') return '35.5';
-  if (!edited && sym == 'Cu') return '63.5';
+  if (edited) {
+    // Edit করা ভর cell-এ হুবহু দেখাবে — round করলে
+    // 55.845→55.85 বদল cell-এ বোঝাই যেত না (list-এ
+    // দেখা যেত, cell-এ নয় — akter ২০২৬-১২-২৫)।
+    String t = mass.toStringAsFixed(3);
+    while (t.endsWith('0')) {
+      t = t.substring(0, t.length - 1);
+    }
+    if (t.endsWith('.')) t = t.substring(0, t.length - 1);
+    return t;
+  }
+  if (sym == 'Cl') return '35.5';
+  if (sym == 'Cu') return '63.5';
   final double frac = mass - mass.floorToDouble();
   if ((frac - 0.5).abs() < 0.001) {
     return mass.toStringAsFixed(1);
@@ -174,6 +196,125 @@ const List<_El> _elements = <_El>[
 ];
 
 int get periodicElementCount => _elements.length;
+
+/// পুরো পর্যায় সারণী landscape A4 PDF (akter,
+/// ২০২৬-১২-২৫): Candy Bright রঙ, square cell,
+/// পারমাণবিক সংখ্যা ওপর-বাঁ, round ভর ওপর-ডান, প্রতীক
+/// মাঝখানে, legendসহ; author override প্রতিফলিত হয়।
+/// Offline তৈরি হয় — কোনো network লাগে না।
+Future<List<int>> buildPeriodicTablePdfBytes(
+    Map<int, Map<String, dynamic>> overrides) async {
+  _El eff(_El e) {
+    final Map<String, dynamic>? o = overrides[e.z];
+    if (o == null) return e;
+    return e.copyWith(
+      mass: (o['mass'] as num?)?.toDouble(),
+      en: (o['en'] as String?)?.isNotEmpty == true ? o['en'] as String : null,
+      bn: (o['bn'] as String?)?.isNotEmpty == true ? o['bn'] as String : null,
+      group: (o['group'] as num?)?.toInt(),
+      period: (o['period'] as num?)?.toInt(),
+    );
+  }
+
+  final Map<String, _El> byPos = <String, _El>{
+    for (final _El raw in _elements)
+      '${raw.cat == 'lanthanide' ? 9 : raw.cat == 'actinide' ? 10 : eff(raw).period}-${eff(raw).group}':
+          eff(raw),
+  };
+  PdfColor pdfColor(Color c) => PdfColor.fromInt(c.toARGB32());
+  const double cell = 42;
+  pw.Widget cellWidget(_El? e, String placeholder) {
+    if (e == null) {
+      return pw.Container(
+        width: cell,
+        height: cell,
+        margin: const pw.EdgeInsets.all(1),
+        alignment: pw.Alignment.center,
+        child: placeholder.isEmpty
+            ? null
+            : pw.Text(placeholder,
+                style: pw.TextStyle(
+                    fontSize: 9, fontWeight: pw.FontWeight.bold)),
+      );
+    }
+    final pw.TextStyle corner = pw.TextStyle(
+        fontSize: 7, fontWeight: pw.FontWeight.bold);
+    return pw.Container(
+      width: cell,
+      height: cell,
+      margin: const pw.EdgeInsets.all(1),
+      decoration: pw.BoxDecoration(
+        color: pdfColor(_catColors[e.cat]!),
+        borderRadius: const pw.BorderRadius.all(pw.Radius.circular(2)),
+      ),
+      child: pw.Stack(children: <pw.Widget>[
+        pw.Positioned(
+            top: 2, left: 3, child: pw.Text('${e.z}', style: corner)),
+        pw.Positioned(
+            top: 2,
+            right: 3,
+            child: pw.Text(
+                periodicCellMassLabel(e.sym, e.mass,
+                    edited: overrides.containsKey(e.z)),
+                style: corner)),
+        pw.Center(
+            child: pw.Text(e.sym,
+                style: pw.TextStyle(
+                    fontSize: 15, fontWeight: pw.FontWeight.bold))),
+        pw.Positioned(
+            bottom: 2,
+            left: 1,
+            right: 1,
+            child: pw.Text(e.en,
+                textAlign: pw.TextAlign.center,
+                maxLines: 1,
+                style: const pw.TextStyle(fontSize: 5.5))),
+      ]),
+    );
+  }
+
+  final pw.Document doc = pw.Document(title: 'Periodic Table');
+  doc.addPage(pw.Page(
+    pageFormat: PdfPageFormat.a4.landscape,
+    margin: const pw.EdgeInsets.all(18),
+    build: (pw.Context ctx) => pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: <pw.Widget>[
+        pw.Text('Periodic Table',
+            style: pw.TextStyle(
+                fontSize: 20, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(height: 6),
+        pw.Wrap(spacing: 5, runSpacing: 4, children: <pw.Widget>[
+          for (final String cat in _catColors.keys)
+            pw.Container(
+              padding:
+                  const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: pw.BoxDecoration(
+                color: pdfColor(_catColors[cat]!),
+                borderRadius:
+                    const pw.BorderRadius.all(pw.Radius.circular(8)),
+              ),
+              child: pw.Text(_catNames(cat).$1,
+                  style: pw.TextStyle(
+                      fontSize: 8, fontWeight: pw.FontWeight.bold)),
+            ),
+        ]),
+        pw.SizedBox(height: 8),
+        for (final int row in <int>[1, 2, 3, 4, 5, 6, 7, 9, 10])
+          pw.Row(children: <pw.Widget>[
+            for (int g = 1; g <= 18; g++)
+              cellWidget(byPos['$row-$g'],
+                  (row == 6 && g == 3)
+                      ? '57-71'
+                      : (row == 7 && g == 3)
+                          ? '89-103'
+                          : ''),
+          ]),
+      ],
+    ),
+  ));
+  return doc.save();
+}
 
 // ইলেকট্রন বিন্যাস (item 6): Aufbau (Madelung) ক্রমে হিসাব,
 // তার ওপর প্রকৃত ground-state ব্যতিক্রমগুলো। Noble-gas
@@ -558,6 +699,31 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     }
   }
 
+  bool _pdfBusy = false;
+
+  /// সারণী PDF download (সব user, offline): ব্যর্থ হলে
+  /// codeসহ বার্তা — কখনো চুপচাপ নয়।
+  Future<void> _downloadPdf() async {
+    if (_pdfBusy) return;
+    setState(() => _pdfBusy = true);
+    try {
+      final List<int> bytes =
+          await buildPeriodicTablePdfBytes(_overrides);
+      if (!mounted) return;
+      await savePdfBytes(context,
+          bytes: Uint8List.fromList(bytes),
+          filename: 'examelia-periodic-table.pdf');
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'PDF download হয়নি — আবার চেষ্টা করো। (PT-DL-${e.runtimeType})',
+              'PDF download failed — retry. (PT-DL-${e.runtimeType})'))));
+    } finally {
+      if (mounted) setState(() => _pdfBusy = false);
+    }
+  }
+
   @override
   void dispose() {
     _legendScroll.dispose();
@@ -577,10 +743,6 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     if (mounted) setState(() {});
   }
 
-  // Perf: 118 মৌলের জন্য প্রতি build-এ map/query-lowercase আবার নয়।
-  static final Map<String, _El> _byPos = <String, _El>{
-    for (final _El e in _elements) '${e.row}-${e.group}': e,
-  };
   String get _qLower => _q.toLowerCase();
 
   /// Legend select/deselect (akter, ২০২৬-১২-২৫): selected
@@ -883,8 +1045,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 ),
               ),
             ),
-            if (_cell >= 58)
-              Positioned(
+            Positioned(
                 left: pad,
                 right: pad,
                 bottom: pad,
@@ -908,7 +1069,13 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final Map<String, _El> byPos = _byPos;
+    // Override-এর group/period-ও cell-এর অবস্থানে
+    // প্রতিফলিত হবে — একই _eff source list/detail/cell।
+    final Map<String, _El> byPos = <String, _El>{
+      for (final _El raw in _elements)
+        '${raw.cat == 'lanthanide' ? 9 : raw.cat == 'actinide' ? 10 : _eff(raw).period}-${_eff(raw).group}':
+            raw,
+    };
     final String q = _qLower;
     // পুরো সারণী fit: ১৮ column × ৯ row screen-এর ভেতরে।
     // Landscape-এ search/legend লুকিয়ে থাকে বলে জায়গা বেশি।
@@ -965,6 +1132,11 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       appBar: AppBar(
         title: Text(tr('পর্যায় সারণী', 'Periodic Table')),
         actions: <Widget>[
+          IconButton(
+              tooltip: tr('সারণী PDF download করো',
+                  'Download table PDF'),
+              icon: const Icon(Icons.download_outlined),
+              onPressed: _pdfBusy ? null : _downloadPdf),
           // পরিচালনা: উপরে একটাই icon, শুধু author; default
           // বন্ধ — সাধারণ user এই icon-ও দেখে না।
           AnimatedBuilder(
@@ -1133,10 +1305,10 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             flex: _tab == 1 && !_landscape ? 1 : 0,
             child: _tab == 1 && !_landscape
                 ? ListView.builder(
-                    itemCount: _elements.where((e) => _match(e, q)).length,
+                    itemCount: _elements.where((e) => _match(_eff(e), q)).length,
                     itemBuilder: (BuildContext ctx, int i) {
                       final _El rawEl =
-                          _elements.where((e) => _match(e, q)).elementAt(i);
+                          _elements.where((e) => _match(_eff(e), q)).elementAt(i);
                       final _El e = _eff(rawEl);
                       return ListTile(
                         // Subtitle ২ লাইন (category + ইলেকট্রন
@@ -1183,11 +1355,11 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                       )
                     : InteractiveViewer(
                         constrained: false,
-                        minScale: 0.8,
-                        maxScale: 6,
+                        minScale: periodicMinScale,
+                        maxScale: periodicMaxScale,
                         scaleEnabled: true,
                         panEnabled: true,
-                        boundaryMargin: const EdgeInsets.all(80),
+                        boundaryMargin: const EdgeInsets.all(double.infinity),
                         child: table,
                       ),
               ),

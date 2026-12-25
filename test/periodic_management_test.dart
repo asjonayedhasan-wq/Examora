@@ -20,7 +20,7 @@ void main() {
     expect(periodicCellMassLabel('Fe', 55.845), '56');
     // Edit হলে edited mass-ই ভিত্তি।
     expect(periodicCellMassLabel('Fe', 56.5, edited: true), '56.5');
-    expect(periodicCellMassLabel('Fe', 57.2, edited: true), '57');
+    expect(periodicCellMassLabel('Fe', 57.2, edited: true), '57.2');
     expect(periodicCellMassLabel('Cl', 36, edited: true), '36');
   });
 

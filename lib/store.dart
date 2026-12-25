@@ -646,7 +646,12 @@ class Store extends ChangeNotifier {
     for (final Question q in questions) {
       if (_tombstoneIds.contains(q.id)) continue;
       if (!questionMatchesSubject(q, classNo, subject)) continue;
-      if (!chapterMatches(q.chapter, chapter)) continue;
+      // অধ্যায়হীন প্রশ্ন 'সাধারণ' অধ্যায়ে থাকে (split-এর নাম);
+      // chapterMatches('', 'সাধারণ') false বলে আগে ওই
+      // প্রশ্নগুলো pack থেকে বাদ গিয়ে DL-SAVE-PARTIAL হতো।
+      final bool chapterOk = chapterMatches(q.chapter, chapter) ||
+          (chapter == 'সাধারণ' && q.chapter.trim().isEmpty);
+      if (!chapterOk) continue;
       byId[q.id] = q;
     }
     final List<Question> pack = byId.values.toList();

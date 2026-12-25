@@ -677,7 +677,12 @@ class DownloadEngine extends ChangeNotifier {
         // এক unit fail হলে পুরো class আটকায় না: unit
         // failed চিহ্নিত, বাকিগুলো চলবে, শেষে সৎ partial।
         unit.state = DownloadUnitState.failed;
-        unit.lastError = e is StateError ? e.message : '${e.runtimeType}';
+        // শুধু type নয় (PlatformException-এর code/message
+        // screenshot-এ দেখা যেত না) — পুরো বার্তা, ছোট করে।
+        final String full =
+            e is StateError ? e.message : e.toString();
+        unit.lastError =
+            full.length > 180 ? full.substring(0, 180) : full;
       }
       final int pct = job.percent;
       if (pct > job.highWaterPercent) job.highWaterPercent = pct;
