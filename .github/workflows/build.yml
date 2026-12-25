@@ -76,7 +76,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'pubspec.lock') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
@@ -609,7 +609,25 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           EXAMELIA_SUPABASE_URL: ${{ secrets.EXAMELIA_SUPABASE_URL }}
           EXAMELIA_SUPABASE_ANON_KEY: ${{ secrets.EXAMELIA_SUPABASE_ANON_KEY }}
-        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=EXAMELIA_BUILD=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY
+        # Maven Central 429 (build 156, Kotlin plugin download)
+        # infrastructure সমস্যা, code নয়: Gradle cache আগেই
+        # আছে, তার ওপর build ৩বার পর্যন্ত retry (30s/60s
+        # অপেক্ষা) — 429 কেটে গেলে একই run-এই সফল হবে।
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            echo "APK build চেষ্টা $attempt/3 ..."
+            if flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=EXAMELIA_BUILD=${{ github.run_number }} --dart-define=EXAMELIA_SUPABASE_URL=$EXAMELIA_SUPABASE_URL --dart-define=EXAMELIA_SUPABASE_ANON_KEY=$EXAMELIA_SUPABASE_ANON_KEY; then
+              ok=1
+              break
+            fi
+            if [ "$attempt" = "1" ]; then sleep 30; fi
+            if [ "$attempt" = "2" ]; then sleep 60; fi
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::APK build ৩বার চেষ্টাতেও হয়নি। Maven Central 429 হলে এটা server-এর rate limit, code-এর ভুল নয় — কিছুক্ষণ পরে Re-run jobs চাপো। অন্য error হলে log-এর লাল লাইনটা পাঠাও।"
+            exit 1
+          fi
 
       - name: Remove x86_64 APK (phone-e lage na)
         run: rm -f build/app/outputs/flutter-apk/app-x86_64-release.apk
@@ -899,8 +917,16 @@ jobs:
                   # attributes observer আবার unlock ডাকত — infinite
                   # loop, web white page/unresponsive। এখন value
                   # একই হলে set করে না, 15s পর observer বন্ধ।
+                  # Zoom-এ content কোণায় সরে যাওয়া app-এর
+                  # _WebZoomCentre (lib/main.dart) ঠিক করে:
+                  # ঢোকার প্রস্থেই layout মাঝখানে থাকে, zoom
+                  # out-এ অনুপাতে ছোট হয়ে centred। এখানে শুধু
+                  # viewport unlock + overscroll drift বন্ধ।
                   zoom_js = ("<script>// examelia-zoom\n"
                       "(function(){var T='width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes';"
+                      "var st=document.createElement('style');"
+                      "st.textContent='html,body{margin:0;padding:0;overscroll-behavior:none;}';"
+                      "document.head.appendChild(st);"
                       "function unlock(){var m=document.querySelector('meta[name=viewport]');"
                       "if(m&&m.getAttribute('content')!==T){m.setAttribute('content',T);}}"
                       "unlock();var ob=new MutationObserver(unlock);"

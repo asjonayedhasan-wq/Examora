@@ -286,8 +286,16 @@ jobs:
                   # attributes observer আবার unlock ডাকত — infinite
                   # loop, web white page/unresponsive। এখন value
                   # একই হলে set করে না, 15s পর observer বন্ধ।
+                  # Zoom-এ content কোণায় সরে যাওয়া app-এর
+                  # _WebZoomCentre (lib/main.dart) ঠিক করে:
+                  # ঢোকার প্রস্থেই layout মাঝখানে থাকে, zoom
+                  # out-এ অনুপাতে ছোট হয়ে centred। এখানে শুধু
+                  # viewport unlock + overscroll drift বন্ধ।
                   zoom_js = ("<script>// examelia-zoom\n"
                       "(function(){var T='width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes';"
+                      "var st=document.createElement('style');"
+                      "st.textContent='html,body{margin:0;padding:0;overscroll-behavior:none;}';"
+                      "document.head.appendChild(st);"
                       "function unlock(){var m=document.querySelector('meta[name=viewport]');"
                       "if(m&&m.getAttribute('content')!==T){m.setAttribute('content',T);}}"
                       "unlock();var ob=new MutationObserver(unlock);"
