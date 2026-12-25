@@ -6,12 +6,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
 import 'data.dart';
 import 'i18n.dart';
+import 'math_text.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -35,6 +36,12 @@ List<int> visibleClassNos(int wantClassNo) {
   if (want == 13) return const <int>[13]; // Admission: শুধু Admission
   return <int>[want];
 }
+
+/// বড় import JSON (৪-৫ MB) main thread-এ decode করলে
+/// পরিচালনার পর্দা আটকে যেত (ANR audit ২০২৬-১২-২৩) —
+/// isolate-এ decode (web-এ compute একই thread-এ চললেও
+/// progress আগে দেখিয়ে তারপর কাজ শুরু হয়)।
+Object? _decodeImportJson(String clean) => jsonDecode(clean);
 
 /// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
 /// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
@@ -112,6 +119,16 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   Future<void> _loadDashboard() async {
     if (_dashLoading) return;
     _dashLoading = true;
+    // আগের সেভ করা হিসাব থাকলে সঙ্গে সঙ্গে দেখাও; নতুন হিসাব
+    // background-এ এসে বদলে যাবে। Server ধীর হলেও ফাঁকা
+    // screen/error দেখাবে না।
+    if (_dash == null) {
+      final List<DashboardRow>? cached =
+          await AuthController.instance.cachedDashboardRows();
+      if (cached != null && cached.isNotEmpty && mounted) {
+        setState(() => _dash = cached);
+      }
+    }
     if (mounted) setState(() {});
     try {
       final List<DashboardRow> rows =
@@ -123,10 +140,19 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         });
       }
     } catch (e) {
+      // আগের হিসাব দেখানো থাকলে লাল error নয়, শুধু ছোট note।
       if (mounted) {
-        setState(() => _dashError =
-            'Dashboard আসেনি। Refresh চাপো। (${friendlyAuthError(e)})');
+        setState(() => _dashError = _dash != null
+            ? tr(
+                'সার্ভার ধীর — আগের হিসাবই দেখাচ্ছে, একটু পরে নিজে থেকে আবার চেষ্টা হবে।',
+                'Server is slow — showing the last counts; it will retry by itself.')
+            : tr('সার্ভার এখন ধীর — একটু পরে আবার চেষ্টা করো।',
+                'Server is slow right now — try again in a moment.'));
       }
+      // নিজে থেকে একবার আবার চেষ্টা (বারবার Refresh চাপতে হবে না)।
+      Future<void>.delayed(const Duration(seconds: 20), () {
+        if (mounted && !_dashLoading) _loadDashboard();
+      });
     } finally {
       _dashLoading = false;
       if (mounted) setState(() {});
@@ -622,7 +648,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             ),
             if (_dashError != null) ...<Widget>[
               const SizedBox(height: 10),
-              Text(_dashError!, style: TextStyle(color: kBad)),
+              Text(_dashError!,
+                  style: TextStyle(color: _dash != null ? kMuted : kBad)),
               TextButton.icon(
                 onPressed: _dashLoading ? null : _loadDashboard,
                 icon: const Icon(Icons.refresh),
@@ -904,6 +931,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   int? _classNo;
   String _division = '';
   String _subject = '';
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   String _chapter = '';
   String _source = '';
   String _board = '';
@@ -975,7 +1004,18 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
       (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
 
   /// এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
+  /// বিষয় শুধু বাছা version-এর (বাংলা/English মিশবে না)।
   List<(String, int)> _options(String field, String except) {
+    if (field == 'subject') {
+      return _optionsRaw(field, except)
+          .where(((String, int) e) =>
+              subjectInVersion(e.$1, englishVersion: _englishVersion))
+          .toList();
+    }
+    return _optionsRaw(field, except);
+  }
+
+  List<(String, int)> _optionsRaw(String field, String except) {
     final Map<String, int> m = <String, int>{};
     for (final Map<String, dynamic> f in _facets) {
       if (!_matches(f, except: except)) continue;
@@ -1105,7 +1145,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
 
   Widget _hiddenFilterPanel() {
     return Card(
-      color: Colors.white,
+      color: kSurface,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -1136,6 +1176,17 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                 _subject = '';
                 _chapter = '';
               }),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => _changed(() {
+                  _englishVersion = v;
+                  _subject = '';
+                  _chapter = '';
+                }),
+              ),
             ),
             _dropdown(
               label: tr('বিষয়', 'Subject'),
@@ -1340,6 +1391,8 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   int? _classNo;
   String _division = '';
   String _subject = '';
+  // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
+  bool _englishVersion = false;
   String _chapter = '';
   String _source = '';
   String _board = '';
@@ -1487,8 +1540,28 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     return values.map((String v) => (v, 0)).toList();
   }
 
-  List<(String, int)> _options(String field, String except) =>
-      _facets.isNotEmpty ? _facetOptions(field, except) : _staticOptions(field);
+  List<(String, int)> _options(String field, String except) {
+    final List<(String, int)> all = _facets.isNotEmpty
+        ? _facetOptions(field, except)
+        : _staticOptions(field);
+    // অধ্যায় স্বাভাবিক ক্রমে (অধ্যায় ১, ২, …, ১০) — server
+    // facet যে ক্রমেই দিক।
+    if (field == 'chapter') {
+      final Map<String, int> counts = <String, int>{
+        for (final (String, int) e in all) e.$1: e.$2,
+      };
+      return <(String, int)>[
+        for (final String name in sortChapterNames(counts.keys))
+          (name, counts[name] ?? 0),
+      ];
+    }
+    // বিষয় শুধু বাছা version-এর (বাংলা/English মিশবে না)।
+    if (field != 'subject') return all;
+    return all
+        .where(((String, int) e) =>
+            subjectInVersion(e.$1, englishVersion: _englishVersion))
+        .toList();
+  }
 
   Future<void> _loadRows({bool reset = false}) async {
     if (reset) {
@@ -1601,7 +1674,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
 
   Widget _filterPanel() {
     return Card(
-      color: Colors.white,
+      color: kSurface,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -1647,6 +1720,17 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                 _subject = '';
                 _chapter = '';
               }),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: VersionMenu(
+                englishVersion: _englishVersion,
+                onChanged: (bool v) => _changed(() {
+                  _englishVersion = v;
+                  _subject = '';
+                  _chapter = '';
+                }),
+              ),
             ),
             _dropdown(
               label: tr('বিষয়', 'Subject'),
@@ -1986,6 +2070,36 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
             const SizedBox(width: 10),
             Expanded(child: _field(_year, tr('সাল', 'Year'))),
           ]),
+          // Bold/Italic/Underline: লেখা select করে বাটন চাপলে
+          // সেই অংশটাই প্রশ্নপত্রে বদলায়।
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: <Widget>[
+              OutlinedButton(
+                  onPressed: () =>
+                      wrapSelectionWithMarkup(_stem, '**', tr('লেখা', 'text')),
+                  child: const Text('B',
+                      style: TextStyle(fontWeight: FontWeight.w800))),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                  onPressed: () =>
+                      wrapSelectionWithMarkup(_stem, '*', tr('লেখা', 'text')),
+                  child: const Text('I',
+                      style: TextStyle(fontStyle: FontStyle.italic))),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                  onPressed: () =>
+                      wrapSelectionWithMarkup(_stem, '__', tr('লেখা', 'text')),
+                  child: const Text('U',
+                      style: TextStyle(decoration: TextDecoration.underline))),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(
+                      tr('লেখা select করে B/I/U চাপো',
+                          'Select text, then tap B/I/U'),
+                      style: TextStyle(fontSize: 12, color: kMuted))),
+            ]),
+          ),
           _field(_stem, tr('প্রশ্ন', 'Question'), lines: 3),
           _field(_options,
               tr('MCQ অপশন (প্রতি লাইনে একটা)', 'MCQ options (one per line)'),
@@ -2070,6 +2184,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         explanation: widget.existing?.explanation ?? '',
                         institution: widget.existing?.institution ?? '',
                         sourceLabel: _sourceLabel.text.trim(),
+                        // Edit-এ উপ-অধ্যায় tag হারাবে না।
+                        subChapter: widget.existing?.subChapter ?? '',
                       );
                       if (widget.uncertainRow != null && _published) {
                         await AuthController.instance.authorPublishUncertain(q,
@@ -2196,7 +2312,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     try {
       // Auto split: নিশ্চিত → database, অনিশ্চিত/ভুল → file storage।
       final String clean = text.replaceFirst('\uFEFF', '').trim();
-      final dynamic decoded = jsonDecode(clean);
+      final dynamic decoded = await compute(_decodeImportJson, clean);
       final dynamic list = decoded is List
           ? decoded
           : (decoded is Map ? decoded['questions'] : null);
@@ -2208,6 +2324,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       final bool allUncertain = label.toLowerCase().contains('uncertain');
       final List<Question> questions = <Question>[];
       final List<Map<String, dynamic>> uncertain = <Map<String, dynamic>>[];
+      int converted = 0;
       for (final dynamic e in list) {
         if (e is! Map) continue;
         final Map<String, dynamic> raw = Map<String, dynamic>.from(e);
@@ -2216,6 +2333,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         } else {
           final Question q = Question.fromJson(raw);
           if (q.id.isNotEmpty && q.stem.isNotEmpty) questions.add(q);
+        }
+        // হাজার হাজার প্রশ্ন একটানা convert নয় — মাঝে UI-কে
+        // নিঃশ্বাস নিতে দাও (progress/spinner চলবে)।
+        if (++converted % 500 == 0) {
+          await Future<void>.delayed(Duration.zero);
         }
       }
       if (questions.isEmpty && uncertain.isEmpty) {
@@ -2908,8 +3030,8 @@ class _AuthorFileStorageUploadScreenState
 
   Future<void> _uploadText(String name, String text) async {
     try {
-      final dynamic decoded =
-          jsonDecode(text.replaceFirst('\uFEFF', '').trim());
+      final dynamic decoded = await compute(
+          _decodeImportJson, text.replaceFirst('\uFEFF', '').trim());
       final List<String> lines =
           await AuthController.instance.authorUploadFileStorageJson(
         decoded,
@@ -2937,8 +3059,12 @@ class _AuthorFileStorageUploadScreenState
               'আবার Run করো (author আপলোডের অনুমতি ওখানেই আছে)।'
           : '';
       if (mounted) {
-        setState(() =>
-            _results.insert(0, '$name: ✗ আপলোড হয়নি। আবার চেষ্টা করো।$hint'));
+        // আসল কারণটা দেখাও (StateError-এর বাংলা বার্তা) —
+        // শুধু 'আপলোড হয়নি' বললে বোঝা যায় না কেন।
+        final String reason = e is StateError
+            ? e.message.toString()
+            : tr('আপলোড হয়নি। আবার চেষ্টা করো।', 'Upload failed. Please try again.');
+        setState(() => _results.insert(0, '$name: ✗ $reason$hint'));
       }
     }
   }
@@ -2959,14 +3085,14 @@ class _AuthorFileStorageUploadScreenState
           if (!file.name.toLowerCase().endsWith('.json')) {
             if (mounted) {
               setState(() =>
-                  _results.insert(0, '${file.name}: ✗ শুধু .json ফাইল দাও'));
+                  _results.insert(0, tr('${file.name}: ✗ শুধু .json ফাইল দাও', '${file.name}: ✗ Only .json files are allowed')));
             }
             continue;
           }
           final Uint8List bytes = await file.readAsBytes();
           if (bytes.isEmpty) {
             if (mounted) {
-              setState(() => _results.insert(0, '${file.name}: ✗ ফাইল খালি'));
+              setState(() => _results.insert(0, tr('${file.name}: ✗ ফাইল খালি', '${file.name}: ✗ The file is empty')));
             }
             continue;
           }
@@ -2974,14 +3100,14 @@ class _AuthorFileStorageUploadScreenState
         } catch (e) {
           if (mounted) {
             setState(() => _results.insert(
-                0, '${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।'));
+                0, tr('${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।', '${file.name}: ✗ Could not read the file. Please try again.')));
           }
         }
       }
     } catch (e) {
       if (mounted) {
         setState(
-            () => _results.insert(0, '✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।'));
+            () => _results.insert(0, tr('✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।', '✗ Could not pick a file. Please try again.')));
       }
     } finally {
       if (mounted) {
@@ -3020,14 +3146,23 @@ class _AuthorFileStorageUploadScreenState
                     'chapter/lesson/passage/অর্থ/word meaning/প্রশ্নসহ '
                     'file storage-এ pack উঠবে; merge OFF দিলে আগের pack '
                     'পুরোপুরি বদলে যাবে।\n'
+                    '• CQ উত্তর pack (type: cq_answers): সৃজনশীলের '
+                    'পূর্ণ উত্তর file storage-এ উঠবে, উত্তর দেখার '
+                    'সময় সেখান থেকে load হবে। merge OFF = ওই '
+                    'subject-এর আগের CQ উত্তর pack বদলে যাবে, '
+                    'merge ON = আগের উত্তরের সাথে মিলিয়ে যোগ হবে। '
+                    'এক ফাইলে অনেক বিষয়ও চলবে '
+                    '(type: cq_answers_multi, packs: [...]) — '
+                    'প্রতি বিষয়ে আলাদা pack উঠবে।\n'
                     '• অনিশ্চিত/ভুল প্রশ্নের JSON: অনিশ্চিত bucket-এ '
                     'যাবে, ভুল/লুকানো তালিকায় দেখাবে।\n'
                     '• নিশ্চিত প্রশ্ন এখানে নয় — সেগুলো প্রশ্ন '
                     'import দিয়ে দাও।',
                 'Upload directly from here — no need to open '
                     'supabase.com. Formula JSON is split by '
-                    'class+subject into packs; uncertain-question '
-                    'JSON goes to the uncertain bucket.'),
+                    'class+subject into packs; CQ answers: '
+                    'cq_answers / cq_answers_multi combined JSON; '
+                    'uncertain-question JSON goes to the uncertain bucket.'),
             style: TextStyle(color: kMuted, height: 1.45),
           ),
           const SizedBox(height: 12),
@@ -3058,7 +3193,8 @@ class _AuthorFileStorageUploadScreenState
             controller: _json,
             maxLines: 8,
             decoration: const InputDecoration(
-              hintText: '{"type":"formulas","formulas":[…]}',
+              hintText:
+                  '{"type":"formulas"} / {"type":"cq_answers_multi","packs":[…]}',
             ),
           ),
           const SizedBox(height: 12),

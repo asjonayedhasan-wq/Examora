@@ -17,6 +17,9 @@ dependencies:
   google_sign_in: '>=6.2.0 <7.0.0'
   http: ^1.7.0
   flutter_secure_storage: ^11.2.0
+  # Download করা অধ্যায়ের pack file-এ রাখতে (আগে transitive
+  # হিসেবে lockfile-এ ছিলই, এখন সরাসরি dependency)।
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:
