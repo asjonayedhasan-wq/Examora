@@ -369,6 +369,7 @@ class Store extends ChangeNotifier {
       await prefs.setString(
           _chapterPackIndexKey, jsonEncode(_chapterPackCounts));
       await prefs.remove(_chapterPackPrefsKey(key));
+      await _deleteChunkedPack(key);
     } catch (_) {}
     if (packFilesSupported) {
       // File মোছা পেছনে: UI/marker আটকাবে না।
@@ -393,14 +394,32 @@ class Store extends ChangeNotifier {
   Future<(bool, String)> Function(String name, String contents)?
       packWriteOverride;
 
+  @visibleForTesting
+  static String packHashForTest(String key) => _packHash(key);
+
   static String _packHash(String key) {
     // FNV-1a 64-bit: run ভেদে একই নাম (String.hashCode নয়)।
-    int h = 0xcbf29ce484222325;
+    // Web (dart2js) 64-bit integer literal নিতে পারে না, তাই
+    // একই hash দুই 32-bit অর্ধেকে ভেঙে হিসাব — ফলাফল
+    // হুবহু আগেরটাই, পুরনো pack file/key orphan হবে না।
+    // সব মধ্যবর্তী মান 2^53-এর নিচে, JavaScript-এ নির্ভুল।
+    const int mod32 = 4294967296; // 2^32
+    int hi = 0xcbf29ce4; // offset basis-এর উপরের অর্ধেক
+    int lo = 0x84222325; // offset basis-এর নিচের অর্ধেক
     for (final int unit in key.codeUnits) {
-      h ^= unit;
-      h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+      // lo ^= unit (শুধু নিচের 16 bit; JS bitwise signed
+      // 32-bit বলে সরাসরি ^ নয়)।
+      final int loLow = lo % 65536;
+      lo = lo - loLow + (loLow ^ unit);
+      // (hi,lo) *= 0x100000001b3 (prime hi=0x100, lo=0x1b3),
+      // mod 2^64।
+      final int loProduct = lo * 0x1b3;
+      final int carry = loProduct ~/ mod32;
+      hi = (hi * 0x1b3 + lo * 0x100 + carry) % mod32;
+      lo = loProduct % mod32;
     }
-    return h.toRadixString(16).padLeft(16, '0');
+    return hi.toRadixString(16).padLeft(8, '0') +
+        lo.toRadixString(16).padLeft(8, '0');
   }
 
   static String _chapterPackFileName(String key) =>
@@ -409,6 +428,70 @@ class Store extends ChangeNotifier {
       'sub_${_packHash(subjectKey)}.json';
   static String _chapterPackPrefsKey(String key) =>
       'examelia_chapter_pack_v1_${_packHash(key)}';
+  // Fallback chunked storage (akter, 2026-12-25): file লেখা
+  // কোনো কারণে ব্যর্থ হলে (plugin না পৌঁছানোসহ) অধ্যায়
+  // ১০০ প্রশ্নের chunk key-তে থাকে — এক বিশাল string নয়,
+  // download তবু সফল হয়।
+  static String _chapterPackChunkMetaKey(String key) =>
+      'examelia_chapter_pack_chunks_v1_${_packHash(key)}';
+  static String _chapterPackChunkKey(String key, int i) =>
+      'examelia_chapter_pack_chunk_v1_${_packHash(key)}_$i';
+
+  Future<bool> _writeChunkedPack(String key, String rawJsonl) async {
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      final List<String> lines = rawJsonl
+          .split('\n')
+          .where((String l) => l.trim().isNotEmpty)
+          .toList();
+      int chunks = 0;
+      for (int i = 0; i < lines.length; i += 100) {
+        final int end =
+            i + 100 > lines.length ? lines.length : i + 100;
+        final bool ok = await prefs.setString(
+            _chapterPackChunkKey(key, chunks),
+            lines.sublist(i, end).join('\n'));
+        if (!ok) return false;
+        chunks++;
+      }
+      return prefs.setInt(_chapterPackChunkMetaKey(key), chunks);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> _readChunkedPack(String key) async {
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      final int? chunks = prefs.getInt(_chapterPackChunkMetaKey(key));
+      if (chunks == null || chunks <= 0) return null;
+      final StringBuffer buf = StringBuffer();
+      for (int i = 0; i < chunks; i++) {
+        final String? part = prefs.getString(_chapterPackChunkKey(key, i));
+        if (part == null) return null;
+        buf.writeln(part);
+      }
+      return buf.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _deleteChunkedPack(String key) async {
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      final int? chunks = prefs.getInt(_chapterPackChunkMetaKey(key));
+      if (chunks != null) {
+        for (int i = 0; i < chunks; i++) {
+          await prefs.remove(_chapterPackChunkKey(key, i));
+        }
+      }
+      await prefs.remove(_chapterPackChunkMetaKey(key));
+    } catch (_) {}
+  }
 
   /// Download bar-এর count: memory-তে প্রশ্ন থাকলে সেটাই,
   /// নাহলে pack index-এর সংরক্ষিত সংখ্যা।
@@ -459,13 +542,25 @@ class Store extends ChangeNotifier {
       );
       String? readBack;
       if (packFilesSupported) {
-        final (bool ok, String code) =
+        final (bool ok, String _) =
             await _writePack(_chapterPackFileName(key), encoded);
-        if (!ok) {
-          cacheSaveFailed.value = true;
-          return (false, code.isEmpty ? 'DL-SAVE-FileSystem' : code, 0);
+        if (ok) {
+          readBack = await readPackFile(_chapterPackFileName(key));
         }
-        readBack = await readPackFile(_chapterPackFileName(key));
+        if (readBack == null || readBack.isEmpty) {
+          // Fallback: chunked storage-এ JSONL আকারে।
+          final String lines = await compute(_encodeQuestionLines,
+              pack.map((Question q) => q.toJson()).toList());
+          final String rawLines =
+              '{"_meta":1,"key":${jsonEncode(key)}}\n$lines';
+          if (await _writeChunkedPack(key, rawLines)) {
+            readBack = await _readChunkedPack(key);
+          }
+        }
+        if (readBack == null || readBack.isEmpty) {
+          cacheSaveFailed.value = true;
+          return (false, 'DL-SAVE-FileSystem', 0);
+        }
       } else {
         // Web: অধ্যায়প্রতি আলাদা key — পুরো বিষয়ের বিশাল
         // string নয়, তাই quota-তে আটকানোর ঝুঁকি অনেক কম।
@@ -530,9 +625,14 @@ class Store extends ChangeNotifier {
     final String tmp = '${_chapterPackFileName(key)}.part';
     if (packFilesSupported) {
       await deletePackFile(tmp);
-      final (bool ok, String code) = await _writePack(
+      final (bool ok, String _) = await _writePack(
           tmp, '{"_meta":1,"key":${jsonEncode(key)}}\n');
-      if (!ok) throw StateError(code);
+      if (!ok) {
+        // File পথ ব্যর্থ (plugin/file system): buffer-এ জমিয়ে
+        // শেষে chunked storage — download ফেল নয়।
+        _streamBuffers[tmp] =
+            StringBuffer('{"_meta":1,"key":${jsonEncode(key)}}\n');
+      }
     } else {
       _streamBuffers[tmp] =
           StringBuffer('{"_meta":1,"key":${jsonEncode(key)}}\n');
@@ -545,11 +645,19 @@ class Store extends ChangeNotifier {
     if (batch.isEmpty) return;
     final String lines = await compute(_encodeQuestionLines,
         batch.map((Question q) => q.toJson()).toList());
-    if (packFilesSupported) {
-      final (bool ok, String code) = packWriteOverride != null
+    if (_streamBuffers.containsKey(tmp)) {
+      _streamBuffers[tmp]?.write(lines);
+    } else if (packFilesSupported) {
+      final (bool ok, String _) = packWriteOverride != null
           ? await packWriteOverride!(tmp, lines)
           : await appendPackFile(tmp, lines);
-      if (!ok) throw StateError(code.isEmpty ? 'DL-SAVE-FileSystem' : code);
+      if (!ok) {
+        // মাঝপথে file ব্যর্থ: আগের batch temp file থেকে তুলে
+        // buffer-এ, বাকিটা buffer-এই — শেষে chunked save।
+        final String? soFar = await readPackFile(tmp);
+        _streamBuffers[tmp] = StringBuffer(soFar ?? '');
+        _streamBuffers[tmp]?.write(lines);
+      }
     } else {
       _streamBuffers[tmp]?.write(lines);
     }
@@ -572,10 +680,11 @@ class Store extends ChangeNotifier {
     final String key = chapterCacheKey(classNo, subject, chapter);
     try {
       String? raw;
-      if (packFilesSupported) {
-        raw = await readPackFile(tmp);
-      } else {
+      final bool buffered = _streamBuffers.containsKey(tmp);
+      if (buffered) {
         raw = _streamBuffers.remove(tmp)?.toString();
+      } else if (packFilesSupported) {
+        raw = await readPackFile(tmp);
       }
       if (raw == null || raw.isEmpty) {
         return (false, 'DL-SAVE-READBACK', 0);
@@ -589,22 +698,23 @@ class Store extends ChangeNotifier {
         cacheSaveFailed.value = true;
         return (false, 'DL-SAVE-PARTIAL', stored);
       }
-      if (packFilesSupported) {
-        final (bool ok, String code) =
+      bool saved = false;
+      if (!buffered && packFilesSupported) {
+        final (bool ok, String _) =
             await renamePackFile(tmp, _chapterPackFileName(key));
-        if (!ok) {
-          cacheSaveFailed.value = true;
-          return (false, code.isEmpty ? 'DL-SAVE-FileSystem' : code, 0);
+        saved = ok;
+      }
+      if (!saved) {
+        // Fallback chain: file -> chunked storage (১০০/কী)।
+        saved = await _writeChunkedPack(key, raw);
+        if (saved) {
+          final String? back = await _readChunkedPack(key);
+          if (back == null || back.isEmpty) saved = false;
         }
-      } else {
-        final SharedPreferences prefs =
-            await SharedPreferences.getInstance();
-        final bool ok =
-            await prefs.setString(_chapterPackPrefsKey(key), raw);
-        if (!ok) {
-          cacheSaveFailed.value = true;
-          return (false, 'DL-SAVE-Quota', 0);
-        }
+      }
+      if (!saved) {
+        cacheSaveFailed.value = true;
+        return (false, 'DL-SAVE-Quota', 0);
       }
       _chapterPackCounts[key] = stored;
       try {
@@ -673,7 +783,11 @@ class Store extends ChangeNotifier {
     try {
       if (packFilesSupported) {
         raw = await readPackFile(_chapterPackFileName(key));
-      } else {
+      }
+      if (raw == null || raw.isEmpty) {
+        raw = await _readChunkedPack(key);
+      }
+      if (raw == null || raw.isEmpty) {
         final SharedPreferences prefs =
             await SharedPreferences.getInstance();
         raw = prefs.getString(_chapterPackPrefsKey(key));
