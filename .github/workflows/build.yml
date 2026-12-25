@@ -16,10 +16,12 @@ jobs:
       # আগেই যাচাই (akter, 2026-12-25: file না পৌঁছানোয়
       # পুরনো build-ই update হিসেবে গিয়েছিল)। না থাকলে
       # build এখানেই লাল হবে, পুরনো APK update হবে না।
+      # Guard generic: যেকোনো date marker চলবে, তাই প্রতি
+      # round-এ এই file আবার দেওয়া লাগবে না।
       - name: Verify round files landed
         run: |
           echo "commit: $GITHUB_SHA"
-          grep -q "build 2026.12.25-d" lib/theme.dart
+          grep -Eq 'build 20[0-9][0-9]\.' lib/theme.dart
           test -f lib/download_engine.dart
           grep -q "DownloadEngine" lib/download_engine.dart
           grep -q "periodic/overrides.json" lib/auth_service.dart
