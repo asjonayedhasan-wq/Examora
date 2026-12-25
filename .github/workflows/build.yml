@@ -12,6 +12,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Round-এর file সত্যিই repo-তে পৌঁছেছে কিনা build-এর
+      # আগেই যাচাই (akter, 2026-12-25: file না পৌঁছানোয়
+      # পুরনো build-ই update হিসেবে গিয়েছিল)। না থাকলে
+      # build এখানেই লাল হবে, পুরনো APK update হবে না।
+      - name: Verify round files landed
+        run: |
+          echo "commit: $GITHUB_SHA"
+          grep -q "build 2026.12.25-d" lib/theme.dart
+          test -f lib/download_engine.dart
+          grep -q "DownloadEngine" lib/download_engine.dart
+          grep -q "periodic/overrides.json" lib/auth_service.dart
+          test -f lib/pack_file_io.dart
+          test -f lib/pack_file_stub.dart
+          grep -q "DL-SAVE" lib/store.dart
+          grep -q "path_provider" pubspec.yaml
+          echo "round files OK"
+
       - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
