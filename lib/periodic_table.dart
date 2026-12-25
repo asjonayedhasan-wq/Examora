@@ -15,7 +15,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'auth_service.dart';
-import 'paper_pdf.dart' show savePdfBytes;
+import 'paper_pdf.dart' show exameliaPdfWatermark, savePdfBytes;
 import 'i18n.dart';
 import 'theme.dart';
 
@@ -275,7 +275,9 @@ Future<List<int>> buildPeriodicTablePdfBytes(
   doc.addPage(pw.Page(
     pageFormat: PdfPageFormat.a4.landscape,
     margin: const pw.EdgeInsets.all(18),
-    build: (pw.Context ctx) => pw.Column(
+    build: (pw.Context ctx) => pw.Stack(children: <pw.Widget>[
+      pw.Positioned.fill(child: pw.Center(child: exameliaPdfWatermark())),
+      pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: <pw.Widget>[
         pw.Text('Periodic Table',
@@ -308,7 +310,8 @@ Future<List<int>> buildPeriodicTablePdfBytes(
                           : ''),
           ]),
       ],
-    ),
+      ),
+    ]),
   ));
   return doc.save();
 }

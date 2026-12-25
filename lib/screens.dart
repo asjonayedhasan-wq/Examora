@@ -3807,6 +3807,103 @@ class _GrammarRulesCardState extends State<GrammarRulesCard> {
   }
 }
 
+/// English 2nd Paper-এর ওপরে Grammar Note PDF বাটন
+/// (akter, ২০২৬-১২-২৫): ওই class-এর সব grammar নিয়ম +
+/// example এক PDF-এ। Tap-এর আগে কিছুই load হয় না —
+/// cache থাকলে সেখান থেকে, না থাকলে pack download করে।
+class GrammarNotePdfButton extends StatefulWidget {
+  const GrammarNotePdfButton(
+      {super.key, required this.classNo, required this.subject});
+  final int classNo;
+  final String subject;
+  @override
+  State<GrammarNotePdfButton> createState() => _GrammarNotePdfButtonState();
+}
+
+class _GrammarNotePdfButtonState extends State<GrammarNotePdfButton> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      String? json;
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        json = prefs.getString(
+            grammarRulesCacheKey(widget.classNo, widget.subject));
+      } catch (_) {}
+      if ((json == null || json.isEmpty) && mounted) {
+        json = await showFilePackDownloading<String?>(
+          context,
+          tr('Grammar Note', 'Grammar Note'),
+          (PackDownloadProgress onProgress) => downloadGrammarRulesPack(
+              widget.classNo, widget.subject,
+              onProgress: onProgress),
+        );
+        if (json != null && json.isNotEmpty) {
+          try {
+            final SharedPreferences prefs =
+                await SharedPreferences.getInstance();
+            await prefs.setString(
+                grammarRulesCacheKey(widget.classNo, widget.subject), json);
+          } catch (_) {}
+        }
+      }
+      List<dynamic> topics = <dynamic>[];
+      if (json != null && json.isNotEmpty) {
+        final dynamic decoded = jsonDecode(json);
+        if (decoded is Map && decoded['topics'] is List) {
+          topics = decoded['topics'] as List<dynamic>;
+        }
+      }
+      if (!mounted) return;
+      if (topics.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'এই class-এর grammar note এখনো আসেনি — ইন্টারনেট চালু করে আবার চেষ্টা করো',
+                'Grammar note for this class is not available yet — check internet and try again'))));
+        return;
+      }
+      final String cls = classLabel(widget.classNo);
+      pushNotePdf(
+        context,
+        title: tr('$cls · English Grammar Note',
+            '$cls · English Grammar Note'),
+        subtitle: tr('সব নিয়ম ও example একসঙ্গে · Examelia',
+            'All rules and examples together · Examelia'),
+        filename:
+            'Examelia-Grammar-Note-Class-${normalizeClassNo(widget.classNo)}.pdf',
+        items: grammarNoteItems(topics),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('PDF বানানো যায়নি — আবার চেষ্টা করো',
+                'Could not make the PDF — please try again'))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
+      child: ElevatedButton.icon(
+        onPressed: _busy ? null : _download,
+        icon: _busy
+            ? const SizedBox(
+                width: 18, height: 18, child: CircularProgressIndicator())
+            : const Icon(Icons.picture_as_pdf_outlined),
+        label: Text(tr('Grammar Note PDF download করো',
+            'Download Grammar Note PDF')),
+      ),
+    );
+  }
+}
+
 /// প্রশ্নের তালিকা scroll-এ ওপরের bar লুকানো/দেখানো
 /// (akter, ২০২৬-১২-২৪): নিচে পড়তে scroll করলে search/count/
 /// download/উপ-অধ্যায় bar লুকিয়ে প্রশ্নের জায়গা বাড়বে; ওপরে
@@ -5686,6 +5783,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             }
                             final bool showGrammar = _chapter.isNotEmpty &&
                                 _subject.toLowerCase().contains('english');
+                            // English 2nd-এর ওপরে Grammar Note PDF
+                            // (class-wise সব নিয়ম+example এক PDF)।
+                            final bool showGrammarNote =
+                                isEnglishSecondPaperName(_classNo, _subject) ||
+                                    isAdmissionEnglish(_classNo, _subject);
                             return ListView.builder(
                               controller: _listScroll,
                               physics: const AlwaysScrollableScrollPhysics(),
@@ -5696,9 +5798,20 @@ class _QuestionScreenState extends State<QuestionScreen> {
                               // নিয়ম খোলা থাকলে প্রশ্ন list-এর
                               // জায়গাই থাকত না, scroll আটকে যেত
                               // (SSC Preposition, akter ২০২৬-১২-২৫)।
-                              itemCount: items.length + (showGrammar ? 1 : 0),
+                              itemCount: items.length +
+                                  (showGrammar ? 1 : 0) +
+                                  (showGrammarNote ? 1 : 0),
                               itemBuilder: (BuildContext context, int rawI) {
-                                if (showGrammar && rawI == 0) {
+                                if (showGrammarNote && rawI == 0) {
+                                  return GrammarNotePdfButton(
+                                    key: ValueKey<String>(
+                                        'grammarnote|$_classNo|$_subject'),
+                                    classNo: _classNo,
+                                    subject: _subject,
+                                  );
+                                }
+                                if (showGrammar &&
+                                    rawI == (showGrammarNote ? 1 : 0)) {
                                   return GrammarRulesCard(
                                     key: ValueKey<String>(
                                         'grammar|$_classNo|$_subject|$_chapter'),
@@ -5707,7 +5820,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                     chapter: _chapter,
                                   );
                                 }
-                                final int i = rawI - (showGrammar ? 1 : 0);
+                                final int i = rawI -
+                                    (showGrammar ? 1 : 0) -
+                                    (showGrammarNote ? 1 : 0);
                                 final Object item = items[i];
                                 if (item is StimulusMcqGroup) {
                                   final List<int> numbers = <int>[
@@ -18762,6 +18877,75 @@ List<_FormulaChapter> _sortFormulaChapters(List<_FormulaChapter> chapters) {
 /// অধ্যায়ের সূত্র খুলবে; back দিলে আবার এই অধ্যায়ের তালিকায়,
 /// আবার back দিলে বিষয়ের তালিকায় ফেরত (Navigator push, তাই
 /// ফোনের back button-ও ধাপে ধাপে কাজ করে)।
+/// Subject-wise সূত্র PDF বাটন (akter, ২০২৬-১২-২৫):
+/// ওই বিষয়ের সব অধ্যায়ের সব সূত্র এক PDF-এ। Pack আগেই
+/// load করা আছে বলে নতুন download নেই — tap-এই PDF বনে।
+class FormulaNotePdfButton extends StatefulWidget {
+  const FormulaNotePdfButton({
+    super.key,
+    required this.classNo,
+    required this.subject,
+    required this.chapters,
+    this.shortcutMode = false,
+  });
+  final int classNo;
+  final String subject;
+  final List<_FormulaChapter> chapters;
+  final bool shortcutMode;
+  @override
+  State<FormulaNotePdfButton> createState() => _FormulaNotePdfButtonState();
+}
+
+class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
+  bool _busy = false;
+
+  Future<void> _download() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final String cls = classLabel(widget.classNo);
+      pushNotePdf(
+        context,
+        title: widget.shortcutMode
+            ? tr('$cls · ${widget.subject} · শর্টকাট/ট্রিকস',
+                '$cls · ${widget.subject} · Shortcuts')
+            : tr('$cls · ${widget.subject} · সব সূত্র',
+                '$cls · ${widget.subject} · All Formulas'),
+        subtitle: tr('সব অধ্যায়ের সূত্র একসঙ্গে · Examelia',
+            'All chapters together · Examelia'),
+        filename:
+            'Examelia-Formulas-Class-${normalizeClassNo(widget.classNo)}-${storageSlugForSubject(formulaSubjectFor(widget.classNo, widget.subject))}.pdf',
+        items: formulaNoteItems(<(String, List<Map<dynamic, dynamic>>)>[
+          for (final _FormulaChapter ch in widget.chapters)
+            (ch.name, ch.formulas),
+        ]),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('PDF বানানো যায়নি — আবার চেষ্টা করো',
+                'Could not make the PDF — please try again'))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevatedButton.icon(
+      onPressed: _busy ? null : _download,
+      icon: _busy
+          ? const SizedBox(
+              width: 18, height: 18, child: CircularProgressIndicator())
+          : const Icon(Icons.picture_as_pdf_outlined),
+      label: Text(widget.shortcutMode
+          ? tr('সব শর্টকাট PDF download করো', 'Download all shortcuts PDF')
+          : tr('সব সূত্র PDF download করো', 'Download all formulas PDF')),
+    );
+  }
+}
+
 class FormulaPackScreen extends StatelessWidget {
   const FormulaPackScreen(
       {super.key,
@@ -19005,6 +19189,13 @@ class FormulaPackScreen extends StatelessWidget {
                               ),
                             ],
                           ),
+                        ),
+                        const SizedBox(height: 12),
+                        FormulaNotePdfButton(
+                          classNo: classNo,
+                          subject: subject,
+                          chapters: chapters,
+                          shortcutMode: shortcutMode,
                         ),
                         const SizedBox(height: 14),
                         if (isChemistrySubject(subject)) ...<Widget>[

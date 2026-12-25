@@ -258,6 +258,12 @@ double paperPreviewScale({
 /// একটু গাঢ়/দৃশ্যমান (akter, ২০২৬-১২-২৫: alpha 0.08
 /// ছাপায় প্রায় দেখাই যেত না, এখন 0.14 — তবু হালকা,
 /// লেখা পড়তে বাধা নয়)।
+/// সব PDF-এর watermark গাঢ়ত্ব (akter, ২০২৬-১২-২৫ রাত:
+/// ছাপায় আগেরটা প্রায় দেখা যেত না — আরেকটু গাঢ়, তবু
+/// লেখা পড়তে বাধা নয়)। Preview/PDF/note/OMR/periodic
+/// সব জায়গায় একই মান।
+const double kExameliaWatermarkAlpha = 0.19;
+
 Widget paperWatermark(String text) {
   return Center(
     child: Transform.rotate(
@@ -267,7 +273,7 @@ Widget paperWatermark(String text) {
         style: TextStyle(
           fontSize: 72,
           fontWeight: FontWeight.w900,
-          color: const Color(0xFF0E7569).withValues(alpha: 0.14),
+          color: const Color(0xFF0E7569).withValues(alpha: kExameliaWatermarkAlpha),
           letterSpacing: 4,
         ),
       ),
@@ -2068,9 +2074,9 @@ int snapOmrCount(int n) {
 /// (bubble-এ size * 0.42) — ছোট অক্ষর বড় খালি বৃত্তে নয়।
 /// PDF মাপ: (বৃত্ত, row-এর উপর-নিচ padding)।
 (double, double) omrPdfRowMetrics(int count) {
-  if (count <= 30) return (15, 4.2);
-  if (count <= 40) return (13.5, 3);
-  return (12, 2);
+  if (count <= 30) return (14, 3);
+  if (count <= 40) return (12.5, 2);
+  return (11, 1.2);
 }
 
 /// Preview widget মাপ (PDF-এর চেয়ে বড় scale)।
@@ -2175,9 +2181,15 @@ Future<Uint8List> buildOmrPdfBytes({
               padding: const pw.EdgeInsets.only(bottom: 1.6),
               child: pw.Row(children: <pw.Widget>[
                 for (int i = 0; i < digits; i++)
+                  // বাক্স 13 + ফাঁক 2 = pitch 15; বৃত্ত 11-কে
+                  // 13 চওড়া ঘরের মাঝখানে বসালে প্রতিটা
+                  // column ঠিক তার বাক্সের বরাবর থাকে
+                  // (আগে pitch 13 হওয়ায় ডানদিকে সরে যেত)।
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(right: 2),
-                    child: bubble(n(r), 11),
+                    child: pw.SizedBox(
+                        width: 13,
+                        child: pw.Center(child: bubble(n(r), 11))),
                   ),
               ]),
             ),
@@ -2216,7 +2228,9 @@ Future<Uint8List> buildOmrPdfBytes({
     final int half = (pageNumbers.length / 2).ceil();
     final (double omrBubble, double omrVPad) =
         omrPdfRowMetrics(pageNumbers.length);
-    return pw.Container(
+    return pw.Stack(children: <pw.Widget>[
+      pw.Positioned.fill(child: pw.Center(child: exameliaPdfWatermark())),
+      pw.Container(
       decoration: pw.BoxDecoration(
           border: pw.Border.all(color: PdfColors.black, width: 1.4)),
       padding: const pw.EdgeInsets.fromLTRB(18, 12, 18, 10),
@@ -2253,19 +2267,24 @@ Future<Uint8List> buildOmrPdfBytes({
                 pw.Column(children: <pw.Widget>[
                   pw.Text(t('সেট কোড', 'Set Code'), style: st(10, b: true)),
                   pw.SizedBox(height: 4),
-                  pw.Container(
+                  pw.SizedBox(
+                      width: 46,
+                      child: pw.Center(
+                          child: pw.Container(
                       width: 18,
                       height: 18,
                       alignment: pw.Alignment.center,
                       decoration: pw.BoxDecoration(
                           border: pw.Border.all(
                               color: PdfColors.black, width: 0.9)),
-                      child: pw.Text(options.setLabel, style: st(10, b: true))),
+                      child: pw.Text(options.setLabel, style: st(10, b: true))))),
                   pw.SizedBox(height: 7),
                   for (final String l in letters)
                     pw.Padding(
                         padding: const pw.EdgeInsets.only(bottom: 8),
-                        child: bubble(l, 20)),
+                        child: pw.SizedBox(
+                            width: 46,
+                            child: pw.Center(child: bubble(l, 20)))),
                 ]),
               ]),
           pw.SizedBox(height: 6),
@@ -2342,7 +2361,8 @@ Future<Uint8List> buildOmrPdfBytes({
               ]),
         ],
       ),
-    );
+      ),
+    ]);
   }
 
   final pw.Document doc = pw.Document(title: 'OMR');
@@ -2359,6 +2379,439 @@ Future<Uint8List> buildOmrPdfBytes({
     ));
   }
   return doc.save().timeout(const Duration(seconds: 20));
+}
+
+/// Vector PDF-এর Examelia watermark (note/OMR/periodic):
+/// মাঝখানে বাঁকা, preview-র একই গাঢ়ত্ব — ছাপায় দেখা যাবে,
+/// লেখা পড়তে বাধা নয়।
+pw.Widget exameliaPdfWatermark({pw.Font? font}) => pw.Transform.rotate(
+      angle: -0.42,
+      child: pw.Text('Examelia',
+          style: pw.TextStyle(
+            font: font,
+            fontSize: 64,
+            fontWeight: pw.FontWeight.bold,
+            color: const PdfColor(0.820, 0.897, 0.888), // teal alpha .19 সাদায় মেশানো
+            letterSpacing: 4,
+          )),
+    );
+
+/// Note PDF-এর লেখা পরিষ্কার: math markup ($...$, \frac)
+/// ছাপার মতো সাধারণ লেখায়, যাতে vector PDF-এ ভাঙা
+/// চিহ্ন না আসে।
+String notePdfCleanText(String raw) {
+  String s = raw.replaceAll(r'$', '').trim();
+  final RegExp frac = RegExp(r'\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}');
+  for (int i = 0; i < 4 && frac.hasMatch(s); i++) {
+    s = s.replaceAllMapped(
+        frac, (Match m) => '(${m.group(1)})/(${m.group(2)})');
+  }
+  s = s
+      .replaceAll(r'\times', '×')
+      .replaceAll(r'\cdot', '·')
+      .replaceAll(r'\div', '÷')
+      .replaceAll(r'\pm', '±')
+      .replaceAll(r'\sqrt', '√')
+      .replaceAll(r'\pi', 'π')
+      .replaceAll(r'\theta', 'θ')
+      .replaceAll(r'\alpha', 'α')
+      .replaceAll(r'\beta', 'β')
+      .replaceAll(r'\leq', '≤')
+      .replaceAll(r'\geq', '≥')
+      .replaceAll(r'\neq', '≠')
+      .replaceAll(r'\infty', '∞')
+      .replaceAll(r'\degree', '°')
+      .replaceAll(RegExp(r'\\[a-zA-Z]+'), '')
+      .replaceAll('{', '')
+      .replaceAll('}', '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return s;
+}
+
+
+/// Note PDF-এর একটা অংশ (topic/অধ্যায়ের heading বা একটা
+/// নিয়ম/সূত্র) — আনুমানিক উচ্চতাসহ, পৃষ্ঠা ভাগের জন্য।
+class NotePdfItem {
+  const NotePdfItem(this.estimatedHeight, this.builder);
+  final double estimatedHeight;
+  final Widget Function() builder;
+}
+
+double _noteTextHeight(String text, double charsPerLine, double lineHeight) {
+  final int lines = (text.length / charsPerLine).ceil().clamp(1, 12);
+  return lines * lineHeight;
+}
+
+const TextStyle _noteBody = TextStyle(
+    fontSize: 15, height: 1.45, color: Colors.black, fontFamily: 'HindSiliguri');
+const TextStyle _noteExample = TextStyle(
+    fontSize: 14.5,
+    height: 1.45,
+    color: Color(0xFF0B4F45),
+    fontWeight: FontWeight.w700,
+    fontFamily: 'HindSiliguri');
+const TextStyle _noteSmall = TextStyle(
+    fontSize: 13.5,
+    height: 1.4,
+    color: Colors.black54,
+    fontFamily: 'HindSiliguri');
+
+/// Grammar note-এর অংশগুলো: topic heading + প্রতিটা নিয়ম
+/// (নিয়ম, Example, note) — pack-এর ক্রমেই, কিছু বাদ নয়।
+List<NotePdfItem> grammarNoteItems(List<dynamic> topics) {
+  final List<NotePdfItem> out = <NotePdfItem>[];
+  int ti = 0;
+  for (final dynamic e in topics) {
+    if (e is! Map || e['rules'] is! List) continue;
+    final List<dynamic> rules = e['rules'] as List<dynamic>;
+    if (rules.isEmpty) continue;
+    ti++;
+    final String title = '${e['title'] ?? 'Grammar'}';
+    final int topicNo = ti;
+    out.add(NotePdfItem(
+        52,
+        () => Padding(
+              padding: const EdgeInsets.only(top: 18, bottom: 6),
+              child: Text('$topicNo. $title',
+                  style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0B4F45),
+                      fontFamily: 'HindSiliguri')),
+            )));
+    for (int ri = 0; ri < rules.length; ri++) {
+      if (rules[ri] is! Map) continue;
+      final Map<dynamic, dynamic> r = rules[ri] as Map<dynamic, dynamic>;
+      final String rule = '${r['rule'] ?? ''}'.trim();
+      final String example = '${r['example'] ?? ''}'.trim();
+      final String note = '${r['note'] ?? ''}'.trim();
+      final int ruleNo = ri + 1;
+      final double h = _noteTextHeight(rule, 62, 22) +
+          (example.isEmpty ? 0 : _noteTextHeight(example, 58, 21)) +
+          (note.isEmpty ? 0 : _noteTextHeight(note, 66, 19)) +
+          12;
+      out.add(NotePdfItem(
+          h,
+          () => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text('$ruleNo. $rule', style: _noteBody),
+                      if (example.isNotEmpty)
+                        Padding(
+                            padding: const EdgeInsets.only(left: 20, top: 2),
+                            child: Text('Example: $example',
+                                style: _noteExample)),
+                      if (note.isNotEmpty)
+                        Padding(
+                            padding: const EdgeInsets.only(left: 20, top: 2),
+                            child: Text(note, style: _noteSmall)),
+                    ]),
+              )));
+    }
+  }
+  return out;
+}
+
+/// সূত্র note-এর অংশগুলো: অধ্যায় heading + প্রতিটা সূত্র
+/// (নাম, মাঝখানে বড় সূত্র MathText-এ, প্রতীকের অর্থ)।
+List<NotePdfItem> formulaNoteItems(
+    List<(String, List<Map<dynamic, dynamic>>)> chapters) {
+  final List<NotePdfItem> out = <NotePdfItem>[];
+  int serial = 0;
+  for (final (String chapter, List<Map<dynamic, dynamic>> formulas)
+      in chapters) {
+    if (formulas.isEmpty) continue;
+    out.add(NotePdfItem(
+        52,
+        () => Padding(
+              padding: const EdgeInsets.only(top: 18, bottom: 6),
+              child: Text(chapter,
+                  style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0B4F45),
+                      fontFamily: 'HindSiliguri')),
+            )));
+    for (final Map<dynamic, dynamic> f in formulas) {
+      serial++;
+      final int no = serial;
+      final String title = '${f['title'] ?? ''}'.trim();
+      final String formula = '${f['formula'] ?? ''}'.trim();
+      final List<dynamic> symbols =
+          f['symbols'] is List ? f['symbols'] as List<dynamic> : <dynamic>[];
+      final String note = '${f['note'] ?? f['example'] ?? ''}'.trim();
+      final double h = _noteTextHeight(title, 62, 22) +
+          44 +
+          symbols.length * 20 +
+          (note.isEmpty ? 0 : _noteTextHeight(note, 66, 19)) +
+          14;
+      out.add(NotePdfItem(
+          h,
+          () => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text('$no. $title',
+                          style: _noteBody.copyWith(
+                              fontWeight: FontWeight.w800)),
+                      Center(
+                        child: MathText(formula,
+                            formula: true,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0B4F45),
+                                fontFamily: 'HindSiliguri')),
+                      ),
+                      for (final dynamic sym in symbols)
+                        if (sym is Map &&
+                            '${sym['meaning'] ?? ''}'.trim().isNotEmpty)
+                          Padding(
+                              padding: const EdgeInsets.only(left: 20),
+                              child: Text(
+                                  '${sym['symbol'] ?? ''} = ${sym['meaning']}',
+                                  style: _noteSmall)),
+                      if (note.isNotEmpty)
+                        Padding(
+                            padding: const EdgeInsets.only(left: 20, top: 2),
+                            child: Text(note, style: _noteSmall)),
+                    ]),
+              )));
+    }
+  }
+  return out;
+}
+
+/// অংশগুলোকে A4 পৃষ্ঠায় ভাগ (আনুমানিক উচ্চতায়)।
+List<List<NotePdfItem>> paginateNoteItems(List<NotePdfItem> items) {
+  const double usable = 960;
+  final List<List<NotePdfItem>> pages = <List<NotePdfItem>>[];
+  List<NotePdfItem> page = <NotePdfItem>[];
+  double used = 0;
+  for (final NotePdfItem item in items) {
+    if (page.isNotEmpty && used + item.estimatedHeight > usable) {
+      pages.add(page);
+      page = <NotePdfItem>[];
+      used = 0;
+    }
+    page.add(item);
+    used += item.estimatedHeight;
+  }
+  if (page.isNotEmpty) pages.add(page);
+  return pages;
+}
+
+/// Note PDF preview + download: প্রশ্নপত্রের মতো Flutter
+/// render করে ছবি তুলে PDF — বাংলা যুক্তাক্ষর/ি-কার ঠিক
+/// থাকে (vector text-এ ভাঙত)। Watermark প্রতি পৃষ্ঠায়।
+void pushNotePdf(
+  BuildContext context, {
+  required String title,
+  required String subtitle,
+  required String filename,
+  required List<NotePdfItem> items,
+}) {
+  Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => _NotePdfScreen(
+        title: title, subtitle: subtitle, filename: filename, items: items),
+  ));
+}
+
+class _NotePdfScreen extends StatefulWidget {
+  const _NotePdfScreen(
+      {required this.title,
+      required this.subtitle,
+      required this.filename,
+      required this.items});
+  final String title;
+  final String subtitle;
+  final String filename;
+  final List<NotePdfItem> items;
+  @override
+  State<_NotePdfScreen> createState() => _NotePdfScreenState();
+}
+
+class _NotePdfScreenState extends State<_NotePdfScreen> {
+  final GlobalKey _pageKey = GlobalKey();
+  late final List<List<NotePdfItem>> _pages = paginateNoteItems(widget.items);
+  int _page = 0;
+  bool _working = false;
+  String? _error;
+
+  Widget _pageWidget(int pi) {
+    return Container(
+      width: 794,
+      height: 1123,
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(48, 44, 48, 44),
+      child: Stack(children: <Widget>[
+        Positioned.fill(child: paperWatermark('Examelia')),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
+          if (pi == 0) ...<Widget>[
+            const Text('Examelia',
+                style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0E7569),
+                    fontFamily: 'HindSiliguri')),
+            Text(widget.title,
+                style: const TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.black,
+                    fontFamily: 'HindSiliguri')),
+            Text(widget.subtitle, style: _noteSmall),
+            const SizedBox(height: 8),
+            Container(height: 2, color: const Color(0xFF0E7569)),
+          ],
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 698,
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (final NotePdfItem item in _pages[pi])
+                        item.builder(),
+                    ]),
+              ),
+            ),
+          ),
+          Text('Examelia · ${pi + 1}/${_pages.length}',
+              textAlign: TextAlign.center, style: _noteSmall),
+        ]),
+      ]),
+    );
+  }
+
+  Future<void> _download() async {
+    if (_working) return;
+    setState(() {
+      _working = true;
+      _error = null;
+    });
+    try {
+      final pw.Document doc = pw.Document(title: widget.title);
+      for (int pi = 0; pi < _pages.length; pi++) {
+        if (!mounted) return;
+        setState(() => _page = pi);
+        await WidgetsBinding.instance.endOfFrame;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        await WidgetsBinding.instance.endOfFrame;
+        final RenderRepaintBoundary boundary = _pageKey.currentContext!
+            .findRenderObject()! as RenderRepaintBoundary;
+        Uint8List? png;
+        for (final double ratio in <double>[1.6, 1.2, 1.0]) {
+          try {
+            final ui.Image image = await boundary
+                .toImage(pixelRatio: ratio)
+                .timeout(const Duration(seconds: 15));
+            try {
+              final ByteData? data =
+                  await image.toByteData(format: ui.ImageByteFormat.png);
+              if (data == null) throw StateError('png-null');
+              png = data.buffer.asUint8List();
+            } finally {
+              image.dispose();
+            }
+            break;
+          } catch (_) {
+            png = null;
+          }
+        }
+        if (png == null) throw StateError('capture-failed');
+        final Uint8List pngBytes = png;
+        doc.addPage(pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          build: (pw.Context context) => pw.Image(pw.MemoryImage(pngBytes),
+              width: PdfPageFormat.a4.width,
+              height: PdfPageFormat.a4.height,
+              fit: pw.BoxFit.contain),
+        ));
+      }
+      final Uint8List bytes = await doc.save();
+      if (!mounted) return;
+      await savePdfBytes(context, bytes: bytes, filename: widget.filename);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = tr('PDF বানানো যায়নি — আবার চেষ্টা করো',
+            'Could not make the PDF — please try again'));
+      }
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final int pi = _page.clamp(0, _pages.length - 1);
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(children: <Widget>[
+            if (_pages.length > 1) ...<Widget>[
+              IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed:
+                      pi <= 0 ? null : () => setState(() => _page = pi - 1)),
+              Text('${pi + 1}/${_pages.length}'),
+              IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: pi >= _pages.length - 1
+                      ? null
+                      : () => setState(() => _page = pi + 1)),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: _working ? null : _download,
+                icon: _working
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator())
+                    : const Icon(Icons.download_outlined),
+                label: Text(tr('Download করো', 'Download')),
+              ),
+            ),
+          ]),
+        ),
+      ),
+      body: Stack(children: <Widget>[
+        Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.noScaling),
+              child: RepaintBoundary(key: _pageKey, child: _pageWidget(pi)),
+            ),
+          ),
+        ),
+        if (_error != null)
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 16,
+            child: Card(
+                child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(_error!, textAlign: TextAlign.center))),
+          ),
+      ]),
+    );
+  }
 }
 
 /// Save/share কোন ধাপে fail হলো — preview-তে OMR-SAVE-<type> /
@@ -3021,9 +3474,14 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                 padding: const EdgeInsets.only(bottom: 2),
                 child: Row(children: <Widget>[
                   for (int i = 0; i < digits; i++)
+                    // বাক্স 20 + ফাঁক 3 = pitch 23; বৃত্ত 17-কে
+                    // 20 চওড়া ঘরের মাঝখানে — column বাক্সের
+                    // ঠিক বরাবর (screenshot-এর সরে যাওয়া fix)।
                     Padding(
                         padding: const EdgeInsets.only(right: 3),
-                        child: bubble(n(r), 17)),
+                        child: SizedBox(
+                            width: 20,
+                            child: Center(child: bubble(n(r), 17)))),
                 ]),
               ),
           ],
@@ -3128,7 +3586,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                           fontWeight: FontWeight.w800,
                           height: 1.15)),
                   const SizedBox(height: 4),
-                  Container(
+                  SizedBox(
+                      width: 56,
+                      child: Center(
+                          child: Container(
                       width: 25,
                       height: 25,
                       alignment: Alignment.center,
@@ -3139,12 +3600,14 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                           style: ink.copyWith(
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
-                              height: 1.15))),
+                              height: 1.15))))),
                   const SizedBox(height: 8),
                   for (final String l in letters)
                     Padding(
                         padding: const EdgeInsets.only(bottom: 9),
-                        child: bubble(l, 27)),
+                        child: SizedBox(
+                            width: 56,
+                            child: Center(child: bubble(l, 27)))),
                 ]),
               ]),
           const SizedBox(height: 6),
