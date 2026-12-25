@@ -380,15 +380,13 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     final Color c = _catColors[e.cat]!;
     return Opacity(
       opacity: ok ? 1 : 0.18,
-      child: InkWell(
-        onTap: () => _detail(e),
-        child: Container(
+      child: Container(
           width: _cell - 4,
           height: _cell - 4,
           margin: const EdgeInsets.all(2),
           decoration: BoxDecoration(
             color: c.withValues(alpha: 0.95),
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(2),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -413,9 +411,10 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             ],
           ),
         ),
-      ),
     );
   }
+
+  int _tab = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -451,7 +450,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                                 ? _catColors['lanthanide']!
                                 : _catColors['actinide']!)
                             .withValues(alpha: 0.8),
-                        borderRadius: BorderRadius.circular(9),
+                        borderRadius: BorderRadius.circular(2),
                       ),
                       child: Text(row == 6 ? '57–71' : '89–103',
                           style: TextStyle(
@@ -565,6 +564,41 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 ],
               ),
             ),
+          if (!_landscape)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+              child: Row(children: <Widget>[
+                Expanded(child: ChoiceChip(
+                  label: Text(tr('পর্যায় সারণী দেখা','View table')),
+                  selected: _tab == 0,
+                  onSelected: (_) => setState(() => _tab = 0))),
+                const SizedBox(width: 8),
+                Expanded(child: ChoiceChip(
+                  label: Text(tr('মৌল দেখা','View elements')),
+                  selected: _tab == 1,
+                  onSelected: (_) => setState(() => _tab = 1))),
+              ]),
+            ),
+          Expanded(
+            flex: _tab == 1 && !_landscape ? 1 : 0,
+            child: _tab == 1 && !_landscape
+                ? ListView.builder(
+                    itemCount: _elements.where((e) => _match(e, q)).length,
+                    itemBuilder: (BuildContext ctx, int i) {
+                      final _El e = _elements.where((e) => _match(e, q)).elementAt(i);
+                      return ListTile(
+                        leading: Container(width: 48, height: 48, alignment: Alignment.center,
+                          decoration: BoxDecoration(color: _catColors[e.cat], borderRadius: BorderRadius.circular(2)),
+                          child: Text(e.sym, style: const TextStyle(fontWeight: FontWeight.w900, color: _candyInk))),
+                        title: Text('${numStr(e.z)}. ${e.en} · ${e.bn}'),
+                        subtitle: Text(_catLabel(e.cat)),
+                        onTap: () => _detail(e),
+                      );
+                    },
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (_tab == 0 || _landscape)
           Expanded(
             // Mobile: pinch zoom + pan (akter, ২০২৬-১২-২৫)।
             // Web: mouse wheel = up/down scroll, zoom নয় —
@@ -578,8 +612,10 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                   )
                 : InteractiveViewer(
                     constrained: false,
-                    minScale: 1,
-                    maxScale: 4,
+                    minScale: 0.8,
+                    maxScale: 6,
+                    scaleEnabled: true,
+                    panEnabled: true,
                     boundaryMargin: const EdgeInsets.all(80),
                     child: table,
                   ),

@@ -54,6 +54,9 @@ List<int> visibleClassNos(int wantClassNo) {
 /// নিচের ট্যাব বদলানোর জন্য (সেট সেভ হলে সেভ করা ট্যাবে যাওয়া)।
 final ValueNotifier<int> exameliaTab = ValueNotifier<int>(0);
 
+/// Home section: false=SSC/HSC/Admission (default), true=Class 1-8.
+final ValueNotifier<bool> homeJuniorSection = ValueNotifier<bool>(false);
+
 /// পরিচালনা বাটন: শুধু server-verified author login-এ দেখায়,
 /// সাধারণ user কখনো দেখবে না। হালকা — tap না করলে কিছু load হয় না।
 Widget managementButton(BuildContext context) {
@@ -1432,7 +1435,7 @@ class _FilterCascadeState extends State<FilterCascade> {
                 filled: true,
                 fillColor: white ? Colors.white : kSurface,
               ),
-              items: classOptions
+              items: classOptions.where((int c) => homeJuniorSection.value ? c <= 8 : c > 8)
                   .map((int c) => DropdownMenuItem<int>(
                         value: c,
                         child: Text(classLabel(c)),
@@ -1665,12 +1668,32 @@ class ShelfHome extends StatelessWidget {
     );
   }
 
+  Widget _sectionBox(String title, Color bg, Color ink, bool selected, VoidCallback onTap) {
+    return Material(color: Colors.transparent, child: InkWell(
+      borderRadius: BorderRadius.circular(14), onTap: onTap,
+      child: Container(padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 6),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: selected ? ink : Colors.transparent, width: 2.5)),
+        child: Text(title, textAlign: TextAlign.center,
+          style: TextStyle(fontWeight: FontWeight.w900, color: ink, fontSize: 15)))));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
         children: <Widget>[
+          ValueListenableBuilder<bool>(
+            valueListenable: homeJuniorSection,
+            builder: (BuildContext context, bool junior, Widget? child) =>
+                Row(children: <Widget>[
+              Expanded(child: _sectionBox(tr('Class 1–8','Class 1–8'), const Color(0xFFC8F7DC), const Color(0xFF134E3A), junior, () => homeJuniorSection.value = true)),
+              const SizedBox(width: 8),
+              Expanded(child: _sectionBox(tr('SSC · HSC · Admission','SSC · HSC · Admission'), const Color(0xFFFFE0B2), const Color(0xFF6B3A00), !junior, () => homeJuniorSection.value = false)),
+            ]),
+          ),
+          const SizedBox(height: 12),
           _bigCard(
             title: tr('প্র্যাকটিস', 'Practice'),
             sub: tr('Self Test · উত্তর দেখে শেখো',
@@ -15538,7 +15561,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   static bool _sessionListLoaded = false;
   static final Set<String> _sessionRefreshed = <String>{};
 
-  int _classNo = 11;
+  int _classNo = homeJuniorSection.value ? 6 : 11;
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
   bool _shortcutMode = false;
@@ -15550,7 +15573,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   bool _loadingList = true;
   bool _listFailed = false;
 
-  static const List<int> _classes = <int>[6, 7, 8, 9, 11, 13];
+  static List<int> get _classes => homeJuniorSection.value ? const <int>[6,7,8] : const <int>[9,11,13];
   static Color get _accent => kPrimary;
 
   String _key(int c, String sub) => 'formula_pack_${c}_$sub';

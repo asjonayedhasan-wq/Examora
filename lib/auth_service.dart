@@ -3032,6 +3032,10 @@ class AuthController extends ChangeNotifier {
       packDownloaded.value = byId.length;
     }
     final List<Question> all = byId.values.toList();
+    // Chapter download-এর সাথে CQ/Short উত্তরও offline
+    // (file storage pack cache + প্রশ্নে বসানো); pack না
+    // থাকলে download fail নয়।
+    try { await fillCqAnswersFromPack(all); } catch (_) {}
     await Store.instance.mergeRemotePack(
         all, await _tombstonesSafe(),
         subjectPack: true);
