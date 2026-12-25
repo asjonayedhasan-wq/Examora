@@ -69,7 +69,7 @@ void main() {
       <String>{},
       persist: false,
     );
-    final bool marked =
+    final (bool marked, String _) =
         await Store.instance.markChapterDownloaded(9, 'গণিত', 'অধ্যায় ১');
     expect(marked, isTrue);
     expect(Store.instance.chapterQuestionCount(9, 'গণিত', 'অধ্যায় ১'), 60);
@@ -287,7 +287,7 @@ void main() {
     expect(auth, contains('chapterQuestionCount'));
     expect(store, contains('Future<bool> mergeRemotePack'));
     expect(store, contains('Future<bool> _persistSubjectPacks'));
-    expect(store, contains('Future<bool> markChapterDownloaded'));
+    expect(store, contains('Future<(bool, String)> markChapterDownloaded'));
     // একবার fail-এ RPC পুরো session বন্ধ নয়।
     expect(auth, contains('_disableQuestionPageRpcBriefly'));
     expect(auth, isNot(contains('_questionPageRpcUsable = false')));

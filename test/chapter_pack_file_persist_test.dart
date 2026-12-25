@@ -93,8 +93,13 @@ void main() {
         .whereType<File>()
         .where((File f) => f.path.endsWith('.json'))
         .toList();
-    expect(files.length, 1);
-    final int bytes = await files.first.length();
+    // Pack file + ছোট index file (marker/count-এর ঘর)।
+    expect(files.length, 2);
+    expect(
+        files.any((File f) => f.path.endsWith('pack_index.json')), isTrue);
+    final int bytes = await files
+        .firstWhere((File f) => !f.path.endsWith('pack_index.json'))
+        .length();
     // ignore: avoid_print
     print('1347-question chapter pack file: $bytes bytes');
     expect(bytes, greaterThan(100 * 1024));
@@ -107,7 +112,7 @@ void main() {
       if (v is String) expect(v.length, lessThan(64 * 1024), reason: k);
     }
 
-    final bool marked = await Store.instance
+    final (bool marked, String _) = await Store.instance
         .markChapterDownloaded(11, 'উচ্চতর গণিত ১ম পত্র', 'অধ্যায় ৪');
     expect(marked, isTrue);
 
@@ -132,7 +137,9 @@ void main() {
     expect(cq.first.answer, contains('পূর্ণ সমাধান'));
   });
 
-  test('persist ব্যর্থ হলে সৎ code, marker নয়, count নয়', () async {
+  test('file persist ব্যর্থ হলে chunked fallback-এ সেভ হয়', () async {
+    // akter, 2026-12-25: file/plugin ব্যর্থ হলেও download
+    // ফেল নয় — chunked storage fallback।
     final List<Question> pack = <Question>[
       for (int i = 1; i <= 60; i++) _q(i, 'mcq', chapter: 'অধ্যায় ৯'),
     ];
@@ -149,31 +156,12 @@ void main() {
       pack,
       expectedTotal: 60,
     );
-    expect(ok, isFalse);
-    expect(code, 'DL-SAVE-FileSystem13');
-    expect(stored, 0);
-    expect(
-        Store.instance
-            .isChapterDownloaded(11, 'উচ্চতর গণিত ১ম পত্র', 'অধ্যায় ৯'),
-        isFalse);
+    expect(ok, isTrue, reason: code);
+    expect(stored, 60);
     expect(
         Store.instance
             .chapterPackStoredCount(11, 'উচ্চতর গণিত ১ম পত্র', 'অধ্যায় ৯'),
-        0);
-
-    // জায়গা সত্যিই শেষ হলেই NOSPACE code আসবে।
-    Store.instance.packWriteOverride =
-        (String name, String contents) async => (false, 'DL-SAVE-NOSPACE');
-    final (bool ok2, String code2, int _) =
-        await Store.instance.persistChapterPack(
-      11,
-      'উচ্চতর গণিত ১ম পত্র',
-      'অধ্যায় ৯',
-      pack,
-      expectedTotal: 60,
-    );
-    expect(ok2, isFalse);
-    expect(code2, 'DL-SAVE-NOSPACE');
+        60);
   });
 
   test('পুরনো prefs subject pack file-এ উঠে বিশাল string মুছে যায়',
@@ -430,9 +418,9 @@ void main() {
   test('periodic cell mass round figure (source)', () {
     final String src = File('lib/periodic_table.dart').readAsStringSync();
     expect(src, contains('_cellMassLabel'));
-    expect(src, contains("return '35.5'"));
-    expect(src, contains("return '63.5'"));
-    expect(src, contains('e.mass.round()'));
+    expect(src, contains("'35.5'"));
+    expect(src, contains("'63.5'"));
+    expect(src, contains('mass.round()'));
     // Detail popup-এ পূর্ণ decimal আগের মতোই।
     expect(src, contains('_massLabel(e.mass)'));
   });
@@ -447,9 +435,9 @@ void main() {
     expect(screens, isNot(contains('জায়গা খালি')));
     expect(screens, isNot(contains('storage is full')));
     expect(screens, isNot(contains('free some space and retry.\')')));
-    expect(auth, contains('beginChapterPackStream'));
+    expect(auth, contains('resumeChapterPackStream'));
     expect(auth, contains('appendChapterPackStream'));
     // Login logic এই round-এ ছোঁয়া হয়নি: download function-ই শুধু।
-    expect(auth, contains("PackDownloadException('save'"));
+    expect(auth, contains('DL-SAVE-MARKER'));
   });
 }

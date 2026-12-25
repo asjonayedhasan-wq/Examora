@@ -10,8 +10,9 @@ void main() {
 
   test('formula download streams with percent, retries, apikey only', () {
     expect(auth, contains('Future<String?> downloadFormulaPack('));
-    expect(auth, contains('attempt < 4'));
-    expect(auth, contains('onProgress?.call(bytes.length, total)'));
+    expect(auth, contains('downloadPackFileViaEngine'));
+    expect(auth, contains('Range'));
+    expect(auth, contains('DownloadNetworkException'));
     expect(auth, isNot(contains("Bearer \$kSupabaseAnonKey")));
   });
 

@@ -12,6 +12,6 @@ void main() {
     expect(periodic, contains('মৌল দেখা'));
     expect(periodic, contains('scaleEnabled: true'));
     expect(periodic, isNot(contains('onTap: () => _detail(e),\n        child: Container')));
-    expect(auth, contains('fillCqAnswersFromPack(all)'));
+    expect(auth, contains('fillCqAnswersFromPack('));
   });
 }

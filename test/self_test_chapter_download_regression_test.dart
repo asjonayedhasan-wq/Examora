@@ -6,7 +6,7 @@ void main() {
   test('Self Test chapter selection downloads chapter then opens', () {
     final String s = File('lib/screens.dart').readAsStringSync();
     final int start = s.indexOf('class _SelfTestSetupScreenState');
-    final String body = s.substring(start, start + 24000);
+    final String body = s.substring(start, start + 32000);
     // Chapter dropdown exists (all chapters + specific chapter).
     expect(body, contains("tr('অধ্যায়', 'Chapter')"));
     expect(body, contains('chaptersWithRemote(_subject, _classNo)'));
@@ -14,7 +14,7 @@ void main() {
     expect(body, contains('isChapterDownloaded(_classNo, _subject, _chapter)'));
     expect(body, contains('downloadChapter('));
     expect(body, contains('packProgress'));
-    expect(body, contains('অধ্যায় download:'));
+    expect(body, contains('অধ্যায় download'));
     // Pool loads matching from database for the selected chapter,
     // not only previously loaded questions.
     expect(body, contains('chapter: _chapter'));

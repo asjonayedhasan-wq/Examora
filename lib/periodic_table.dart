@@ -4,11 +4,14 @@
 // English নাম প্রধান, বাংলা নাম detail/search-এও আছে।
 // পুরোপুরি offline — কোনো download/SQL লাগে না।
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'auth_service.dart';
 import 'i18n.dart';
 import 'theme.dart';
 
@@ -24,6 +27,25 @@ class _El {
   final int period;
   final int row; // display row (9/10 = lanthanide/actinide)
   final String cat;
+
+  _El copyWith({double? mass, String? en, String? bn, int? group,
+          int? period}) =>
+      _El(z, sym, en ?? this.en, bn ?? this.bn, mass ?? this.mass,
+          group ?? this.group, period ?? this.period, row, cat);
+}
+
+/// Cell-এর round figure ভর (testable): edit না হলে Cl=35.5,
+/// Cu=63.5 (SSC বই); edit হলে edited mass থেকেই round
+/// figure (.5 থাকলে .5-ই দেখাবে)।
+String periodicCellMassLabel(String sym, double mass,
+    {bool edited = false}) {
+  if (!edited && sym == 'Cl') return '35.5';
+  if (!edited && sym == 'Cu') return '63.5';
+  final double frac = mass - mass.floorToDouble();
+  if ((frac - 0.5).abs() < 0.001) {
+    return mass.toStringAsFixed(1);
+  }
+  return '${mass.round()}';
 }
 
 const List<_El> _elements = <_El>[
@@ -400,6 +422,142 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   bool _landscape = false;
   final ScrollController _legendScroll = ScrollController();
 
+  // পরিচালনা edit mode (akter, ২০২৬-১২-২৫): default বন্ধ,
+  // screen সাধারণ user-এর মতোই। উপরের একটাই management
+  // icon (শুধু author দেখে) চাপলে edit চালু হয়; তখনই
+  // মৌলে tap করে ভর/নাম/group/period বদলানো যায়। প্রতি
+  // মৌলের পাশে আলাদা pencil নয় — অন্য screen-এর একই নিয়ম।
+  bool _editMode = false;
+  Map<int, Map<String, dynamic>> _overrides =
+      <int, Map<String, dynamic>>{};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadOverrides());
+  }
+
+  Future<void> _loadOverrides() async {
+    final Map<int, Map<String, dynamic>> loaded =
+        await AuthController.instance.loadPeriodicOverrides();
+    if (mounted && loaded.isNotEmpty) {
+      setState(() => _overrides = loaded);
+    }
+  }
+
+  /// Override বসানো মৌল (না থাকলে built-in-ই)।
+  _El _eff(_El e) {
+    final Map<String, dynamic>? o = _overrides[e.z];
+    if (o == null) return e;
+    return e.copyWith(
+      mass: (o['mass'] as num?)?.toDouble(),
+      en: (o['en'] as String?)?.isNotEmpty == true ? o['en'] as String : null,
+      bn: (o['bn'] as String?)?.isNotEmpty == true ? o['bn'] as String : null,
+      group: (o['group'] as num?)?.toInt(),
+      period: (o['period'] as num?)?.toInt(),
+    );
+  }
+
+  bool _isEdited(_El e) => _overrides.containsKey(e.z);
+
+  Future<void> _editElement(_El raw) async {
+    final _El e = _eff(raw);
+    final TextEditingController massCtl =
+        TextEditingController(text: _massLabel(e.mass));
+    final TextEditingController enCtl = TextEditingController(text: e.en);
+    final TextEditingController bnCtl = TextEditingController(text: e.bn);
+    final TextEditingController groupCtl =
+        TextEditingController(text: '${e.group}');
+    final TextEditingController periodCtl =
+        TextEditingController(text: '${e.period}');
+    final bool? go = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(tr('পরিচালনা: ${e.sym} edit করো',
+            'Management: edit ${e.sym}')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: massCtl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                    labelText: tr('ভর সংখ্যা (decimal)', 'Mass (decimal)')),
+              ),
+              TextField(
+                controller: enCtl,
+                decoration: InputDecoration(
+                    labelText: tr('English নাম', 'English name')),
+              ),
+              TextField(
+                controller: bnCtl,
+                decoration:
+                    InputDecoration(labelText: tr('বাংলা নাম', 'Bangla name')),
+              ),
+              TextField(
+                controller: groupCtl,
+                keyboardType: TextInputType.number,
+                decoration:
+                    InputDecoration(labelText: tr('গ্রুপ', 'Group')),
+              ),
+              TextField(
+                controller: periodCtl,
+                keyboardType: TextInputType.number,
+                decoration:
+                    InputDecoration(labelText: tr('পর্যায়', 'Period')),
+              ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(tr('বাদ দাও', 'Cancel'))),
+          ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(tr('সেভ করো', 'Save'))),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+    final double? mass = double.tryParse(massCtl.text.trim());
+    if (mass == null || mass <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('ভর সংখ্যা ঠিক করে লেখো (যেমন 55.85)',
+              'Enter a valid mass (e.g. 55.85)'))));
+      return;
+    }
+    final Map<String, dynamic> fields = <String, dynamic>{
+      'mass': mass,
+      'en': enCtl.text.trim(),
+      'bn': bnCtl.text.trim(),
+      'group': int.tryParse(groupCtl.text.trim()) ?? e.group,
+      'period': int.tryParse(periodCtl.text.trim()) ?? e.period,
+    };
+    try {
+      // Server override pack-এ উঠলেই সফল — সব user পাবে।
+      await AuthController.instance.savePeriodicOverride(e.z, fields);
+      if (!mounted) return;
+      setState(() {
+        _overrides = <int, Map<String, dynamic>>{
+          ..._overrides,
+          e.z: <String, dynamic>{...?_overrides[e.z], ...fields},
+        };
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('${e.sym} সেভ হয়েছে ✓ — সবাই নতুনটাই দেখবে',
+              '${e.sym} saved ✓ — everyone will see the update'))));
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'সেভ হয়নি — internet/session দেখে আবার চেষ্টা করো। (${err is StateError ? err.message : err.runtimeType})',
+              'Save failed — check internet/session and retry. (${err is StateError ? err.message : err.runtimeType})'))));
+    }
+  }
+
   @override
   void dispose() {
     _legendScroll.dispose();
@@ -446,7 +604,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   /// Bright রঙের tint→রঙ gradient, লেখা গাঢ় ink-এ, তাই
   /// White/Dark/AMOLED সব mode-এই পড়া যায়। বাইরে tap বা
   /// ✕ বাটনে বন্ধ; ছোট phone-এ card-এর ভেতরে scroll হয়।
-  void _detail(_El e) {
+  void _detail(_El raw) {
+    final _El e = _eff(raw);
     final Color c = _catColors[e.cat]!;
     final (String, String) cat = _catNames(e.cat);
     showDialog<void>(
@@ -646,13 +805,11 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   /// Fe=56, Pb=207); Cl=35.5 ও Cu=63.5 বইয়ের মতো .5
   /// থাকবে। পূর্ণ decimal ভর detail popup ও element
   /// list-এ আগের মতোই (_massLabel)।
-  static String _cellMassLabel(_El e) {
-    if (e.sym == 'Cl') return '35.5';
-    if (e.sym == 'Cu') return '63.5';
-    return '${e.mass.round()}';
-  }
+  String _cellMassLabel(_El e) =>
+      periodicCellMassLabel(e.sym, e.mass, edited: _isEdited(e));
 
-  Widget _cellWidget(_El e, String q) {
+  Widget _cellWidget(_El raw, String q) {
+    final _El e = _eff(raw);
     final bool ok = _match(e, q);
     final Color c = _catColors[e.cat]!;
     // Cell (akter, ২০২৬-১২-২৫): পারমাণবিক সংখ্যা ওপর-বাঁ
@@ -677,7 +834,10 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
           color: c.withValues(alpha: 0.95),
           borderRadius: BorderRadius.circular(2),
         ),
-        child: Stack(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _editMode ? () => _editElement(raw) : null,
+          child: Stack(
           children: <Widget>[
             Positioned(
               top: pad,
@@ -738,6 +898,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 ),
               ),
           ],
+          ),
         ),
       ),
     );
@@ -804,6 +965,27 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       appBar: AppBar(
         title: Text(tr('পর্যায় সারণী', 'Periodic Table')),
         actions: <Widget>[
+          // পরিচালনা: উপরে একটাই icon, শুধু author; default
+          // বন্ধ — সাধারণ user এই icon-ও দেখে না।
+          AnimatedBuilder(
+            animation: AuthController.instance,
+            builder: (BuildContext context, Widget? child) =>
+                AuthController.instance.isAuthor
+                    ? IconButton(
+                        tooltip: _editMode
+                            ? tr('পরিচালনা: edit বন্ধ করো',
+                                'Management: turn edit off')
+                            : tr('পরিচালনা: edit চালু করো',
+                                'Management: turn edit on'),
+                        icon: Icon(
+                          _editMode ? Icons.edit : Icons.edit_outlined,
+                          color: _editMode ? kAmber : null,
+                        ),
+                        onPressed: () =>
+                            setState(() => _editMode = !_editMode),
+                      )
+                    : const SizedBox.shrink(),
+          ),
           IconButton(
               tooltip: tr('ছোট করো', 'Zoom out'),
               icon: const Icon(Icons.remove_circle_outline),
@@ -953,8 +1135,9 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 ? ListView.builder(
                     itemCount: _elements.where((e) => _match(e, q)).length,
                     itemBuilder: (BuildContext ctx, int i) {
-                      final _El e =
+                      final _El rawEl =
                           _elements.where((e) => _match(e, q)).elementAt(i);
+                      final _El e = _eff(rawEl);
                       return ListTile(
                         // Subtitle ২ লাইন (category + ইলেকট্রন
                         // বিন্যাস) — না দিলে দ্বিতীয় লাইন কেটে যায়।
@@ -972,8 +1155,9 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                                     color: _candyInk))),
                         title: Text('${numStr(e.z)}. ${e.en} · ${e.bn}'),
                         subtitle: Text(
-                            '${_catLabel(e.cat)}\n${electronConfiguration(e.z)}'),
-                        onTap: () => _detail(e),
+                            '${_catLabel(e.cat)} · ${tr('ভর', 'Mass')} ${_massLabel(e.mass)}\n${electronConfiguration(e.z)}'),
+                        onTap: () =>
+                            _editMode ? _editElement(rawEl) : _detail(rawEl),
                       );
                     },
                   )

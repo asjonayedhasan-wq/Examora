@@ -16,7 +16,7 @@ void main() {
   // key-তে, আর সূত্রে শুধু সূত্র আছে এমন বিষয়ই থাকে।
   test('formula list uses anon key with timeout and retry', () {
     expect(auth, contains('uploadedFormulaPackNames'));
-    expect(auth, contains("'Authorization': 'Bearer \$kSupabaseAnonKey'"));
+    expect(auth, contains("'apikey': kSupabaseAnonKey"));
     expect(auth, contains('timeout(const Duration(seconds: 15))'));
   });
 

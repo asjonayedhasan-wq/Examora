@@ -23,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
 import 'data.dart';
+import 'download_engine.dart';
 import 'i18n.dart';
 import 'math_text.dart';
 import 'paper_pdf.dart';
@@ -76,6 +77,364 @@ Widget managementButton(BuildContext context) {
               )
             : const SizedBox.shrink(),
   );
+}
+
+
+/// Home-এর author-only Download মেনু (akter, ২০২৬-১২-২৫):
+/// সাধারণ user কখনো দেখবে না, "Author" লেখাও নয়।
+Widget authorDownloadButton(BuildContext context) {
+  try {
+    AuthController.instance.ensureAuthorRoleRefresh();
+  } catch (_) {}
+  return AnimatedBuilder(
+    animation: AuthController.instance,
+    builder: (BuildContext context, Widget? child) =>
+        AuthController.instance.isAuthor
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+                child: Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: kSoft,
+                      child: Icon(Icons.download_rounded, color: kPrimary),
+                    ),
+                    title: Text(tr('ডাউনলোড', 'Download'),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, color: kInk)),
+                    subtitle: Text(tr(
+                        'পুরো class একসাথে download করে offline রাখো',
+                        'Download a whole class for offline use')),
+                    trailing: Icon(Icons.chevron_right, color: kMuted),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DownloadCentreScreen(),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : const SizedBox.shrink(),
+  );
+}
+
+String _mbText(int bytes) {
+  if (bytes <= 0) return '—';
+  final double mb = bytes / 1048576;
+  final String s = mb >= 10 ? mb.toStringAsFixed(0) : mb.toStringAsFixed(1);
+  return isEn ? '$s MB' : '${bnNum(double.parse(s).round())} MB';
+}
+
+/// Author Download centre: Class 1–8, SSC, HSC, Admission —
+/// মোট প্রশ্ন/MB, percent, pause/resume/cancel/delete,
+/// নতুন প্রশ্ন এলে delta/full update (app নিজে ঠিক করে)।
+class DownloadCentreScreen extends StatefulWidget {
+  const DownloadCentreScreen({super.key});
+  @override
+  State<DownloadCentreScreen> createState() => _DownloadCentreScreenState();
+}
+
+class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
+  static const List<int> _classes = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
+  final Map<int, Future<dynamic>> _info = <int, Future<dynamic>>{};
+  int _totalStorage = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(AuthController.instance.ensureDownloadEngine());
+    unawaited(_loadStorage());
+  }
+
+  Future<void> _loadStorage() async {
+    final int bytes = await Store.instance.packStorageBytes();
+    if (mounted) setState(() => _totalStorage = bytes);
+  }
+
+  Future<dynamic> _infoFor(int classNo) => _info.putIfAbsent(
+      classNo, () => AuthController.instance.classDownloadInfo(classNo));
+
+  void _refreshInfo(int classNo) {
+    setState(() => _info.remove(classNo));
+    unawaited(_loadStorage());
+  }
+
+  Future<void> _startDownload(int classNo, int totalBytes) async {
+    // বড় download শুরুর আগে আকার জানিয়ে confirm (এক tap)।
+    if (totalBytes > 10 * 1048576) {
+      final bool? go = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext c) => AlertDialog(
+          title: Text(tr('Download শুরু করবে?', 'Start download?')),
+          content: Text(tr(
+              'প্রায় ${_mbText(totalBytes)} নামবে। মাঝপথে internet গেলে হয়ে যাওয়া অংশ থাকবে, internet এলে নিজে নিজেই বাকিটা নামবে।',
+              'About ${_mbText(totalBytes)} will download. If internet drops, progress is kept and resumes automatically.')),
+          actions: <Widget>[
+            TextButton(
+                onPressed: () => Navigator.of(c).pop(false),
+                child: Text(tr('পরে করব', 'Later'))),
+            ElevatedButton(
+                onPressed: () => Navigator.of(c).pop(true),
+                child: Text(tr('Download করো', 'Download'))),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
+    unawaited(AuthController.instance
+        .enqueueClassDownload(classNo)
+        .then((_) => _refreshInfo(classNo)));
+  }
+
+  Future<void> _deleteClass(int classNo, int storageBytes) async {
+    final bool? go = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext c) => AlertDialog(
+        title: Text(tr('Download মুছে ফেলবে?', 'Delete download?')),
+        content: Text(tr(
+            '${className(classNo)}-এর নামানো প্রশ্ন মুছে যাবে (${_mbText(storageBytes)} জায়গা মুক্ত হবে)। আবার download করা যাবে।',
+            'Downloaded ${className(classNo)} questions will be removed (${_mbText(storageBytes)} freed). You can download again.')),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(c).pop(false),
+              child: Text(tr('না', 'No'))),
+          ElevatedButton(
+              onPressed: () => Navigator.of(c).pop(true),
+              child: Text(tr('মুছে ফেলো', 'Delete'))),
+        ],
+      ),
+    );
+    if (go != true) return;
+    await DownloadEngine.instance
+        .cancel(AuthController.classJobId(classNo));
+    await DownloadEngine.instance
+        .removeJob(AuthController.classJobId(classNo));
+    await Store.instance.deleteClassDownloads(classNo);
+    _refreshInfo(classNo);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('ডাউনলোড', 'Download'))),
+      body: AnimatedBuilder(
+        animation: Listenable.merge(
+            <Listenable>[DownloadEngine.instance, Store.instance]),
+        builder: (BuildContext context, Widget? child) {
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                children: <Widget>[
+                  Text(
+                    tr('মোট নামানো: ${_mbText(_totalStorage)}',
+                        'Total downloaded: ${_mbText(_totalStorage)}'),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800, color: kInk),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    tr('Download চলার সময় অন্য জায়গায় গেলেও চলতে থাকবে। App বন্ধ হলে থামবে, খুললেই যেখান থেকে থেমেছিল সেখান থেকে নিজে শুরু হবে।',
+                        'Downloads keep running while you use the app. If the app closes, they resume automatically when reopened.'),
+                    style: TextStyle(color: kMuted, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final int classNo in _classes)
+                    _classCard(classNo),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _classCard(int classNo) {
+    final DownloadJob? job =
+        DownloadEngine.instance.jobById(AuthController.classJobId(classNo));
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: FutureBuilder<dynamic>(
+        future: _infoFor(classNo),
+        builder: (BuildContext context, AsyncSnapshot<dynamic> snap) {
+          final dynamic info = snap.data;
+          final int totalQ = info?.totalQuestions ?? 0;
+          final int totalB = info?.totalBytes ?? 0;
+          final int downloadedQ = info?.downloadedQuestions ?? 0;
+          final int storageB = info?.storageBytes ?? 0;
+          final DownloadUpdatePlan? plan = info?.plan;
+          final bool hasManifest = info?.hasManifest ?? false;
+          final bool downloaded = downloadedQ > 0;
+          final bool updateAvailable =
+              downloaded && plan != null && plan.mode.isNotEmpty;
+          final bool running = job != null && job.isRunning;
+          return Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(className(classNo),
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              color: kInk)),
+                    ),
+                    Text(
+                      snap.connectionState == ConnectionState.waiting &&
+                              info == null
+                          ? tr('হিসাব হচ্ছে…', 'Checking…')
+                          : hasManifest
+                              ? tr('${numStr(totalQ)}টি প্রশ্ন · ${_mbText(totalB)}',
+                                  '$totalQ questions · ${_mbText(totalB)}')
+                              : tr('pack তৈরি হয়নি — database থেকে নামবে',
+                                  'No pack yet — downloads from database'),
+                      style: TextStyle(color: kMuted, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                if (job != null &&
+                    job.state != DownloadJobState.done) ...<Widget>[
+                  LinearProgressIndicator(
+                      value: job.percent / 100, minHeight: 8),
+                  const SizedBox(height: 6),
+                  Text(
+                    job.state == DownloadJobState.waitingNetwork
+                        ? tr(
+                            'Internet নেই — ${numStr(job.percent)}% হয়ে আছে, internet এলে নিজে নিজেই বাকিটা নামবে',
+                            'No internet — ${job.percent}% done, resumes automatically when internet returns')
+                        : job.state == DownloadJobState.paused
+                            ? tr('${numStr(job.percent)}% · থামানো আছে',
+                                '${job.percent}% · paused')
+                            : job.state == DownloadJobState.failed
+                                ? tr(
+                                    '${numStr(job.percent)}% · ${numStr(job.failedUnits)}টা বিষয় হয়নি — আবার চেষ্টা করো',
+                                    '${job.percent}% · ${job.failedUnits} subjects failed — retry')
+                                : tr(
+                                    '${numStr(job.percent)}% · ${numStr(job.doneQuestions)}/${numStr(job.totalQuestions)}টি প্রশ্ন · ${_mbText(job.doneBytes)}/${_mbText(job.totalBytes)}',
+                                    '${job.percent}% · ${job.doneQuestions}/${job.totalQuestions} questions · ${_mbText(job.doneBytes)}/${_mbText(job.totalBytes)}'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                  if (job.updateMode.isNotEmpty)
+                    Text(
+                      job.updateMode == 'delta'
+                          ? tr('শুধু নতুন/বদলানো অংশ নামছে (${numStr(job.newQuestions)}টি নতুন প্রশ্ন)',
+                              'Downloading only the new/changed part (${job.newQuestions} new questions)')
+                          : tr('পুরো re-download হচ্ছে (অনেক কিছু বদলেছে)',
+                              'Full re-download (much has changed)'),
+                      style: TextStyle(color: kMuted, fontSize: 12.5),
+                    ),
+                ] else if (updateAvailable)
+                  Text(
+                    tr('নামানো আছে ✓ · ${numStr(downloadedQ)}টি প্রশ্ন · ফোনে ${_mbText(storageB)} · নতুন প্রশ্ন যোগ হয়েছে (${numStr(plan.newQuestions)}টি)',
+                        'Downloaded ✓ · $downloadedQ questions · ${_mbText(storageB)} on phone · new questions added (${plan.newQuestions})'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 13),
+                  )
+                else if (downloaded)
+                  Text(
+                    tr('নামানো আছে ✓ · ${numStr(downloadedQ)}টি প্রশ্ন · ফোনে ${_mbText(storageB)} · offline চলবে',
+                        'Downloaded ✓ · $downloadedQ questions · ${_mbText(storageB)} on phone · works offline'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    if (!running &&
+                        job?.state != DownloadJobState.paused)
+                      ElevatedButton.icon(
+                        onPressed: () => _startDownload(classNo, totalB),
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: Text(updateAvailable
+                            ? tr('আপডেট ডাউনলোড করুন', 'Download update')
+                            : tr('Download', 'Download')),
+                      ),
+                    if (running &&
+                        job!.state != DownloadJobState.waitingNetwork)
+                      OutlinedButton(
+                        onPressed: () => DownloadEngine.instance
+                            .pause(AuthController.classJobId(classNo)),
+                        child: Text(tr('থামাও', 'Pause')),
+                      ),
+                    if (job?.state == DownloadJobState.paused ||
+                        job?.state == DownloadJobState.failed ||
+                        job?.state == DownloadJobState.waitingNetwork)
+                      ElevatedButton(
+                        onPressed: () => DownloadEngine.instance
+                            .resume(AuthController.classJobId(classNo)),
+                        child: Text(
+                            job!.state == DownloadJobState.waitingNetwork
+                                ? tr('এখনই চেষ্টা করো', 'Try now')
+                                : tr('আবার চালাও', 'Resume')),
+                      ),
+                    if (running || job?.state == DownloadJobState.paused)
+                      OutlinedButton(
+                        onPressed: () => DownloadEngine.instance
+                            .cancel(AuthController.classJobId(classNo)),
+                        child: Text(tr('বাদ দাও', 'Cancel')),
+                      ),
+                    if (downloaded && !running)
+                      OutlinedButton.icon(
+                        onPressed: () => _deleteClass(classNo, storageB),
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: Text(tr('Delete', 'Delete')),
+                      ),
+                  ],
+                ),
+                if (job != null && job.units.length > 1)
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(
+                        tr('বিষয় ধরে অবস্থা (${numStr(job.doneUnits)}/${numStr(job.units.length)})',
+                            'Subject status (${job.doneUnits}/${job.units.length})'),
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700)),
+                    children: <Widget>[
+                      for (final DownloadUnit u in job.units)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(
+                            u.isDone
+                                ? Icons.check_circle
+                                : u.state == DownloadUnitState.failed
+                                    ? Icons.error_outline
+                                    : u.state == DownloadUnitState.active
+                                        ? Icons.downloading
+                                        : Icons.schedule,
+                            size: 18,
+                            color: u.isDone ? kPrimary : kMuted,
+                          ),
+                          title: Text(u.label,
+                              style: const TextStyle(fontSize: 13)),
+                          trailing: Text(
+                            u.isDone
+                                ? tr('${numStr(u.count)}টি ✓',
+                                    '${u.count} ✓')
+                                : u.state == DownloadUnitState.failed
+                                    ? u.lastError
+                                    : u.count > 0
+                                        ? '${numStr(u.doneQuestions)}/${numStr(u.count)}'
+                                        : '',
+                            style: TextStyle(color: kMuted, fontSize: 12),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 /// Author edit mode: top bar-এর pencil icon tap করলে প্রতি প্রশ্নে
@@ -2303,6 +2662,8 @@ class _HomeTabState extends State<HomeTab> {
                     padding: EdgeInsets.fromLTRB(16, 12, 16, 2),
                     child: PeriodicTableCard(),
                   ),
+                  // Author-only Download মেনু (akter, ২০২৬-১২-২৫)
+                  authorDownloadButton(context),
                   // Website থেকে মোবাইলে app download (akter,
                   // ২০২৬-১২-২৪): web Home-এ এই card, app-এর
                   // ভেতরে দেখায় না।
@@ -3895,8 +4256,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
               // সেটা না দেখলে download হয়েছে কিনা বোঝা যেত না।
               dlState == 'update'
                   ? tr(
-                      'download করা ✓ · ${numStr(localCount)}টি প্রশ্ন · নতুন প্রশ্ন এসেছে — আপডেট ডাউনলোড করুন',
-                      'Downloaded ✓ · $localCount questions · new questions available — download the update')
+                      'download করা ✓ · ${numStr(localCount)}টি প্রশ্ন · নতুন প্রশ্ন যোগ হয়েছে (${numStr((_chapterServerTotal - localCount).clamp(0, _chapterServerTotal))}টি) — আপডেট ডাউনলোড করুন',
+                      'Downloaded ✓ · $localCount questions · new questions added (${(_chapterServerTotal - localCount).clamp(0, _chapterServerTotal)}) — download the update')
                   : downloaded
                       ? tr(
                           'download করা ✓ · ${numStr(localCount)}টি প্রশ্ন · offline চলবে',
@@ -3909,7 +4270,32 @@ class _QuestionScreenState extends State<QuestionScreen> {
             ),
           ),
           const SizedBox(width: 6),
-          if (_downloadingChapter)
+          if (DownloadEngine.instance
+                  .jobById(AuthController.chapterJobId(
+                      _classNo, _subject, _chapter))
+                  ?.state ==
+              DownloadJobState.waitingNetwork)
+            Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+              Text(
+                tr('Internet নেই — এলে নিজে নিজেই বাকিটা নামবে',
+                    'No internet — resumes automatically'),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w800, fontSize: 11.5),
+              ),
+              IconButton(
+                tooltip: tr('এখনই চেষ্টা করো', 'Try now'),
+                icon: const Icon(Icons.refresh, size: 18),
+                onPressed: () => DownloadEngine.instance.resume(
+                    AuthController.chapterJobId(
+                        _classNo, _subject, _chapter)),
+              ),
+            ])
+          else if (_downloadingChapter ||
+              (DownloadEngine.instance
+                      .jobById(AuthController.chapterJobId(
+                          _classNo, _subject, _chapter))
+                      ?.isRunning ??
+                  false))
             ValueListenableBuilder<(int, int)>(
               valueListenable: AuthController.instance.packProgress,
               builder: (BuildContext c, (int, int) pr, Widget? _) {
@@ -10001,7 +10387,7 @@ List<Widget> _aboutSettings(BuildContext context, Store store) {
         ),
         title: Text(tr('Developer', 'Developer'),
             style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-        subtitle: const Text('asjonayedhasan@gmail.com'),
+        subtitle: const Text('asjonayedhasan@gmail.com\n$kBuildMarker'),
       ),
     ),
   ];

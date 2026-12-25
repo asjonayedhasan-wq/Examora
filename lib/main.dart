@@ -49,6 +49,9 @@ Future<void> main() async {
   ]);
   runApp(const ExameliaApp());
   unawaited(_boot());
+  // Download queue: মাঝপথে থামা download নিজে resume
+  // (akter, ২০২৬-১২-২৫) — startup আটকায় না, background-এ।
+  unawaited(AuthController.instance.ensureDownloadEngine());
 }
 
 Future<void> _boot() async {

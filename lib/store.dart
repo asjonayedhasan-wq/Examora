@@ -327,30 +327,151 @@ class Store extends ChangeNotifier {
     return isSubjectDownloaded(classNo, subject);
   }
 
+  /// Test hook: marker-এর prefs লেখা ব্যর্থ করানো।
+  @visibleForTesting
+  bool debugFailMarkerPrefs = false;
+
+  // Marker/index-এর আসল ঘর pack folder-এর ছোট index file
+  // (akter, ২০২৬-১২-২৫: ১৩৪৭/১৩৪৭ এসেও DL-SAVE-MARKER —
+  // pack file সেভ হলেও marker শুধু SharedPreferences-এ
+  // লিখতে গিয়ে ব্যর্থ হচ্ছিল; পুরনো বিশাল cache string-এ
+  // ভরা prefs XML-এ ছোট লেখাও আটকে যায়)। এখন index file-ই
+  // প্রমাণ, prefs শুধু cache — prefs ব্যর্থ হলেও file+index
+  // ঠিক থাকলে download সফল।
+  static const String _packIndexFileName = 'pack_index.json';
+  bool _packIndexFileLoaded = false;
+
+  /// Download করা pack-এর version (unit id -> version):
+  /// নতুন প্রশ্ন এলে update/delta সিদ্ধান্ত এর ওপর দাঁড়ায়।
+  final Map<String, String> _packVersions = <String, String>{};
+
+  String? packVersionFor(String unitId) => _packVersions[unitId];
+  Map<String, String> get packVersions =>
+      Map<String, String>.unmodifiable(_packVersions);
+
+  Future<void> recordPackVersion(String unitId, String version) async {
+    if (unitId.isEmpty || version.isEmpty) return;
+    _packVersions[unitId] = version;
+    await _writePackIndexFile();
+  }
+
+  String _packIndexJson() => jsonEncode(<String, dynamic>{
+        'v': 2,
+        'downloadedChapters': _downloadedChapters.toList(),
+        'chapterPackCounts': _chapterPackCounts,
+        'packVersions': _packVersions,
+      });
+
+  Future<(bool, String)> _writePackIndexFile() async {
+    if (!packFilesSupported) {
+      return (false, 'DL-SAVE-MARKER-Unsupported');
+    }
+    final (bool ok, String code) =
+        await _writePack(_packIndexFileName, _packIndexJson());
+    if (ok) _packIndexFileLoaded = true;
+    return (ok, ok ? '' : 'DL-SAVE-MARKER-$code');
+  }
+
+  /// Index file থেকে marker/count memory-তে মেশায় (prefs-এর
+  /// সঙ্গে union — কোনোটাই অন্যটাকে মুছবে না)।
+  Future<void> _loadPackIndexFile() async {
+    if (!packFilesSupported || _packIndexFileLoaded) return;
+    _packIndexFileLoaded = true;
+    try {
+      final String? raw = await readPackFile(_packIndexFileName);
+      if (raw == null || raw.isEmpty) return;
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final Object? chapters = decoded['downloadedChapters'];
+      if (chapters is List) {
+        for (final dynamic k in chapters) {
+          _downloadedChapters.add(k.toString());
+        }
+      }
+      final Object? counts = decoded['chapterPackCounts'];
+      if (counts is Map) {
+        counts.forEach((dynamic k, dynamic v) {
+          if (v is num) _chapterPackCounts[k.toString()] = v.toInt();
+        });
+      }
+      final Object? versions = decoded['packVersions'];
+      if (versions is Map) {
+        versions.forEach((dynamic k, dynamic v) {
+          _packVersions[k.toString()] = v.toString();
+        });
+      }
+    } catch (_) {}
+  }
+
+  @visibleForTesting
+  Future<void> reloadPackIndexForTest() async {
+    _downloadedChapters.clear();
+    _chapterPackCounts.clear();
+    _packIndexFileLoaded = false;
+    await _loadPackIndexFile();
+  }
+
+  /// পুরনো বিশাল prefs cache string (আবার তৈরি করা যায় এমন
+  /// cache-ই শুধু; set/প্রশ্ন/marks নয়) মুছে prefs হালকা
+  /// করা — নাহলে ছোট marker লেখাও পুরো বিশাল XML আবার
+  /// লিখতে গিয়ে ব্যর্থ/ধীর হয়।
+  Future<void> _cleanupHugePrefsCache(SharedPreferences prefs) async {
+    try {
+      for (final String key in prefs.getKeys().toList()) {
+        final bool regenerable = key == _remoteCacheKey ||
+            key.startsWith('examelia_pack_cache_v2_') ||
+            (packFilesSupported &&
+                key.startsWith('examelia_chapter_pack_v1_'));
+        if (!regenerable) continue;
+        final Object? v = prefs.get(key);
+        if (v is String && v.length > 1024 * 1024) {
+          await prefs.remove(key);
+        }
+      }
+    } catch (_) {}
+  }
+
   /// Marker বসানো সত্যিই disk-এ লেখা হয়েছে কিনা ফেরত দেয় —
   /// লেখা ব্যর্থ হলে download সফল বলা যাবে না (akter,
   /// ২০২৬-১২-২৫: marker আগেই বসত, যাচাই হতো না)।
-  Future<bool> markChapterDownloaded(
-      int classNo, String subject, String chapter) async {
-    if (chapter.isEmpty) return false;
-    final bool wasMarked = _downloadedChapters
-        .contains(chapterCacheKey(classNo, subject, chapter));
-    _downloadedChapters.add(chapterCacheKey(classNo, subject, chapter));
-    bool ok = false;
+  /// ফেরত: (সফল কিনা, ব্যর্থ হলে DL-SAVE-MARKER-<কারণ>)।
+  Future<(bool, String)> markChapterDownloaded(
+      int classNo, String subject, String chapter,
+      {String version = ''}) async {
+    if (chapter.isEmpty) return (false, 'DL-SAVE-MARKER-EmptyChapter');
+    final String key = chapterCacheKey(classNo, subject, chapter);
+    final bool wasMarked = _downloadedChapters.contains(key);
+    _downloadedChapters.add(key);
+    if (version.isNotEmpty) _packVersions[key] = version;
+    String prefsCode = '';
+    bool prefsOk = false;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      ok = await prefs.setString(
+      await _cleanupHugePrefsCache(prefs);
+      if (debugFailMarkerPrefs) {
+        throw StateError('debug marker prefs failure');
+      }
+      prefsOk = await prefs.setString(
           _chapterDownloadKey, jsonEncode(_downloadedChapters.toList()));
-    } catch (_) {
-      ok = false;
+      if (prefsOk) {
+        await prefs.setString(
+            _chapterPackIndexKey, jsonEncode(_chapterPackCounts));
+      } else {
+        prefsCode = 'DL-SAVE-MARKER-PrefsFalse';
+      }
+    } catch (e) {
+      prefsCode = 'DL-SAVE-MARKER-${e.runtimeType}';
     }
+    // Index file-ই আসল প্রমাণ; prefs cache ব্যর্থ হলেও চলবে।
+    final (bool fileOk, String fileCode) = await _writePackIndexFile();
+    final bool ok = fileOk || prefsOk;
     if (!ok && !wasMarked) {
       // Disk-এ না থাকলে memory-তেও সফল marker নয় (আগের
       // marker থাকলে সেটা আগের সফল download-এরই, থাকে)।
-      _downloadedChapters.remove(chapterCacheKey(classNo, subject, chapter));
+      _downloadedChapters.remove(key);
     }
     notifyListeners();
-    return ok;
+    return (ok, ok ? '' : (fileCode.isNotEmpty ? fileCode : prefsCode));
   }
 
   /// আংশিক/ব্যর্থ download-এ আগের ভুল marker সরানো।
@@ -360,6 +481,7 @@ class Store extends ChangeNotifier {
     final String key = chapterCacheKey(classNo, subject, chapter);
     final bool wasMarked = _downloadedChapters.remove(key);
     _chapterPackCounts.remove(key);
+    _packVersions.remove(key);
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       if (wasMarked) {
@@ -371,6 +493,9 @@ class Store extends ChangeNotifier {
       await prefs.remove(_chapterPackPrefsKey(key));
       await _deleteChunkedPack(key);
     } catch (_) {}
+    // Index file থেকেও marker সরুক — নাহলে restart-এ ফিরবে।
+    // পেছনে: unmark UI আটকাবে না (prefs-এও সরানো হয়েছে)।
+    unawaited(_writePackIndexFile());
     if (packFilesSupported) {
       // File মোছা পেছনে: UI/marker আটকাবে না।
       unawaited(deletePackFile(_chapterPackFileName(key)));
@@ -601,6 +726,8 @@ class Store extends ChangeNotifier {
               _packCacheKey(subjectCacheKey(classNo, subject)));
         }
       } catch (_) {}
+      // Count index file-এও থাকুক (marker-এর সঙ্গে একই ঘর)।
+      await _writePackIndexFile();
       cacheSaveFailed.value = false;
       return (true, '', stored);
     } catch (e) {
@@ -727,6 +854,8 @@ class Store extends ChangeNotifier {
               _packCacheKey(subjectCacheKey(classNo, subject)));
         }
       } catch (_) {}
+      // Count index file-এও থাকুক (marker-এর সঙ্গে একই ঘর)।
+      await _writePackIndexFile();
       cacheSaveFailed.value = false;
       return (true, '', stored);
     } catch (e) {
@@ -772,6 +901,9 @@ class Store extends ChangeNotifier {
   /// আগেই থাকলে আবার পড়ে না)। ফেরত: কয়টা প্রশ্ন পাওয়া গেল।
   Future<int> ensureChapterPackLoaded(
       int classNo, String subject, String chapter) async {
+    // Index file এখনো পড়া না হলে আগে পড়ো — offline count/
+    // marker prefs-এর ওপর নির্ভর করে না।
+    await _loadPackIndexFile();
     final int inMemory = chapterQuestionCount(classNo, subject, chapter);
     final int stored =
         chapterPackStoredCount(classNo, subject, chapter);
@@ -866,6 +998,115 @@ class Store extends ChangeNotifier {
 
   Set<String> get downloadedChapterKeys =>
       Set<String>.unmodifiable(_downloadedChapters);
+
+  /// মাঝপথে থামা chapter stream আবার ধরো (download engine
+  /// resume): .part file থাকলে সেটাই থাকে, ভেতরে থাকা
+  /// প্রশ্নের id ফেরত আসে — বাকি page শুধু নামবে, হয়ে
+  /// যাওয়া অংশ আবার নয় (২৫% rule অধ্যায়ের মাপে)।
+  /// ফেরত: (tmp নাম, আগে থেকে থাকা id set) — না থাকলে
+  /// নতুন stream শুরু করে খালি set।
+  Future<(String, Set<String>)> resumeChapterPackStream(
+      int classNo, String subject, String chapter) async {
+    final String key = chapterCacheKey(classNo, subject, chapter);
+    final String tmp = '${_chapterPackFileName(key)}.part';
+    if (packFilesSupported && !_streamBuffers.containsKey(tmp)) {
+      final String? raw = await readPackFile(tmp);
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final (List<Question>, Set<String>) decoded =
+              await compute(_decodeRemoteCache, raw);
+          final Set<String> ids =
+              decoded.$1.map((Question q) => q.id).toSet();
+          if (ids.isNotEmpty) return (tmp, ids);
+        } catch (_) {}
+      }
+    }
+    if (_streamBuffers.containsKey(tmp)) {
+      try {
+        final (List<Question>, Set<String>) decoded = await compute(
+            _decodeRemoteCache, _streamBuffers[tmp]!.toString());
+        return (tmp, decoded.$1.map((Question q) => q.id).toSet());
+      } catch (_) {}
+    }
+    final String fresh =
+        await beginChapterPackStream(classNo, subject, chapter);
+    return (fresh, <String>{});
+  }
+
+  /// এই class-এর download করা অধ্যায়: key -> প্রশ্নসংখ্যা।
+  Map<String, int> downloadedChaptersForClass(int classNo) {
+    final String prefix = '${normalizeClassNo(classNo)}|';
+    return <String, int>{
+      for (final String k in _downloadedChapters)
+        if (k.startsWith(prefix)) k: _chapterPackCounts[k] ?? 0,
+    };
+  }
+
+  int downloadedQuestionCountForClass(int classNo) =>
+      downloadedChaptersForClass(classNo)
+          .values
+          .fold<int>(0, (int a, int b) => a + b);
+
+  /// Subject unit-এর download করা প্রশ্নসংখ্যা (update plan)।
+  int downloadedCountForSubject(int classNo, String subject) {
+    final String prefix = '${normalizeClassNo(classNo)}|$subject|';
+    int n = 0;
+    _chapterPackCounts.forEach((String k, int v) {
+      if (k.startsWith(prefix) && _downloadedChapters.contains(k)) n += v;
+    });
+    return n;
+  }
+
+  /// Pack folder-এ আসল storage (byte) — অনুমান নয়।
+  Future<int> packStorageBytes() async {
+    if (!packFilesSupported) return 0;
+    final Map<String, int> sizes = await listPackFileSizes();
+    return sizes.values.fold<int>(0, (int a, int b) => a + b);
+  }
+
+  Future<int> packStorageBytesForClass(int classNo) async {
+    if (!packFilesSupported) return 0;
+    final Map<String, int> sizes = await listPackFileSizes();
+    int total = 0;
+    for (final String k in downloadedChaptersForClass(classNo).keys) {
+      total += sizes[_chapterPackFileName(k)] ?? 0;
+    }
+    return total;
+  }
+
+  /// পুরো class-এর download মুছে ফেলো: অধ্যায় file + index
+  /// + version। অন্য class ছোঁয়া হয় না। ফেরত: মোছা অধ্যায়।
+  Future<int> deleteClassDownloads(int classNo) async {
+    await _loadPackIndexFile();
+    final List<String> keys =
+        downloadedChaptersForClass(classNo).keys.toList();
+    for (final String k in keys) {
+      _downloadedChapters.remove(k);
+      _chapterPackCounts.remove(k);
+      _packVersions.remove(k);
+      _loadedChapterPackKeys.remove(k);
+      if (packFilesSupported) {
+        await deletePackFile(_chapterPackFileName(k));
+        await deletePackFile('${_chapterPackFileName(k)}.part');
+      }
+      await _deleteChunkedPack(k);
+    }
+    // Subject unit version-ও সরুক (নাহলে update plan ভুল হবে)।
+    final String prefix = '${normalizeClassNo(classNo)}|';
+    _packVersions.removeWhere(
+        (String k, String v) => k.startsWith(prefix));
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      await prefs.setString(
+          _chapterDownloadKey, jsonEncode(_downloadedChapters.toList()));
+      await prefs.setString(
+          _chapterPackIndexKey, jsonEncode(_chapterPackCounts));
+    } catch (_) {}
+    await _writePackIndexFile();
+    notifyListeners();
+    return keys.length;
+  }
   static String subjectCacheKey(int classNo, String subject) =>
       '$classNo|$subject';
   static const String _selfTestKey = 'examelia_selftest_history_v1';
@@ -1800,6 +2041,9 @@ class Store extends ChangeNotifier {
           }
         }
       } catch (_) {}
+      // Marker/index-এর আসল ঘর pack index file — prefs
+      // ব্যর্থ হয়ে থাকলেও offline marker এখান থেকে ফিরবে।
+      await _loadPackIndexFile();
       // পুরনো বিশাল prefs subject-pack string: decode না
       // করে পেছনে file-এ তুলে string মুছে ফেলা (একবারই) —
       // prefs হালকা হলে startup/সব prefs লেখা দ্রুত হয়।

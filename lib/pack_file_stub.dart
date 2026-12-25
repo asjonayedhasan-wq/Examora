@@ -19,3 +19,12 @@ Future<(bool, String)> appendPackFile(String name, String contents) async =>
 
 Future<(bool, String)> renamePackFile(String from, String to) async =>
     (false, 'DL-SAVE-Unsupported');
+
+Future<int> packFileLength(String name) async => 0;
+
+Future<(bool, String)> appendPackBytes(String name, List<int> bytes) async =>
+    (false, 'DL-SAVE-Unsupported');
+
+Future<List<int>?> readPackBytes(String name) async => null;
+
+Future<Map<String, int>> listPackFileSizes() async => <String, int>{};

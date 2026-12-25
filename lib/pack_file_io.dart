@@ -128,3 +128,55 @@ Future<(bool, String)> renamePackFile(String from, String to) async {
     return (false, _codeFor(e));
   }
 }
+
+/// .part file-এ ইতিমধ্যে কত byte আছে (Range resume-এর ভিত্তি)।
+Future<int> packFileLength(String name) async {
+  try {
+    final Directory dir = await _packDir();
+    final File f = File('${dir.path}/$name');
+    if (!await f.exists()) return 0;
+    return await f.length();
+  } catch (_) {
+    return 0;
+  }
+}
+
+/// Binary chunk .part file-এর শেষে append (subject pack
+/// streaming download; পুরো file memory-তে নয়)।
+Future<(bool, String)> appendPackBytes(String name, List<int> bytes) async {
+  try {
+    final Directory dir = await _packDir();
+    final File f = File('${dir.path}/$name');
+    await f.writeAsBytes(bytes, mode: FileMode.append, flush: true);
+    return (true, '');
+  } catch (e) {
+    return (false, _codeFor(e));
+  }
+}
+
+Future<List<int>?> readPackBytes(String name) async {
+  try {
+    final Directory dir = await _packDir();
+    final File f = File('${dir.path}/$name');
+    if (!await f.exists()) return null;
+    return await f.readAsBytes();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Pack folder-এর সব file-এর নাম+আকার (storage হিসাব —
+/// অনুমান নয়, আসল byte)।
+Future<Map<String, int>> listPackFileSizes() async {
+  final Map<String, int> out = <String, int>{};
+  try {
+    final Directory dir = await _packDir();
+    await for (final FileSystemEntity e in dir.list()) {
+      if (e is File) {
+        final String name = e.uri.pathSegments.last;
+        if (!name.contains('.tmp')) out[name] = await e.length();
+      }
+    }
+  } catch (_) {}
+  return out;
+}
