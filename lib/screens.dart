@@ -2834,6 +2834,214 @@ String chapterDownloadState({
   return '';
 }
 
+/// Grammar নিয়মের cache key (কার্ড + chapter download একই)।
+String grammarRulesCacheKey(int classNo, String subject) =>
+    'grammar_rules_${normalizeClassNo(classNo)}_$subject';
+
+/// Chapter নামের সঙ্গে grammar topic মেলানো: exact chapter,
+/// নয়তো keyword substring (সবচেয়ে লম্বা keyword জেতে)।
+Map<dynamic, dynamic>? matchGrammarTopic(
+    List<dynamic> topics, String chapter) {
+  final String ch = chapter.trim().toLowerCase();
+  if (ch.isEmpty) return null;
+  Map<dynamic, dynamic>? best;
+  int bestLen = -1;
+  for (final dynamic e in topics) {
+    if (e is! Map) continue;
+    final String tChapter = '${e['chapter'] ?? ''}'.trim().toLowerCase();
+    if (tChapter.isNotEmpty && tChapter == ch) return e;
+    final List<dynamic> kws =
+        e['keywords'] is List ? e['keywords'] as List<dynamic> : <dynamic>[];
+    for (final dynamic k in kws) {
+      final String kw = '$k'.trim().toLowerCase();
+      if (kw.isNotEmpty && ch.contains(kw) && kw.length > bestLen) {
+        best = e;
+        bestLen = kw.length;
+      }
+    }
+    final String title = '${e['title'] ?? ''}'.trim().toLowerCase();
+    if (title.isNotEmpty && ch.contains(title) && title.length > bestLen) {
+      best = e;
+      bestLen = title.length;
+    }
+  }
+  return best;
+}
+
+/// English grammar নিয়মের কার্ড (akter, ২০২৬-১২-২৫): প্রশ্নের
+/// আগে নিয়ম+example, passage-এর মতো hide/show। Pack file
+/// storage থেকে একবার এসে ফোনে cache — chapter download-এও
+/// একই cache ভরে, তাই offline-এ নিয়ম+প্রশ্ন+উত্তর সব চলে।
+/// Pack/topic না থাকলে কিছুই দেখায় না (আগের মতোই)।
+class GrammarRulesCard extends StatefulWidget {
+  const GrammarRulesCard({
+    super.key,
+    required this.classNo,
+    required this.subject,
+    required this.chapter,
+  });
+  final int classNo;
+  final String subject;
+  final String chapter;
+
+  @override
+  State<GrammarRulesCard> createState() => _GrammarRulesCardState();
+}
+
+class _GrammarRulesCardState extends State<GrammarRulesCard> {
+  Map<dynamic, dynamic>? _topic;
+  bool _show = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  void _apply(String? json) {
+    if (json == null || json.isEmpty || !mounted) return;
+    try {
+      final dynamic decoded = jsonDecode(json);
+      final List<dynamic> topics = decoded is Map &&
+              decoded['topics'] is List
+          ? decoded['topics'] as List<dynamic>
+          : <dynamic>[];
+      final Map<dynamic, dynamic>? topic =
+          matchGrammarTopic(topics, widget.chapter);
+      if (topic != null && mounted) setState(() => _topic = topic);
+    } catch (_) {}
+  }
+
+  Future<void> _load() async {
+    final String key = grammarRulesCacheKey(widget.classNo, widget.subject);
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      _apply(prefs.getString(key));
+    } catch (_) {}
+    try {
+      final String? json = await downloadGrammarRulesPack(
+              widget.classNo, widget.subject)
+          .timeout(const Duration(seconds: 25));
+      if (json != null && json.isNotEmpty) {
+        _apply(json);
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setString(key, json);
+      }
+    } catch (_) {
+      // Offline/pack নেই: cache-এর নিয়মই থাকবে, error দেখানো নয়।
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<dynamic, dynamic>? topic = _topic;
+    if (topic == null) return const SizedBox.shrink();
+    final List<dynamic> rules =
+        topic['rules'] is List ? topic['rules'] as List<dynamic> : <dynamic>[];
+    if (rules.isEmpty) return const SizedBox.shrink();
+    final String title = '${topic['title'] ?? 'Grammar Rules'}';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+      child: Container(
+        decoration: BoxDecoration(
+          color: kAmberSoft,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: kAmber.withValues(alpha: 0.55)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _show = !_show),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.menu_book, size: 19, color: kPrimary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        tr('নিয়ম: $title', 'Rules: $title'),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14.5,
+                            color: kPrimary),
+                      ),
+                    ),
+                    Text(
+                      _show
+                          ? tr('লুকাও', 'Hide')
+                          : tr('নিয়ম দেখো', 'Show rules'),
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                          color: kPrimary),
+                    ),
+                    Icon(
+                        _show
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        color: kPrimary),
+                  ],
+                ),
+              ),
+            ),
+            if (_show)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    for (int i = 0; i < rules.length; i++)
+                      if (rules[i] is Map) ...<Widget>[
+                        Text(
+                          '${numStr(i + 1)}. ${(rules[i] as Map)['rule'] ?? ''}',
+                          style: const TextStyle(
+                              fontSize: 14, height: 1.35),
+                        ),
+                        if ('${(rules[i] as Map)['example'] ?? ''}'
+                            .trim()
+                            .isNotEmpty)
+                          Padding(
+                            padding:
+                                const EdgeInsets.fromLTRB(16, 1, 0, 2),
+                            child: Text(
+                              'Example: ${(rules[i] as Map)['example']}',
+                              style: TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.35,
+                                  color: kPrimary,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        if ('${(rules[i] as Map)['note'] ?? ''}'
+                            .trim()
+                            .isNotEmpty)
+                          Padding(
+                            padding:
+                                const EdgeInsets.fromLTRB(16, 0, 0, 2),
+                            child: Text(
+                              '${(rules[i] as Map)['note']}',
+                              style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.35,
+                                  color: kMuted),
+                            ),
+                          ),
+                        const SizedBox(height: 5),
+                      ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// প্রশ্নের তালিকা scroll-এ ওপরের bar লুকানো/দেখানো
 /// (akter, ২০২৬-১২-২৪): নিচে পড়তে scroll করলে search/count/
 /// download/উপ-অধ্যায় bar লুকিয়ে প্রশ্নের জায়গা বাড়বে; ওপরে
@@ -3227,6 +3435,23 @@ class _QuestionScreenState extends State<QuestionScreen> {
         _chapter,
         division: _division,
       );
+      // Chapter download-এ grammar নিয়মও একসঙ্গে (akter,
+      // ২০২৬-১২-২৫): প্রশ্ন+উত্তর আগের মতোই, নিয়ম pack
+      // cache-এ ভরে offline চলবে। Pack না থাকলে/ভাঙলে
+      // chapter download fail হবে না।
+      if (_subject.toLowerCase().contains('english')) {
+        try {
+          final String? json =
+              await downloadGrammarRulesPack(_classNo, _subject)
+                  .timeout(const Duration(seconds: 25));
+          if (json != null && json.isNotEmpty) {
+            final SharedPreferences prefs =
+                await SharedPreferences.getInstance();
+            await prefs.setString(
+                grammarRulesCacheKey(_classNo, _subject), json);
+          }
+        } catch (_) {}
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(n > 0
@@ -4270,6 +4495,15 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 ),
               ),
               _chapterDownloadBar(),
+              if (_chapter.isNotEmpty &&
+                  _subject.toLowerCase().contains('english'))
+                GrammarRulesCard(
+                  key: ValueKey<String>(
+                      'grammar|$_classNo|$_subject|$_chapter'),
+                  classNo: _classNo,
+                  subject: _subject,
+                  chapter: _chapter,
+                ),
               if (subChapterOptions.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),

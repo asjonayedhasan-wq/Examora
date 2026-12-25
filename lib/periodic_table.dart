@@ -4,6 +4,7 @@
 // English নাম প্রধান, বাংলা নাম detail/search-এও আছে।
 // পুরোপুরি offline — কোনো download/SQL লাগে না।
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -327,7 +328,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 height: 72,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                    color: c.withValues(alpha: 0.95),
+                    color: c,
                     borderRadius: BorderRadius.circular(16)),
                 child: Text(e.sym,
                     style: const TextStyle(
@@ -428,6 +429,43 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
         .clamp(12.0, 88.0)
         .clamp(12.0, ((size.height - chromeH - 24) / 9).clamp(12.0, 88.0));
     _cell = (_cellManual ?? fitCell).clamp(fitCell, 88.0);
+    final Widget table = Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (final int row in <int>[1, 2, 3, 4, 5, 6, 7, 9, 10])
+            Row(
+              children: <Widget>[
+                for (int g = 1; g <= 18; g++)
+                  if (byPos['$row-$g'] != null)
+                    _cellWidget(byPos['$row-$g']!, q)
+                  else if ((row == 6 && g == 3) || (row == 7 && g == 3))
+                    Container(
+                      width: _cell - 4,
+                      height: _cell - 4,
+                      margin: const EdgeInsets.all(2),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: (row == 6
+                                ? _catColors['lanthanide']!
+                                : _catColors['actinide']!)
+                            .withValues(alpha: 0.8),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Text(row == 6 ? '57–71' : '89–103',
+                          style: TextStyle(
+                              fontSize: _cell * 0.2,
+                              fontWeight: FontWeight.w900,
+                              color: kInk)),
+                    )
+                  else
+                    SizedBox(width: _cell, height: _cell),
+              ],
+            ),
+        ],
+      ),
+    );
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -528,53 +566,23 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               ),
             ),
           Expanded(
-            // Web mouse wheel = up/down scroll, not zoom (akter);
-            // zoom stays on the +/- buttons above. Inner horizontal
-            // scroll ignores wheel dy, so outer vertical scrolls;
-            // Shift+wheel scrolls sideways.
-            child: SingleChildScrollView(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      for (final int row in <int>[1, 2, 3, 4, 5, 6, 7, 9, 10])
-                        Row(
-                          children: <Widget>[
-                            for (int g = 1; g <= 18; g++)
-                              if (byPos['$row-$g'] != null)
-                                _cellWidget(byPos['$row-$g']!, q)
-                              else if ((row == 6 && g == 3) ||
-                                  (row == 7 && g == 3))
-                                Container(
-                                  width: _cell - 4,
-                                  height: _cell - 4,
-                                  margin: const EdgeInsets.all(2),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: (row == 6
-                                            ? _catColors['lanthanide']!
-                                            : _catColors['actinide']!)
-                                        .withValues(alpha: 0.8),
-                                    borderRadius: BorderRadius.circular(9),
-                                  ),
-                                  child: Text(row == 6 ? '57–71' : '89–103',
-                                      style: TextStyle(
-                                          fontSize: _cell * 0.2,
-                                          fontWeight: FontWeight.w900,
-                                          color: kInk)),
-                                )
-                              else
-                                SizedBox(width: _cell, height: _cell),
-                          ],
-                        ),
-                    ],
+            // Mobile: pinch zoom + pan (akter, ২০২৬-১২-২৫)।
+            // Web: mouse wheel = up/down scroll, zoom নয় —
+            // scrollview-ই থাকে, zoom +/- বাটনে।
+            child: kIsWeb
+                ? SingleChildScrollView(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: table,
+                    ),
+                  )
+                : InteractiveViewer(
+                    constrained: false,
+                    minScale: 1,
+                    maxScale: 4,
+                    boundaryMargin: const EdgeInsets.all(80),
+                    child: table,
                   ),
-                ),
-              ),
-            ),
           ),
         ],
       ),

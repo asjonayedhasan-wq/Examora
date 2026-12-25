@@ -15,10 +15,13 @@ void main() {
     expect(auth, isNot(contains("Bearer \$kSupabaseAnonKey")));
   });
 
-  test('chapter download count uses prefix match like the download', () {
-    expect(auth, contains('chapterFilterRegex(chapter)'));
-    expect(auth, isNot(contains("cq = cq.eq('chapter', chapter)")));
-    expect(auth, contains('chapter.isNotEmpty ? 200 : 400'));
+  test('chapter download exact-index first, regex/RPC fallback', () {
+    // ২০২৬-১২-২৫: ভারী RPC/regex query timeout-এ network
+    // failure হতো; এখন exact chapter eq index ধরে আগে।
+    expect(auth, contains("q.inFilter('chapter', <String>{"));
+    expect(auth, contains('chapterFilterRegex(chapterFilter)'));
+    expect(auth, contains("cq = cq.eq('chapter', chapter)"));
+    expect(auth, contains('chapter.isNotEmpty ? 100 : 400'));
   });
 
   test('question type multi-select in Practice/Make and Search', () {
@@ -42,7 +45,8 @@ void main() {
     expect(paper, contains('_omrPreview'));
     expect(paper, contains('_startOmrDownload'));
     expect(paper, contains('Icons.download_outlined'));
-    expect(paper, contains('english: o.english'));
+    // Options (incl. english) pass straight to the vector builder.
+    expect(paper, contains('options: widget.omrOptions'));
   });
 
   test('periodic legend English on top, Bangla below, tap highlight', () {

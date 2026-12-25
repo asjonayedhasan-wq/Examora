@@ -100,6 +100,18 @@ String formulaPackPath(int classNo, String subject) =>
 String passagePackPath(int classNo, String subject) =>
     'passages/$classNo/${storageSlugForSubject(subject)}.json';
 
+/// Grammar rules pack (akter, ২০২৬-১২-২৫): SSC/HSC/Admission
+/// English grammar-এর নিয়ম+example, প্রশ্নের আগে hide/show।
+/// সূত্র/Passage-এর একই bucket, grammar/ folder — নতুন
+/// bucket/SQL লাগে না। Path: grammar/<classNo>/<slug>.json
+/// Pack: {"type":"grammar_rules","classNo":9,
+/// "subject":"English 2nd Paper","topics":[{"chapter":...,
+/// "keywords":[...],"title":...,"rules":[{"rule":...,
+/// "example":...,"note":...}]}]}
+String grammarRulesPackPath(int classNo, String subject) =>
+    'grammar/${normalizeClassNo(classNo)}/'
+    '${storageSlugForSubject(canonicalSubject(subject))}.json';
+
 /// CQ উত্তর pack (akter, ২০২৬-১২-২২): শুধু সৃজনশীলের পূর্ণ
 /// উত্তর file storage-এ, সেখান থেকে load হবে — database-এ
 /// space কম। MCQ উত্তর database-এই থাকে। সূত্রের একই public
@@ -3086,7 +3098,7 @@ class AuthController extends ChangeNotifier {
           await Future.wait<List<Question>>(<Future<List<Question>>>[
         for (final MapEntry<String, int> e in counts.entries)
           if (e.value > 0) forType(e.key, e.value),
-      ]).timeout(const Duration(seconds: 12));
+      ]).timeout(const Duration(seconds: 35));
       final Set<String> seenIds = <String>{};
       return <Question>[
         for (final List<Question> part in parts)
@@ -3224,6 +3236,68 @@ class AuthController extends ChangeNotifier {
     // শুধু ওই tag / kSubChapterGeneral হলে শুধু untagged।
     String subChapter = '',
   }) async {
+    // অধ্যায় download (akter, ২০২৬-১২-২৫: 755KB ZIP-এর পরেও
+    // network failure): RPC-তে class[11,12,13] x subject-variant
+    // x সব division x chapter দিয়ে order-by-id query ভারী হয়ে
+    // client 25s timeout-এ ভাঙত, তারপর regex direct query-ও
+    // index ছাড়া scan করে আবার timeout — downloading দেখিয়ে
+    // failed। এখন অধ্যায় থাকলে সবার আগে সরু exact query:
+    // class+subject+chapter eq (subchapter index ধরে), division
+    // filter ছাড়া (অধ্যায়ের সব row-ই নামবে, দেখানোর filter
+    // client-এ)। ০ এলে সাধারণ নাম eq, তারপর prefix regex,
+    // সবশেষে RPC। এক পথ ভাঙলে অন্য পথে নামবেই।
+    if (chapterFilter.isNotEmpty) {
+      Future<List<dynamic>> directChapter(String mode) {
+        return _fetchPage(() {
+          dynamic q = _db
+              .from('questions')
+              .select(_qCols)
+              .eq('is_published', true)
+              .eq('is_deleted', false)
+              .inFilter('class_no', classNos)
+              .inFilter('subject', subjects);
+          if (mode == 'exact') {
+            // পূর্ণ নাম + সাধারণ নাম ('অধ্যায় ১') দুটোই এক
+            // query-তে, index ধরে — কোনোটাই বাদ নয়।
+            final String? generic = genericChapterPrefix(chapterFilter);
+            q = q.inFilter('chapter', <String>{
+              chapterFilter,
+              if (generic != null) generic,
+            }.toList());
+          } else if (mode == 'generic') {
+            q = q.eq('chapter', genericChapterPrefix(chapterFilter) ?? '');
+          } else {
+            final String? generic = genericChapterPrefix(chapterFilter);
+            q = q.or(
+                'chapter.match."${chapterFilterRegex(chapterFilter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
+          }
+          if (subChapter.isNotEmpty) {
+            q = q.eq('sub_chapter',
+                subChapter == kSubChapterGeneral ? '' : subChapter);
+          }
+          if (afterId.isNotEmpty) q = q.gt('id', afterId);
+          return q.order('id').limit(limit);
+        }, attempts: 2);
+      }
+
+      Object? lastErr;
+      for (final String mode in <String>[
+        'exact',
+        if (genericChapterPrefix(chapterFilter) != null &&
+            genericChapterPrefix(chapterFilter) != chapterFilter)
+          'generic',
+        'regex',
+      ]) {
+        try {
+          final List<dynamic> rows = await directChapter(mode);
+          if (rows.isNotEmpty || afterId.isNotEmpty) return rows;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      // Direct সব পথে ০/error: RPC শেষ চেষ্টা (নিচের পথ)।
+      if (lastErr != null && !_packRpcUsable) throw lastErr;
+    }
     if (_packRpcUsable) {
       Future<dynamic> callPackRpc({required bool withSubChapter}) {
         return _db.rpc<dynamic>(
@@ -3578,9 +3652,7 @@ class AuthController extends ChangeNotifier {
           // Download-এর মতোই সীমানা-prefix মিল: exact নামে
           // count ০ হলে percent/total দেখাত না (akter,
           // ২০২৬-১২-২৪: downloading দেখিয়ে failed)।
-          final String? generic = genericChapterPrefix(chapter);
-          cq = cq.or(
-              'chapter.match."${chapterFilterRegex(chapter)}"${generic == null ? '' : ',chapter.eq."$generic"'}');
+cq = cq.eq('chapter', chapter);
         }
         final int n =
             await (cq as Future<int>).timeout(const Duration(seconds: 6));
@@ -3594,7 +3666,7 @@ class AuthController extends ChangeNotifier {
     final Set<String> tombs = await _tombstonesSafe();
     // ছোট page: বড় page-এ server statement timeout (57014)
     // হয়। Fail হলে page আরও ছোট করে একই জায়গা থেকে retry।
-    int pageSize = chapter.isNotEmpty ? 200 : 400;
+    int pageSize = chapter.isNotEmpty ? 100 : 400;
     int fetched = 0;
     bool complete = false;
     bool failed = false;
@@ -5164,6 +5236,99 @@ class AuthController extends ChangeNotifier {
     return false;
   }
 
+  /// Grammar rules pack upload: packs[]-এর প্রতিটা class+subject
+  /// আলাদা grammar/ path-এ; merge=true হলে topic title ধরে
+  /// পুরনো topic থাকে, নতুনটা বদলে/যোগ হয়; merge=false হলে
+  /// পুরো pack replace।
+  Future<List<String>> _authorUploadGrammarRulesJson(
+    dynamic decoded, {
+    required bool merge,
+    void Function(int done, int total, String label)? onProgress,
+  }) async {
+    final List<Map<dynamic, dynamic>> packs = <Map<dynamic, dynamic>>[];
+    if (decoded is Map && decoded['packs'] is List) {
+      for (final dynamic e in decoded['packs'] as List<dynamic>) {
+        if (e is Map) packs.add(e);
+      }
+    } else if (decoded is Map && decoded['topics'] is List) {
+      packs.add(decoded);
+    }
+    if (packs.isEmpty) {
+      throw StateError('কোনো grammar topic পাওয়া যায়নি '
+          '(packs[]-এ topics[] লাগবে)।');
+    }
+    final List<String> lines = <String>[];
+    int totalTopics = 0;
+    int done = 0;
+    for (final Map<dynamic, dynamic> pack in packs) {
+      final int c = normalizeClassNo(
+          (pack['classNo'] as num?)?.toInt() ??
+              int.tryParse('${pack['classNo']}') ??
+              0);
+      final String sub = canonicalSubject('${pack['subject'] ?? ''}').trim();
+      final List<dynamic> topics =
+          (pack['topics'] as List<dynamic>? ?? <dynamic>[])
+              .where((dynamic e) => e is Map)
+              .toList();
+      if (c == 0 || sub.isEmpty || topics.isEmpty) continue;
+      final String path = grammarRulesPackPath(c, sub);
+      onProgress?.call(done, packs.length, path);
+      List<dynamic> outTopics = topics;
+      if (merge) {
+        try {
+          final List<int> bytes =
+              await _db.storage.from(formulasBucket).download(path);
+          final dynamic old = jsonDecode(utf8.decode(bytes));
+          if (old is Map && old['topics'] is List) {
+            String titleOf(dynamic e) =>
+                e is Map ? '${e['title'] ?? ''}'.trim().toLowerCase() : '';
+            final List<dynamic> merged = <dynamic>[
+              for (final dynamic e in old['topics'] as List<dynamic>)
+                if (e is Map) e,
+            ];
+            for (final dynamic e in topics) {
+              merged.removeWhere(
+                  (dynamic x) => titleOf(x) == titleOf(e));
+              merged.add(e);
+            }
+            outTopics = merged;
+          }
+        } catch (e) {
+          final String msg = e.toString().toLowerCase();
+          if (!msg.contains('not found') &&
+              !msg.contains('404') &&
+              !msg.contains('no such')) {
+            throw StateError('আগের grammar pack পড়া যায়নি — merge '
+                'বন্ধ রাখা হয়েছে, পুরনো pack অক্ষত আছে।');
+          }
+        }
+      }
+      await _db.storage.from(formulasBucket).uploadBinary(
+            path,
+            Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
+              'type': 'grammar_rules',
+              'classNo': c,
+              'subject': sub,
+              'version': 1,
+              'topics': outTopics,
+            }))),
+            fileOptions: const FileOptions(
+                upsert: true, contentType: 'application/json'),
+          );
+      done++;
+      totalTopics += outTopics.length;
+      lines.add('$path — ${outTopics.length}টি topic ✓');
+      onProgress?.call(done, packs.length, path);
+    }
+    if (lines.isEmpty) {
+      throw StateError('কোনো grammar topic পাওয়া যায়নি '
+          '(classNo/subject/topics লাগবে)।');
+    }
+    lines.insert(
+        0, 'Grammar নিয়ম মোট $totalTopicsটি topic, file storage-এ উঠেছে ✓');
+    return lines;
+  }
+
   /// Passage pack upload: class+subject অনুযায়ী ভাগ, merge=false
   /// হলে পুরো pack replace (পরিচালনার merge switch OFF)।
   Future<List<String>> _authorUploadPassageJson(
@@ -5425,6 +5590,13 @@ class AuthController extends ChangeNotifier {
             'file storage-এ উঠেছে ✓',
         ...cqLines,
       ];
+    }
+    // ── Grammar rules pack: type দেখেই চেনা, প্রশ্ন import নয়। ──
+    if (decoded is Map &&
+        '${decoded['type'] ?? ''}'.trim().toLowerCase() ==
+            'grammar_rules') {
+      return _authorUploadGrammarRulesJson(decoded,
+          merge: merge, onProgress: onProgress);
     }
     // ── Passage pack আগে: ভেতরে questions থাকলেও এটা প্রশ্ন
     // import নয়, file storage-এর passage pack। ──
@@ -6295,6 +6467,16 @@ Future<String?> downloadPassagePack(
   PackDownloadProgress? onProgress,
 }) =>
     _downloadPackStreaming(passagePackPath(classNo, subject),
+        onProgress: onProgress);
+
+/// Grammar rules pack download (passage-এর মতোই file storage
+/// থেকে একবার, তারপর ফোনে cache করে অফলাইন)।
+Future<String?> downloadGrammarRulesPack(
+  int classNo,
+  String subject, {
+  PackDownloadProgress? onProgress,
+}) =>
+    _downloadPackStreaming(grammarRulesPackPath(classNo, subject),
         onProgress: onProgress);
 
 /// CQ উত্তর pack: file storage থেকে একবার, ফোনে cache, অফলাইনেও

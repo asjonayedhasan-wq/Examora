@@ -2479,23 +2479,91 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _spacing = await loadPaperSpacing();
       _flowPagesCache = null;
-      if (mounted && !_omrPreview) await _capture();
+      if (mounted && !_omrPreview) await _capturePaperPdf();
     });
   }
 
+  /// OMR-এর নম্বরগুলো: dialog-এ সংখ্যা দেওয়া থাকলে ১..সংখ্যা,
+  /// নাহলে প্রশ্নপত্রে MCQ যেসব নম্বরে আছে সেগুলোই।
+  List<int> _omrNumbers() {
+    final int? count = widget.omrOptions?.count;
+    if (count != null) {
+      return List<int>.generate(count.clamp(1, 500), (int i) => i + 1);
+    }
+    return <int>[
+      for (int i = 0; i < widget.questions.length; i++)
+        if (widget.questions[i].type.trim().toLowerCase() == 'mcq') i + 1,
+    ];
+  }
+
+  String get _omrFilename =>
+      '${_fileName(widget.title, false).replaceAll('.pdf', '')}-omr.pdf';
+
+  /// OMR Download (akter, ২০২৬-১২-২৫): preview থেকে Download
+  /// চাপলেই সরাসরি vector PDF — screen-এর ছবি তোলা
+  /// (RepaintBoundary.toImage) একদমই নয়। আগের পথে vector
+  /// ছিল শুধু capture fail হলে fallback; ফোনে capture আটকে
+  /// গেলে/ধীর হলে fallback পর্যন্ত পৌঁছাতই না, তাই mobile-এ
+  /// বারবার download হতো না। এখন capture ধাপটাই নেই:
+  /// buildOmrPdfBytes → savePdfBytes (mobile: Downloads/
+  /// Examelia, সময়সহ আলাদা নাম, আটকালে share/print;
+  /// web: ready card-এর Download বাটন + সরাসরি নামানোর চেষ্টা)।
+  /// Preview (_omrWidget) আগের মতোই আছে, শুধু দেখার জন্য।
   Future<void> _startOmrDownload() async {
     if (_working) return;
     setState(() {
       _working = true;
       _error = null;
       _readyBytes = null;
-      _capturePage = 0;
     });
-    await WidgetsBinding.instance.endOfFrame;
-    if (mounted) await _capture();
+    await _downloadOmrVector();
   }
 
-  Future<void> _capture() async {
+  Future<void> _downloadOmrVector() async {
+    try {
+      final Uint8List bytes = await buildOmrPdfBytes(
+        options: widget.omrOptions ?? const OmrOptions(),
+        numbers: _omrNumbers(),
+      );
+      if (!mounted) return;
+      if (widget.printMode) {
+        await savePdfBytes(context,
+            bytes: bytes, filename: _omrFilename, printMode: true);
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
+      if (kIsWeb) {
+        setState(() {
+          _working = false;
+          _readyBytes = bytes;
+          _readyFilename = _omrFilename;
+        });
+        // Download চাপের পর তৈরি: সরাসরি নামানোর চেষ্টা,
+        // browser আটকালে ready card-এর বাটন আছেই।
+        downloadBytesWeb(bytes, _omrFilename);
+        return;
+      }
+      setState(() => _working = false);
+      await savePdfBytes(context, bytes: bytes, filename: _omrFilename);
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _working = false;
+          _error = tr('PDF বানানো যায়নি — আবার চেষ্টা করো',
+              'Could not make the PDF — please try again');
+        });
+      }
+    }
+  }
+
+  Future<void> _capturePaperPdf() async {
+    // OMR কখনোই capture পথে যাবে না — কোনো entry (Home,
+    // paper, saved set) বা print থেকেই আসুক, vector-ই শেষ কথা।
+    if (widget.omr) {
+      await _downloadOmrVector();
+      return;
+    }
     try {
       final pw.Document doc = pw.Document(title: widget.title);
       final int totalPages = _pageCount;
@@ -2506,11 +2574,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         await WidgetsBinding.instance.endOfFrame;
         // Network figure থাকলে load হওয়ার সময় দাও (offline-এ
         // errorBuilder ফাঁকা রাখবে, PDF আটকাবে না)।
-        final bool hasNetFigure = widget.omr
-            ? _omrPages[pi].any((Question q) => q.stem.contains('[figure:http'))
-            : _flowPages[pi]
-                .expand((List<PaperBlock> c) => c)
-                .any((PaperBlock b) => b.q.stem.contains('[figure:http'));
+        final bool hasNetFigure = _flowPages[pi]
+            .expand((List<PaperBlock> c) => c)
+            .any((PaperBlock b) => b.q.stem.contains('[figure:http'));
         await Future<void>.delayed(
             Duration(milliseconds: hasNetFigure ? 900 : 60));
         await WidgetsBinding.instance.endOfFrame;
@@ -2567,9 +2633,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         );
       }
       final Uint8List bytes = await doc.save();
-      final String filename = widget.omr
-          ? '${_fileName(widget.title, false).replaceAll('.pdf', '')}-omr.pdf'
-          : _fileName(widget.title, widget.answerKeyOnly);
+      final String filename = _fileName(widget.title, widget.answerKeyOnly);
       if (widget.printMode) {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
         if (mounted) Navigator.of(context).pop();
@@ -2582,9 +2646,6 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
             _readyBytes = bytes;
             _readyFilename = filename;
           });
-          // Preview-র Download চাপের পর তৈরি: সরাসরি নামানোর
-          // চেষ্টা, browser আটকালে ready card-এর বাটন আছেই।
-          if (widget.omr) downloadBytesWeb(bytes, filename);
         }
         return;
       }
@@ -2645,46 +2706,6 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       );
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      if (widget.omr) {
-        try {
-          final OmrOptions o = widget.omrOptions ?? const OmrOptions();
-          final List<int> numbers = o.count != null
-              ? List<int>.generate(o.count!.clamp(1, 500), (int i) => i + 1)
-              : <int>[
-                  for (int i = 0; i < widget.questions.length; i++)
-                    if (widget.questions[i].type.trim().toLowerCase() == 'mcq')
-                      i + 1,
-                ];
-          final Uint8List bytes = await buildOmrPdfBytes(
-            options: OmrOptions(
-              institution: o.institution,
-              examName: o.examName,
-              subject: o.subject,
-              date: o.date,
-              setLabel: o.setLabel,
-              english: o.english,
-              count: o.count,
-            ),
-            numbers: numbers,
-          );
-          if (!mounted) return;
-          if (kIsWeb) {
-            setState(() {
-              _working = false;
-              _readyBytes = bytes;
-              _readyFilename =
-                  '${_fileName(widget.title, false).replaceAll('.pdf', '')}-omr.pdf';
-            });
-          } else {
-            await savePdfBytes(context,
-                bytes: bytes,
-                filename:
-                    '${_fileName(widget.title, false).replaceAll('.pdf', '')}-omr.pdf');
-            if (mounted) Navigator.of(context).pop();
-          }
-          return;
-        } catch (_) {}
-      }
       if (mounted) {
         setState(() {
           _working = false;
@@ -3147,13 +3168,19 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                               const SizedBox(width: 8),
                               ElevatedButton(
                                 onPressed: () {
+                                  // OMR retry-ও vector পথেই,
+                                  // capture-এ কখনোই নয়।
+                                  if (widget.omr) {
+                                    _startOmrDownload();
+                                    return;
+                                  }
                                   setState(() {
                                     _working = true;
                                     _error = null;
                                     _capturePage = 0;
                                   });
-                                  WidgetsBinding.instance
-                                      .addPostFrameCallback((_) => _capture());
+                                  WidgetsBinding.instance.addPostFrameCallback(
+                                      (_) => _capturePaperPdf());
                                 },
                                 child: Text(tr('আবার চেষ্টা করো', 'Try again')),
                               ),
