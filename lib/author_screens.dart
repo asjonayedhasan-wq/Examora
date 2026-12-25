@@ -435,6 +435,12 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           if (source == 'akkharpatra' || source == 'mahbub') {
             continue;
           }
+          // ক্লাস ১-৮-এ School/College সারি নয়; English 1st
+          // (SSC/HSC/Admission)-এ Textbook সারি নয় — blank
+          // "Not uploaded yet" সারিও নয় (akter, ২০২৬-১২-২৫)।
+          if (dashboardSourceHidden(classNo, subject, source)) {
+            continue;
+          }
           rows.add(rowFor(division, subject, source));
         }
       }
@@ -444,6 +450,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             '${r.classNo}|${r.division}|${r.subject}|${r.source}';
         if (classVisibleIn(r.classNo, classNo) &&
             r.division == division &&
+            !dashboardSourceHidden(classNo, r.subject, r.source) &&
             !used.contains(key)) {
           used.add(key);
           rows.add(r);
@@ -456,7 +463,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         <String, List<DashboardRow>>{};
     for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
       final String key = '${r.classNo}|${r.division}|${r.subject}|${r.source}';
-      if (classVisibleIn(r.classNo, classNo) && !used.contains(key)) {
+      if (classVisibleIn(r.classNo, classNo) &&
+          !dashboardSourceHidden(classNo, r.subject, r.source) &&
+          !used.contains(key)) {
         extraDivisions.putIfAbsent(r.division, () => <DashboardRow>[]).add(r);
       }
     }
@@ -3071,7 +3080,8 @@ class _AuthorFileStorageUploadScreenState
         // শুধু 'আপলোড হয়নি' বললে বোঝা যায় না কেন।
         final String reason = e is StateError
             ? e.message.toString()
-            : tr('আপলোড হয়নি। আবার চেষ্টা করো।', 'Upload failed. Please try again.');
+            : tr('আপলোড হয়নি। আবার চেষ্টা করো।',
+                'Upload failed. Please try again.');
         setState(() => _results.insert(0, '$name: ✗ $reason$hint'));
       }
     }
@@ -3092,15 +3102,20 @@ class _AuthorFileStorageUploadScreenState
         try {
           if (!file.name.toLowerCase().endsWith('.json')) {
             if (mounted) {
-              setState(() =>
-                  _results.insert(0, tr('${file.name}: ✗ শুধু .json ফাইল দাও', '${file.name}: ✗ Only .json files are allowed')));
+              setState(() => _results.insert(
+                  0,
+                  tr('${file.name}: ✗ শুধু .json ফাইল দাও',
+                      '${file.name}: ✗ Only .json files are allowed')));
             }
             continue;
           }
           final Uint8List bytes = await file.readAsBytes();
           if (bytes.isEmpty) {
             if (mounted) {
-              setState(() => _results.insert(0, tr('${file.name}: ✗ ফাইল খালি', '${file.name}: ✗ The file is empty')));
+              setState(() => _results.insert(
+                  0,
+                  tr('${file.name}: ✗ ফাইল খালি',
+                      '${file.name}: ✗ The file is empty')));
             }
             continue;
           }
@@ -3108,14 +3123,18 @@ class _AuthorFileStorageUploadScreenState
         } catch (e) {
           if (mounted) {
             setState(() => _results.insert(
-                0, tr('${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।', '${file.name}: ✗ Could not read the file. Please try again.')));
+                0,
+                tr('${file.name}: ✗ ফাইল পড়া যায়নি। আবার চেষ্টা করো।',
+                    '${file.name}: ✗ Could not read the file. Please try again.')));
           }
         }
       }
     } catch (e) {
       if (mounted) {
-        setState(
-            () => _results.insert(0, tr('✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।', '✗ Could not pick a file. Please try again.')));
+        setState(() => _results.insert(
+            0,
+            tr('✗ ফাইল বাছা যায়নি। আবার চেষ্টা করো।',
+                '✗ Could not pick a file. Please try again.')));
       }
     } finally {
       if (mounted) {

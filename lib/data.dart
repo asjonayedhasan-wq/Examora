@@ -21,16 +21,61 @@ const Map<String, List<String>> sharedSubjectDivisions = <String, List<String>>{
   '9|কৃষি শিক্ষা': <String>['বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
   // সাধারণ বিষয় সব বিভাগেই দেখাবে (database-এ 'সাধারণ' নামে থাকলেও)।
   '9|বাংলা ১ম পত্র': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '9|বাংলা ২য় পত্র': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '9|English 1st Paper': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '9|English 2nd Paper': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
+  '9|বাংলা ২য় পত্র': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
+  '9|English 1st Paper': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
+  '9|English 2nd Paper': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
   '9|গণিত': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '9|তথ্য ও যোগাযোগ প্রযুক্তি': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '11|বাংলা ১ম পত্র': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '11|বাংলা ২য় পত্র': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '11|English 1st Paper': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '11|English 2nd Paper': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
-  '11|তথ্য ও যোগাযোগ প্রযুক্তি': <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'],
+  '9|তথ্য ও যোগাযোগ প্রযুক্তি': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
+  '11|বাংলা ১ম পত্র': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
+  '11|বাংলা ২য় পত্র': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
+  '11|English 1st Paper': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
+  '11|English 2nd Paper': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
+  '11|তথ্য ও যোগাযোগ প্রযুক্তি': <String>[
+    'সাধারণ',
+    'বিজ্ঞান',
+    'মানবিক',
+    'ব্যবসায় শিক্ষা'
+  ],
 };
 
 /// [subject]-এর প্রশ্ন (database-এ [storedDivision] নামে তোলা)
@@ -151,8 +196,16 @@ String canonicalSubject(String subject) {
 /// akter, 2026-12-25)। মিল/duplicate দুটোতেই এটা চলবে।
 String normalizeChapterDigits(String name) {
   const Map<String, String> bn = <String, String>{
-    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
-    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+    '০': '0',
+    '১': '1',
+    '২': '2',
+    '৩': '3',
+    '৪': '4',
+    '৫': '5',
+    '৬': '6',
+    '৭': '7',
+    '৮': '8',
+    '৯': '9',
   };
   String t = name.trim();
   bn.forEach((String k, String v) => t = t.replaceAll(k, v));
@@ -226,8 +279,7 @@ String normalizeSubChapter(Object? raw) {
     ];
     return parts.join('.');
   }
-  final RegExpMatch? letter =
-      RegExp(r'^(\d+)([A-Za-z])$').firstMatch(compact);
+  final RegExpMatch? letter = RegExp(r'^(\d+)([A-Za-z])$').firstMatch(compact);
   if (letter != null) {
     final int n = letter.group(2)!.toUpperCase().codeUnitAt(0) - 64;
     if (n >= 1 && n <= 26) return '${int.parse(letter.group(1)!)}.$n';
@@ -407,12 +459,10 @@ List<String> taxonomySubChapters(int classNo, String subject, String chapter) {
   final String base =
       banglaSubjectForEnglishVersion(subject) ?? canonicalSubject(subject);
   for (final String sub in <String>{subject, base}) {
-    final Map<String, List<String>>? byChapter =
-        subChapterTaxonomy['$c|$sub'];
+    final Map<String, List<String>>? byChapter = subChapterTaxonomy['$c|$sub'];
     if (byChapter == null) continue;
     for (final MapEntry<String, List<String>> e in byChapter.entries) {
-      if (chapterMatches(e.key, chapter) ||
-          chapterMatches(chapter, e.key)) {
+      if (chapterMatches(e.key, chapter) || chapterMatches(chapter, e.key)) {
         return mergeSubChapterOptions(e.value, const <String>[]);
       }
     }
@@ -493,7 +543,10 @@ List<String> admissionSubjectsForHsc(String hscSubject) {
       'ব্যবসায় সংগঠন ও ব্যবস্থাপনা',
       'ব্যবসায় সংগঠন'
     ],
-    'ফিন্যান্স, ব্যাংকিং ও বিমা': <String>['ফিন্যান্স, ব্যাংকিং ও বিমা', 'ফিন্যান্স'],
+    'ফিন্যান্স, ব্যাংকিং ও বিমা': <String>[
+      'ফিন্যান্স, ব্যাংকিং ও বিমা',
+      'ফিন্যান্স'
+    ],
     'উৎপাদন ব্যবস্থাপনা ও বিপণন': <String>[
       'উৎপাদন ব্যবস্থাপনা ও বিপণন',
       'বিপণন'
@@ -514,7 +567,6 @@ bool subjectMatchesInClass(int storedClassNo, String storedSubject,
   }
   return false;
 }
-
 
 /// English Version বইয়ের আলাদা tile (akter, ২০২৬-১২-১৯):
 /// একই ছবি/রঙ, কিন্তু tile-এর সব লেখা English-এ, যেমন
@@ -546,7 +598,8 @@ const Map<String, String> _englishVersionBase = <String, String>{
   'পালি': 'Pali',
   'সংস্কৃত': 'Sanskrit',
   'সংগীত': 'Music',
-  'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা': 'History of Bangladesh and World Civilization',
+  'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা':
+      'History of Bangladesh and World Civilization',
   'ভূগোল ও পরিবেশ': 'Geography and Environment',
   'ভূগোল': 'Geography',
   'পৌরনীতি ও নাগরিকতা': 'Civics and Citizenship',
@@ -636,8 +689,7 @@ List<String> subjectsForVersion(List<String> subjects,
   for (final String sub in subjects) {
     final String? candidate;
     if (!englishVersion) {
-      candidate =
-          subjectInVersion(sub, englishVersion: false) ? sub : null;
+      candidate = subjectInVersion(sub, englishVersion: false) ? sub : null;
     } else if (subjectInVersion(sub, englishVersion: true)) {
       candidate = sub;
     } else {
@@ -748,6 +800,42 @@ const List<String> kEnglishPaperSources = <String>[
 bool isTextbookInternalSource(String source) =>
     source == 'textbook' || source == 'book' || source == 'general';
 
+/// English 1st Paper শুধু SSC/HSC/Admission-এ (akter, ২০২৬-১২-২৫):
+/// এই তিন স্তরে textbook প্রশ্ন নিষেধ — dashboard-এ Textbook
+/// সারি/option-ই থাকবে না (blank/disabled নয়, অনুপস্থিত),
+/// source filter-এও textbook option থাকবে না।
+bool isEnglishFirstPaperSubject(int classNo, String subject) {
+  final int c = normalizeClassNo(classNo);
+  if (c != 9 && c != 11 && c != 13) return false;
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  return sub == 'english 1st paper' ||
+      sub == 'english first paper' ||
+      sub.contains('ইংরেজি ১ম') ||
+      sub.contains('english ১ম');
+}
+
+/// পরিচালনা dashboard-এ এই সারি দেখানো যাবে না:
+/// - ক্লাস ১-৮: School/College সারি নয় (blank "Not uploaded
+///   yet"-ও নয়) — ওদের school/college প্রশ্ন দরকার নেই।
+/// - English 1st (SSC/HSC/Admission): textbook-জাতীয়
+///   (textbook/book/general) সারি নয়, database-এ থাকলেও নয়।
+bool dashboardSourceHidden(int classNo, String subject, String source) {
+  final int c = normalizeClassNo(classNo);
+  if (c <= 8 && (source == 'school' || source == 'college')) return true;
+  if (isEnglishFirstPaperSubject(c, subject) &&
+      isTextbookInternalSource(source)) {
+    return true;
+  }
+  return false;
+}
+
+/// Source filter-এ option দেখাবে কিন্তু disabled (ধূসর, select
+/// করা যাবে না, default-এও selected নয়): ক্লাস ১-৮-এ
+/// School/College (akter, ২০২৬-১২-২৫)।
+bool sourceFilterDisabled(int classNo, String source) =>
+    normalizeClassNo(classNo) <= 8 &&
+    (source == 'school' || source == 'college');
+
 List<String> sourcesForSubject(int classNo, String subject) {
   classNo = normalizeClassNo(classNo);
   if (isEnglishPaperSubject(classNo, subject)) {
@@ -766,7 +854,15 @@ List<String> sourcesForSubject(int classNo, String subject) {
     ];
   }
   if (classNo >= 11 && subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
-    return const <String>['mahbub', 'board', 'textbook', 'college', 'extra', 'book', 'general'];
+    return const <String>[
+      'mahbub',
+      'board',
+      'textbook',
+      'college',
+      'extra',
+      'book',
+      'general'
+    ];
   }
   return sourcesForClass(classNo);
 }

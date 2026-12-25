@@ -45,8 +45,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(seconds: 1));
     final PaperFormat f = PaperFormat();
-    final List<Question> qs =
-        List<Question>.generate(40, (int i) => mcq(i));
+    final List<Question> qs = List<Question>.generate(40, (int i) => mcq(i));
     final double headerH = paperHeaderHeight(<String, String>{
       'institution': 'প্রতিষ্ঠানের নাম',
       'exam': 'মডেল টেস্ট',
@@ -65,8 +64,7 @@ void main() {
     expect(pages[1].length, greaterThanOrEqualTo(10));
     // সব প্রশ্ন একবারই, ক্রম ঠিক।
     final List<String> ids = <String>[
-      for (final List<Question> p in pages)
-        ...p.map((Question q) => q.id),
+      for (final List<Question> p in pages) ...p.map((Question q) => q.id),
     ];
     expect(ids, qs.map((Question q) => q.id).toList());
     expect(tester.takeException(), isNull);
@@ -86,14 +84,13 @@ void main() {
           ..fontLevel = fontLevel;
         final List<Question> qs =
             List<Question>.generate(30, (int i) => mcq(i));
-        final List<List<Question>> pages = paperPaginate(qs, f,
-            headerHeight: 120, hasFooter: true);
+        final List<List<Question>> pages =
+            paperPaginate(qs, f, headerHeight: 120, hasFooter: true);
         for (int pi = 0; pi < pages.length; pi++) {
           await tester.pumpWidget(MaterialApp(
             home: Scaffold(
               body: MediaQuery(
-                data: const MediaQueryData(
-                    textScaler: TextScaler.noScaling),
+                data: const MediaQueryData(textScaler: TextScaler.noScaling),
                 child: Align(
                   alignment: Alignment.topLeft,
                   child: Container(
@@ -168,7 +165,8 @@ void main() {
           chapter: 'অধ্যায় ১',
           source: 'textbook',
           type: 'short',
-          stem: 'সংক্ষেপে উত্তর দাও: ত্রিভুজের ক্ষেত্রফলের সূত্র লেখো এবং উদাহরণ দাও।',
+          stem:
+              'সংক্ষেপে উত্তর দাও: ত্রিভুজের ক্ষেত্রফলের সূত্র লেখো এবং উদাহরণ দাও।',
           options: const <String>[],
           answer: 'ক্ষেত্রফল = ১/২ × ভূমি × উচ্চতা',
         ),
@@ -198,8 +196,8 @@ void main() {
               await tester.pumpWidget(MaterialApp(
                 home: Scaffold(
                   body: MediaQuery(
-                    data: const MediaQueryData(
-                        textScaler: TextScaler.noScaling),
+                    data:
+                        const MediaQueryData(textScaler: TextScaler.noScaling),
                     child: Align(
                       alignment: Alignment.topLeft,
                       child: Container(
@@ -212,13 +210,15 @@ void main() {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
                             if (pi == 0) const SizedBox(height: 130),
-                            KeyedSubtree(key: const ValueKey<String>('body'), child: paperPageBody(
-                              page: pages[pi],
-                              numbers: List<int>.generate(
-                                  pages[pi].length, (int i) => i + 1),
-                              f: f,
-                              showAnswer: true,
-                            )),
+                            KeyedSubtree(
+                                key: const ValueKey<String>('body'),
+                                child: paperPageBody(
+                                  page: pages[pi],
+                                  numbers: List<int>.generate(
+                                      pages[pi].length, (int i) => i + 1),
+                                  f: f,
+                                  showAnswer: true,
+                                )),
                             const Spacer(),
                             const SizedBox(height: 10),
                             const Text('footer',
@@ -250,8 +250,7 @@ void main() {
 
   test('preview and PDF paginate identically (same inputs)', () {
     final PaperFormat f = PaperFormat();
-    final List<Question> qs =
-        List<Question>.generate(25, (int i) => mcq(i));
+    final List<Question> qs = List<Question>.generate(25, (int i) => mcq(i));
     final Map<String, String> header = <String, String>{
       'institution': 'প্রতিষ্ঠানের নাম',
       'exam': 'মডেল টেস্ট',
@@ -308,8 +307,7 @@ void main() {
     expect(d['classLine'], contains('একাধিক'));
   });
 
-  test('cleanPaperStem keeps mid-question উত্তর, strips trailing answer',
-      () {
+  test('cleanPaperStem keeps mid-question উত্তর, strips trailing answer', () {
     expect(cleanPaperStem('উত্তর: ক হলে x কত? ব্যাখ্যা করো।'),
         contains('ব্যাখ্যা করো'));
     expect(cleanPaperStem('x এর মান কত?\nউত্তর: ৫'), 'x এর মান কত?');
@@ -338,14 +336,13 @@ void main() {
     expect(out[1].stem, contains('Question 1?'));
   });
 
-  test('auto source groups: textbook covers author sources, class options',
-      () {
+  test('auto source groups: textbook covers author sources, class options', () {
     expect(autoSourceMatches('textbook', 'akkharpatra'), isTrue);
     expect(autoSourceMatches('textbook', 'mahbub'), isTrue);
     expect(autoSourceMatches('textbook', 'general'), isTrue);
     expect(autoSourceMatches('board', 'textbook'), isFalse);
     expect(autoSourceOptionsFor(6).map((e) => e.$1),
-        <String>['', 'textbook', 'extra']);
+        <String>['', 'textbook', 'school_college', 'extra']);
     expect(autoSourceOptionsFor(13).map((e) => e.$1),
         <String>['', 'textbook', 'extra']);
     expect(autoSourceOptionsFor(9).length, 5);
@@ -365,7 +362,8 @@ void main() {
   test('board format: default 2 columns, CQ marks, option grid', () {
     expect(PaperFormat().columns, 2);
     final (String stimulus, List<(String, String, String)> parts) =
-        paperCqParts('উদ্দীপক এখানে।\nক. প্রথম অংশ [২]\nখ. দ্বিতীয় অংশ\nগ. তৃতীয় অংশ');
+        paperCqParts(
+            'উদ্দীপক এখানে।\nক. প্রথম অংশ [২]\nখ. দ্বিতীয় অংশ\nগ. তৃতীয় অংশ');
     expect(stimulus, contains('উদ্দীপক'));
     expect(parts.map((e) => e.$1).toList(), <String>['ক', 'খ', 'গ']);
     expect(parts.map((e) => e.$3).toList(), <String>['২', '৪', '৪']);
@@ -386,11 +384,19 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     Question cq(int i) => Question(
-          id: 'cq$i', classNo: 9, division: 'সাধারণ', subject: 'গণিত',
-          chapter: 'অধ্যায় ১', source: 'board', type: 'cq',
-          stem: 'উদ্দীপক: ABC একটি ত্রিভুজ যার বাহুগুলো দেওয়া আছে এবং কোণগুলো জানা আছে।\n'
+          id: 'cq$i',
+          classNo: 9,
+          division: 'সাধারণ',
+          subject: 'গণিত',
+          chapter: 'অধ্যায় ১',
+          source: 'board',
+          type: 'cq',
+          stem:
+              'উদ্দীপক: ABC একটি ত্রিভুজ যার বাহুগুলো দেওয়া আছে এবং কোণগুলো জানা আছে।\n'
               'ক. ক্ষেত্রফল নির্ণয় কর।\nখ. প্রমাণ কর যে ক্ষেত্রফল দ্বিগুণ হবে।\nগ. পরিসীমা নির্ণয় কর।',
-          options: const <String>[], answer: '', board: 'rajshahi',
+          options: const <String>[],
+          answer: '',
+          board: 'rajshahi',
           year: '2024',
         );
     for (final int cols in <int>[1, 2, 3, 4]) {
@@ -400,10 +406,15 @@ void main() {
         ...List<Question>.generate(6, cq),
       ];
       final Map<String, String> header = <String, String>{
-        'institution': 'প্রতিষ্ঠানের নাম', 'exam': 'মডেল টেস্ট',
-        'subject': 'বিষয়: গণিত', 'classLine': 'শ্রেণি: SSC',
-        'time': 'সময়: ৩ ঘণ্টা', 'marks': 'পূর্ণমান: ৭০',
-        'date': '', 'instructions': 'সব প্রশ্নের উত্তর দাও।', 'footer': '',
+        'institution': 'প্রতিষ্ঠানের নাম',
+        'exam': 'মডেল টেস্ট',
+        'subject': 'বিষয়: গণিত',
+        'classLine': 'শ্রেণি: SSC',
+        'time': 'সময়: ৩ ঘণ্টা',
+        'marks': 'পূর্ণমান: ৭০',
+        'date': '',
+        'instructions': 'সব প্রশ্নের উত্তর দাও।',
+        'footer': '',
       };
       final double headerH = paperHeaderHeight(header);
       final List<List<Question>> pages =
@@ -431,8 +442,7 @@ void main() {
                             pages[pi].length, (int i) => i + 1),
                         f: f,
                         showSectionHeadings: true,
-                        previousType:
-                            pi == 0 ? '' : pages[pi - 1].last.type,
+                        previousType: pi == 0 ? '' : pages[pi - 1].last.type,
                         bodyHeight: paperUsableHeight(f,
                             firstPage: pi == 0, headerHeight: headerH),
                       ),
@@ -485,21 +495,32 @@ void main() {
             board: board,
             year: year);
     final List<Question> qs = <Question>[
-  cq(1, 'a=2, b=3, c=5 এবং d=7 হলে,\nক. b log a + log c এর মান নির্ণয় কর।\nখ. দেখাও যে, d log(ac/b^2)-a log(c^2/a^2c)+b log(b^4/a^2b)=log2\nগ. log c+a^2 log(b/bc)+a^2b log(c^2/a^2b)+d log(a^4/a^2b) এর মান নির্ণয় কর।'),
-  cq(2, 'A = 7^(m+1)/(7^m)^n-1, B = 49^(m+1)/(7^(m-1))^n+1, C = log(x+5)+log(x-5)-4 log 2-2 log 3.\nক. 32 এর 4 ভিত্তিক লগ নির্ণয় করো। (২)\nখ. দেখাও যে, A+B×√49 = 1/7. (৪)\nগ. C=0 হলে, x এর মান নির্ণয় করো। (৪)',
-      source: 'board', board: 'jashore', year: '2023'),
-  cq(3, 'a=0.0021, b=0.032 এবং c=324।\nক. a ও c-কে বৈজ্ঞানিকরূপে প্রকাশ কর।\nখ. log b ও log c-এর অংশক ও পূর্ণক নির্ণয় কর।\nগ. log_x c = log a·log b হলে x-এর মান নির্ণয় কর।'),
-  cq(4, 'p=x^a, q=x^b, r=x^c।\nক. (p/q)^c×(q/r)^a×(r/p)^b-এর মান নির্ণয় কর।\nখ. দেখাও যে, ((a-b)log(pq)+(b-c)log(qr)+(c-a)log(rp))/(√(a^-1)b×√(b^-1)c×√(c^-1)a)=0।\nগ. সরল কর: 2abc{(p/q)^(a+b-c)×(q/r)^(b+c-a)×(r/p)^(c+a-b)}×√(a^-3b^-2c)×√(c^-3a)।'),
-  cq(5, 'P = (49)^(x+1)/7^(x+2x-1), x ∈ N, Q = log_10 x + log_10(x-9).\nক. 5^(2x+1) = (125)^(x-3) হলে, x এর মান নির্ণয় করো। (২)\nখ. P=1 হলে, দেখাও যে, x = (1+√17)/2. (৪)\nগ. Q=1 হলে, x এর মান নির্ণয় করো। (৪)',
-      source: 'board', board: 'sylhet', year: '2023'),
-  cq(6, '(i) log_a 9=2 (ii) log_x 144=4 (iii) log_(2√5) 400+log_(3√2) 324+log_6(6√6)।\nক. (i) নং হতে a-এর মান নির্ণয় কর।\nখ. (ii) নং হতে x-এর মান নির্ণয় কর।\nগ. (iii) নং সরল কর।'),
-  cq(7, '(x^a/x^b)^(1/ab), (x^b/x^c)^(1/bc), (x^c/x^a)^(1/ca) সূচক সংবলিত তিনটি রাশি।\nক. ১ম ও ২য় রাশিকে x^n আকারে প্রকাশ কর।\nখ. প্রমাণ কর যে, রাশিগুলোর গুণফল=1।\nগ. দেখাও যে, (3·2^x-4·2^(x-2))/(2^x-2^(x-1)) = 4·(x^a/x^b)^(1/ab)·(x^b/x^c)^(1/bc)·(x^c/x^a)^(1/ca)।'),
-  cq(8, '3^(m+1)/(3^m)^n-1, 9^(m+1)/(3^(m-1))^n+1, ∛81, √(3^-1·3) চারটি রাশি।\nক. √(3^-1·3)=কত?\nখ. ১ম ও ২য় রাশিকে সরল কর।\nগ. ১ম রাশিকে ২য় রাশি দ্বারা ভাগ করে ভাগফলকে তৃতীয় রাশি দ্বারা গুণ কর।'),
-  cq(9, 'm=x^p, n=x^q, l=x^r, a=p+q+r এবং b=1/pqr হলে—\nক. দেখাও যে, (mnl)^-1 = 1/x^a।\nখ. দেখাও যে, (m/n)^br×(n/l)^bp×(l/m)^bq=1।\nগ. প্রমাণ কর যে, (n/l)^(a-2p)×(l/m)^(a-2q)×(m/n)^(a-2r)=1।'),
-  cq(10, '(i) x^2 = 7+4√3, x>0. (ii) P = (log√27+log√64-log√1000)/(log 6-log 5)\nক. উৎপাদকে বিশ্লেষণ করো: a^2-2ab-2b-1. (২)\nখ. (x^6-1)/x^3 এর মান নির্ণয় করো। (৪)\nগ. দেখাও যে, P=3/2. (৪)',
-      source: 'board', board: 'mymensingh', year: '2024'),
-  cq(11, 'P=∛81×⁶√256, Q=⁶√9×∛2 এবং R=5×∛6।\nক. P-এর সরলমান নির্ণয় কর।\nখ. PQR-এর মান কত?\nগ. দেখাও যে, P/R-Q/R=1।'),
-];
+      cq(1,
+          'a=2, b=3, c=5 এবং d=7 হলে,\nক. b log a + log c এর মান নির্ণয় কর।\nখ. দেখাও যে, d log(ac/b^2)-a log(c^2/a^2c)+b log(b^4/a^2b)=log2\nগ. log c+a^2 log(b/bc)+a^2b log(c^2/a^2b)+d log(a^4/a^2b) এর মান নির্ণয় কর।'),
+      cq(2,
+          'A = 7^(m+1)/(7^m)^n-1, B = 49^(m+1)/(7^(m-1))^n+1, C = log(x+5)+log(x-5)-4 log 2-2 log 3.\nক. 32 এর 4 ভিত্তিক লগ নির্ণয় করো। (২)\nখ. দেখাও যে, A+B×√49 = 1/7. (৪)\nগ. C=0 হলে, x এর মান নির্ণয় করো। (৪)',
+          source: 'board', board: 'jashore', year: '2023'),
+      cq(3,
+          'a=0.0021, b=0.032 এবং c=324।\nক. a ও c-কে বৈজ্ঞানিকরূপে প্রকাশ কর।\nখ. log b ও log c-এর অংশক ও পূর্ণক নির্ণয় কর।\nগ. log_x c = log a·log b হলে x-এর মান নির্ণয় কর।'),
+      cq(4,
+          'p=x^a, q=x^b, r=x^c।\nক. (p/q)^c×(q/r)^a×(r/p)^b-এর মান নির্ণয় কর।\nখ. দেখাও যে, ((a-b)log(pq)+(b-c)log(qr)+(c-a)log(rp))/(√(a^-1)b×√(b^-1)c×√(c^-1)a)=0।\nগ. সরল কর: 2abc{(p/q)^(a+b-c)×(q/r)^(b+c-a)×(r/p)^(c+a-b)}×√(a^-3b^-2c)×√(c^-3a)।'),
+      cq(5,
+          'P = (49)^(x+1)/7^(x+2x-1), x ∈ N, Q = log_10 x + log_10(x-9).\nক. 5^(2x+1) = (125)^(x-3) হলে, x এর মান নির্ণয় করো। (২)\nখ. P=1 হলে, দেখাও যে, x = (1+√17)/2. (৪)\nগ. Q=1 হলে, x এর মান নির্ণয় করো। (৪)',
+          source: 'board', board: 'sylhet', year: '2023'),
+      cq(6,
+          '(i) log_a 9=2 (ii) log_x 144=4 (iii) log_(2√5) 400+log_(3√2) 324+log_6(6√6)।\nক. (i) নং হতে a-এর মান নির্ণয় কর।\nখ. (ii) নং হতে x-এর মান নির্ণয় কর।\nগ. (iii) নং সরল কর।'),
+      cq(7,
+          '(x^a/x^b)^(1/ab), (x^b/x^c)^(1/bc), (x^c/x^a)^(1/ca) সূচক সংবলিত তিনটি রাশি।\nক. ১ম ও ২য় রাশিকে x^n আকারে প্রকাশ কর।\nখ. প্রমাণ কর যে, রাশিগুলোর গুণফল=1।\nগ. দেখাও যে, (3·2^x-4·2^(x-2))/(2^x-2^(x-1)) = 4·(x^a/x^b)^(1/ab)·(x^b/x^c)^(1/bc)·(x^c/x^a)^(1/ca)।'),
+      cq(8,
+          '3^(m+1)/(3^m)^n-1, 9^(m+1)/(3^(m-1))^n+1, ∛81, √(3^-1·3) চারটি রাশি।\nক. √(3^-1·3)=কত?\nখ. ১ম ও ২য় রাশিকে সরল কর।\nগ. ১ম রাশিকে ২য় রাশি দ্বারা ভাগ করে ভাগফলকে তৃতীয় রাশি দ্বারা গুণ কর।'),
+      cq(9,
+          'm=x^p, n=x^q, l=x^r, a=p+q+r এবং b=1/pqr হলে—\nক. দেখাও যে, (mnl)^-1 = 1/x^a।\nখ. দেখাও যে, (m/n)^br×(n/l)^bp×(l/m)^bq=1।\nগ. প্রমাণ কর যে, (n/l)^(a-2p)×(l/m)^(a-2q)×(m/n)^(a-2r)=1।'),
+      cq(10,
+          '(i) x^2 = 7+4√3, x>0. (ii) P = (log√27+log√64-log√1000)/(log 6-log 5)\nক. উৎপাদকে বিশ্লেষণ করো: a^2-2ab-2b-1. (২)\nখ. (x^6-1)/x^3 এর মান নির্ণয় করো। (৪)\nগ. দেখাও যে, P=3/2. (৪)',
+          source: 'board', board: 'mymensingh', year: '2024'),
+      cq(11,
+          'P=∛81×⁶√256, Q=⁶√9×∛2 এবং R=5×∛6।\nক. P-এর সরলমান নির্ণয় কর।\nখ. PQR-এর মান কত?\nগ. দেখাও যে, P/R-Q/R=1।'),
+    ];
     final PaperFormat f = PaperFormat();
     final Map<String, String> header = <String, String>{
       'institution': 'প্রতিষ্ঠানের নাম',
@@ -536,8 +557,7 @@ void main() {
       ))));
       real += tester.getSize(find.byKey(const ValueKey<String>('q'))).height;
     }
-    expect(meas / real, lessThan(1.25),
-        reason: 'measured=$meas real=$real');
+    expect(meas / real, lessThan(1.25), reason: 'measured=$meas real=$real');
     expect(meas / real, greaterThan(0.95),
         reason: 'measured must not understate: measured=$meas real=$real');
     // পুরো পেজ render-এ overflow নয়।
@@ -559,8 +579,8 @@ void main() {
                   paperHeaderWidget(header),
                   paperPageBody(
                     page: pages.first,
-                    numbers:
-                        List<int>.generate(pages.first.length, (int i) => i + 1),
+                    numbers: List<int>.generate(
+                        pages.first.length, (int i) => i + 1),
                     f: f,
                     bodyHeight: paperUsableHeight(f,
                         firstPage: true, headerHeight: headerH),

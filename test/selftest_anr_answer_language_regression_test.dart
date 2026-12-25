@@ -95,7 +95,8 @@ void main() {
       final String body = s.substring(start, end);
       expect(body, contains('for (final String t in selfTestTypes)'));
       expect(body, isNot(contains("'cq': 2")));
-      expect(body, contains('autoSourceOptionsFor(_classNo)'));
+      expect(
+          body, contains('autoSourceOptionsFor(_classNo, subject: _subject)'));
       expect(body, contains('expandSourcesForServer(_sources)'));
       expect(body, contains('_minutesManual'));
       expect(body, contains('selfTestDefaultMinutes(_count)'));
@@ -107,7 +108,8 @@ void main() {
     test('exam: timer isolated, Short writing + self-mark, batch save', () {
       final String s = File('lib/screens.dart').readAsStringSync();
       final int start = s.indexOf('class _SelfTestScreenState');
-      final String body = s.substring(start, s.indexOf('// ---- Live Exam', start));
+      final String body =
+          s.substring(start, s.indexOf('// ---- Live Exam', start));
       // Timer পুরো তালিকা rebuild করে না।
       expect(body, contains('ValueNotifier<int> _secondsLeft'));
       expect(body, isNot(contains('setState(() => _secondsLeft--);')));
