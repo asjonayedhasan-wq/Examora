@@ -325,16 +325,59 @@ class Store extends ChangeNotifier {
     return isSubjectDownloaded(classNo, subject);
   }
 
-  Future<void> markChapterDownloaded(
+  /// Marker বসানো সত্যিই disk-এ লেখা হয়েছে কিনা ফেরত দেয় —
+  /// লেখা ব্যর্থ হলে download সফল বলা যাবে না (akter,
+  /// ২০২৬-১২-২৫: marker আগেই বসত, যাচাই হতো না)।
+  Future<bool> markChapterDownloaded(
       int classNo, String subject, String chapter) async {
-    if (chapter.isEmpty) return;
+    if (chapter.isEmpty) return false;
+    final bool wasMarked = _downloadedChapters
+        .contains(chapterCacheKey(classNo, subject, chapter));
     _downloadedChapters.add(chapterCacheKey(classNo, subject, chapter));
+    bool ok = false;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      ok = await prefs.setString(
+          _chapterDownloadKey, jsonEncode(_downloadedChapters.toList()));
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok && !wasMarked) {
+      // Disk-এ না থাকলে memory-তেও সফল marker নয় (আগের
+      // marker থাকলে সেটা আগের সফল download-এরই, থাকে)।
+      _downloadedChapters.remove(chapterCacheKey(classNo, subject, chapter));
+    }
+    notifyListeners();
+    return ok;
+  }
+
+  /// আংশিক/ব্যর্থ download-এ আগের ভুল marker সরানো।
+  Future<void> unmarkChapterDownloaded(
+      int classNo, String subject, String chapter) async {
+    if (!_downloadedChapters
+        .remove(chapterCacheKey(classNo, subject, chapter))) {
+      return;
+    }
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setString(
           _chapterDownloadKey, jsonEncode(_downloadedChapters.toList()));
     } catch (_) {}
     notifyListeners();
+  }
+
+  /// এই অধ্যায়ের local প্রশ্নসংখ্যা (download যাচাই + bar-এর
+  /// count): subject index থেকেই, পুরো bank scan নয়।
+  int chapterQuestionCount(int classNo, String subject, String chapter) {
+    if (chapter.isEmpty) return 0;
+    int n = 0;
+    for (final Question q in questionsForSubject(classNo, subject)) {
+      if (questionMatchesSubject(q, classNo, subject) &&
+          chapterMatches(q.chapter, chapter)) {
+        n++;
+      }
+    }
+    return n;
   }
 
   Set<String> get downloadedChapterKeys =>
@@ -847,7 +890,9 @@ class Store extends ChangeNotifier {
   int get remoteCount => _remoteQuestions.length;
 
   /// একটা class+subject pack download হলে আগের cache-এর সঙ্গে মিশিয়ে রাখে।
-  Future<void> mergeRemotePack(List<Question> pack, Set<String> tombstones,
+  /// ফেরত: subjectPack হলে disk-এ pack লেখা সত্যিই সফল কিনা —
+  /// ব্যর্থ হলে download সফল বলা যাবে না (আগে নীরবে হারাত)।
+  Future<bool> mergeRemotePack(List<Question> pack, Set<String> tombstones,
       {bool persist = true,
       bool subjectPack = false,
       bool packComplete = false}) async {
@@ -883,9 +928,9 @@ class Store extends ChangeNotifier {
       // প্রশ্ন একই থাকলেও download করা বিষয় pack cache-এ
       // নিশ্চিতভাবে লিখে রাখো (আগেরবার cap-এ বাদ পড়ে থাকতে পারে)।
       if (subjectPack) {
-        await _persistSubjectPacks(pack, markComplete: packComplete);
+        return _persistSubjectPacks(pack, markComplete: packComplete);
       }
-      return;
+      return true;
     }
     // ছোট pack + নতুন tombstone নেই: পুরো cache rebuild নয়,
     // শুধু এই প্রশ্নগুলোই index-এ বসবে (পেজ বদল/search)।
@@ -910,20 +955,22 @@ class Store extends ChangeNotifier {
     if (subjectPack ||
         pack.any((Question q) => _completeSubjects
             .contains(subjectCacheKey(q.classNo, q.subject)))) {
-      await _persistSubjectPacks(pack, markComplete: packComplete);
+      return _persistSubjectPacks(pack, markComplete: packComplete);
     }
+    return true;
   }
 
   /// Download করা বিষয়ের সব প্রশ্ন (memory-র পুরো বিষয় তালিকা)
   /// বিষয়প্রতি আলাদা key-তে সঙ্গে সঙ্গে লেখা — debounce নয়,
   /// তাই download শেষে app বন্ধ করলেও offline cache থাকবে।
-  Future<void> _persistSubjectPacks(List<Question> pack,
+  Future<bool> _persistSubjectPacks(List<Question> pack,
       {bool markComplete = false}) async {
     try {
       final Set<String> keys = <String>{
         for (final Question q in pack) subjectCacheKey(q.classNo, q.subject),
       };
-      if (keys.isEmpty) return;
+      if (keys.isEmpty) return false;
+      bool allOk = true;
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       for (final String key in keys) {
         final List<Question> all = _remoteQuestions
@@ -931,7 +978,10 @@ class Store extends ChangeNotifier {
                 subjectCacheKey(q.classNo, q.subject) == key &&
                 !_tombstoneIds.contains(q.id))
             .toList();
-        if (all.isEmpty) continue;
+        if (all.isEmpty) {
+          allOk = false;
+          continue;
+        }
         final String encoded = await compute(
           _encodeRemoteCache,
           <String, dynamic>{
@@ -944,15 +994,23 @@ class Store extends ChangeNotifier {
           _downloadedSubjects.add(key);
           if (markComplete) _completeSubjects.add(key);
         } else {
+          allOk = false;
           cacheSaveFailed.value = true;
         }
       }
-      await prefs.setString(
+      final bool indexOk = await prefs.setString(
           _packIndexKey, jsonEncode(_downloadedSubjects.toList()));
-      await prefs.setString(
+      final bool completeOk = await prefs.setString(
           _packCompleteKey, jsonEncode(_completeSubjects.toList()));
+      if (!indexOk || !completeOk) {
+        allOk = false;
+        cacheSaveFailed.value = true;
+      }
+      if (allOk) cacheSaveFailed.value = false;
+      return allOk;
     } catch (_) {
       cacheSaveFailed.value = true;
+      return false;
     }
   }
 

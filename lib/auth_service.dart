@@ -2496,12 +2496,13 @@ class AuthController extends ChangeNotifier {
 
   /// এক page, retry + timeout সহ। শেষ error-টাই throw হয় (আসল কারণ)।
   Future<List<dynamic>> _fetchPage(Future<List<dynamic>> Function() run,
-      {int attempts = 3}) async {
+      {int attempts = 3,
+      Duration timeout = const Duration(seconds: 25)}) async {
     Object? lastErr;
     int attempt = 0;
     while (true) {
       try {
-        return await run().timeout(const Duration(seconds: 25));
+        return await run().timeout(timeout);
       } catch (e) {
         lastErr = e;
         // Column-missing (explanation/sub_chapter SQL এখনো
@@ -2729,7 +2730,17 @@ class AuthController extends ChangeNotifier {
           k.startsWith('${normalizeClassNo(classNo)}|') &&
           k.contains('|$subject|'));
 
-  bool _questionPageRpcUsable = true;
+  // RPC একবার fail হলেই পুরো session বন্ধ নয় (akter,
+  // ২০২৬-১২-২৫): ৯০ সেকেন্ড পর আবার চেষ্টা হবে; এর মধ্যে
+  // direct query-তেই পেজ আসবে। সফল হলেই সঙ্গে সঙ্গে চালু।
+  DateTime? _questionPageRpcRetryAt;
+  bool get _questionPageRpcUsable =>
+      _questionPageRpcRetryAt == null ||
+      DateTime.now().isAfter(_questionPageRpcRetryAt!);
+  void _disableQuestionPageRpcBriefly() {
+    _questionPageRpcRetryAt =
+        DateTime.now().add(const Duration(seconds: 90));
+  }
   // নতুন RPC param (p_sub_chapter) server-এ এখনো নেই জানা
   // গেলে true — তখন পুরনো signature/direct query fallback।
   bool _pageRpcSubMissing = false;
@@ -2821,7 +2832,7 @@ class AuthController extends ChangeNotifier {
             'p_limit': kQuestionsPerPage,
             if (withSubChapter) 'p_sub_chapter': subChapter,
           },
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(const Duration(seconds: 12));
       }
 
       try {
@@ -2838,6 +2849,7 @@ class AuthController extends ChangeNotifier {
           }
         }
         if (res is List<dynamic>) {
+          _questionPageRpcRetryAt = null;
           int total = 0;
           final List<Question> out = <Question>[];
           for (final dynamic r in res) {
@@ -2876,7 +2888,7 @@ class AuthController extends ChangeNotifier {
                 questions: out, total: total, page: wantPage);
           }
         } else {
-          _questionPageRpcUsable = false;
+          _disableQuestionPageRpcBriefly();
         }
       } catch (e) {
         if (subChapter.isNotEmpty && isSubChapterRpcMissingError(e)) {
@@ -2885,7 +2897,7 @@ class AuthController extends ChangeNotifier {
         } else {
           // RPC না থাকলে (SQL না চালানো) fallback; session
           // সমস্যা হলে fallback-ও 0 দেবে — UI plain বার্তা।
-          _questionPageRpcUsable = false;
+          _disableQuestionPageRpcBriefly();
         }
       }
     }
@@ -2949,8 +2961,11 @@ class AuthController extends ChangeNotifier {
 
     final int total;
     try {
+      // Timeout chain ছোট (akter, ২০২৬-১২-২৫): RPC ১২s +
+      // count ১০s + rows ১০s×২ — আগে ২৫+২৫+২৫×২ ছিল,
+      // offline-এ pagination প্রায় ১ মিনিট আটকে থাকত।
       total = await (buildQuery(countOnly: true) as Future<int>)
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 10));
     } catch (e) {
       if (subChapter.isNotEmpty && isSubChapterColumnMissingError(e)) {
         // SQL চালানো হয়নি: server-এ tag-ই নেই, filter local
@@ -2970,6 +2985,7 @@ class AuthController extends ChangeNotifier {
           .order('id')
           .range(offset, offset + kQuestionsPerPage - 1),
       attempts: 2,
+      timeout: const Duration(seconds: 10),
     );
     return QuestionPageResult(
       questions: rows
@@ -2990,7 +3006,9 @@ class AuthController extends ChangeNotifier {
   /// (akter 2026-12-25 screenshot: total 1347, download failed
   /// while questions loaded). Pages fetched 4-parallel, merged
   /// once, progress reported.
-  Future<int> _downloadChapterViaPages(
+  /// ফেরত: (local-এ সত্যিই থাকা fetched প্রশ্ন, server মোট,
+  /// disk-এ pack লেখা সফল কিনা) — marker-এর আগে যাচাইয়ের জন্য।
+  Future<(int, int, bool)> _downloadChapterViaPages(
       int classNo, String subject, String chapter,
       {String division = ''}) async {
     await Store.instance.load();
@@ -3036,12 +3054,18 @@ class AuthController extends ChangeNotifier {
     // (file storage pack cache + প্রশ্নে বসানো); pack না
     // থাকলে download fail নয়।
     try { await fillCqAnswersFromPack(all); } catch (_) {}
-    await Store.instance.mergeRemotePack(
+    final bool persisted = await Store.instance.mergeRemotePack(
         all, await _tombstonesSafe(),
         subjectPack: true);
     notifyListeners();
     packProgress.value = (all.length, first.total);
-    return all.length;
+    // Merge-এর পর local recount: fetched id-গুলোর কয়টা সত্যিই
+    // store-এ আছে (tombstone/merge-এ বাদ পড়লে ধরা পড়বে)।
+    int present = 0;
+    for (final Question q in all) {
+      if (Store.instance.questionById(q.id) != null) present++;
+    }
+    return (present, first.total, persisted);
   }
 
   Future<int> downloadChapter(
@@ -3050,25 +3074,80 @@ class AuthController extends ChangeNotifier {
     String chapter, {
     String division = '',
   }) async {
-    int n;
+    int fetched;
+    int serverTotal;
+    bool persisted;
+    bool fetchedIdsVerified = false;
     try {
-      n = await _downloadChapterViaPages(classNo, subject, chapter,
+      (fetched, serverTotal, persisted) = await _downloadChapterViaPages(
+          classNo, subject, chapter,
           division: division);
+      fetchedIdsVerified = true;
     } catch (e) {
       if (e is PackDownloadException && e.kind == 'session') rethrow;
       try {
-        n = await downloadPack(classNo, subject,
+        fetched = await downloadPack(classNo, subject,
             division: division, chapter: chapter);
       } catch (e2) {
         throw PackDownloadException(
             e2 is PackDownloadException ? e2.kind : 'network',
             'D1:${e.runtimeType} D2:${e2.runtimeType}');
       }
+      // Fallback pack-এ server মোট জানা নেই: পেজ query-র
+      // total দিয়ে যাচাই; সেটাও fail হলে fetched-ই মাপ।
+      serverTotal = fetched;
+      try {
+        final QuestionPageResult first = await fetchQuestionPage(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          chapter: chapter,
+          sources: _defaultPageSources(classNo, subject),
+          type: '',
+          boards: const <String>{},
+          year: '',
+          search: '',
+          page: 1,
+        );
+        if (first.total > 0) serverTotal = first.total;
+      } catch (_) {}
+      // Pack disk-এ লেখা সফল কিনা নিশ্চিত করে আবার লিখে
+      // যাচাই (fallback পথে আগের লেখার ফল জানা ছিল না)।
+      final List<Question> localChapter = Store.instance
+          .questionsForSubject(classNo, subject)
+          .where((Question q) =>
+              questionMatchesSubject(q, classNo, subject) &&
+              chapterMatches(q.chapter, chapter))
+          .toList();
+      persisted = localChapter.isEmpty
+          ? false
+          : await Store.instance.mergeRemotePack(
+              localChapter, Store.instance.tombstoneIds,
+              subjectPack: true);
     }
-    if (n > 0 || Store.instance.hasSubjectQuestions(classNo, subject)) {
-      await Store.instance.markChapterDownloaded(classNo, subject, chapter);
+    // Marker-এর আগে যাচাই (akter, ২০২৬-১২-২৫): local recount
+    // server মোটের কম হলে আংশিক — সফল marker নয়, x/y সহ
+    // সৎ বার্তা। Disk-এ লেখা ব্যর্থ হলেও সফল নয়।
+    final int localCount =
+        Store.instance.chapterQuestionCount(classNo, subject, chapter);
+    final int expected = serverTotal > 0 ? serverTotal : fetched;
+    // Page পথে fetched id-গুলোই যাচাই করা; fallback-এ local
+    // recount-ই মাপ (আগের download-এর প্রশ্নও তাতে থাকে)।
+    final int have = fetchedIdsVerified && fetched < localCount
+        ? fetched
+        : localCount;
+    if (expected <= 0 || have < expected) {
+      throw PackDownloadException('partial', '$have/$expected');
     }
-    return n;
+    if (!persisted) {
+      throw PackDownloadException('save', '$have/$expected');
+    }
+    final bool marked = await Store.instance
+        .markChapterDownloaded(classNo, subject, chapter);
+    if (!marked) {
+      throw PackDownloadException('save', '$have/$expected');
+    }
+    return localCount;
   }
 
   /// Auto pool-এর জন্য কোন কোন পেজ আনা হবে: প্রথম পেজ + এলোমেলো
@@ -3385,7 +3464,7 @@ class AuthController extends ChangeNotifier {
             'p_limit': limit,
             if (withSubChapter) 'p_sub_chapter': subChapter,
           },
-        ).timeout(const Duration(seconds: 25));
+        ).timeout(const Duration(seconds: 12));
       }
 
       try {

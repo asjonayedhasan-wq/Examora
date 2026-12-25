@@ -1928,8 +1928,12 @@ Future<Map<String, String>> _loadHeader(
   header.addAll(paperHeaderDefaults(questions));
   final SharedPreferences prefs = await SharedPreferences.getInstance();
   for (final String k in header.keys.toList()) {
-    final String? v = prefs.getString('examelia_header_$k');
-    final bool? show = prefs.getBool('examelia_header_show_$k');
+    // Typed read (getString/getBool) ভুল type-এর পুরনো value-তে
+    // throw করে পুরো PDF পথ মেরে ফেলত — type মিললেই নাও।
+    final Object? rawV = prefs.get('examelia_header_$k');
+    final String? v = rawV is String ? rawV : null;
+    final Object? rawShow = prefs.get('examelia_header_show_$k');
+    final bool? show = rawShow is bool ? rawShow : null;
     // বিষয়/শ্রেণি সবসময় এই paper-এর প্রশ্ন থেকে (পুরনো সেভ করা
     // ভুল default যেন অন্য বিষয়ের paper-এ না ছাপে)।
     if ((k == 'subject' || k == 'classLine' || k == 'marks') &&
@@ -2002,10 +2006,16 @@ Future<Uint8List> buildOmrPdfBytes({
   required OmrOptions options,
   required List<int> numbers,
 }) async {
-  final ByteData regular =
-      await rootBundle.load('assets/fonts/HindSiliguri-Regular.ttf');
-  final ByteData bold =
-      await rootBundle.load('assets/fonts/HindSiliguri-Bold.ttf');
+  // Font load আটকে গেলে চিরকাল spinner নয় — timeout-এ
+  // OMR-PDF-TimeoutException error দেখাবে, retry করা যাবে।
+  // Future.wait নয়: rootBundle-এর synchronous future-এ
+  // wait খালি list ফেরত দিতে পারে (test-এ ধরা পড়েছে)।
+  final ByteData regular = await rootBundle
+      .load('assets/fonts/HindSiliguri-Regular.ttf')
+      .timeout(const Duration(seconds: 10));
+  final ByteData bold = await rootBundle
+      .load('assets/fonts/HindSiliguri-Bold.ttf')
+      .timeout(const Duration(seconds: 10));
   final pw.Font font = pw.Font.ttf(regular);
   final pw.Font fontBold = pw.Font.ttf(bold);
   final bool en = options.english;
@@ -2225,12 +2235,24 @@ Future<Uint8List> buildOmrPdfBytes({
       build: (pw.Context context) => page(chunk),
     ));
   }
-  return doc.save();
+  return doc.save().timeout(const Duration(seconds: 20));
+}
+
+/// Save/share কোন ধাপে fail হলো — preview-তে OMR-SAVE-<type> /
+/// OMR-SHARE-<type> code দেখানোর জন্য। চুপচাপ হারিয়ে যাওয়া নয়।
+class PdfSaveStageException implements Exception {
+  const PdfSaveStageException(this.stage, this.cause);
+  final String stage; // 'SAVE' বা 'SHARE'
+  final Object cause;
+  @override
+  String toString() => 'PdfSaveStageException($stage, $cause)';
 }
 
 /// তৈরি PDF download/save করে সব জায়গায় একইভাবে, শেষে
 /// নিশ্চিত বার্তা দেখায় — web-এ চুপচাপ pop হয়ে গেলে
-/// download হয়েছে কিনা বোঝা যেত না।
+/// download হয়েছে কিনা বোঝা যেত না। সব fallback fail হলে
+/// PdfSaveStageException throw হয়, caller preview-তেই
+/// error+retry দেখায় (silent pop নয়)।
 Future<void> savePdfBytes(
   BuildContext context, {
   required Uint8List bytes,
@@ -2238,12 +2260,28 @@ Future<void> savePdfBytes(
   bool printMode = false,
 }) async {
   if (printMode) {
-    await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
+    try {
+      await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)
+          .timeout(const Duration(seconds: 30));
+    } catch (e) {
+      throw PdfSaveStageException('SHARE', e);
+    }
     return;
   }
   if (kIsWeb) {
-    if (!downloadBytesWeb(bytes, filename)) {
-      await Printing.sharePdf(bytes: bytes, filename: filename);
+    bool direct = false;
+    try {
+      direct = downloadBytesWeb(bytes, filename);
+    } catch (_) {
+      direct = false;
+    }
+    if (!direct) {
+      try {
+        await Printing.sharePdf(bytes: bytes, filename: filename)
+            .timeout(const Duration(seconds: 30));
+      } catch (e) {
+        throw PdfSaveStageException('SHARE', e);
+      }
     }
     if (!context.mounted) return;
     await showDialog<void>(
@@ -2260,8 +2298,18 @@ Future<void> savePdfBytes(
           TextButton.icon(
             onPressed: () async {
               Navigator.of(dialogContext).pop();
-              if (!downloadBytesWeb(bytes, filename)) {
-                await Printing.sharePdf(bytes: bytes, filename: filename);
+              try {
+                if (!downloadBytesWeb(bytes, filename)) {
+                  await Printing.sharePdf(bytes: bytes, filename: filename)
+                      .timeout(const Duration(seconds: 30));
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(tr(
+                          'Download হয়নি — আবার চেষ্টা করো (OMR-SHARE-${e.runtimeType})',
+                          'Download failed — please try again (OMR-SHARE-${e.runtimeType})'))));
+                }
               }
             },
             icon: const Icon(Icons.download_outlined),
@@ -2280,10 +2328,12 @@ Future<void> savePdfBytes(
   // আটকে যেতে পারে — সময়সহ আলাদা নামে সেভ হয়।
   final DateTime now = DateTime.now();
   String two(int v) => v.toString().padLeft(2, '0');
-  final String uniqueName = filename.replaceAll(
-      '.pdf',
-      '-${now.year}${two(now.month)}${two(now.day)}-'
-          '${two(now.hour)}${two(now.minute)}${two(now.second)}.pdf');
+  final String stem = filename.toLowerCase().endsWith('.pdf')
+      ? filename.substring(0, filename.length - 4)
+      : filename;
+  final String uniqueName = '$stem-${now.year}${two(now.month)}${two(now.day)}-'
+      '${two(now.hour)}${two(now.minute)}${two(now.second)}'
+      '-${now.millisecond.toString().padLeft(3, '0')}.pdf';
   String? savedPath;
   try {
     savedPath = await const MethodChannel('examelia/downloads')
@@ -2296,11 +2346,18 @@ Future<void> savePdfBytes(
   }
   if (!context.mounted) return;
   if (savedPath == null || savedPath.isEmpty) {
+    // Downloads/Examelia-তে save হয়নি — share, সেটাও না হলে
+    // print; দুটোই fail হলে OMR-SHARE code-সহ throw।
     try {
       await Printing.sharePdf(bytes: bytes, filename: uniqueName)
           .timeout(const Duration(seconds: 20));
     } catch (_) {
-      await Printing.layoutPdf(onLayout: (_) async => bytes, name: uniqueName);
+      try {
+        await Printing.layoutPdf(onLayout: (_) async => bytes, name: uniqueName)
+            .timeout(const Duration(seconds: 30));
+      } catch (e) {
+        throw PdfSaveStageException('SHARE', e);
+      }
     }
     return;
   }
@@ -2318,7 +2375,17 @@ Future<void> savePdfBytes(
         TextButton.icon(
           onPressed: () async {
             Navigator.of(dialogContext).pop();
-            await Printing.sharePdf(bytes: bytes, filename: uniqueName);
+            try {
+              await Printing.sharePdf(bytes: bytes, filename: uniqueName)
+                  .timeout(const Duration(seconds: 20));
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(tr(
+                        'Share হয়নি — আবার চেষ্টা করো (OMR-SHARE-${e.runtimeType})',
+                        'Share failed — please try again (OMR-SHARE-${e.runtimeType})'))));
+              }
+            }
           },
           icon: const Icon(Icons.share_outlined),
           label: Text(tr('Share করো', 'Share')),
@@ -2328,6 +2395,38 @@ Future<void> savePdfBytes(
           child: Text(tr('ঠিক আছে', 'OK')),
         ),
       ],
+    ),
+  );
+}
+
+/// OMR preview সরাসরি push — SYNCHRONOUS, কোনো await নেই।
+/// আগে Generate → downloadPaperPdf → _loadHeader (prefs typed
+/// read) + PaperFormat.load await শেষ না হলে preview খুলতই
+/// না; throw/hang হলে Home-এ ফিরে যেত, error-ও দেখাত না
+/// (akter, ২০২৬-১২-২৫)। OMR-এর header/format লাগেই না:
+/// dialog-এর তথ্যই sheet-এ বসে, মাপ default PaperFormat।
+/// Paper (non-OMR) PDF আগের মতোই _loadHeader/PaperFormat.load
+/// ব্যবহার করে — সেটা বদলায়নি।
+void pushOmrPreview(
+  NavigatorState navigator, {
+  required String title,
+  List<Question> questions = const <Question>[],
+  OmrOptions? omrOptions,
+  bool printMode = false,
+}) {
+  navigator.push(
+    MaterialPageRoute<void>(
+      builder: (_) => _PaperPdfScreen(
+        title: title,
+        questions: questions,
+        header: const <String, String>{},
+        includeAnswers: false,
+        answerKeyOnly: false,
+        format: PaperFormat(),
+        printMode: printMode,
+        omr: true,
+        omrOptions: omrOptions,
+      ),
     ),
   );
 }
@@ -2344,6 +2443,18 @@ Future<void> downloadPaperPdf(
   Map<String, String>? headerOverride,
   OmrOptions? omrOptions,
 }) async {
+  if (omr) {
+    // Zero awaits before push: async function-এর body প্রথম
+    // await পর্যন্ত synchronous চলে, তাই preview সঙ্গে সঙ্গে।
+    pushOmrPreview(
+      Navigator.of(context),
+      title: title,
+      questions: questions,
+      omrOptions: omrOptions,
+      printMode: printMode,
+    );
+    return;
+  }
   final Map<String, String> header =
       headerOverride ?? await _loadHeader(questions);
   final PaperFormat loaded = await PaperFormat.load();
@@ -2477,9 +2588,15 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     _omrPreview = widget.omr && !widget.printMode;
     if (_omrPreview) _working = false;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (widget.omr) {
+        // Preview pure widget — prefs/spacing কিছুই load নয়।
+        // Print entry হলে সরাসরি vector PDF।
+        if (widget.printMode && mounted) await _downloadOmrVector();
+        return;
+      }
       _spacing = await loadPaperSpacing();
       _flowPagesCache = null;
-      if (mounted && !_omrPreview) await _capturePaperPdf();
+      if (mounted) await _capturePaperPdf();
     });
   }
 
@@ -2520,13 +2637,17 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   }
 
   Future<void> _downloadOmrVector() async {
+    // কোন ধাপে fail: PDF বানানো / SAVE / SHARE — code-সহ
+    // preview-তেই error+retry, silent pop কখনোই নয়।
+    String stage = 'PDF';
     try {
       final Uint8List bytes = await buildOmrPdfBytes(
         options: widget.omrOptions ?? const OmrOptions(),
         numbers: _omrNumbers(),
-      );
+      ).timeout(const Duration(seconds: 25));
       if (!mounted) return;
       if (widget.printMode) {
+        stage = 'SHARE';
         await savePdfBytes(context,
             bytes: bytes, filename: _omrFilename, printMode: true);
         if (mounted) Navigator.of(context).pop();
@@ -2534,26 +2655,39 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       }
       if (kIsWeb) {
         setState(() {
-          _working = false;
           _readyBytes = bytes;
           _readyFilename = _omrFilename;
         });
         // Download চাপের পর তৈরি: সরাসরি নামানোর চেষ্টা,
-        // browser আটকালে ready card-এর বাটন আছেই।
-        downloadBytesWeb(bytes, _omrFilename);
+        // browser আটকালে ready card-এর Download বাটন আছেই।
+        try {
+          downloadBytesWeb(bytes, _omrFilename);
+        } catch (e) {
+          if (mounted) {
+            setState(() => _error = tr(
+                'সরাসরি download হয়নি — নিচের Download বাটন চাপো (OMR-SAVE-${e.runtimeType})',
+                'Direct download failed — tap the Download button below (OMR-SAVE-${e.runtimeType})'));
+          }
+        }
         return;
       }
-      setState(() => _working = false);
+      stage = 'SAVE';
+      // Mobile: Downloads/Examelia, সময়সহ আলাদা নাম;
+      // save না হলে share/print fallback savePdfBytes-এর ভেতরে।
       await savePdfBytes(context, bytes: bytes, filename: _omrFilename);
-      if (mounted) Navigator.of(context).pop();
+      // সফল হলেও preview-তেই থাকো — নিজে back চাপলেই ফিরবে।
     } catch (e) {
       if (mounted) {
+        final String code = e is PdfSaveStageException
+            ? 'OMR-${e.stage}-${e.cause.runtimeType}'
+            : 'OMR-$stage-${e.runtimeType}';
         setState(() {
-          _working = false;
-          _error = tr('PDF বানানো যায়নি — আবার চেষ্টা করো (OMR-${e.runtimeType})',
-              'Could not make the PDF — please try again (OMR-${e.runtimeType})');
+          _error = tr('OMR download হয়নি — আবার চেষ্টা করো ($code)',
+              'OMR download failed — please try again ($code)');
         });
       }
+    } finally {
+      if (mounted && _working) setState(() => _working = false);
     }
   }
 
@@ -2738,32 +2872,35 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
               shape: BoxShape.circle,
               border: Border.all(color: Colors.black, width: 1.4)),
           child: Text(label,
-              style: TextStyle(fontSize: size * 0.42, color: Colors.black)),
+              maxLines: 1,
+              style: TextStyle(
+                  fontSize: size * 0.42, color: Colors.black, height: 1)),
         );
     Widget digitGrid(String title, int digits) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(title,
-                style: ink.copyWith(fontSize: 15, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 6),
+                style: ink.copyWith(
+                    fontSize: 14, fontWeight: FontWeight.w800, height: 1.15)),
+            const SizedBox(height: 4),
             Row(children: <Widget>[
               for (int i = 0; i < digits; i++)
                 Container(
-                    width: 21,
-                    height: 27,
+                    width: 20,
+                    height: 24,
                     margin: const EdgeInsets.only(right: 3),
                     decoration: BoxDecoration(
                         border: Border.all(color: Colors.black, width: 1.3))),
             ]),
-            const SizedBox(height: 7),
+            const SizedBox(height: 5),
             for (int r = 0; r < 10; r++)
               Padding(
-                padding: const EdgeInsets.only(bottom: 2.5),
+                padding: const EdgeInsets.only(bottom: 2),
                 child: Row(children: <Widget>[
                   for (int i = 0; i < digits; i++)
                     Padding(
                         padding: const EdgeInsets.only(right: 3),
-                        child: bubble(n(r), 18)),
+                        child: bubble(n(r), 17)),
                 ]),
               ),
           ],
@@ -2774,13 +2911,21 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: ink.copyWith(
-                        fontSize: 14, fontWeight: FontWeight.w800)),
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        height: 1.15)),
                 SizedBox(
-                    height: 24,
+                    height: 21,
                     child: Align(
                         alignment: Alignment.bottomLeft,
-                        child: Text(value, style: ink.copyWith(fontSize: 15)))),
+                        child: Text(value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                ink.copyWith(fontSize: 14.5, height: 1.15)))),
                 Container(height: 1.6, color: Colors.black),
               ]),
         );
@@ -2792,13 +2937,15 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       final int opts =
           o.count != null ? 4 : page[idx].options.length.clamp(2, 4);
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: <Widget>[
           SizedBox(
               width: 42,
               child: Text('${n(numbers[idx])}.',
-                  style:
-                      ink.copyWith(fontSize: 16, fontWeight: FontWeight.w800))),
+                  style: ink.copyWith(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.15))),
           for (int j = 0; j < opts; j++) ...<Widget>[
             bubble(letters[j], 21),
             const SizedBox(width: 42),
@@ -2811,21 +2958,28 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     return Container(
       decoration:
           BoxDecoration(border: Border.all(color: Colors.black, width: 2)),
-      padding: const EdgeInsets.fromLTRB(26, 18, 26, 14),
+      padding: const EdgeInsets.fromLTRB(24, 14, 24, 12),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(o.institution.isEmpty ? 'Examelia' : o.institution,
               textAlign: TextAlign.center,
-              style: ink.copyWith(fontSize: 34, fontWeight: FontWeight.w900)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: ink.copyWith(
+                  fontSize: 30, fontWeight: FontWeight.w900, height: 1.15)),
           Text(
               t('বহুনির্বাচনি অভীক্ষা উত্তরপত্র',
                   'Multiple Choice Answer Sheet (OMR)'),
               textAlign: TextAlign.center,
-              style: ink.copyWith(fontSize: 20, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 10),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: ink.copyWith(
+                  fontSize: 18, fontWeight: FontWeight.w800, height: 1.15)),
+          const SizedBox(height: 7),
           Container(height: 1.6, color: Colors.black),
-          const SizedBox(height: 10),
+          const SizedBox(height: 7),
           Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
@@ -2833,7 +2987,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                 field(t('বিষয়', 'Subject'), o.subject, 190),
                 field(t('তারিখ', 'Date'), o.date, 130),
               ]),
-          const SizedBox(height: 14),
+          const SizedBox(height: 9),
           Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2843,33 +2997,41 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                 digitGrid(t('বিষয় কোড', 'Subject Code'), 3),
                 Column(children: <Widget>[
                   Text(t('সেট কোড', 'Set Code'),
+                      maxLines: 1,
                       style: ink.copyWith(
-                          fontSize: 15, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 6),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          height: 1.15)),
+                  const SizedBox(height: 4),
                   Container(
-                      width: 27,
-                      height: 27,
+                      width: 25,
+                      height: 25,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                           border: Border.all(color: Colors.black, width: 1.3)),
                       child: Text(o.setLabel,
+                          maxLines: 1,
                           style: ink.copyWith(
-                              fontSize: 15, fontWeight: FontWeight.w800))),
-                  const SizedBox(height: 10),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              height: 1.15))),
+                  const SizedBox(height: 8),
                   for (final String l in letters)
                     Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: bubble(l, 30)),
+                        padding: const EdgeInsets.only(bottom: 9),
+                        child: bubble(l, 27)),
                 ]),
               ]),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Container(height: 1.6, color: Colors.black),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
               t('নির্দেশনা: কালো বলপয়েন্ট কলম দিয়ে সঠিক উত্তরের বৃত্তটি সম্পূর্ণ ভরাট করো।',
                   'Instruction: Fill the correct bubble completely with a black ballpoint pen.'),
-              style: ink.copyWith(fontSize: 14)),
-          const SizedBox(height: 8),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: ink.copyWith(fontSize: 13.5, height: 1.2)),
+          const SizedBox(height: 6),
           Row(children: <Widget>[
             Text(t('উদাহরণ:', 'Example:'),
                 style: ink.copyWith(fontSize: 14, fontWeight: FontWeight.w800)),
@@ -2923,37 +3085,42 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                       color: Colors.black, shape: BoxShape.circle)),
             ]),
           ]),
-          const SizedBox(height: 10),
+          const SizedBox(height: 7),
           Container(height: 1.6, color: Colors.black),
-          const SizedBox(height: 6),
-          Expanded(
-            child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Expanded(
-                      child: Column(children: <Widget>[
-                    for (int i = 0; i < half; i++) questionRow(i),
-                  ])),
-                  Container(width: 1.2, color: Colors.black54),
-                  const SizedBox(width: 26),
-                  Expanded(
-                      child: Column(children: <Widget>[
-                    for (int i = half; i < page.length; i++) questionRow(i),
-                  ])),
-                ]),
-          ),
-          Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: <Widget>[
-                Text(
-                    t('পরীক্ষার্থীর স্বাক্ষর: ________________',
-                        "Candidate's signature: ________________"),
-                    style: ink.copyWith(fontSize: 13)),
-                Text(
-                    t('পরিদর্শকের স্বাক্ষর: ________________',
-                        "Invigilator's signature: ________________"),
-                    style: ink.copyWith(fontSize: 13)),
-              ]),
+          const SizedBox(height: 4),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
+            Expanded(
+                child: Column(children: <Widget>[
+              for (int i = 0; i < half; i++) questionRow(i),
+            ])),
+            Container(width: 1.2, height: half * 29.0, color: Colors.black54),
+            const SizedBox(width: 26),
+            Expanded(
+                child: Column(children: <Widget>[
+              for (int i = half; i < page.length; i++) questionRow(i),
+            ])),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: <Widget>[
+            Expanded(
+              child: Text(
+                  t('পরীক্ষার্থীর স্বাক্ষর: ________________',
+                      "Candidate's signature: ________________"),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ink.copyWith(fontSize: 12.5, height: 1.15)),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                  t('পরিদর্শকের স্বাক্ষর: ________________',
+                      "Invigilator's signature: ________________"),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: ink.copyWith(fontSize: 12.5, height: 1.15)),
+            ),
+          ]),
         ],
       ),
     );
@@ -2994,8 +3161,13 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                             ? null
                             : () => setState(() => _capturePage = pi - 1),
                       ),
-                      Text(tr('পৃষ্ঠা ${numStr(pi + 1)}/${numStr(_pageCount)}',
-                          'Page ${pi + 1}/$_pageCount')),
+                      Flexible(
+                        child: Text(
+                            tr('পৃষ্ঠা ${numStr(pi + 1)}/${numStr(_pageCount)}',
+                                'Page ${pi + 1}/$_pageCount'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
+                      ),
                       IconButton(
                         tooltip: tr('পরের পৃষ্ঠা', 'Next page'),
                         icon: const Icon(Icons.chevron_right),
@@ -3009,7 +3181,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                       child: ElevatedButton.icon(
                         onPressed: _startOmrDownload,
                         icon: const Icon(Icons.download_outlined),
-                        label: Text(tr('Download করো', 'Download')),
+                        label: Text(tr('Download করো', 'Download'),
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
                     ),
                   ],
@@ -3019,64 +3192,76 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           : null,
       body: Stack(
         children: <Widget>[
-          // পৃষ্ঠাগুলো আসল A4 অনুপাতে (794x1123) render হয়,
-          // তারপর ছবি তুলে PDF-এ বসে। ছোট screen-এ scale হয়ে
-          // দেখালেও ছবি পূর্ণ মাপেই ওঠে।
-          Center(
-            child: Builder(builder: (BuildContext context) {
-              final List<Question> page =
-                  widget.omr ? _omrPages[pi] : const <Question>[];
-              final int startSerial = serial;
-              return FittedBox(
-                fit: BoxFit.scaleDown,
-                child: MediaQuery(
-                  data: MediaQuery.of(context)
-                      .copyWith(textScaler: TextScaler.noScaling),
-                  child: RepaintBoundary(
-                    key: _pageKey,
+          if (widget.omr)
+            // পুরো OMR sheet একসঙ্গে FittedBox scale-down: ফোনের
+            // প্রস্থ/font scale যাই হোক, ভেতরের Row/Column
+            // RenderFlex overflow করবে না — sheet ছোট হয়ে
+            // পুরোটাই দেখাবে। Capture boundary নেই, preview
+            // শুধু দেখার; PDF vector পথে তৈরি হয়।
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(textScaler: TextScaler.noScaling),
                     child: Container(
-                      key: ValueKey<int>(pi),
-                      width: widget.format.previewWidth,
-                      height: widget.format.previewHeight,
+                      // উচ্চতা natural: fixed 1087-তে ভেতরের
+                      // Column overflow করত (font metrics
+                      // বদলালেই)। FittedBox পুরো sheet-কে
+                      // screen-এ scale-down করে বসায়।
+                      width: 758,
                       color: Colors.white,
-                      // Preview-র padding হুবহু — নাহলে PDF-এর
-                      // কলাম সরু হয়ে page break মিলত না।
-                      padding: widget.omr
-                          ? const EdgeInsets.all(18)
-                          : widget.format.pagePadding,
-                      child: Stack(
-                        children: <Widget>[
-                          if (!widget.omr && widget.format.watermark.isNotEmpty)
-                            Positioned.fill(
-                                child: paperWatermark(widget.format.watermark)),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              if (pi == 0 && !widget.omr) _headerWidget(),
-                              if (!widget.omr &&
-                                  _flowPages[pi]
-                                      .every((List<PaperBlock> c) => c.isEmpty))
-                                Text(
-                                  tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
-                                      'No answers are given in the book for this set’s questions.'),
-                                  style: const TextStyle(color: Colors.black),
-                                ),
-                              if (widget.omr)
-                                // Expanded ছাড়া OMR-এর ভেতরের
-                                // Expanded unbounded height পেয়ে
-                                // layout ভেঙে যেত — OMR তৈরি
-                                // হতোই না (akter, ২০২৬-১২-২৪)।
-                                Expanded(
-                                  child: FittedBox(
-                                    fit: BoxFit.contain,
-                                    child: SizedBox(
-                                      width: 758,
-                                      height: 1087,
-                                      child: _omrWidget(page, startSerial),
-                                    ),
+                      padding: const EdgeInsets.all(18),
+                      child: _omrWidget(_omrPages[pi], serial),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            // পৃষ্ঠাগুলো আসল A4 অনুপাতে (794x1123) render হয়,
+            // তারপর ছবি তুলে PDF-এ বসে। ছোট screen-এ scale হয়ে
+            // দেখালেও ছবি পূর্ণ মাপেই ওঠে।
+            Center(
+              child: Builder(builder: (BuildContext context) {
+                return FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(textScaler: TextScaler.noScaling),
+                    child: RepaintBoundary(
+                      key: _pageKey,
+                      child: Container(
+                        key: ValueKey<int>(pi),
+                        width: widget.format.previewWidth,
+                        height: widget.format.previewHeight,
+                        color: Colors.white,
+                        // Preview-র padding হুবহু — নাহলে PDF-এর
+                        // কলাম সরু হয়ে page break মিলত না।
+                        padding: widget.omr
+                            ? const EdgeInsets.all(18)
+                            : widget.format.pagePadding,
+                        child: Stack(
+                          children: <Widget>[
+                            if (!widget.omr &&
+                                widget.format.watermark.isNotEmpty)
+                              Positioned.fill(
+                                  child:
+                                      paperWatermark(widget.format.watermark)),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                if (pi == 0 && !widget.omr) _headerWidget(),
+                                if (!widget.omr &&
+                                    _flowPages[pi].every(
+                                        (List<PaperBlock> c) => c.isEmpty))
+                                  Text(
+                                    tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
+                                        'No answers are given in the book for this set’s questions.'),
+                                    style: const TextStyle(color: Colors.black),
                                   ),
-                                )
-                              else
                                 paperFlowPageBody(
                                   columns: _flowPages[pi],
                                   f: widget.format,
@@ -3090,31 +3275,31 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                       hasFooter: (widget.header['footer'] ?? '')
                                           .isNotEmpty),
                                 ),
-                              const Spacer(),
-                              if (!widget.omr &&
-                                  (widget.header['footer'] ?? '').isNotEmpty)
-                                Text(widget.header['footer']!,
+                                const Spacer(),
+                                if (!widget.omr &&
+                                    (widget.header['footer'] ?? '').isNotEmpty)
+                                  Text(widget.header['footer']!,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          fontSize: 12, color: Colors.black)),
+                                if (!widget.omr && widget.format.pageNumber)
+                                  Text(
+                                    tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(_pageCount)}',
+                                        'Page ${numStr(pi + 1)} / ${numStr(_pageCount)}'),
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
-                                        fontSize: 12, color: Colors.black)),
-                              if (!widget.omr && widget.format.pageNumber)
-                                Text(
-                                  tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(_pageCount)}',
-                                      'Page ${numStr(pi + 1)} / ${numStr(_pageCount)}'),
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                      fontSize: 11, color: Colors.black54),
-                                ),
-                            ],
-                          ),
-                        ],
+                                        fontSize: 11, color: Colors.black54),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              );
-            }),
-          ),
+                );
+              }),
+            ),
           if (_working || _error != null || _readyBytes != null)
             Container(
               color: Colors.black.withValues(alpha: 0.45),
@@ -3131,14 +3316,27 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                           Text(tr('PDF তৈরি হয়ে গেছে ✓', 'PDF is ready ✓'),
                               style:
                                   const TextStyle(fontWeight: FontWeight.w800)),
+                          if (_error != null) ...<Widget>[
+                            const SizedBox(height: 8),
+                            Text(_error!, textAlign: TextAlign.center),
+                          ],
                           const SizedBox(height: 14),
                           ElevatedButton.icon(
                             onPressed: () async {
-                              if (!downloadBytesWeb(
-                                  _readyBytes!, _readyFilename)) {
-                                await Printing.sharePdf(
-                                    bytes: _readyBytes!,
-                                    filename: _readyFilename);
+                              try {
+                                if (!downloadBytesWeb(
+                                    _readyBytes!, _readyFilename)) {
+                                  await Printing.sharePdf(
+                                          bytes: _readyBytes!,
+                                          filename: _readyFilename)
+                                      .timeout(const Duration(seconds: 30));
+                                }
+                              } catch (e) {
+                                if (mounted) {
+                                  setState(() => _error = tr(
+                                      'Download হয়নি — আবার চেষ্টা করো (OMR-SHARE-${e.runtimeType})',
+                                      'Download failed — please try again (OMR-SHARE-${e.runtimeType})'));
+                                }
                               }
                             },
                             icon: const Icon(Icons.download_outlined),

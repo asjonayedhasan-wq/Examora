@@ -152,6 +152,126 @@ const List<_El> _elements = <_El>[
 
 int get periodicElementCount => _elements.length;
 
+// ইলেকট্রন বিন্যাস (item 6): Aufbau (Madelung) ক্রমে হিসাব,
+// তার ওপর প্রকৃত ground-state ব্যতিক্রমগুলো। Noble-gas
+// shorthand, superscript সংখ্যা: Fe = [Ar] 3d⁶ 4s²।
+// Subshell সাজানো হয় প্রধান শক্তিস্তর (n) অনুযায়ী।
+const List<String> _aufbauOrder = <String>[
+  '1s',
+  '2s',
+  '2p',
+  '3s',
+  '3p',
+  '4s',
+  '3d',
+  '4p',
+  '5s',
+  '4d',
+  '5p',
+  '6s',
+  '4f',
+  '5d',
+  '6p',
+  '7s',
+  '5f',
+  '6d',
+  '7p',
+];
+const Map<String, int> _subshellCap = <String, int>{
+  's': 2,
+  'p': 6,
+  'd': 10,
+  'f': 14,
+};
+// (core symbol, core Z) — নিজের চেয়ে ছোট শেষ noble gas।
+const List<(String, int)> _nobleCores = <(String, int)>[
+  ('He', 2),
+  ('Ne', 10),
+  ('Ar', 18),
+  ('Kr', 36),
+  ('Xe', 54),
+  ('Rn', 86),
+];
+// Madelung-এর বাইরে প্রকৃত ground state (core-এর পরের অংশটুকু
+// পুরোটা): Cr, Cu, Nb, Mo, Ru, Rh, Pd, Ag, La, Ce, Gd, Pt, Au,
+// Ac, Th, Pa, U, Np, Cm, Lr। Ds/Rg পরিমাপ হয়নি — প্রচলিত
+// textbook predicted রূপ (Pt/Au-এর অনুরূপ 7s¹)।
+const Map<int, Map<String, int>> _configExceptions = <int, Map<String, int>>{
+  24: <String, int>{'3d': 5, '4s': 1}, // Cr
+  29: <String, int>{'3d': 10, '4s': 1}, // Cu
+  41: <String, int>{'4d': 4, '5s': 1}, // Nb
+  42: <String, int>{'4d': 5, '5s': 1}, // Mo
+  44: <String, int>{'4d': 7, '5s': 1}, // Ru
+  45: <String, int>{'4d': 8, '5s': 1}, // Rh
+  46: <String, int>{'4d': 10}, // Pd (5s খালি)
+  47: <String, int>{'4d': 10, '5s': 1}, // Ag
+  57: <String, int>{'5d': 1, '6s': 2}, // La
+  58: <String, int>{'4f': 1, '5d': 1, '6s': 2}, // Ce
+  64: <String, int>{'4f': 7, '5d': 1, '6s': 2}, // Gd
+  78: <String, int>{'4f': 14, '5d': 9, '6s': 1}, // Pt
+  79: <String, int>{'4f': 14, '5d': 10, '6s': 1}, // Au
+  89: <String, int>{'6d': 1, '7s': 2}, // Ac
+  90: <String, int>{'6d': 2, '7s': 2}, // Th
+  91: <String, int>{'5f': 2, '6d': 1, '7s': 2}, // Pa
+  92: <String, int>{'5f': 3, '6d': 1, '7s': 2}, // U
+  93: <String, int>{'5f': 4, '6d': 1, '7s': 2}, // Np
+  96: <String, int>{'5f': 7, '6d': 1, '7s': 2}, // Cm
+  103: <String, int>{'5f': 14, '7s': 2, '7p': 1}, // Lr
+  110: <String, int>{'5f': 14, '6d': 9, '7s': 1}, // Ds (predicted)
+  111: <String, int>{'5f': 14, '6d': 10, '7s': 1}, // Rg (predicted)
+};
+
+String _superscript(int n) {
+  const String digits = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+  return '$n'.split('').map((String d) => digits[int.parse(d)]).join();
+}
+
+/// মৌলের ইলেকট্রন বিন্যাস, noble-gas shorthand + superscript:
+/// 1 → '1s¹', 26 → '[Ar] 3d⁶ 4s²', 46 → '[Kr] 4d¹⁰'।
+/// সব ১১৮টির electron যোগফল = পারমাণবিক সংখ্যা (test-এ যাচাই)।
+String electronConfiguration(int z) {
+  (String, int)? core;
+  for (final (String, int) c in _nobleCores) {
+    if (c.$2 < z) core = c;
+  }
+  final int coreZ = core?.$2 ?? 0;
+  Map<String, int> valence;
+  final Map<String, int>? exception = _configExceptions[z];
+  if (exception != null) {
+    valence = Map<String, int>.of(exception);
+  } else {
+    // Core পর্যন্ত ভরা subshell বাদ দিয়ে বাকিটা Aufbau ক্রমে।
+    valence = <String, int>{};
+    int remaining = z;
+    for (final String sub in _aufbauOrder) {
+      if (remaining <= 0) break;
+      final int cap = _subshellCap[sub[1]]!;
+      final int take = remaining < cap ? remaining : cap;
+      if (remaining > z - coreZ) {
+        // এই subshell পুরোপুরি core-এর ভেতরে।
+        remaining -= take;
+        continue;
+      }
+      valence[sub] = take;
+      remaining -= take;
+    }
+  }
+  const Map<String, int> lOrder = <String, int>{
+    's': 0,
+    'p': 1,
+    'd': 2,
+    'f': 3,
+  };
+  final List<String> subs = valence.keys.toList()
+    ..sort((String a, String b) {
+      final int byN = int.parse(a[0]).compareTo(int.parse(b[0]));
+      return byN != 0 ? byN : lOrder[a[1]]!.compareTo(lOrder[b[1]]!);
+    });
+  final String body =
+      subs.map((String s) => '$s${_superscript(valence[s]!)}').join(' ');
+  return core == null ? body : '[${core.$1}] $body';
+}
+
 bool isChemistrySubject(String subject) =>
     subject.contains('রসায়ন') || subject.toLowerCase().contains('chem');
 
@@ -302,6 +422,17 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   };
   String get _qLower => _q.toLowerCase();
 
+  /// Legend select/deselect (akter, ২০২৬-১২-২৫): selected
+  /// category-তে আবার tap = deselect (সব মৌল full colour);
+  /// অন্য category-তে tap = switch; legend/table-এর বাইরে
+  /// (খালি জায়গায়) tap বা 'সব দেখাও' chip = সব ফিরে আসে।
+  void _toggleCat(String cat) =>
+      setState(() => _cat = _cat == cat ? null : cat);
+
+  void _clearCat() {
+    if (_cat != null) setState(() => _cat = null);
+  }
+
   bool _match(_El e, String q) {
     if (_cat != null && e.cat != _cat) return false;
     if (q.isEmpty) return true;
@@ -311,57 +442,137 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
         '${e.z}' == q;
   }
 
+  /// মৌলের বিস্তারিত (item 7): bottom sheet নয়, মাঝখানে
+  /// popup card — card-এর রঙ ওই মৌলের category-র Candy
+  /// Bright রঙের tint→রঙ gradient, লেখা গাঢ় ink-এ, তাই
+  /// White/Dark/AMOLED সব mode-এই পড়া যায়। বাইরে tap বা
+  /// ✕ বাটনে বন্ধ; ছোট phone-এ card-এর ভেতরে scroll হয়।
   void _detail(_El e) {
     final Color c = _catColors[e.cat]!;
-    showModalBottomSheet<void>(
+    final (String, String) cat = _catNames(e.cat);
+    showDialog<void>(
       context: context,
-      showDragHandle: true,
-      builder: (BuildContext ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(children: <Widget>[
-              Container(
-                width: 72,
-                height: 72,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                    color: c,
-                    borderRadius: BorderRadius.circular(16)),
-                child: Text(e.sym,
-                    style: const TextStyle(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w900,
-                        color: _candyInk)),
+      barrierDismissible: true,
+      builder: (BuildContext ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        child: Container(
+          key: const ValueKey<String>('periodic-element-detail-card'),
+          constraints: BoxConstraints(
+            maxWidth: 420,
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
+          ),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                Color.lerp(c, Colors.white, 0.55)!,
+                c,
+              ],
+            ),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(
+                color: _candyInk.withValues(alpha: 0.18), width: 1.2),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.28),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
+            ],
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 12, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(e.en,
-                        style: TextStyle(
-                            fontSize: 23,
-                            fontWeight: FontWeight.w900,
-                            color: kInk)),
-                    Text(e.bn, style: TextStyle(fontSize: 16, color: kMuted)),
-                    Text(_catLabel(e.cat),
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: c)),
+                    Container(
+                      width: 84,
+                      height: 84,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.38),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                            color: _candyInk.withValues(alpha: 0.16)),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Text(e.sym,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: const TextStyle(
+                                  fontSize: 40,
+                                  fontWeight: FontWeight.w900,
+                                  color: _candyInk)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(e.en,
+                                style: const TextStyle(
+                                    fontSize: 24,
+                                    height: 1.1,
+                                    fontWeight: FontWeight.w900,
+                                    color: _candyInk)),
+                            const SizedBox(height: 2),
+                            Text(e.bn,
+                                style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: _candyInk.withValues(alpha: 0.82))),
+                            const SizedBox(height: 5),
+                            Text('${cat.$1} · ${cat.$2}',
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: _candyInk.withValues(alpha: 0.75))),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: tr('বন্ধ করো', 'Close'),
+                      icon: const Icon(Icons.close, color: _candyInk),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
                   ],
                 ),
-              ),
-            ]),
-            const SizedBox(height: 14),
-            _row(tr('পারমাণবিক সংখ্যা', 'Atomic number'), numStr(e.z)),
-            _row(tr('পারমাণবিক ভর', 'Atomic mass'), '${e.mass}'),
-            _row(tr('গ্রুপ', 'Group'), numStr(e.group)),
-            _row(tr('পর্যায়', 'Period'), numStr(e.period)),
-          ],
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      const SizedBox(height: 14),
+                      Divider(
+                          height: 1, color: _candyInk.withValues(alpha: 0.18)),
+                      const SizedBox(height: 8),
+                      _row(
+                          tr('পারমাণবিক সংখ্যা', 'Atomic number'), numStr(e.z)),
+                      _row(tr('ভর সংখ্যা', 'Mass number'), _massLabel(e.mass)),
+                      _row(tr('গ্রুপ', 'Group'), numStr(e.group)),
+                      _row(tr('পর্যায়', 'Period'), numStr(e.period)),
+                      _configRow(e),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -370,47 +581,155 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   Widget _row(String k, String v) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: <Widget>[
-          Expanded(child: Text(k, style: TextStyle(color: kMuted))),
-          Text(v, style: TextStyle(fontWeight: FontWeight.w900, color: kInk)),
+          Expanded(
+              child: Text(k,
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: _candyInk.withValues(alpha: 0.78)))),
+          const SizedBox(width: 12),
+          Text(v,
+              style: const TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w900, color: _candyInk)),
         ]),
       );
+
+  /// ইলেকট্রন বিন্যাস: সাদা-আভা box-এ label ওপরে,
+  /// superscript সহ বড় bold বিন্যাস নিচে; লম্বা বিন্যাস
+  /// (Og পর্যন্ত) wrap হয়, overflow নয়।
+  Widget _configRow(_El e) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.38),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _candyInk.withValues(alpha: 0.14)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(tr('ইলেকট্রন বিন্যাস', 'Electron configuration'),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: _candyInk.withValues(alpha: 0.78))),
+              const SizedBox(height: 3),
+              Text(electronConfiguration(e.z),
+                  style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      color: _candyInk)),
+            ],
+          ),
+        ),
+      );
+
+  /// ভর সংখ্যা cell-এ বসার মতো precision-এ: ছোট ভরে
+  /// 3 decimal পর্যন্ত (1.008, 55.845; শেষের শূন্য বাদ),
+  /// বড় ভরে (≥100) 1 decimal, পূর্ণসংখ্যা ভর যেমন আছে
+  /// তেমনই (98, 294) — মান _El.mass থেকেই, বানানো নয়।
+  static String _massLabel(double mass) {
+    if (mass == mass.roundToDouble()) return '${mass.toInt()}';
+    if (mass >= 100) {
+      final String s = mass.toStringAsFixed(1);
+      return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
+    }
+    String s = mass.toStringAsFixed(3);
+    while (s.endsWith('0')) {
+      s = s.substring(0, s.length - 1);
+    }
+    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
+    return s;
+  }
 
   Widget _cellWidget(_El e, String q) {
     final bool ok = _match(e, q);
     final Color c = _catColors[e.cat]!;
+    // Cell (akter, ২০২৬-১২-২৫): পারমাণবিক সংখ্যা ওপর-বাঁ
+    // কোণে, ভর সংখ্যা ওপর-ডান কোণে, প্রতীক মাঝখানে।
+    // Fit-to-screen-এ cell খুব ছোট — FittedBox(scaleDown)
+    // দিয়ে লেখা নিজে ছোট হয়ে বসে, overflow হয় না;
+    // pinch zoom-এ পুরো সারণী বড় হলে পড়া যায়।
+    final double pad = (_cell * 0.05).clamp(1.0, 4.0);
+    final TextStyle cornerStyle = TextStyle(
+        fontSize: _cell * 0.18,
+        height: 1,
+        fontWeight: FontWeight.w700,
+        color: _candyInk.withValues(alpha: 0.8));
     return Opacity(
       opacity: ok ? 1 : 0.18,
       child: Container(
-          width: _cell - 4,
-          height: _cell - 4,
-          margin: const EdgeInsets.all(2),
-          decoration: BoxDecoration(
-            color: c.withValues(alpha: 0.95),
-            borderRadius: BorderRadius.circular(2),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Text('${e.z}',
-                  style: TextStyle(
-                      fontSize: _cell * 0.19,
-                      height: 1,
-                      color: _candyInk.withValues(alpha: 0.75))),
-              Text(e.sym,
-                  style: TextStyle(
-                      fontSize: _cell * 0.34,
-                      height: 1.05,
-                      fontWeight: FontWeight.w900,
-                      color: _candyInk)),
-              if (_cell >= 58)
-                Text(e.en,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: _cell * 0.16, height: 1, color: _candyInk)),
-            ],
-          ),
+        key: ValueKey<String>('periodic-cell-${e.z}'),
+        width: _cell - 4,
+        height: _cell - 4,
+        margin: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: c.withValues(alpha: 0.95),
+          borderRadius: BorderRadius.circular(2),
         ),
+        child: Stack(
+          children: <Widget>[
+            Positioned(
+              top: pad,
+              left: pad,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: (_cell - 4) * 0.38),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text('${e.z}',
+                      maxLines: 1, softWrap: false, style: cornerStyle),
+                ),
+              ),
+            ),
+            Positioned(
+              top: pad,
+              right: pad,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: (_cell - 4) * 0.60),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(_massLabel(e.mass),
+                      maxLines: 1, softWrap: false, style: cornerStyle),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: pad),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(e.sym,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                            fontSize: _cell * 0.34,
+                            height: 1.05,
+                            fontWeight: FontWeight.w900,
+                            color: _candyInk)),
+                  ),
+                ),
+              ),
+            ),
+            if (_cell >= 58)
+              Positioned(
+                left: pad,
+                right: pad,
+                bottom: pad,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(e.en,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                          fontSize: _cell * 0.16, height: 1, color: _candyInk)),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -423,7 +742,13 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     // পুরো সারণী fit: ১৮ column × ৯ row screen-এর ভেতরে।
     // Landscape-এ search/legend লুকিয়ে থাকে বলে জায়গা বেশি।
     final Size size = MediaQuery.sizeOf(context);
-    final double chromeH = _landscape ? 56 : 56 + 58 + 58;
+    // Legend Wrap-এ সব category একসাথে দেখা যায় (নিচে); কয় row
+    // হবে width অনুযায়ী অনুমান করে table fit হিসাব করা হয়, যাতে
+    // legend বড় হলেও সারণী screen-এর ভেতরেই fit করে।
+    final double legendAvail = (size.width - 24).clamp(120.0, 4000.0);
+    final int legendRows = (1080 / legendAvail).ceil().clamp(1, 6);
+    final double legendH = legendRows * 35 + (legendRows - 1) * 6 + 4;
+    final double chromeH = _landscape ? 56 : 56 + 66 + legendH + 46;
     final double fitCell = ((size.width - 24) / 18)
         .clamp(12.0, 88.0)
         .clamp(12.0, ((size.height - chromeH - 24) / 9).clamp(12.0, 88.0));
@@ -513,22 +838,32 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             // Legend/category box: ওপরে English নাম, নিচে বাংলা
             // নাম একই box-এ; tap করলে ওই category highlight,
             // আবার tap করলে সব ফিরে আসে (আগের মতোই)।
-            SizedBox(
-              height: 58,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                children: <Widget>[
-                  for (final String cat in _catColors.keys)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 7),
-                      child: InkWell(
+            // Wrap (horizontal scroll নয়): web/laptop-এ mouse দিয়ে
+            // পাশে scroll করা যায় না বলে 'Transition metals'-এর
+            // পরের category গুলো পৌঁছানো যেত না — এখন সব ১০টাই
+            // একসাথে দেখা যায়, phone/laptop দুটোতেই (২০২৬-১২-২৫)।
+            // Legend-এর খালি জায়গা (chip-এর বাইরে) tap করলেও
+            // selection উঠে সব মৌল ফিরে আসে। translucent tap:
+            // chip-এর নিজের tap-ই আগে জেতে (switch/deselect),
+            // বাইরের GestureDetector শুধু ফাঁকা জায়গায় কাজ করে।
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _clearCat,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    for (final String cat in _catColors.keys)
+                      InkWell(
+                        key: ValueKey<String>('periodic-legend-$cat'),
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () =>
-                            setState(() => _cat = _cat == cat ? null : cat),
+                        onTap: () => _toggleCat(cat),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
+                              horizontal: 9, vertical: 4),
                           decoration: BoxDecoration(
                             color: _catColors[cat]!.withValues(
                                 alpha:
@@ -541,18 +876,18 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                             ),
                           ),
                           child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Text(_catNames(cat).$1,
                                   style: const TextStyle(
-                                      fontSize: 12.5,
+                                      fontSize: 12,
                                       height: 1.15,
                                       fontWeight: FontWeight.w900,
                                       color: _candyInk)),
                               Text(_catNames(cat).$2,
                                   style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: 11,
                                       height: 1.15,
                                       fontWeight: FontWeight.w700,
                                       color: _candyInk.withValues(alpha: 0.8))),
@@ -560,23 +895,48 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                           ),
                         ),
                       ),
-                    ),
-                ],
+                    // Selection থাকলেই স্পষ্ট 'সব দেখাও' chip —
+                    // এক tap-এ সব মৌল full colour ফিরে আসে।
+                    if (_cat != null)
+                      InkWell(
+                        key: const ValueKey<String>('periodic-legend-clear'),
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: _clearCat,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _candyInk, width: 2),
+                          ),
+                          child: Text(tr('সব দেখাও', 'Show all'),
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w900,
+                                  color: _candyInk)),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           if (!_landscape)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
               child: Row(children: <Widget>[
-                Expanded(child: ChoiceChip(
-                  label: Text(tr('পর্যায় সারণী দেখা','View table')),
-                  selected: _tab == 0,
-                  onSelected: (_) => setState(() => _tab = 0))),
+                Expanded(
+                    child: ChoiceChip(
+                        label: Text(tr('পর্যায় সারণী দেখা', 'View table')),
+                        selected: _tab == 0,
+                        onSelected: (_) => setState(() => _tab = 0))),
                 const SizedBox(width: 8),
-                Expanded(child: ChoiceChip(
-                  label: Text(tr('মৌল দেখা','View elements')),
-                  selected: _tab == 1,
-                  onSelected: (_) => setState(() => _tab = 1))),
+                Expanded(
+                    child: ChoiceChip(
+                        label: Text(tr('মৌল দেখা', 'View elements')),
+                        selected: _tab == 1,
+                        onSelected: (_) => setState(() => _tab = 1))),
               ]),
             ),
           Expanded(
@@ -585,13 +945,26 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 ? ListView.builder(
                     itemCount: _elements.where((e) => _match(e, q)).length,
                     itemBuilder: (BuildContext ctx, int i) {
-                      final _El e = _elements.where((e) => _match(e, q)).elementAt(i);
+                      final _El e =
+                          _elements.where((e) => _match(e, q)).elementAt(i);
                       return ListTile(
-                        leading: Container(width: 48, height: 48, alignment: Alignment.center,
-                          decoration: BoxDecoration(color: _catColors[e.cat], borderRadius: BorderRadius.circular(2)),
-                          child: Text(e.sym, style: const TextStyle(fontWeight: FontWeight.w900, color: _candyInk))),
+                        // Subtitle ২ লাইন (category + ইলেকট্রন
+                        // বিন্যাস) — না দিলে দ্বিতীয় লাইন কেটে যায়।
+                        isThreeLine: true,
+                        leading: Container(
+                            width: 48,
+                            height: 48,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                                color: _catColors[e.cat],
+                                borderRadius: BorderRadius.circular(2)),
+                            child: Text(e.sym,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    color: _candyInk))),
                         title: Text('${numStr(e.z)}. ${e.en} · ${e.bn}'),
-                        subtitle: Text(_catLabel(e.cat)),
+                        subtitle: Text(
+                            '${_catLabel(e.cat)}\n${electronConfiguration(e.z)}'),
                         onTap: () => _detail(e),
                       );
                     },
@@ -599,27 +972,36 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 : const SizedBox.shrink(),
           ),
           if (_tab == 0 || _landscape)
-          Expanded(
-            // Mobile: pinch zoom + pan (akter, ২০২৬-১২-২৫)।
-            // Web: mouse wheel = up/down scroll, zoom নয় —
-            // scrollview-ই থাকে, zoom +/- বাটনে।
-            child: kIsWeb
-                ? SingleChildScrollView(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: table,
-                    ),
-                  )
-                : InteractiveViewer(
-                    constrained: false,
-                    minScale: 0.8,
-                    maxScale: 6,
-                    scaleEnabled: true,
-                    panEnabled: true,
-                    boundaryMargin: const EdgeInsets.all(80),
-                    child: table,
-                  ),
-          ),
+            Expanded(
+              // Mobile: pinch zoom + pan (akter, ২০২৬-১২-২৫)।
+              // Web: mouse wheel = up/down scroll, zoom নয় —
+              // scrollview-ই থাকে, zoom +/- বাটনে।
+              // Table/খালি জায়গায় স্থির tap = legend selection
+              // উঠে সব মৌল ফিরে আসে। translucent tap recognizer
+              // pan/pinch/scroll আটকায় না: নাড়ালেই tap বাতিল,
+              // InteractiveViewer/scrollview-ই gesture পায়।
+              child: GestureDetector(
+                key: const ValueKey<String>('periodic-table-area'),
+                behavior: HitTestBehavior.translucent,
+                onTap: _clearCat,
+                child: kIsWeb
+                    ? SingleChildScrollView(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: table,
+                        ),
+                      )
+                    : InteractiveViewer(
+                        constrained: false,
+                        minScale: 0.8,
+                        maxScale: 6,
+                        scaleEnabled: true,
+                        panEnabled: true,
+                        boundaryMargin: const EdgeInsets.all(80),
+                        child: table,
+                      ),
+              ),
+            ),
         ],
       ),
     );

@@ -40,7 +40,7 @@ void main() {
   });
 
   test('OMR Generate only, then in-app preview with Download', () {
-    expect(screens, contains("tr('Generate', 'Generate')"));
+    expect(screens, contains("const Text('Generate')"));
     expect(screens, isNot(contains('Generate / Download')));
     expect(paper, contains('_omrPreview'));
     expect(paper, contains('_startOmrDownload'));
