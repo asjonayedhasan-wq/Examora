@@ -55,10 +55,9 @@ void main() {
     expect(screens, contains('disabled: sourceFilterDisabled(_classNo, src)'));
     expect(screens, contains('all.removeWhere'));
     expect(File('lib/theme.dart').readAsStringSync(),
-        contains('build 2026.12.25-k'));
+        contains('build 2026.12.25-l'));
     // Web periodic cell: Column layout, লেখা গায়ে লাগে না।
-    final String periodic =
-        File('lib/periodic_table.dart').readAsStringSync();
+    final String periodic = File('lib/periodic_table.dart').readAsStringSync();
     final int cellStart = periodic.indexOf('Widget _cellWidget');
     final String cell = periodic.substring(cellStart, cellStart + 3500);
     expect(cell, contains('Column('));

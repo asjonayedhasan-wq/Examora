@@ -29,6 +29,6 @@ void main() {
 
   test('marker -j', () {
     expect(File('lib/theme.dart').readAsStringSync(),
-        contains('build 2026.12.25-k'));
+        contains('build 2026.12.25-l'));
   });
 }

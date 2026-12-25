@@ -13821,6 +13821,75 @@ String _liveMyName() {
   return (AuthController.instance.user?.email ?? '').trim();
 }
 
+/// বানানো পরীক্ষার code আবার দেখা + copy (akter, ২০২৬-১২-২৫):
+/// code ভুলে গেলেও/আগে copy না করলেও হারাবে না।
+Widget liveCodeCopyButton(BuildContext context, String code) {
+  return IconButton(
+    tooltip: tr('Code copy করো', 'Copy code'),
+    icon: Icon(Icons.copy, size: 20, color: kPrimary),
+    onPressed: () async {
+      await Clipboard.setData(ClipboardData(text: code));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content:
+                Text(tr('Code copy হয়েছে: $code', 'Code copied: $code'))));
+      }
+    },
+  );
+}
+
+/// CQ ছবি storage থেকে সরানো (path তালিকা server দেয়)।
+Future<void> _liveRemovePhotos(List<dynamic> paths,
+    {String bucket = liveCqBucket}) async {
+  final List<String> names = <String>[
+    for (final dynamic p in paths)
+      if (p.toString().isNotEmpty) p.toString(),
+  ];
+  if (names.isEmpty || !supabaseConfigured) return;
+  try {
+    await Supabase.instance.client.storage.from(bucket).remove(names);
+  } catch (_) {
+    // ছবি থেকে গেলেও পরীক্ষা মুছে যাবে; orphan পরে cleanup-এ যাবে।
+  }
+}
+
+/// ১৫ দিনের পুরনো পরীক্ষা auto-delete (akter)। Live Exam খুললেই
+/// background-এ চলে; SQL চালানো না থাকলে চুপচাপ বাদ — লাল
+/// লেখা flash হবে না।
+Future<void> _liveCleanupExpired() async {
+  try {
+    final dynamic res = await _liveRpc('examelia_live_cleanup_expired');
+    if (res is Map && res['photo_paths'] is List) {
+      await _liveRemovePhotos(res['photo_paths'] as List<dynamic>);
+    }
+    if (res is Map && res['snapshot_paths'] is List) {
+      await _liveRemovePhotos(res['snapshot_paths'] as List<dynamic>,
+          bucket: 'examelia-live-exams');
+    }
+  } catch (_) {}
+}
+
+/// শিক্ষকের নিজের পরীক্ষা delete: আগে CQ ছবি, তারপর database
+/// থেকে পরীক্ষা+attempt সঙ্গে সঙ্গে মুছে যায়।
+Future<void> _liveDeleteExam(String code) async {
+  try {
+    final dynamic paths =
+        await _liveRpc('examelia_live_exam_photo_paths', <String, dynamic>{
+      'p_code': code,
+    });
+    if (paths is List) await _liveRemovePhotos(paths);
+  } catch (_) {}
+  await _liveRpc('examelia_live_delete_exam', <String, dynamic>{
+    'p_code': code,
+  });
+  // নতুন পরীক্ষার file-storage snapshot থাকলে সরাও (best effort)।
+  final String? uid = AuthController.instance.user?.id;
+  if (uid != null) {
+    await _liveRemovePhotos(<dynamic>['$uid/$code.json'],
+        bucket: 'examelia-live-exams');
+  }
+}
+
 class _LiveSetupException implements Exception {}
 
 Future<dynamic> _liveRpc(String name, [Map<String, dynamic>? params]) async {
@@ -13842,6 +13911,26 @@ Future<dynamic> _liveRpc(String name, [Map<String, dynamic>? params]) async {
       throw _LiveSetupException();
     }
     rethrow;
+  }
+}
+
+/// তালিকা load-এর জন্য ধৈর্যশীল RPC (akter, ২০২৬-১২-২৫): screen খোলার
+/// মুহূর্তে session তৈরি না থাকলে _liveRpc সঙ্গে সঙ্গে setup error
+/// ছুড়ত, লাল লেখা flash হয়ে তারপর পরীক্ষা আসত — ছাত্র/শিক্ষক
+/// বিভ্রান্ত হতো। এখন user আসা পর্যন্ত অল্প অপেক্ষা, setup error
+/// এলে একবার retry; এর মধ্যে UI শুধু loading দেখায়।
+Future<dynamic> _liveRpcPatient(String name,
+    [Map<String, dynamic>? params]) async {
+  for (int i = 0;
+      i < 20 && supabaseConfigured && AuthController.instance.user == null;
+      i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  }
+  try {
+    return await _liveRpc(name, params);
+  } on _LiveSetupException {
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    return _liveRpc(name, params);
   }
 }
 
@@ -13897,6 +13986,8 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
   List<dynamic> _myResults = <dynamic>[];
   bool _loadingLists = true;
   String? _listError;
+  bool _selectMode = false;
+  final Set<String> _selectedCodes = <String>{};
 
   @override
   void initState() {
@@ -13904,31 +13995,56 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
     _load();
   }
 
+  int _loadGen = 0;
+
   Future<void> _load() async {
-    final Map<String, dynamic>? session = await _loadLiveSession();
-    if (mounted) setState(() => _session = session);
-    try {
-      final List<dynamic> results =
-          await Future.wait<dynamic>(<Future<dynamic>>[
-        _liveRpc('examelia_live_my_exams'),
-        _liveRpc('examelia_live_my_results'),
-      ]);
-      if (!mounted) return;
+    final int gen = ++_loadGen;
+    // Load চলাকালীন আগের লাল error নয় — শুধু loading (akter)।
+    if (mounted) {
       setState(() {
-        _myExams =
-            results[0] is List ? results[0] as List<dynamic> : <dynamic>[];
-        _myResults =
-            results[1] is List ? results[1] as List<dynamic> : <dynamic>[];
-        _loadingLists = false;
+        _loadingLists = true;
         _listError = null;
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingLists = false;
-        _listError = _liveErrorText(e);
-      });
     }
+    final Map<String, dynamic>? session = await _loadLiveSession();
+    if (mounted && gen == _loadGen) setState(() => _session = session);
+    await _liveCleanupExpired();
+    // দুটো তালিকা আলাদা: একটা fail হলে অন্যটা তবু আসবে,
+    // লাল setup লেখা শুধু দুটোই fail + তালিকা খালি হলে।
+    List<dynamic>? exams;
+    List<dynamic>? results;
+    Object? error;
+    await Future.wait<void>(<Future<void>>[
+      () async {
+        try {
+          final dynamic r = await _liveRpcPatient('examelia_live_my_exams');
+          exams = r is List ? r : <dynamic>[];
+        } catch (e) {
+          error ??= e;
+        }
+      }(),
+      () async {
+        try {
+          final dynamic r = await _liveRpcPatient('examelia_live_my_results');
+          results = r is List ? r : <dynamic>[];
+        } catch (e) {
+          error ??= e;
+        }
+      }(),
+    ]);
+    if (!mounted || gen != _loadGen) return;
+    setState(() {
+      if (exams != null) _myExams = exams!;
+      if (results != null) _myResults = results!;
+      _loadingLists = false;
+      _listError = (exams == null &&
+              results == null &&
+              _myExams.isEmpty &&
+              _myResults.isEmpty &&
+              error != null)
+          ? _liveErrorText(error!)
+          : null;
+    });
   }
 
   Future<void> _openCode(String code) async {
@@ -13936,6 +14052,127 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
       builder: (_) => LiveExamTakeScreen(code: code),
     ));
     if (mounted) _load();
+  }
+
+  Future<void> _renameExam(String code, String current) async {
+    final TextEditingController ctrl = TextEditingController(text: current);
+    final String? title = await showDialog<String>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: Text(tr('পরীক্ষার নাম বদলাও', 'Edit exam name')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 120,
+          decoration: InputDecoration(labelText: tr('নতুন নাম', 'New name')),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(tr('বাতিল', 'Cancel')),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(ctrl.text.trim()),
+            child: Text(tr('সেভ করো', 'Save')),
+          ),
+        ],
+      ),
+    );
+    if (title == null || title.isEmpty || !mounted) return;
+    try {
+      await _liveRpc('examelia_live_rename', <String, dynamic>{
+        'p_code': code,
+        'p_title': title,
+      });
+      if (mounted) _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_liveErrorText(e))));
+      }
+    }
+  }
+
+  Future<void> _deleteExam(String code, String title) async {
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: Text(tr('পরীক্ষা মুছে ফেলবে?', 'Delete this exam?')),
+        content: Text(tr(
+            '"$title" (Code: $code) database থেকে সঙ্গে সঙ্গে মুছে যাবে — ছাত্রদের attempt ও CQ ছবিসহ। ফেরত আনা যাবে না।',
+            '"$title" (Code: $code) will be deleted from the database immediately, with student attempts and CQ photos. This cannot be undone.')),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(tr('না', 'No')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: kBad),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(tr('মুছে ফেলো', 'Delete')),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    try {
+      await _liveDeleteExam(code);
+      _selectedCodes.remove(code);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(tr('পরীক্ষা মুছে গেছে।', 'Exam deleted.'))));
+        _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_liveErrorText(e))));
+      }
+    }
+  }
+
+  /// Select করা পরীক্ষাগুলো একসাথে delete (akter, ২০২৬-১২-২৫)।
+  Future<void> _deleteSelected() async {
+    final List<String> codes = _selectedCodes.toList();
+    if (codes.isEmpty) return;
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: Text(tr('${numStr(codes.length)}টি পরীক্ষা মুছে ফেলবে?',
+            'Delete ${codes.length} exams?')),
+        content: Text(tr(
+            'Select করা পরীক্ষাগুলো database থেকে সঙ্গে সঙ্গে মুছে যাবে — attempt ও CQ ছবিসহ। ফেরত আনা যাবে না।',
+            'Selected exams will be deleted from the database immediately, with attempts and CQ photos. This cannot be undone.')),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(tr('না', 'No')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: kBad),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(tr('মুছে ফেলো', 'Delete')),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    int done = 0;
+    for (final String code in codes) {
+      try {
+        await _liveDeleteExam(code);
+        done++;
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedCodes.clear();
+      _selectMode = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tr(
+            '${numStr(done)}টি পরীক্ষা মুছে গেছে।', '$done exams deleted.'))));
+    _load();
   }
 
   @override
@@ -14003,35 +14240,138 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
             kGood,
             () => _openCode(''),
           ),
-          if (_listError != null) ...<Widget>[
-            const SizedBox(height: 14),
-            Text(_listError!, style: TextStyle(color: kBad)),
-          ],
           if (_loadingLists) ...<Widget>[
             const SizedBox(height: 20),
             const Center(child: CircularProgressIndicator()),
+            const SizedBox(height: 10),
+            Center(
+              child: Text(tr('পরীক্ষাগুলো আসছে…', 'Loading exams…'),
+                  style: TextStyle(color: kMuted)),
+            ),
+          ] else if (_listError != null &&
+              _myExams.isEmpty &&
+              _myResults.isEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            Text(_listError!, style: TextStyle(color: kBad)),
+            TextButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh),
+              label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+            ),
           ],
           if (_myExams.isNotEmpty) ...<Widget>[
-            SectionTitle(tr('আমার বানানো পরীক্ষা', 'Exams I created')),
+            Row(
+              children: <Widget>[
+                Expanded(
+                    child: SectionTitle(
+                        tr('আমার বানানো পরীক্ষা', 'Exams I created'))),
+                if (_selectMode && _selectedCodes.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: _deleteSelected,
+                    icon: Icon(Icons.delete, color: kBad, size: 18),
+                    label: Text(
+                        tr('Select করা মুছো (${numStr(_selectedCodes.length)})',
+                            'Delete selected (${_selectedCodes.length})'),
+                        style: TextStyle(color: kBad)),
+                  ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _selectMode = !_selectMode;
+                    if (!_selectMode) _selectedCodes.clear();
+                  }),
+                  child: Text(_selectMode
+                      ? tr('বাতিল', 'Cancel')
+                      : tr('Select করো', 'Select')),
+                ),
+              ],
+            ),
             for (final dynamic raw in _myExams)
               if (raw is Map)
                 Card(
                   child: ListTile(
+                    leading: _selectMode
+                        ? Checkbox(
+                            value:
+                                _selectedCodes.contains(raw['code'].toString()),
+                            onChanged: (_) => setState(() {
+                              final String c = raw['code'].toString();
+                              if (!_selectedCodes.remove(c)) {
+                                _selectedCodes.add(c);
+                              }
+                            }),
+                          )
+                        : null,
                     title: Text(
                         (raw['title'] ?? '').toString().isEmpty
                             ? 'Live Exam'
                             : raw['title'].toString(),
                         style: TextStyle(
                             fontWeight: FontWeight.w700, color: kInk)),
-                    subtitle: Text(tr(
-                        'Code: ${raw['code']} · ${numStr((raw['total'] as num?)?.toInt() ?? 0)}টি প্রশ্ন · ${numStr((raw['submitted'] as num?)?.toInt() ?? 0)}জন জমা দিয়েছে',
-                        'Code: ${raw['code']} · ${raw['total']} questions · ${raw['submitted']} submitted')),
-                    trailing: Icon(Icons.chevron_right, color: kMuted),
-                    onTap: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) =>
-                          LiveExamResultsScreen(code: raw['code'].toString()),
-                    )),
+                    subtitle: Text(() {
+                      final String base = tr(
+                          'Code: ${raw['code']} · ${numStr((raw['total'] as num?)?.toInt() ?? 0)}টি প্রশ্ন · ${numStr((raw['submitted'] as num?)?.toInt() ?? 0)}জন জমা দিয়েছে',
+                          'Code: ${raw['code']} · ${raw['total']} questions · ${raw['submitted']} submitted');
+                      if (raw['managed'] != true) return base;
+                      final DateTime? created =
+                          DateTime.tryParse('${raw['created_at']}');
+                      if (created == null) return base;
+                      final int left =
+                          15 - DateTime.now().difference(created).inDays;
+                      return '$base · ${tr('${numStr(left < 0 ? 0 : left)} দিন পর auto-delete', 'auto-deletes in ${left < 0 ? 0 : left} days')}';
+                    }()),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        liveCodeCopyButton(context, raw['code'].toString()),
+                        PopupMenuButton<String>(
+                          icon: Icon(Icons.more_vert, color: kMuted),
+                          onSelected: (String v) {
+                            final String code = raw['code'].toString();
+                            final String title =
+                                (raw['title'] ?? '').toString();
+                            if (v == 'rename') _renameExam(code, title);
+                            if (v == 'delete') {
+                              _deleteExam(
+                                  code, title.isEmpty ? 'Live Exam' : title);
+                            }
+                          },
+                          itemBuilder: (BuildContext context) =>
+                              <PopupMenuEntry<String>>[
+                            // নাম edit শুধু নতুন পরীক্ষায় (akter);
+                            // আগের পরীক্ষায় শুধু delete option।
+                            if (raw['managed'] == true)
+                              PopupMenuItem<String>(
+                                value: 'rename',
+                                child: Text(tr('নাম বদলাও', 'Edit name')),
+                              ),
+                            PopupMenuItem<String>(
+                              value: 'delete',
+                              child: Text(tr('মুছে ফেলো', 'Delete'),
+                                  style: TextStyle(color: kBad)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    onLongPress: () => setState(() {
+                      _selectMode = true;
+                      _selectedCodes.add(raw['code'].toString());
+                    }),
+                    onTap: _selectMode
+                        ? () => setState(() {
+                              final String c = raw['code'].toString();
+                              if (!_selectedCodes.remove(c)) {
+                                _selectedCodes.add(c);
+                              }
+                            })
+                        : () async {
+                            await Navigator.of(context)
+                                .push(MaterialPageRoute<void>(
+                              builder: (_) => LiveExamResultsScreen(
+                                  code: raw['code'].toString()),
+                            ));
+                            if (mounted) _load();
+                          },
                   ),
                 ),
           ],
@@ -14212,6 +14552,25 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
         'p_answers': answers,
         'p_tutor_name': _liveMyName(),
       });
+      // নতুন পরীক্ষার প্রশ্ন snapshot private file storage-এও
+      // (উত্তর নয়)। Fail হলেও পরীক্ষা তৈরি থাকবে — database
+      // snapshot-ই মূল ভরসা (akter-এর safeguard)।
+      try {
+        final String? uid = AuthController.instance.user?.id;
+        if (uid != null && supabaseConfigured) {
+          await Supabase.instance.client.storage
+              .from('examelia-live-exams')
+              .uploadBinary(
+                '$uid/$code.json',
+                Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
+                  'code': code,
+                  'title': _title.text.trim(),
+                  'questions': questions,
+                }))),
+                fileOptions: const FileOptions(contentType: 'application/json'),
+              );
+        }
+      } catch (_) {}
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -15545,6 +15904,7 @@ class LiveExamResultsScreen extends StatefulWidget {
 class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
   Map<String, dynamic>? _data;
   String? _error;
+  bool _loading = true;
 
   @override
   void initState() {
@@ -15553,13 +15913,27 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
   }
 
   Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final dynamic res = await _liveRpc(
+      final dynamic res = await _liveRpcPatient(
           'examelia_live_results', <String, dynamic>{'p_code': widget.code});
       if (!mounted) return;
-      setState(() => _data = Map<String, dynamic>.from(res as Map));
+      setState(() {
+        _data = Map<String, dynamic>.from(res as Map);
+        _loading = false;
+      });
     } catch (e) {
-      if (mounted) setState(() => _error = _liveErrorText(e));
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = _liveErrorText(e);
+        });
+      }
     }
   }
 
@@ -15570,81 +15944,130 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
       appBar: AppBar(
           title:
               Text(tr('ফলাফল · ${widget.code}', 'Results · ${widget.code}'))),
-      body: _error != null
+      body: _loading && data == null
           ? Center(
-              child: Padding(
-                  padding: const EdgeInsets.all(16), child: Text(_error!)))
-          : data == null
-              ? const Center(child: CircularProgressIndicator())
-              : Builder(builder: (BuildContext context) {
-                  final List<dynamic> results =
-                      (data['results'] as List<dynamic>?) ?? <dynamic>[];
-                  if (results.isEmpty) {
-                    return Center(
-                        child: Text(tr(
-                            'এখনো কেউ জমা দেয়নি। Code ছাত্রদের দাও: ${widget.code}',
-                            'Nobody has submitted yet. Give students the code: ${widget.code}')));
-                  }
-                  return ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: <Widget>[
-                      Text(
-                          tr('${numStr(results.length)}জন জমা দিয়েছে',
-                              '${results.length} submitted'),
-                          style: TextStyle(
-                              fontWeight: FontWeight.w800, color: kInk)),
-                      const SizedBox(height: 10),
-                      for (final dynamic raw in results)
-                        if (raw is Map)
-                          Card(
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor:
-                                    kPrimary.withValues(alpha: 0.12),
-                                child: Icon(Icons.person, color: kPrimary),
-                              ),
-                              title: Text(
-                                  (raw['student_name'] ?? '').toString().isEmpty
-                                      ? tr('ছাত্র', 'Student')
-                                      : raw['student_name'].toString(),
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: kInk)),
-                              subtitle: Text(tr(
-                                  'নম্বর ${liveScoreStr((raw['score'] as num?)?.toDouble() ?? 0)}/${numStr((raw['total'] as num?)?.toInt() ?? 0)}',
-                                  'Score ${raw['score']}/${raw['total']}')),
-                              trailing:
-                                  Icon(Icons.chevron_right, color: kMuted),
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => Scaffold(
-                                    appBar: AppBar(
-                                        title: Text((raw['student_name'] ?? '')
-                                            .toString())),
-                                    body: LiveExamResultView(
-                                      data: <String, dynamic>{
-                                        'code': widget.code,
-                                        'title': data['title'],
-                                        'score': raw['score'],
-                                        'total': raw['total'],
-                                        'questions': data['questions'],
-                                        'correct': data['correct'],
-                                        'student_answers':
-                                            raw['student_answers'],
-                                        'self_marks': raw['self_marks'],
-                                        'teacher_marks': raw['teacher_marks'],
-                                        'student_id': raw['student_id'],
-                                      },
-                                      canTeacherMark: true,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 10),
+                  Text(tr('ফলাফল আসছে…', 'Loading results…'),
+                      style: TextStyle(color: kMuted)),
+                ],
+              ),
+            )
+          : _error != null && data == null
+              ? Center(
+                  child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(_error!),
+                          TextButton.icon(
+                            onPressed: _load,
+                            icon: const Icon(Icons.refresh),
+                            label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+                          ),
+                        ],
+                      )))
+              : data == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : Builder(builder: (BuildContext context) {
+                      final List<dynamic> results =
+                          (data['results'] as List<dynamic>?) ?? <dynamic>[];
+                      final Widget codeCard = Card(
+                        child: ListTile(
+                          leading: Icon(Icons.key, color: kPrimary),
+                          title: Text(
+                              tr('পরীক্ষার code: ${widget.code}',
+                                  'Exam code: ${widget.code}'),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800, color: kInk)),
+                          subtitle: Text(tr(
+                              'এই code ছাত্রদের দাও, তারা এটা দিয়েই পরীক্ষা দেবে।',
+                              'Give this code to students to take the exam.')),
+                          trailing: liveCodeCopyButton(context, widget.code),
+                        ),
+                      );
+                      if (results.isEmpty) {
+                        return ListView(
+                          padding: const EdgeInsets.all(16),
+                          children: <Widget>[
+                            codeCard,
+                            const SizedBox(height: 16),
+                            Center(
+                                child: Text(tr('এখনো কেউ জমা দেয়নি।',
+                                    'Nobody has submitted yet.'))),
+                          ],
+                        );
+                      }
+                      return ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: <Widget>[
+                          codeCard,
+                          const SizedBox(height: 10),
+                          Text(
+                              tr('${numStr(results.length)}জন জমা দিয়েছে',
+                                  '${results.length} submitted'),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800, color: kInk)),
+                          const SizedBox(height: 10),
+                          for (final dynamic raw in results)
+                            if (raw is Map)
+                              Card(
+                                child: ListTile(
+                                  leading: CircleAvatar(
+                                    backgroundColor:
+                                        kPrimary.withValues(alpha: 0.12),
+                                    child: Icon(Icons.person, color: kPrimary),
+                                  ),
+                                  title: Text(
+                                      (raw['student_name'] ?? '')
+                                              .toString()
+                                              .isEmpty
+                                          ? tr('ছাত্র', 'Student')
+                                          : raw['student_name'].toString(),
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: kInk)),
+                                  subtitle: Text(tr(
+                                      'নম্বর ${liveScoreStr((raw['score'] as num?)?.toDouble() ?? 0)}/${numStr((raw['total'] as num?)?.toInt() ?? 0)}',
+                                      'Score ${raw['score']}/${raw['total']}')),
+                                  trailing:
+                                      Icon(Icons.chevron_right, color: kMuted),
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => Scaffold(
+                                        appBar: AppBar(
+                                            title: Text(
+                                                (raw['student_name'] ?? '')
+                                                    .toString())),
+                                        body: LiveExamResultView(
+                                          data: <String, dynamic>{
+                                            'code': widget.code,
+                                            'title': data['title'],
+                                            'score': raw['score'],
+                                            'total': raw['total'],
+                                            'questions': data['questions'],
+                                            'correct': data['correct'],
+                                            'student_answers':
+                                                raw['student_answers'],
+                                            'self_marks': raw['self_marks'],
+                                            'teacher_marks':
+                                                raw['teacher_marks'],
+                                            'student_id': raw['student_id'],
+                                          },
+                                          canTeacherMark: true,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                    ],
-                  );
-                }),
+                        ],
+                      );
+                    }),
     );
   }
 }
