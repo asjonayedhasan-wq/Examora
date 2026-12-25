@@ -1145,7 +1145,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
 
   Widget _hiddenFilterPanel() {
     return Card(
-      color: Colors.white,
+      color: kSurface,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -1674,7 +1674,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
 
   Widget _filterPanel() {
     return Card(
-      color: Colors.white,
+      color: kSurface,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(

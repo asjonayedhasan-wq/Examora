@@ -2398,14 +2398,16 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
                 const SizedBox(height: 10),
                 Text(
                   (p?.name.isNotEmpty ?? false) ? p!.name : 'Examelia User',
-                  style: const TextStyle(
-                      color: Colors.white,
+                  style: TextStyle(
+                      color: kOnPrimary,
                       fontSize: 17,
                       fontWeight: FontWeight.w800),
                 ),
                 Text(
                   p?.email ?? '',
-                  style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                  style: TextStyle(
+                      color: kOnPrimary.withValues(alpha: 0.85),
+                      fontSize: 12.5),
                 ),
               ],
             ),

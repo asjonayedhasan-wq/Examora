@@ -3277,6 +3277,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
   List<Question> _pageQuestions = <Question>[];
   int _total = 0;
   bool _loadingPage = false;
+  // Progressive loading (akter, ২০২৬-১২-২৫): প্রথম ৫টা
+  // প্রশ্ন সঙ্গে সঙ্গে, বাকিটা পেছনে এসে নিচে যোগ হয় —
+  // পুরো পেজের অপেক্ষায় ফাঁকা screen নয়।
+  int _revealCount = kQuestionsPerPage;
+  Timer? _revealTimer;
+  bool get _revealing => _revealCount < kQuestionsPerPage;
   String _pageError = '';
   String _loadedSig = '';
   int _loadToken = 0;
@@ -3324,7 +3330,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   bool get _downloadedChapterLocal =>
       _chapter.isNotEmpty &&
       Store.instance.isChapterDownloaded(_classNo, _subject, _chapter) &&
-      _localCountForChapter() > 0;
+      Store.instance.chapterQuestionCount(_classNo, _subject, _chapter) > 0;
 
   String get _filterSig =>
       '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_types.toList()..sort()).join(',')}|$_search|${(_sources.toList()..sort()).join(',')}|${(_boardsSel.toList()..sort()).join(',')}|$_year|$_reaction|$_priority|$_minRating';
@@ -3342,9 +3348,51 @@ class _QuestionScreenState extends State<QuestionScreen> {
       final int end = start + kQuestionsPerPage > local.length
           ? local.length
           : start + kQuestionsPerPage;
-      return local.sublist(start, end);
+      final List<Question> slice = local.sublist(start, end);
+      return slice.length > _revealCount
+          ? slice.sublist(0, _revealCount)
+          : slice;
     }
-    return _pageQuestions;
+    return _pageQuestions.length > _revealCount
+        ? _pageQuestions.sublist(0, _revealCount)
+        : _pageQuestions;
+  }
+
+  /// প্রথম ৫টা দেখিয়ে বাকিটা frame ধরে যোগ (render খরচ
+  /// ভাগ হয়, scroll/layout jump নয় — ওপরেরগুলো স্থির থাকে)।
+  void _startReveal() {
+    _revealTimer?.cancel();
+    _revealCount = 5;
+    _revealTimer = Timer.periodic(const Duration(milliseconds: 50),
+        (Timer t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() {
+        _revealCount += 10;
+        if (_revealCount >= kQuestionsPerPage) {
+          _revealCount = kQuestionsPerPage;
+          t.cancel();
+        }
+      });
+    });
+  }
+
+  /// পরের পেজ পেছনে prefetch (idle): Next চাপলেই সঙ্গে
+  /// সঙ্গে cache থেকে আসবে। একবারই, একই filter-এ।
+  void _prefetchNextPage(String sig, int page, int total) {
+    final int pages = questionPageCount(total);
+    if (page >= pages) return;
+    final String key = '$sig|${page + 1}';
+    if (_pageCache.containsKey(key)) return;
+    unawaited(() async {
+      try {
+        final QuestionPageResult r = await _fetchPageFromServer(page + 1);
+        if (!mounted || sig != _filterSig) return;
+        _rememberServerPage(key, sig, r);
+      } catch (_) {}
+    }());
   }
 
   int get _displayTotal {
@@ -3352,7 +3400,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
     return _total;
   }
 
-  Future<QuestionPageResult> _fetchPageFromServer(int page) {
+  Future<QuestionPageResult> _fetchPageFromServer(int page,
+      {int limit = kQuestionsPerPage}) {
     final override = questionPageFetcherOverride;
     if (override != null) {
       return override(
@@ -3382,6 +3431,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       search: _search,
       page: page,
       subChapter: _subChapter,
+      limit: limit,
     );
   }
 
@@ -3445,6 +3495,26 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 
   Future<void> _loadPage(int page, {bool force = false}) async {
+    // Download করা অধ্যায়ের pack file এখনো memory-তে না
+    // উঠলে আগে তোলো (restart-এর পর offline-এর আসল পথ);
+    // আগেই থাকলে সঙ্গে সঙ্গে ফেরত, কোনো অপেক্ষা নয়।
+    if (_chapter.isNotEmpty &&
+        Store.instance.isChapterDownloaded(_classNo, _subject, _chapter) &&
+        Store.instance.chapterQuestionCount(_classNo, _subject, _chapter) ==
+            0) {
+      await Store.instance
+          .ensureChapterPackLoaded(_classNo, _subject, _chapter);
+      _localChapterCount = -1;
+      if (!mounted) return;
+    }
+    // Download করা পুরো বিষয়ও lazy: বিষয়ের তালিকা খুললেই
+    // pack file ওঠে, startup/Home-এ নয় (ANR gate)।
+    if (_chapter.isEmpty &&
+        Store.instance.isSubjectDownloaded(_classNo, _subject) &&
+        !Store.instance.hasSubjectQuestions(_classNo, _subject)) {
+      await Store.instance.ensureSubjectPackLoaded(_classNo, _subject);
+      if (!mounted) return;
+    }
     final String sig = _filterSig;
     if (_localFilterActive) {
       if (mounted) {
@@ -3455,6 +3525,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           _pageError = '';
           _localDisplay = true;
         });
+        _startReveal();
       }
       return;
     }
@@ -3471,6 +3542,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
           _pageError = '';
           _localDisplay = false;
         });
+        _startReveal();
+        _prefetchNextPage(sig, hit.page, hit.total);
       }
       return;
     }
@@ -3497,6 +3570,29 @@ class _QuestionScreenState extends State<QuestionScreen> {
       });
     }
     try {
+      // প্রথম chunk (৫টা) দ্রুত এনে সঙ্গে সঙ্গে দেখাও; বাকি
+      // ২০টা পেছনে এসে নিচে যোগ হবে। পুরনো তালিকা ততক্ষণ
+      // দেখা যেতেই থাকে (filter/page বদলেও ফাঁকা নয়)।
+      if (questionPageFetcherOverride == null) {
+        try {
+          final QuestionPageResult chunk =
+              await _fetchPageFromServer(page, limit: 5);
+          if (!mounted || token != _loadToken) return;
+          if (chunk.questions.isNotEmpty) {
+            setState(() {
+              _page = chunk.page;
+              _pageQuestions = chunk.questions;
+              _total = chunk.total;
+              _loadedSig = sig;
+              _pageError = '';
+              _localDisplay = false;
+              _revealCount = kQuestionsPerPage;
+            });
+          }
+        } catch (_) {
+          // Chunk fail হলে পুরো পেজের চেষ্টাই চলবে।
+        }
+      }
       final QuestionPageResult result = await _fetchPageFromServer(page);
       if (!mounted || token != _loadToken) return;
       _rememberServerPage(cacheKey, sig, result);
@@ -3509,6 +3605,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
         _pageError = '';
         _localDisplay = false;
       });
+      _startReveal();
+      _prefetchNextPage(sig, result.page, result.total);
     } catch (e) {
       if (!mounted || token != _loadToken) return;
       if (e is PackDownloadException && e.kind == 'subchapter') {
@@ -3588,8 +3686,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
     if (_localChapterCount >= 0 && sig == _localChapterCountSig) {
       return _localChapterCount;
     }
-    final int n =
+    final int inMemory =
         Store.instance.chapterQuestionCount(_classNo, _subject, _chapter);
+    final int stored = Store.instance
+        .chapterPackStoredCount(_classNo, _subject, _chapter);
+    final int n = inMemory > stored ? inMemory : stored;
     _localChapterCount = n;
     _localChapterCountSig = sig;
     return n;
@@ -3727,7 +3828,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
               (e.kind == 'partial' || e.kind == 'save')
           ? e.detail
           : '';
-      final List<String> xy = counts.split('/');
+      final List<String> countAndCode = counts.split('|');
+      final List<String> xy = countAndCode.first.split('/');
+      final String saveCode =
+          countAndCode.length > 1 ? countAndCode[1] : '';
       final String have =
           xy.length == 2 ? numStr(int.tryParse(xy[0]) ?? 0) : '';
       final String want =
@@ -3739,8 +3843,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 'Partial download: $have/$want questions arrived — not complete, please retry.')
             : e is PackDownloadException && e.kind == 'save'
                 ? tr(
-                    'প্রশ্ন এসেছে ($have/$want) কিন্তু ফোনে সেভ হয়নি — জায়গা খালি করে আবার চেষ্টা করো।',
-                    'Questions arrived ($have/$want) but could not be saved on the phone — free some space and retry.')
+                    'প্রশ্ন এসেছে ($have/$want) কিন্তু ফোনে সেভ হয়নি — আবার চেষ্টা করো। ($saveCode)',
+                    'Questions arrived ($have/$want) but could not be saved on the phone — please retry. ($saveCode)')
                 : e is PackDownloadException && e.kind == 'session'
                     ? tr(
                         'লগইন session-এর সমস্যায় download হয়নি। Logout করে আবার Login করে চেষ্টা করো।',
@@ -3940,6 +4044,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   @override
   void dispose() {
     _searchTimer?.cancel();
+    _revealTimer?.cancel();
     _downloadPromptTimer?.cancel();
     _searchCtl.dispose();
     _listScroll.removeListener(_onListScroll);
@@ -4922,6 +5027,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
                           ),
                         ),
             ),
+            if ((_loadingPage || _revealing) && list.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 2),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
             _paginationBar(),
             // Sticky সিলেক্ট বার — শুধু প্রশ্ন বানানোর মোডে।
             // Select বদলালে শুধু এই বারটাই rebuild হয়।
@@ -4946,7 +5056,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             tr('${numStr(selectedCount)}টি সিলেক্ট করা',
                                 '${numStr(selectedCount)} selected'),
                             style: TextStyle(
-                                color: Colors.white,
+                                color: kOnPrimary,
                                 fontWeight: FontWeight.w700),
                           ),
                         ),
@@ -4998,7 +5108,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 Text(subjectLabel(_subject),
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text(subtitle,
-                    style: TextStyle(fontSize: 12, color: Colors.white70)),
+                    style: TextStyle(fontSize: 12, color: kMuted)),
               ],
             ),
             actions: <Widget>[
@@ -7798,7 +7908,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                 '${numStr(widget.questions.length)}') +
                         '${_feedbackSummary.isEmpty ? '' : ' · $_feedbackSummary'}',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: kOnPrimary,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -12529,8 +12639,8 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                       '${numStr(_answered)} / ${numStr(_questions.length)}টি',
                                   'Time left ${_clock(seconds)} · Answered '
                                       '${numStr(_answered)} / ${numStr(_questions.length)}'),
-                          style: const TextStyle(
-                              color: Colors.white, fontWeight: FontWeight.w700),
+                          style: TextStyle(
+                              color: kOnPrimary, fontWeight: FontWeight.w700),
                         ),
                       ),
                       if (!_submitted)
@@ -12721,7 +12831,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                         selectedColor: kGood,
                                         labelStyle: TextStyle(
                                             color: _selfMark[q.id] == true
-                                                ? Colors.white
+                                                ? kOnPrimary
                                                 : kPrimary),
                                         onSelected: (_) => _markShort(q, true),
                                       ),
@@ -12732,7 +12842,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                         selectedColor: kBad,
                                         labelStyle: TextStyle(
                                             color: _selfMark[q.id] == false
-                                                ? Colors.white
+                                                ? kOnPrimary
                                                 : kPrimary),
                                         onSelected: (_) => _markShort(q, false),
                                       ),

@@ -1,0 +1,130 @@
+/// Download করা অধ্যায়/বিষয়ের pack ফোনের নিজের file-এ
+/// (app support directory) — SharedPreferences-এর একটা বিশাল
+/// XML string-এ নয়। বড় অধ্যায় (১৩৪৭ প্রশ্ন) prefs-এ লিখতে
+/// গিয়ে ব্যর্থ হচ্ছিল (akter, ২০২৬-১২-২৫ screenshot:
+/// 'Questions arrived (1347/1347) but could not be saved')।
+/// প্রতি pack আলাদা file, atomic write (temp + rename), তাই
+/// মাঝপথে app বন্ধ হলেও আগের ভালো file নষ্ট হয় না।
+/// App-এর নিজের internal support directory — Android-এ এর
+/// জন্য কোনো storage permission লাগে না, চাওয়াও হয় না
+/// (akter, ২০২৬-১২-২৫: ফোনে জায়গা যথেষ্ট, permission-ও
+/// সমস্যা ছিল না; সমস্যা ছিল বিশাল prefs string)।
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+bool get packFilesSupported => true;
+
+Future<Directory> _packDir() async {
+  final Directory base = await getApplicationSupportDirectory();
+  final Directory dir = Directory('${base.path}/examelia_packs');
+  if (!await dir.exists()) {
+    await dir.create(recursive: true);
+  }
+  return dir;
+}
+
+String _codeFor(Object e) {
+  if (e is FileSystemException) {
+    final int? errno = e.osError?.errorCode;
+    // 28 = ENOSPC (জায়গা সত্যিই শেষ) — শুধু তখনই জায়গার কথা।
+    if (errno == 28) return 'DL-SAVE-NOSPACE';
+    return 'DL-SAVE-FileSystem${errno ?? ''}';
+  }
+  return 'DL-SAVE-${e.runtimeType}';
+}
+
+/// Atomic write: আগে temp file-এ পুরোটা লিখে flush, তারপর
+/// rename। ফেরত: (সফল কিনা, error code — সফল হলে ফাঁকা)।
+Future<(bool, String)> writePackFileAtomic(
+    String name, String contents) async {
+  File? tmp;
+  try {
+    final Directory dir = await _packDir();
+    final File dest = File('${dir.path}/$name');
+    tmp = File(
+        '${dir.path}/$name.tmp${DateTime.now().microsecondsSinceEpoch}');
+    await tmp.writeAsString(contents, flush: true);
+    try {
+      await tmp.rename(dest.path);
+    } on FileSystemException {
+      // Windows-এ dest থাকলে rename হয় না: আগেরটা সরিয়ে আবার।
+      if (await dest.exists()) await dest.delete();
+      await tmp.rename(dest.path);
+    }
+    return (true, '');
+  } catch (e) {
+    try {
+      if (tmp != null && await tmp.exists()) await tmp.delete();
+    } catch (_) {}
+    return (false, _codeFor(e));
+  }
+}
+
+Future<String?> readPackFile(String name) async {
+  try {
+    final Directory dir = await _packDir();
+    final File f = File('${dir.path}/$name');
+    if (!await f.exists()) return null;
+    return await f.readAsString();
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<bool> deletePackFile(String name) async {
+  try {
+    final Directory dir = await _packDir();
+    final File f = File('${dir.path}/$name');
+    if (await f.exists()) await f.delete();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<List<String>> listPackFileNames() async {
+  try {
+    final Directory dir = await _packDir();
+    final List<String> out = <String>[];
+    await for (final FileSystemEntity e in dir.list()) {
+      if (e is File) {
+        final String name = e.uri.pathSegments.last;
+        if (!name.contains('.tmp')) out.add(name);
+      }
+    }
+    return out;
+  } catch (_) {
+    return <String>[];
+  }
+}
+
+/// Streaming download: প্রতি page batch file-এর শেষে append —
+/// সব প্রশ্ন memory-তে জমিয়ে একবারে বিশাল encode নয়।
+Future<(bool, String)> appendPackFile(String name, String contents) async {
+  try {
+    final Directory dir = await _packDir();
+    final File f = File('${dir.path}/$name');
+    await f.writeAsString(contents, mode: FileMode.append, flush: true);
+    return (true, '');
+  } catch (e) {
+    return (false, _codeFor(e));
+  }
+}
+
+Future<(bool, String)> renamePackFile(String from, String to) async {
+  try {
+    final Directory dir = await _packDir();
+    final File src = File('${dir.path}/$from');
+    final File dest = File('${dir.path}/$to');
+    try {
+      await src.rename(dest.path);
+    } on FileSystemException {
+      if (await dest.exists()) await dest.delete();
+      await src.rename(dest.path);
+    }
+    return (true, '');
+  } catch (e) {
+    return (false, _codeFor(e));
+  }
+}

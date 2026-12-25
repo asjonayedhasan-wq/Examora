@@ -5,6 +5,7 @@
 // পুরোপুরি offline — কোনো download/SQL লাগে না।
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -397,9 +398,11 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   double? _cellManual;
   double _cell = 56;
   bool _landscape = false;
+  final ScrollController _legendScroll = ScrollController();
 
   @override
   void dispose() {
+    _legendScroll.dispose();
     // Screen ছাড়লেই orientation আগের মতো সবদিকে।
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     super.dispose();
@@ -424,14 +427,10 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
 
   /// Legend select/deselect (akter, ২০২৬-১২-২৫): selected
   /// category-তে আবার tap = deselect (সব মৌল full colour);
-  /// অন্য category-তে tap = switch; legend/table-এর বাইরে
-  /// (খালি জায়গায়) tap বা 'সব দেখাও' chip = সব ফিরে আসে।
+  /// অন্য category-তে tap = switch। বাইরে tap-এ deselect
+  /// নয় — শুধু selected-এ আবার tap (akter override)।
   void _toggleCat(String cat) =>
       setState(() => _cat = _cat == cat ? null : cat);
-
-  void _clearCat() {
-    if (_cat != null) setState(() => _cat = null);
-  }
 
   bool _match(_El e, String q) {
     if (_cat != null && e.cat != _cat) return false;
@@ -642,6 +641,17 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     return s;
   }
 
+  /// Cell-এ round figure ভর (akter, ২০২৬-১২-২৫): SSC
+  /// রসায়ন বইয়ের সারণীর মতো নিকটতম পূর্ণসংখ্যা (H=1,
+  /// Fe=56, Pb=207); Cl=35.5 ও Cu=63.5 বইয়ের মতো .5
+  /// থাকবে। পূর্ণ decimal ভর detail popup ও element
+  /// list-এ আগের মতোই (_massLabel)।
+  static String _cellMassLabel(_El e) {
+    if (e.sym == 'Cl') return '35.5';
+    if (e.sym == 'Cu') return '63.5';
+    return '${e.mass.round()}';
+  }
+
   Widget _cellWidget(_El e, String q) {
     final bool ok = _match(e, q);
     final Color c = _catColors[e.cat]!;
@@ -673,7 +683,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               top: pad,
               left: pad,
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: (_cell - 4) * 0.38),
+                constraints: BoxConstraints(maxWidth: (_cell - 4) * 0.34),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
@@ -686,11 +696,11 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               top: pad,
               right: pad,
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: (_cell - 4) * 0.60),
+                constraints: BoxConstraints(maxWidth: (_cell - 4) * 0.52),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerRight,
-                  child: Text(_massLabel(e.mass),
+                  child: Text(_cellMassLabel(e),
                       maxLines: 1, softWrap: false, style: cornerStyle),
                 ),
               ),
@@ -742,12 +752,11 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     // পুরো সারণী fit: ১৮ column × ৯ row screen-এর ভেতরে।
     // Landscape-এ search/legend লুকিয়ে থাকে বলে জায়গা বেশি।
     final Size size = MediaQuery.sizeOf(context);
-    // Legend Wrap-এ সব category একসাথে দেখা যায় (নিচে); কয় row
-    // হবে width অনুযায়ী অনুমান করে table fit হিসাব করা হয়, যাতে
-    // legend বড় হলেও সারণী screen-এর ভেতরেই fit করে।
-    final double legendAvail = (size.width - 24).clamp(120.0, 4000.0);
-    final int legendRows = (1080 / legendAvail).ceil().clamp(1, 6);
-    final double legendH = legendRows * 35 + (legendRows - 1) * 6 + 4;
+    // Legend এক লাইনেই (akter, ২০২৬-১২-২৫ override):
+    // Wrap-এ জায়গা খেয়ে সারণী ছোট হতো — এখন এক row,
+    // পাশে drag/wheel/swipe করে সব category পৌঁছানো যায়,
+    // সারণীর জায়গা একটুও কমে না।
+    const double legendH = 43;
     final double chromeH = _landscape ? 56 : 56 + 66 + legendH + 46;
     final double fitCell = ((size.width - 24) / 18)
         .clamp(12.0, 88.0)
@@ -838,87 +847,86 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             // Legend/category box: ওপরে English নাম, নিচে বাংলা
             // নাম একই box-এ; tap করলে ওই category highlight,
             // আবার tap করলে সব ফিরে আসে (আগের মতোই)।
-            // Wrap (horizontal scroll নয়): web/laptop-এ mouse দিয়ে
-            // পাশে scroll করা যায় না বলে 'Transition metals'-এর
-            // পরের category গুলো পৌঁছানো যেত না — এখন সব ১০টাই
-            // একসাথে দেখা যায়, phone/laptop দুটোতেই (২০২৬-১২-২৫)।
-            // Legend-এর খালি জায়গা (chip-এর বাইরে) tap করলেও
-            // selection উঠে সব মৌল ফিরে আসে। translucent tap:
-            // chip-এর নিজের tap-ই আগে জেতে (switch/deselect),
-            // বাইরের GestureDetector শুধু ফাঁকা জায়গায় কাজ করে।
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _clearCat,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    for (final String cat in _catColors.keys)
-                      InkWell(
-                        key: ValueKey<String>('periodic-legend-$cat'),
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => _toggleCat(cat),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 9, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: _catColors[cat]!.withValues(
-                                alpha:
-                                    _cat == null || _cat == cat ? 0.95 : 0.35),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color:
-                                  _cat == cat ? _candyInk : Colors.transparent,
-                              width: 2,
-                            ),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(_catNames(cat).$1,
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      height: 1.15,
-                                      fontWeight: FontWeight.w900,
-                                      color: _candyInk)),
-                              Text(_catNames(cat).$2,
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      height: 1.15,
-                                      fontWeight: FontWeight.w700,
-                                      color: _candyInk.withValues(alpha: 0.8))),
-                            ],
+            // এক লাইনের legend row: web-এ mouse drag +
+            // wheel, mobile-এ swipe — সব category পৌঁছানো
+            // যায়; deselect শুধু selected category-তে আবার
+            // tap করলেই — বাইরে tap-এ নয়।
+            SizedBox(
+              height: 43,
+              child: Listener(
+                onPointerSignal: (PointerSignalEvent e) {
+                  if (e is PointerScrollEvent &&
+                      _legendScroll.hasClients) {
+                    final double next = (_legendScroll.offset +
+                            e.scrollDelta.dy +
+                            e.scrollDelta.dx)
+                        .clamp(0.0,
+                            _legendScroll.position.maxScrollExtent);
+                    _legendScroll.jumpTo(next);
+                  }
+                },
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(
+                    dragDevices: <PointerDeviceKind>{
+                      PointerDeviceKind.mouse,
+                      PointerDeviceKind.touch,
+                      PointerDeviceKind.trackpad,
+                      PointerDeviceKind.stylus,
+                    },
+                    scrollbars: false,
+                  ),
+                  child: SingleChildScrollView(
+                    key: const ValueKey<String>('periodic-legend-row'),
+                    controller: _legendScroll,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+
+                  for (final String cat in _catColors.keys)
+                    InkWell(
+                      key: ValueKey<String>('periodic-legend-$cat'),
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _toggleCat(cat),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: _catColors[cat]!.withValues(
+                              alpha:
+                                  _cat == null || _cat == cat ? 0.95 : 0.35),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color:
+                                _cat == cat ? _candyInk : Colors.transparent,
+                            width: 2,
                           ),
                         ),
-                      ),
-                    // Selection থাকলেই স্পষ্ট 'সব দেখাও' chip —
-                    // এক tap-এ সব মৌল full colour ফিরে আসে।
-                    if (_cat != null)
-                      InkWell(
-                        key: const ValueKey<String>('periodic-legend-clear'),
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: _clearCat,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: _candyInk, width: 2),
-                          ),
-                          child: Text(tr('সব দেখাও', 'Show all'),
-                              style: const TextStyle(
-                                  fontSize: 12,
-                                  height: 1.15,
-                                  fontWeight: FontWeight.w900,
-                                  color: _candyInk)),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(_catNames(cat).$1,
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w900,
+                                    color: _candyInk)),
+                            Text(_catNames(cat).$2,
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w700,
+                                    color: _candyInk.withValues(alpha: 0.8))),
+                          ],
                         ),
                       ),
-                  ],
+                    ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -976,14 +984,12 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               // Mobile: pinch zoom + pan (akter, ২০২৬-১২-২৫)।
               // Web: mouse wheel = up/down scroll, zoom নয় —
               // scrollview-ই থাকে, zoom +/- বাটনে।
-              // Table/খালি জায়গায় স্থির tap = legend selection
-              // উঠে সব মৌল ফিরে আসে। translucent tap recognizer
-              // pan/pinch/scroll আটকায় না: নাড়ালেই tap বাতিল,
-              // InteractiveViewer/scrollview-ই gesture পায়।
+              // Deselect শুধু selected category-তে আবার tap
+              // (akter, ২০২৬-১২-২৫): বাইরে/table-এ tap-এ
+              // selection ওঠে না।
               child: GestureDetector(
                 key: const ValueKey<String>('periodic-table-area'),
                 behavior: HitTestBehavior.translucent,
-                onTap: _clearCat,
                 child: kIsWeb
                     ? SingleChildScrollView(
                         child: SingleChildScrollView(

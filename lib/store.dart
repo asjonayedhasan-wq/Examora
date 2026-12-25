@@ -9,6 +9,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data.dart';
+import 'pack_file_stub.dart'
+    if (dart.library.io) 'pack_file_io.dart';
 import 'theme.dart';
 
 // Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
@@ -352,18 +354,386 @@ class Store extends ChangeNotifier {
   }
 
   /// আংশিক/ব্যর্থ download-এ আগের ভুল marker সরানো।
+  /// Download মুছলে অধ্যায়ের pack file-ও মুছে যাবে।
   Future<void> unmarkChapterDownloaded(
       int classNo, String subject, String chapter) async {
-    if (!_downloadedChapters
-        .remove(chapterCacheKey(classNo, subject, chapter))) {
-      return;
-    }
+    final String key = chapterCacheKey(classNo, subject, chapter);
+    final bool wasMarked = _downloadedChapters.remove(key);
+    _chapterPackCounts.remove(key);
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (wasMarked) {
+        await prefs.setString(
+            _chapterDownloadKey, jsonEncode(_downloadedChapters.toList()));
+      }
       await prefs.setString(
-          _chapterDownloadKey, jsonEncode(_downloadedChapters.toList()));
+          _chapterPackIndexKey, jsonEncode(_chapterPackCounts));
+      await prefs.remove(_chapterPackPrefsKey(key));
     } catch (_) {}
+    if (packFilesSupported) {
+      // File মোছা পেছনে: UI/marker আটকাবে না।
+      unawaited(deletePackFile(_chapterPackFileName(key)));
+    }
     notifyListeners();
+  }
+
+  // ---- অধ্যায় pack file (akter, ২০২৬-১২-২৫) ----
+  // আগে download করা অধ্যায় পুরো বিষয়ের সব প্রশ্নসহ একটা
+  // বিশাল SharedPreferences string-এ লেখা হতো; বড় অধ্যায়ে
+  // (HSC উচ্চতর গণিত ১৩৪৭ প্রশ্ন) লেখা ব্যর্থ হয়ে download
+  // সফল হতো না। এখন শুধু ওই অধ্যায়ের প্রশ্ন+উত্তর আলাদা
+  // file-এ (mobile) / অধ্যায়প্রতি আলাদা key-তে (web), লিখে
+  // আবার পড়ে সংখ্যা মিললেই সফল।
+  static const String _chapterPackIndexKey =
+      'examelia_chapter_pack_index_v1';
+  final Map<String, int> _chapterPackCounts = <String, int>{};
+
+  /// Test hook: file লেখা ব্যর্থ করানো (persist-failure যাচাই)।
+  @visibleForTesting
+  Future<(bool, String)> Function(String name, String contents)?
+      packWriteOverride;
+
+  static String _packHash(String key) {
+    // FNV-1a 64-bit: run ভেদে একই নাম (String.hashCode নয়)।
+    int h = 0xcbf29ce484222325;
+    for (final int unit in key.codeUnits) {
+      h ^= unit;
+      h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return h.toRadixString(16).padLeft(16, '0');
+  }
+
+  static String _chapterPackFileName(String key) =>
+      'ch_${_packHash(key)}.json';
+  static String _subjectPackFileName(String subjectKey) =>
+      'sub_${_packHash(subjectKey)}.json';
+  static String _chapterPackPrefsKey(String key) =>
+      'examelia_chapter_pack_v1_${_packHash(key)}';
+
+  /// Download bar-এর count: memory-তে প্রশ্ন থাকলে সেটাই,
+  /// নাহলে pack index-এর সংরক্ষিত সংখ্যা।
+  int chapterPackStoredCount(int classNo, String subject, String chapter) =>
+      _chapterPackCounts[chapterCacheKey(classNo, subject, chapter)] ?? 0;
+
+  Future<(bool, String)> _writePack(String name, String contents) {
+    final Future<(bool, String)> Function(String, String)? override =
+        packWriteOverride;
+    if (override != null) return override(name, contents);
+    return writePackFileAtomic(name, contents);
+  }
+
+  /// অধ্যায়ের প্রশ্ন+উত্তর pack file-এ লেখে, আবার পড়ে
+  /// সংখ্যা [expectedTotal]-এর সঙ্গে মিলিয়ে তবেই সফল।
+  /// ফেরত: (সফল কিনা, error code, file-এ থাকা সংখ্যা)।
+  Future<(bool, String, int)> persistChapterPack(
+    int classNo,
+    String subject,
+    String chapter,
+    List<Question> questions, {
+    required int expectedTotal,
+  }) async {
+    final String key = chapterCacheKey(classNo, subject, chapter);
+    // শুধু এই অধ্যায়ের প্রশ্ন, একই id একবার, tombstone বাদ।
+    final Map<String, Question> byId = <String, Question>{};
+    for (final Question q in questions) {
+      if (_tombstoneIds.contains(q.id)) continue;
+      if (!questionMatchesSubject(q, classNo, subject)) continue;
+      if (!chapterMatches(q.chapter, chapter)) continue;
+      byId[q.id] = q;
+    }
+    final List<Question> pack = byId.values.toList();
+    if (pack.isEmpty || pack.length < expectedTotal) {
+      return (false, 'DL-SAVE-PARTIAL', pack.length);
+    }
+    try {
+      // Encode আলাদা isolate-এ: ১৩৪৭ প্রশ্নেও UI আটকাবে না।
+      final String encoded = await compute(
+        _encodeRemoteCache,
+        <String, dynamic>{
+          'v': 1,
+          'key': key,
+          'count': pack.length,
+          'questions': pack.map((Question q) => q.toJson()).toList(),
+          'tombstones': <String>[],
+        },
+      );
+      String? readBack;
+      if (packFilesSupported) {
+        final (bool ok, String code) =
+            await _writePack(_chapterPackFileName(key), encoded);
+        if (!ok) {
+          cacheSaveFailed.value = true;
+          return (false, code.isEmpty ? 'DL-SAVE-FileSystem' : code, 0);
+        }
+        readBack = await readPackFile(_chapterPackFileName(key));
+      } else {
+        // Web: অধ্যায়প্রতি আলাদা key — পুরো বিষয়ের বিশাল
+        // string নয়, তাই quota-তে আটকানোর ঝুঁকি অনেক কম।
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        final bool ok =
+            await prefs.setString(_chapterPackPrefsKey(key), encoded);
+        if (!ok) {
+          cacheSaveFailed.value = true;
+          return (false, 'DL-SAVE-Quota', 0);
+        }
+        await prefs.reload();
+        readBack = prefs.getString(_chapterPackPrefsKey(key));
+      }
+      if (readBack == null || readBack.isEmpty) {
+        cacheSaveFailed.value = true;
+        return (false, 'DL-SAVE-READBACK', 0);
+      }
+      final (List<Question>, Set<String>) decoded =
+          await compute(_decodeRemoteCache, readBack);
+      final int stored =
+          decoded.$1.map((Question q) => q.id).toSet().length;
+      if (stored < expectedTotal) {
+        cacheSaveFailed.value = true;
+        return (false, 'DL-SAVE-READBACK', stored);
+      }
+      _chapterPackCounts[key] = stored;
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setString(
+            _chapterPackIndexKey, jsonEncode(_chapterPackCounts));
+        // পুরনো বিশাল subject-pack string আর দরকার নেই:
+        // অধ্যায় file-এ চলে গেছে, prefs হালকা হোক। বিষয়ের
+        // অন্য download করা অধ্যায়ের file আলাদা আছে, হারাবে না।
+        if (packFilesSupported) {
+          await prefs.remove(
+              _packCacheKey(subjectCacheKey(classNo, subject)));
+        }
+      } catch (_) {}
+      cacheSaveFailed.value = false;
+      return (true, '', stored);
+    } catch (e) {
+      cacheSaveFailed.value = true;
+      return (false, 'DL-SAVE-${e.runtimeType}', 0);
+    }
+  }
+
+  // --- Streaming chapter download (akter, ২০২৬-১২-২৫) ---
+  // Page আসে, batch সঙ্গে সঙ্গে temp file-এ append হয়;
+  // ১৩৪৭ প্রশ্ন একসঙ্গে memory-তে জমে না, একবারে বিশাল
+  // jsonEncode-ও হয় না। শেষে readback count মিললে temp
+  // file আসল নামে rename — মাঝপথে ব্যর্থ/বন্ধ হলে পুরনো
+  // pack অক্ষত থাকে। Web-এ file নেই: batch লাইন buffer-এ
+  // জমে শেষে অধ্যায় key-তে লেখা হয় (encode তবু batch ধরে)।
+  final Map<String, StringBuffer> _streamBuffers =
+      <String, StringBuffer>{};
+
+  Future<String> beginChapterPackStream(
+      int classNo, String subject, String chapter) async {
+    final String key = chapterCacheKey(classNo, subject, chapter);
+    final String tmp = '${_chapterPackFileName(key)}.part';
+    if (packFilesSupported) {
+      await deletePackFile(tmp);
+      final (bool ok, String code) = await _writePack(
+          tmp, '{"_meta":1,"key":${jsonEncode(key)}}\n');
+      if (!ok) throw StateError(code);
+    } else {
+      _streamBuffers[tmp] =
+          StringBuffer('{"_meta":1,"key":${jsonEncode(key)}}\n');
+    }
+    return tmp;
+  }
+
+  Future<void> appendChapterPackStream(
+      String tmp, List<Question> batch) async {
+    if (batch.isEmpty) return;
+    final String lines = await compute(_encodeQuestionLines,
+        batch.map((Question q) => q.toJson()).toList());
+    if (packFilesSupported) {
+      final (bool ok, String code) = packWriteOverride != null
+          ? await packWriteOverride!(tmp, lines)
+          : await appendPackFile(tmp, lines);
+      if (!ok) throw StateError(code.isEmpty ? 'DL-SAVE-FileSystem' : code);
+    } else {
+      _streamBuffers[tmp]?.write(lines);
+    }
+  }
+
+  Future<void> abortChapterPackStream(String tmp) async {
+    _streamBuffers.remove(tmp);
+    if (packFilesSupported) await deletePackFile(tmp);
+  }
+
+  /// Stream শেষ: readback decode করে unique count যাচাই,
+  /// মিললেই rename + index। ফেরত persistChapterPack-এর মতো।
+  Future<(bool, String, int)> finishChapterPackStream(
+    String tmp,
+    int classNo,
+    String subject,
+    String chapter, {
+    required int expectedTotal,
+  }) async {
+    final String key = chapterCacheKey(classNo, subject, chapter);
+    try {
+      String? raw;
+      if (packFilesSupported) {
+        raw = await readPackFile(tmp);
+      } else {
+        raw = _streamBuffers.remove(tmp)?.toString();
+      }
+      if (raw == null || raw.isEmpty) {
+        return (false, 'DL-SAVE-READBACK', 0);
+      }
+      final (List<Question>, Set<String>) decoded =
+          await compute(_decodeRemoteCache, raw);
+      final int stored =
+          decoded.$1.map((Question q) => q.id).toSet().length;
+      if (stored < expectedTotal) {
+        await abortChapterPackStream(tmp);
+        cacheSaveFailed.value = true;
+        return (false, 'DL-SAVE-PARTIAL', stored);
+      }
+      if (packFilesSupported) {
+        final (bool ok, String code) =
+            await renamePackFile(tmp, _chapterPackFileName(key));
+        if (!ok) {
+          cacheSaveFailed.value = true;
+          return (false, code.isEmpty ? 'DL-SAVE-FileSystem' : code, 0);
+        }
+      } else {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        final bool ok =
+            await prefs.setString(_chapterPackPrefsKey(key), raw);
+        if (!ok) {
+          cacheSaveFailed.value = true;
+          return (false, 'DL-SAVE-Quota', 0);
+        }
+      }
+      _chapterPackCounts[key] = stored;
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setString(
+            _chapterPackIndexKey, jsonEncode(_chapterPackCounts));
+        if (packFilesSupported) {
+          await prefs.remove(
+              _packCacheKey(subjectCacheKey(classNo, subject)));
+        }
+      } catch (_) {}
+      cacheSaveFailed.value = false;
+      return (true, '', stored);
+    } catch (e) {
+      cacheSaveFailed.value = true;
+      return (false, 'DL-SAVE-${e.runtimeType}', 0);
+    }
+  }
+
+  /// Memory-তে থাকা download করা অধ্যায়ের ক্রম (eviction)।
+  final List<String> _loadedChapterPackKeys = <String>[];
+
+  /// একসঙ্গে অনেক অধ্যায় memory-তে নয়: ২টার বেশি অধ্যায়
+  /// pack থাকলে পুরনোটা (select/set-এ থাকা বাদে) ছেড়ে
+  /// দেওয়া হয়; file আছে, আবার খুললে lazy load হবে।
+  void _evictOldChapterPacks(String keepKey) {
+    while (_loadedChapterPackKeys.length > 2) {
+      final String old = _loadedChapterPackKeys.firstWhere(
+          (String k) => k != keepKey,
+          orElse: () => '');
+      if (old.isEmpty) break;
+      _loadedChapterPackKeys.remove(old);
+      final List<String> parts = old.split('|');
+      if (parts.length < 3) continue;
+      final int c = int.tryParse(parts[0]) ?? 0;
+      final String subj = parts[1];
+      final String ch = parts.sublist(2).join('|');
+      final Set<String> keepIds = <String>{
+        ...selectedIds,
+        for (final QuestionSet set in sets) ...set.questionIds,
+      };
+      _remoteQuestions = _remoteQuestions
+          .where((Question q) =>
+              keepIds.contains(q.id) ||
+              !(questionMatchesSubject(q, c, subj) &&
+                  chapterMatches(q.chapter, ch)))
+          .toList();
+      _rebuildQuestions();
+      dataVersion.value++;
+    }
+  }
+
+  /// Pack file থেকে অধ্যায়ের প্রশ্ন memory-তে তোলে (একবারই;
+  /// আগেই থাকলে আবার পড়ে না)। ফেরত: কয়টা প্রশ্ন পাওয়া গেল।
+  Future<int> ensureChapterPackLoaded(
+      int classNo, String subject, String chapter) async {
+    final int inMemory = chapterQuestionCount(classNo, subject, chapter);
+    final int stored =
+        chapterPackStoredCount(classNo, subject, chapter);
+    if (inMemory > 0 && (stored == 0 || inMemory >= stored)) {
+      return inMemory;
+    }
+    final String key = chapterCacheKey(classNo, subject, chapter);
+    String? raw;
+    try {
+      if (packFilesSupported) {
+        raw = await readPackFile(_chapterPackFileName(key));
+      } else {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        raw = prefs.getString(_chapterPackPrefsKey(key));
+      }
+    } catch (_) {}
+    if (raw == null || raw.isEmpty) return inMemory;
+    try {
+      final (List<Question>, Set<String>) decoded =
+          await compute(_decodeRemoteCache, raw);
+      if (decoded.$1.isEmpty) return inMemory;
+      await mergeRemotePack(decoded.$1, _tombstoneIds, persist: false);
+      _loadedChapterPackKeys.remove(key);
+      _loadedChapterPackKeys.add(key);
+      _evictOldChapterPacks(key);
+      final int now = chapterQuestionCount(classNo, subject, chapter);
+      if (now > 0) _chapterPackCounts[key] = now;
+      return now;
+    } catch (_) {
+      return inMemory;
+    }
+  }
+
+  /// Download করা বিষয়ের pack file থেকে lazy load (বিষয়
+  /// খুললেই; startup/Home-এ নয়)। পুরনো prefs pack থাকলে
+  /// পড়ে file-এ migration + বিশাল string মোছা।
+  Future<int> ensureSubjectPackLoaded(int classNo, String subject) async {
+    final String key = subjectCacheKey(normalizeClassNo(classNo), subject);
+    if (!_downloadedSubjects.contains(key)) return 0;
+    final int inMemory = questionsForSubject(classNo, subject).length;
+    String? raw;
+    try {
+      if (packFilesSupported) {
+        raw = await readPackFile(_subjectPackFileName(key));
+        if (raw == null || raw.isEmpty) {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          final String? old = prefs.getString(_packCacheKey(key));
+          if (old != null && old.isNotEmpty) {
+            raw = old;
+            final (bool wrote, String _) =
+                await _writePack(_subjectPackFileName(key), old);
+            if (wrote) await prefs.remove(_packCacheKey(key));
+          }
+        }
+      } else {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        raw = prefs.getString(_packCacheKey(key));
+      }
+    } catch (_) {}
+    if (raw == null || raw.isEmpty) return inMemory;
+    try {
+      final (List<Question>, Set<String>) decoded =
+          await compute(_decodeRemoteCache, raw);
+      if (decoded.$1.isEmpty) return inMemory;
+      await mergeRemotePack(decoded.$1, _tombstoneIds, persist: false);
+      return questionsForSubject(classNo, subject).length;
+    } catch (_) {
+      return inMemory;
+    }
   }
 
   /// এই অধ্যায়ের local প্রশ্নসংখ্যা (download যাচাই + bar-এর
@@ -834,7 +1204,11 @@ class Store extends ChangeNotifier {
     });
   }
 
-  static const int kMaxCachedQuestions = 25000;
+  // ২৫ হাজার/৮MB prefs string startup-এ পুরো XML পড়া আর
+  // প্রতি লেখায় পুরো file rewrite — ANR-এর বড় কারণ ছিল।
+  // সাধারণ cache এখন ছোট (৫ হাজার/২MB); download করা
+  // অধ্যায়/বিষয় আলাদা pack file-এ থাকে, এখানে নয়।
+  static const int kMaxCachedQuestions = 5000;
   Future<void> _persistRemoteCache() async {
     if (!cacheLoaded) return;
     final int gen = ++_cachePersistGen;
@@ -845,8 +1219,11 @@ class Store extends ChangeNotifier {
       // Download করা বিষয় আলাদা pack cache-এ থাকে — এই সাধারণ
       // cache-এর cap-এ সেগুলো বাদ/দ্বিগুণ হবে না।
       final List<Question> rest = _remoteQuestions
-          .where((Question q) => !_downloadedSubjects
-              .contains(subjectCacheKey(q.classNo, q.subject)))
+          .where((Question q) =>
+              !_downloadedSubjects
+                  .contains(subjectCacheKey(q.classNo, q.subject)) &&
+              !_downloadedChapters.contains(
+                  chapterCacheKey(q.classNo, q.subject, q.chapter)))
           .toList();
       List<Question> toCache = rest.length > kMaxCachedQuestions
           ? rest.sublist(rest.length - kMaxCachedQuestions)
@@ -863,7 +1240,7 @@ class Store extends ChangeNotifier {
       // cache string বড় হলে পরের startup-এই OOM/'প্রশ্ন আসেনি'।
       // তাই encoded আকার ৮ MB-এর মধ্যে রাখা হয় (শেষের প্রশ্নগুলোই
       // থাকে, বাকি বিষয় খুললে pack আবার আসে)।
-      while (encoded.length > 8 * 1024 * 1024 && toCache.length > 100) {
+      while (encoded.length > 2 * 1024 * 1024 && toCache.length > 100) {
         toCache = toCache.sublist(toCache.length ~/ 2);
         encoded = await compute(
           _encodeRemoteCache,
@@ -960,9 +1337,12 @@ class Store extends ChangeNotifier {
     return true;
   }
 
-  /// Download করা বিষয়ের সব প্রশ্ন (memory-র পুরো বিষয় তালিকা)
-  /// বিষয়প্রতি আলাদা key-তে সঙ্গে সঙ্গে লেখা — debounce নয়,
-  /// তাই download শেষে app বন্ধ করলেও offline cache থাকবে।
+  /// Download করা বিষয়ের সব প্রশ্ন বিষয়প্রতি আলাদা pack
+  /// file-এ সঙ্গে সঙ্গে লেখা — debounce নয়, তাই download
+  /// শেষে app বন্ধ করলেও offline cache থাকবে। আগে এটা
+  /// SharedPreferences-এর বিশাল string ছিল; বড় বিষয়ে লেখা
+  /// ব্যর্থ হতো (akter, ২০২৬-১২-২৫)। Web-এ file নেই বলে
+  /// আগের prefs key-ই থাকে।
   Future<bool> _persistSubjectPacks(List<Question> pack,
       {bool markComplete = false}) async {
     try {
@@ -985,11 +1365,39 @@ class Store extends ChangeNotifier {
         final String encoded = await compute(
           _encodeRemoteCache,
           <String, dynamic>{
+            'v': 1,
+            'key': key,
+            'count': all.length,
             'questions': all.map((Question q) => q.toJson()).toList(),
             'tombstones': <String>[],
           },
         );
-        final bool ok = await prefs.setString(_packCacheKey(key), encoded);
+        bool ok;
+        if (packFilesSupported) {
+          final (bool wrote, String _) =
+              await _writePack(_subjectPackFileName(key), encoded);
+          ok = wrote;
+          if (ok) {
+            // পড়ে যাচাই: file-এ সত্যিই সব প্রশ্ন আছে কিনা।
+            final String? back =
+                await readPackFile(_subjectPackFileName(key));
+            if (back == null || back.isEmpty) {
+              ok = false;
+            } else {
+              final (List<Question>, Set<String>) decoded =
+                  await compute(_decodeRemoteCache, back);
+              ok = decoded.$1.map((Question q) => q.id).toSet().length >=
+                  all.length;
+            }
+          }
+          if (ok) {
+            // Migration শেষ: পুরনো বিশাল prefs string মুছে
+            // prefs হালকা করো (settings/marker লেখাও সহজ হবে)।
+            await prefs.remove(_packCacheKey(key));
+          }
+        } else {
+          ok = await prefs.setString(_packCacheKey(key), encoded);
+        }
         if (ok) {
           _downloadedSubjects.add(key);
           if (markComplete) _completeSubjects.add(key);
@@ -1239,31 +1647,17 @@ class Store extends ChangeNotifier {
         } catch (_) {}
       }
     }
-    // Download করা বিষয়ের pack cache: exit/re-enter-এর পরেও
-    // offline-এ প্রশ্ন থাকবে, আবার download নয়।
+    // Download করা বিষয়/অধ্যায়ের pack LAZY (akter,
+    // ২০২৬-১২-২৫ ANR): startup/Home-এ কোনো pack প্রশ্ন
+    // memory-তে ওঠে না — শুধু ছোট index/marker/count।
+    // অধ্যায় খুললে ensureChapterPackLoaded, বিষয় খুললে
+    // ensureSubjectPackLoaded file থেকে তোলে (isolate decode)।
     try {
       final String? idxRaw = prefs.getString(_packIndexKey);
       if (idxRaw != null && idxRaw.isNotEmpty) {
-        final List<dynamic> keys = jsonDecode(idxRaw) as List<dynamic>;
-        final Map<String, Question> byId = <String, Question>{
-          for (final Question q in _remoteQuestions) q.id: q,
-        };
-        // Pack cache-গুলো পাশাপাশি decode — পরপর হলে
-        // download করা বিষয় যত বেশি, startup তত ধীর।
-        await Future.wait<void>(keys.map((dynamic k) async {
-          final String key = k.toString();
-          final String? raw = prefs.getString(_packCacheKey(key));
-          if (raw == null || raw.isEmpty) return;
-          try {
-            final (List<Question>, Set<String>) decoded =
-                await compute(_decodeRemoteCache, raw);
-            for (final Question q in decoded.$1) {
-              if (!_tombstoneIds.contains(q.id)) byId[q.id] = q;
-            }
-            if (decoded.$1.isNotEmpty) _downloadedSubjects.add(key);
-          } catch (_) {}
-        }));
-        _remoteQuestions = byId.values.toList();
+        for (final dynamic k in jsonDecode(idxRaw) as List<dynamic>) {
+          _downloadedSubjects.add(k.toString());
+        }
       }
       final String? compRaw = prefs.getString(_packCompleteKey);
       if (compRaw != null && compRaw.isNotEmpty) {
@@ -1273,13 +1667,45 @@ class Store extends ChangeNotifier {
           }
         }
       }
-    } catch (_) {}
-    try {
-      final String? chRaw = prefs.getString(_chapterDownloadKey);
-      if (chRaw != null && chRaw.isNotEmpty) {
-        for (final dynamic k in jsonDecode(chRaw) as List<dynamic>) {
-          _downloadedChapters.add(k.toString());
+      try {
+        final String? chIdxRaw = prefs.getString(_chapterPackIndexKey);
+        if (chIdxRaw != null && chIdxRaw.isNotEmpty) {
+          final dynamic decodedIdx = jsonDecode(chIdxRaw);
+          if (decodedIdx is Map) {
+            decodedIdx.forEach((dynamic k, dynamic v) {
+              if (v is num) _chapterPackCounts[k.toString()] = v.toInt();
+            });
+          }
         }
+      } catch (_) {}
+      try {
+        final String? chRaw = prefs.getString(_chapterDownloadKey);
+        if (chRaw != null && chRaw.isNotEmpty) {
+          for (final dynamic k in jsonDecode(chRaw) as List<dynamic>) {
+            _downloadedChapters.add(k.toString());
+          }
+        }
+      } catch (_) {}
+      // পুরনো বিশাল prefs subject-pack string: decode না
+      // করে পেছনে file-এ তুলে string মুছে ফেলা (একবারই) —
+      // prefs হালকা হলে startup/সব prefs লেখা দ্রুত হয়।
+      if (packFilesSupported && _downloadedSubjects.isNotEmpty) {
+        unawaited(() async {
+          for (final String key in _downloadedSubjects.toList()) {
+            try {
+              final String? old = prefs.getString(_packCacheKey(key));
+              if (old == null || old.isEmpty) continue;
+              final String? existing =
+                  await readPackFile(_subjectPackFileName(key));
+              if (existing == null || existing.isEmpty) {
+                final (bool wrote, String _) =
+                    await _writePack(_subjectPackFileName(key), old);
+                if (!wrote) continue;
+              }
+              await prefs.remove(_packCacheKey(key));
+            } catch (_) {}
+          }
+        }());
       }
     } catch (_) {}
     final String? sRaw = prefs.getString(_setsKey);
@@ -2093,8 +2519,24 @@ int? correctOptionIndex(Question q) {
 
 String _encodeRemoteCache(Map<String, dynamic> data) => jsonEncode(data);
 
+/// এক page batch-এর প্রশ্ন JSONL লাইনে (isolate-এ encode)।
+String _encodeQuestionLines(List<Map<String, dynamic>> rows) =>
+    rows.map(jsonEncode).join('\n') + (rows.isEmpty ? '' : '\n');
+
 /// Cache decode isolate-এ (main thread/UI আটকায় না)।
 (List<Question>, Set<String>) _decodeRemoteCache(String raw) {
+  // Streaming chapter pack (JSONL): প্রথম লাইন meta, তারপর
+  // প্রতি লাইনে একটা প্রশ্ন — download-এর সময় page ধরে
+  // append হয়েছিল, পুরোটা একসঙ্গে encode হয়নি।
+  if (raw.startsWith('{"_meta"')) {
+    final List<Question> qs = <Question>[];
+    for (final String line in raw.split('\n')) {
+      final String t = line.trim();
+      if (t.isEmpty || t.startsWith('{"_meta"')) continue;
+      qs.add(Question.fromJson(jsonDecode(t) as Map<String, dynamic>));
+    }
+    return (qs, <String>{});
+  }
   final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
   final List<Question> qs = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
       .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))

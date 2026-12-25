@@ -2771,6 +2771,9 @@ class AuthController extends ChangeNotifier {
     // উপ-অধ্যায় filter: '' সব, kSubChapterGeneral শুধু
     // untagged, নির্দিষ্ট মান শুধু ওই tag (canonical '8.1')।
     String subChapter = '',
+    // Progressive loading: প্রথম chunk ছোট (৫টা) এনে সঙ্গে
+    // সঙ্গে দেখানো, বাকি পেজ পেছনে (akter, ২০২৬-১২-২৫)।
+    int limit = kQuestionsPerPage,
   }) async {
     classNo = normalizeClassNo(classNo);
     final int wantPage = page < 1 ? 1 : page;
@@ -2983,7 +2986,7 @@ class AuthController extends ChangeNotifier {
     final List<dynamic> rows = await _fetchPage(
       () => buildQuery(countOnly: false)
           .order('id')
-          .range(offset, offset + kQuestionsPerPage - 1),
+          .range(offset, offset + limit - 1),
       attempts: 2,
       timeout: const Duration(seconds: 10),
     );
@@ -3007,8 +3010,9 @@ class AuthController extends ChangeNotifier {
   /// while questions loaded). Pages fetched 4-parallel, merged
   /// once, progress reported.
   /// ফেরত: (local-এ সত্যিই থাকা fetched প্রশ্ন, server মোট,
-  /// disk-এ pack লেখা সফল কিনা) — marker-এর আগে যাচাইয়ের জন্য।
-  Future<(int, int, bool)> _downloadChapterViaPages(
+  /// অধ্যায় pack file-এ লেখা+পড়ে যাচাই সফল কিনা, error code)
+  /// — marker-এর আগে যাচাইয়ের জন্য।
+  Future<(int, int, bool, String)> _downloadChapterViaPages(
       int classNo, String subject, String chapter,
       {String division = ''}) async {
     await Store.instance.load();
@@ -3030,42 +3034,80 @@ class AuthController extends ChangeNotifier {
       throw const PackDownloadException('empty', 'D0');
     }
     final int pages = questionPageCount(first.total);
-    final Map<String, Question> byId = <String, Question>{
-      for (final Question q in first.questions) q.id: q,
-    };
-    packProgress.value = (byId.length, first.total);
-    packDownloaded.value = byId.length;
-    for (int start = 2; start <= pages; start += 4) {
-      final List<int> batch = <int>[
-        for (int pg = start; pg < start + 4 && pg <= pages; pg++) pg,
-      ];
-      final List<QuestionPageResult> results =
-          await Future.wait<QuestionPageResult>(batch.map(page));
-      for (final QuestionPageResult r in results) {
-        for (final Question q in r.questions) {
-          byId[q.id] = q;
+    // Streaming (akter, ২০২৬-১২-২৫): page batch আসে,
+    // CQ/Short উত্তর বসে, সঙ্গে সঙ্গে temp pack file-এ
+    // append — ১৩৪৭ প্রশ্ন একসঙ্গে memory-তে জমে না,
+    // শেষে এক বিশাল encode-ও নয়। শুধু id set থাকে
+    // (dedupe/count), প্রশ্ন নয়। Percent batch ধরে
+    // (প্রতি ১০০ প্রশ্নে একবার) — UI scroll আটকায় না।
+    final Set<String> seenIds = <String>{};
+    int lastPct = -1;
+    void reportProgress() {
+      final int pct =
+          first.total == 0 ? 100 : (seenIds.length * 100) ~/ first.total;
+      if (pct == lastPct) return;
+      lastPct = pct;
+      packProgress.value = (seenIds.length, first.total);
+      packDownloaded.value = seenIds.length;
+    }
+
+    final String tmp = await Store.instance
+        .beginChapterPackStream(classNo, subject, chapter);
+    try {
+      Future<void> writeBatch(List<Question> qs) async {
+        final List<Question> fresh = <Question>[
+          for (final Question q in qs)
+            if (seenIds.add(q.id)) q,
+        ];
+        if (fresh.isEmpty) return;
+        // CQ/Short উত্তরও offline: batch ধরে বসে file-এ যায়।
+        try {
+          await fillCqAnswersFromPack(fresh);
+        } catch (_) {}
+        await Store.instance.appendChapterPackStream(tmp, fresh);
+        reportProgress();
+      }
+
+      await writeBatch(first.questions);
+      for (int start = 2; start <= pages; start += 4) {
+        final List<int> batch = <int>[
+          for (int pg = start; pg < start + 4 && pg <= pages; pg++) pg,
+        ];
+        final List<QuestionPageResult> results =
+            await Future.wait<QuestionPageResult>(batch.map(page));
+        for (final QuestionPageResult r in results) {
+          await writeBatch(r.questions);
         }
       }
-      packProgress.value = (byId.length, first.total);
-      packDownloaded.value = byId.length;
+    } catch (e) {
+      await Store.instance.abortChapterPackStream(tmp);
+      if (e is StateError) {
+        return (seenIds.length, first.total, false, e.message);
+      }
+      rethrow;
     }
-    final List<Question> all = byId.values.toList();
-    // Chapter download-এর সাথে CQ/Short উত্তরও offline
-    // (file storage pack cache + প্রশ্নে বসানো); pack না
-    // থাকলে download fail নয়।
-    try { await fillCqAnswersFromPack(all); } catch (_) {}
-    final bool persisted = await Store.instance.mergeRemotePack(
-        all, await _tombstonesSafe(),
-        subjectPack: true);
+    final (bool persisted, String saveCode, int stored) =
+        await Store.instance.finishChapterPackStream(
+      tmp,
+      classNo,
+      subject,
+      chapter,
+      expectedTotal: first.total,
+    );
+    if (persisted) {
+      // File থেকে lazy load (isolate decode) — তালিকা সঙ্গে
+      // সঙ্গে offline local-first চলবে, marker-এর আগেই
+      // memory count যাচাই হবে।
+      await Store.instance
+          .ensureChapterPackLoaded(classNo, subject, chapter);
+    }
     notifyListeners();
-    packProgress.value = (all.length, first.total);
-    // Merge-এর পর local recount: fetched id-গুলোর কয়টা সত্যিই
-    // store-এ আছে (tombstone/merge-এ বাদ পড়লে ধরা পড়বে)।
-    int present = 0;
-    for (final Question q in all) {
-      if (Store.instance.questionById(q.id) != null) present++;
-    }
-    return (present, first.total, persisted);
+    packProgress.value = (stored > 0 ? stored : seenIds.length, first.total);
+    packDownloaded.value = stored > 0 ? stored : seenIds.length;
+    final int present = persisted
+        ? Store.instance.chapterQuestionCount(classNo, subject, chapter)
+        : seenIds.length;
+    return (present, first.total, persisted, saveCode);
   }
 
   Future<int> downloadChapter(
@@ -3077,9 +3119,11 @@ class AuthController extends ChangeNotifier {
     int fetched;
     int serverTotal;
     bool persisted;
+    String saveCode = '';
     bool fetchedIdsVerified = false;
     try {
-      (fetched, serverTotal, persisted) = await _downloadChapterViaPages(
+      (fetched, serverTotal, persisted, saveCode) =
+          await _downloadChapterViaPages(
           classNo, subject, chapter,
           division: division);
       fetchedIdsVerified = true;
@@ -3119,11 +3163,21 @@ class AuthController extends ChangeNotifier {
               questionMatchesSubject(q, classNo, subject) &&
               chapterMatches(q.chapter, chapter))
           .toList();
-      persisted = localChapter.isEmpty
-          ? false
-          : await Store.instance.mergeRemotePack(
-              localChapter, Store.instance.tombstoneIds,
-              subjectPack: true);
+      if (localChapter.isEmpty) {
+        persisted = false;
+        saveCode = 'DL-SAVE-PARTIAL';
+      } else {
+        final (bool ok, String code, int _) =
+            await Store.instance.persistChapterPack(
+          classNo,
+          subject,
+          chapter,
+          localChapter,
+          expectedTotal: serverTotal,
+        );
+        persisted = ok;
+        saveCode = code;
+      }
     }
     // Marker-এর আগে যাচাই (akter, ২০২৬-১২-২৫): local recount
     // server মোটের কম হলে আংশিক — সফল marker নয়, x/y সহ
@@ -3140,12 +3194,14 @@ class AuthController extends ChangeNotifier {
       throw PackDownloadException('partial', '$have/$expected');
     }
     if (!persisted) {
-      throw PackDownloadException('save', '$have/$expected');
+      throw PackDownloadException(
+          'save',
+          '$have/$expected|${saveCode.isEmpty ? 'DL-SAVE-FileSystem' : saveCode}');
     }
     final bool marked = await Store.instance
         .markChapterDownloaded(classNo, subject, chapter);
     if (!marked) {
-      throw PackDownloadException('save', '$have/$expected');
+      throw PackDownloadException('save', '$have/$expected|DL-SAVE-MARKER');
     }
     return localCount;
   }
@@ -3921,8 +3977,16 @@ cq = cq.eq('chapter', chapter);
         }
       }
       if (batch.isNotEmpty) {
-        await Store.instance.mergeRemotePack(batch, tombs,
-            subjectPack: true, packComplete: markComplete);
+        if (chapter.isNotEmpty) {
+          // অধ্যায় download: শুধু memory-তে; শেষে অধ্যায় pack
+          // file-এ লেখা হবে (downloadChapter)। মাঝপথে পুরো
+          // বিষয় prefs-এ লিখতে গিয়েই বড় অধ্যায় ব্যর্থ হতো।
+          await Store.instance
+              .mergeRemotePack(batch, tombs, persist: false);
+        } else {
+          await Store.instance.mergeRemotePack(batch, tombs,
+              subjectPack: true, packComplete: markComplete);
+        }
         notifyListeners();
       }
       if (chapter.isEmpty && stage != 2) {

@@ -1,11 +1,13 @@
 import 'package:examelia/periodic_table.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Item 8: web/laptop-এ legend horizontal scroll-এ ছিল বলে
-// 'Transition metals'-এর পরের category mouse দিয়ে পৌঁছানো/
-// select করা যেত না। এখন Wrap: সব ১০ category একসাথে visible,
-// laptop (1280x800) ও phone (360x740) দুটোতেই hittable।
+// akter override ২০২৬-১২-২৫: legend এক লাইনেই থাকবে
+// (Wrap জায়গা খেয়ে সারণী ছোট করে)। এক row, mouse drag /
+// wheel / touch swipe-এ পাশে scroll করে সব category
+// পৌঁছানো ও select করা যায়; selected-এ আবার tap বা
+// বাইরে tap = deselect। সারণীর জায়গা কমে না।
 const Map<String, (String, String)> _cats = <String, (String, String)>{
   'alkali': ('Alkali metals', 'ক্ষার ধাতু'),
   'alkaline': ('Alkaline earth metals', 'মৃৎক্ষার ধাতু'),
@@ -22,6 +24,8 @@ const Map<String, (String, String)> _cats = <String, (String, String)>{
 Finder _legend(String cat) =>
     find.byKey(ValueKey<String>('periodic-legend-$cat'));
 
+Finder _row() => find.byKey(const ValueKey<String>('periodic-legend-row'));
+
 BoxDecoration _deco(WidgetTester tester, String cat) {
   final Container box = tester.widget<Container>(
       find.descendant(of: _legend(cat), matching: find.byType(Container)));
@@ -36,50 +40,47 @@ Future<void> _checkAt(WidgetTester tester, Size size) async {
   await tester.pump();
   expect(tester.takeException(), isNull);
 
-  // সব ১০ category: EN ওপরে + BN নিচে, screen-এর ভেতরে পুরোপুরি
-  // (clip/scroll ছাড়াই), কোনো horizontal legend scroll নেই।
-  expect(_cats.length, 10);
-  for (final MapEntry<String, (String, String)> e in _cats.entries) {
-    expect(find.text(e.value.$1), findsOneWidget, reason: e.value.$1);
-    expect(find.text(e.value.$2), findsOneWidget, reason: e.value.$2);
-    // EN লেখা BN-এর ওপরে, একই box-এ।
-    expect(tester.getTopLeft(find.text(e.value.$1)).dy,
-        lessThan(tester.getTopLeft(find.text(e.value.$2)).dy),
-        reason: e.key);
-    final Rect r = tester.getRect(_legend(e.key));
-    expect(r.left, greaterThanOrEqualTo(0), reason: e.key);
-    expect(r.top, greaterThanOrEqualTo(0), reason: e.key);
-    expect(r.right, lessThanOrEqualTo(size.width + 0.5), reason: e.key);
-    expect(r.bottom, lessThanOrEqualTo(size.height), reason: e.key);
-  }
-
-  // প্রতিটা category tap করা যায় (শেষের Actinides সহ) এবং
-  // highlight state বদলায়: selected box-এ গাঢ় border, বাকিগুলো dim।
+  // এক লাইন: সব chip একই top-এ, row-এর উচ্চতা ছোট।
+  expect(_row(), findsOneWidget);
+  final double top0 = tester.getTopLeft(_legend('alkali')).dy;
   for (final String cat in _cats.keys) {
-    await tester.tap(_legend(cat));
-    await tester.pump();
-    expect(tester.takeException(), isNull, reason: cat);
-    final Border border = _deco(tester, cat).border! as Border;
-    expect(border.top.color, const Color(0xFF2B2D42), reason: cat);
-    expect(_deco(tester, cat).color!.a, closeTo(0.95, 0.01), reason: cat);
-    final String other = _cats.keys.firstWhere((String c) => c != cat);
-    final Border otherBorder = _deco(tester, other).border! as Border;
-    expect(otherBorder.top.color, Colors.transparent, reason: other);
-    expect(_deco(tester, other).color!.a, closeTo(0.35, 0.01),
-        reason: other);
+    expect(find.text(_cats[cat]!.$1), findsOneWidget, reason: cat);
+    expect(tester.getTopLeft(_legend(cat)).dy, closeTo(top0, 1),
+        reason: cat);
   }
+  expect(tester.getSize(_row()).height, lessThanOrEqualTo(43));
+
+  // Mouse drag: row পাশে scroll হয়, শেষ category আসে।
+  // Mouse drag (web): row-এর ওপর ধরে বাঁয়ে টানা।
+  await tester.drag(_row(), const Offset(-900, 0),
+      kind: PointerDeviceKind.mouse);
+  await tester.pumpAndSettle();
+  await tester.drag(_row(), const Offset(-900, 0),
+      kind: PointerDeviceKind.mouse);
+  await tester.pumpAndSettle();
+  expect(tester.getRect(_legend('actinide')).right,
+      lessThanOrEqualTo(size.width + 0.5));
+
+  // শেষ category select, আবার tap = deselect।
+  await tester.tap(_legend('actinide'));
+  await tester.pump();
+  Border border = _deco(tester, 'actinide').border! as Border;
+  expect(border.top.color, const Color(0xFF2B2D42));
+  await tester.tap(_legend('actinide'));
+  await tester.pump();
+  border = _deco(tester, 'actinide').border! as Border;
+  expect(border.top.color, Colors.transparent);
+  expect(tester.takeException(), isNull);
 }
 
 void main() {
-  testWidgets('laptop 1280x800: all 10 legend categories visible, '
-      'Actinides tappable, highlight changes, no overflow',
-      (WidgetTester tester) async {
+  testWidgets('laptop 1280x800: one-line legend, mouse drag reaches '
+      'Actinides, select + deselect', (WidgetTester tester) async {
     await _checkAt(tester, const Size(1280, 800));
   });
 
-  testWidgets('phone 360x740: all 10 legend categories visible, '
-      'Actinides tappable, highlight changes, no overflow',
-      (WidgetTester tester) async {
+  testWidgets('phone 360x740: one-line legend, drag reaches '
+      'Actinides, select + deselect', (WidgetTester tester) async {
     await _checkAt(tester, const Size(360, 740));
   });
 }

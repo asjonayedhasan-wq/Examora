@@ -41,7 +41,7 @@ const AppPalette kWhitePalette = AppPalette(
   bg: Color(0xFFF4F8F5),
   surface: Color(0xFFFFFFFF),
   ink: Color(0xFF17322E),
-  muted: Color(0xFF678079),
+  muted: Color(0xFF4E6B63),
   border: Color(0xFFD7E5DE),
   soft: Color(0xFFEEF6F2),
   amberSoft: Color(0xFFF3EAD3),

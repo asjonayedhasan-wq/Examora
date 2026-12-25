@@ -4,10 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 // Item 9: legend category select হলে deselect করা যেত না,
 // বাইরে click করলেও সব মৌল ফিরত না (mobile + laptop)।
-// এখন: (a) selected category-তে আবার tap = deselect,
-// (b) table/খালি জায়গায় tap বা 'সব দেখাও' chip = সব ফিরে
-// আসে, (c) অন্য category-তে tap = switch। Pan/pinch-এ
-// selection ওঠে না (tap recognizer gesture আটকায় না)।
+// akter override: deselect শুধু selected category-তে আবার
+// tap করলেই। বাইরে/table-এ tap-এ selection ওঠে না,
+// 'সব দেখাও' chip নেই। অন্য category-তে tap = switch।
 Finder _legend(String cat) =>
     find.byKey(ValueKey<String>('periodic-legend-$cat'));
 
@@ -48,9 +47,12 @@ Future<void> _runFlow(WidgetTester tester, Size size) async {
   expect(_opacity(tester, 26), closeTo(0.18, 0.001));
   expect(_opacity(tester, 1), closeTo(0.18, 0.001));
   expect(find.byKey(const ValueKey<String>('periodic-legend-clear')),
-      findsOneWidget);
+      findsNothing);
 
   // (c) অন্য category (Halogens) tap = switch, clear নয়।
+  // এক লাইনের row: chip আগে scroll করে আনতে হয়।
+  await tester.ensureVisible(_legend('halogen'));
+  await tester.pumpAndSettle();
   await tester.tap(_legend('halogen'));
   await tester.pump();
   expect(_opacity(tester, 17), 1);
@@ -62,34 +64,33 @@ Future<void> _runFlow(WidgetTester tester, Size size) async {
   await tester.pump();
   _expectAllFull(tester);
 
-  // Alkali আবার select করে (b) table/খালি জায়গায় tap = সব ফিরে।
+  // Alkali select করে table/বাইরে tap: selection ওঠে না।
+  await tester.ensureVisible(_legend('alkali'));
+  await tester.pumpAndSettle();
   await tester.tap(_legend('alkali'));
   await tester.pump();
   expect(_opacity(tester, 26), closeTo(0.18, 0.001));
   final Rect tableRect =
       tester.getRect(find.byKey(const ValueKey<String>('periodic-table-area')));
-  // সারণীর ওপরের ফাঁকা অংশে (row 1-এর মাঝখানে) tap।
   await tester.tapAt(Offset(tableRect.center.dx, tableRect.top + 20));
   await tester.pump();
-  _expectAllFull(tester);
-
-  // Halogens select করে 'সব দেখাও' chip tap = সব ফিরে।
-  await tester.tap(_legend('halogen'));
-  await tester.pump();
-  expect(_opacity(tester, 3), closeTo(0.18, 0.001));
-  await tester.tap(find.byKey(const ValueKey<String>('periodic-legend-clear')));
+  expect(_opacity(tester, 26), closeTo(0.18, 0.001),
+      reason: 'outside tap must not deselect');
+  expect(_opacity(tester, 3), 1);
+  // শুধু selected-এ আবার tap = সব ফিরে।
+  await tester.tap(_legend('alkali'));
   await tester.pump();
   _expectAllFull(tester);
   expect(tester.takeException(), isNull);
 }
 
 void main() {
-  testWidgets('phone 360x740: legend deselect / tap-outside / switch',
+  testWidgets('phone 360x740: legend re-tap deselect only / switch',
       (WidgetTester tester) async {
     await _runFlow(tester, const Size(360, 740));
   });
 
-  testWidgets('laptop 1280x800: legend deselect / tap-outside / switch',
+  testWidgets('laptop 1280x800: legend re-tap deselect only / switch',
       (WidgetTester tester) async {
     await _runFlow(tester, const Size(1280, 800));
   });
