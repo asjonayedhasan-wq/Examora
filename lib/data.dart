@@ -895,6 +895,566 @@ List<String> sourcesForClass(int classNo) {
   ];
 }
 
+/// ── English সাজানো (akter preview v2, ২০২৬-১২-২৫) ──
+/// Preview-র section/topic তালিকা এক জায়গায়: Subject shelf-এ
+/// Seen/Unseen box-এর নিচে (1st Paper) আর English 2nd /
+/// Admission English-এ এই section-গুলোই দেখায়। Topic-এ tap
+/// করলে ওই topic-এর প্রশ্নের তালিকা খোলে — chapter filter
+/// [resolveEnglishTopicChapter] দিয়ে আসল stored chapter
+/// নামের সঙ্গে মিলিয়ে নেওয়া হয়, না মিললে topic-এর নিজের
+/// chapter নামেই খোলে (সৎ খালি অবস্থা, ভুয়া প্রশ্ন নয়)।
+class EnglishTopic {
+  const EnglishTopic(
+    this.title, {
+    this.subtitle = '',
+    this.marks = '',
+    this.chapter = '',
+    this.keywords = const <String>[],
+  });
+  final String title;
+  final String subtitle;
+  final String marks;
+
+  /// প্রশ্ন খোলার chapter filter (ফাঁকা হলে title-ই)।
+  final String chapter;
+
+  /// Stored chapter নাম খুঁজতে keyword (taxonomy তালিকায়)।
+  final List<String> keywords;
+  String get chapterFilter => chapter.isEmpty ? title : chapter;
+}
+
+class EnglishSection {
+  const EnglishSection(this.title, this.topics, {this.peach = false});
+  final String title;
+  final List<EnglishTopic> topics;
+
+  /// Preview-র peach (Writing) ভাগ — রঙ আলাদা।
+  final bool peach;
+}
+
+bool _isEnglishSubjectName(String subject) {
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  return sub == 'english' ||
+      sub == 'ইংরেজি' ||
+      sub.startsWith('english ') ||
+      sub.contains('ইংরেজি ১ম') ||
+      sub.contains('ইংরেজি ২য়');
+}
+
+bool isEnglishFirstPaperName(int classNo, String subject) {
+  if (!const <int>[6, 7, 8, 9, 11].contains(normalizeClassNo(classNo))) {
+    return false;
+  }
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  return sub == 'english 1st paper' ||
+      sub == 'english first paper' ||
+      sub.contains('ইংরেজি ১ম') ||
+      sub.contains('english ১ম');
+}
+
+bool isEnglishSecondPaperName(int classNo, String subject) {
+  if (!const <int>[6, 7, 8, 9, 11].contains(normalizeClassNo(classNo))) {
+    return false;
+  }
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  return sub == 'english 2nd paper' ||
+      sub == 'english second paper' ||
+      sub.contains('ইংরেজি ২য়') ||
+      sub.contains('english ২য়');
+}
+
+/// Admission English (class 13, subject শুধু 'English'):
+/// আলাদা 1st/2nd paper নেই — Admission Grammar + Vocabulary।
+bool isAdmissionEnglish(int classNo, String subject) =>
+    normalizeClassNo(classNo) == 13 && _isEnglishSubjectName(subject);
+
+const List<EnglishTopic> _admissionGrammarTopics = <EnglishTopic>[
+  EnglishTopic('Parts of Speech', keywords: <String>['parts of speech']),
+  EnglishTopic('Noun · Number · Gender',
+      chapter: 'Noun', keywords: <String>['noun', 'number', 'gender']),
+  EnglishTopic('Pronoun', keywords: <String>['pronoun']),
+  EnglishTopic('Verb · Tense · Right Form of Verb',
+      chapter: 'Right Form of Verb',
+      keywords: <String>['right form of verb', 'tense', 'verb']),
+  EnglishTopic('Adverb · Adjective',
+      chapter: 'Adjective', keywords: <String>['adjective', 'adverb']),
+  EnglishTopic('Prepositions',
+      chapter: 'Preposition', keywords: <String>['preposition']),
+  EnglishTopic('Conjunction', keywords: <String>['conjunction']),
+  EnglishTopic('Clause & Phrase · Sentence',
+      chapter: 'Phrase, Clause & Idioms',
+      keywords: <String>['clause', 'phrase']),
+  EnglishTopic('Voice · Narration',
+      chapter: 'Narration', keywords: <String>['narration', 'voice']),
+  EnglishTopic('Conditional Sentence',
+      chapter: 'Conditional', keywords: <String>['conditional']),
+  EnglishTopic('Article',
+      chapter: 'Articles', keywords: <String>['article']),
+  EnglishTopic('Tag Question', keywords: <String>['tag question']),
+  EnglishTopic('Punctuation', keywords: <String>['punctuation']),
+  EnglishTopic('Framing WH Question',
+      chapter: 'WH Question', keywords: <String>['wh question', 'framing']),
+  EnglishTopic('Sentence Correction · Pin-Point Error',
+      chapter: 'Correction',
+      keywords: <String>['correction', 'pin-point', 'common mistake']),
+  EnglishTopic('Correct Spelling',
+      chapter: 'Spelling', keywords: <String>['spelling']),
+  EnglishTopic('Degree · Transformation of Sentence',
+      chapter: 'Transformation of Sentence',
+      keywords: <String>['transformation', 'degree']),
+  EnglishTopic('Embedded Question',
+      keywords: <String>['embedded question']),
+  EnglishTopic('Parallelism · Redundancy · Inversion',
+      keywords: <String>['parallelism', 'redundancy', 'inversion']),
+  EnglishTopic('Modal Auxiliaries',
+      chapter: 'Modal', keywords: <String>['modal']),
+  EnglishTopic('Completing Sentence · Fill in the Blanks',
+      chapter: 'Completing Sentence',
+      keywords: <String>['completing sentence', 'fill in the blank']),
+  EnglishTopic('Group Verb', keywords: <String>['group verb']),
+  EnglishTopic('Comprehension', keywords: <String>['comprehension']),
+  EnglishTopic('Dangling Modifier · Miscellaneous',
+      chapter: 'Modifiers',
+      keywords: <String>['dangling', 'modifier', 'miscellaneous']),
+];
+
+const List<EnglishTopic> _admissionVocabularyTopics = <EnglishTopic>[
+  EnglishTopic('Synonym & Antonym',
+      chapter: 'Vocabulary', keywords: <String>['synonym', 'antonym']),
+  EnglishTopic('Correct Spelling',
+      chapter: 'Spelling', keywords: <String>['spelling']),
+  EnglishTopic('Group Verb', keywords: <String>['group verb']),
+  EnglishTopic('Phrase & Idioms',
+      chapter: 'Translation & Idioms',
+      keywords: <String>['idiom', 'phrase']),
+  EnglishTopic('One-Word Substitution',
+      keywords: <String>['one-word', 'one word substitution']),
+  EnglishTopic('Appropriate Preposition',
+      chapter: 'Preposition',
+      keywords: <String>['appropriate preposition', 'preposition']),
+  EnglishTopic('Analogy', keywords: <String>['analogy']),
+  EnglishTopic('Translation and Proverb',
+      chapter: 'Translation & Idioms',
+      keywords: <String>['translation', 'proverb']),
+];
+
+List<EnglishSection> _grammar68Sections(List<EnglishTopic> writing) =>
+    <EnglishSection>[
+      const EnglishSection('Unit 1 — Grammar', <EnglishTopic>[
+        EnglishTopic('Fill in the Blanks with Clues',
+            keywords: <String>['with clues', 'gap filling with clues']),
+        EnglishTopic('Fill in the Blanks without Clues',
+            keywords: <String>['without clues', 'gap filling without']),
+        EnglishTopic('Substitution Table',
+            keywords: <String>['substitution table']),
+        EnglishTopic('Right Form of Verbs',
+            keywords: <String>['right form of verb']),
+        EnglishTopic('Changing Sentences',
+            keywords: <String>['changing sentence', 'transformation']),
+        EnglishTopic('Capitalization & Punctuation',
+            keywords: <String>[
+              'capitalization',
+              'capitalisation',
+              'punctuation'
+            ]),
+        EnglishTopic('Suffix & Prefix',
+            keywords: <String>['suffix', 'prefix']),
+      ]),
+      EnglishSection('Unit 2 — Writing', writing, peach: true),
+    ];
+
+/// Preview অনুযায়ী section তালিকা। Class 1–5 (একটাই English,
+/// Unit passage + unit তালিকা) আর Class 7–8 English 1st
+/// (textbook Unit অধ্যায় তালিকা) — এদের আলাদা section নেই,
+/// shelf-এর unit/chapter তালিকাই preview-র সাজ।
+List<EnglishSection> englishSectionsFor(int classNo, String subject) {
+  final int c = normalizeClassNo(classNo);
+  if (isAdmissionEnglish(c, subject)) {
+    return const <EnglishSection>[
+      EnglishSection('Admission Grammar — MCQ', _admissionGrammarTopics),
+      EnglishSection('Admission Vocabulary — MCQ', _admissionVocabularyTopics,
+          peach: true),
+    ];
+  }
+  if (isEnglishFirstPaperName(c, subject)) {
+    if (c == 6) {
+      return const <EnglishSection>[
+        EnglishSection('Matching & Re-arrange', <EnglishTopic>[
+          EnglishTopic('Matching', keywords: <String>['matching']),
+          EnglishTopic('Re-arranging',
+              chapter: 'Rearranging',
+              keywords: <String>['re-arrang', 'rearrang']),
+        ]),
+        EnglishSection('Writing', <EnglishTopic>[
+          EnglishTopic('Completing Story',
+              keywords: <String>['completing story', 'complete the story']),
+          EnglishTopic('Dialogue Writing',
+              chapter: 'Dialogue', keywords: <String>['dialogue']),
+          EnglishTopic('Writing Paragraph',
+              chapter: 'Paragraph', keywords: <String>['paragraph']),
+        ], peach: true),
+        EnglishSection('Textbook Lessons', <EnglishTopic>[
+          EnglishTopic('Lesson 1 – 33',
+              subtitle: 'বইয়ের lesson অনুযায়ী passage + প্রশ্ন',
+              chapter: 'Lesson',
+              keywords: <String>['lesson']),
+        ]),
+      ];
+    }
+    if (c == 9) {
+      return const <EnglishSection>[
+        // SSC pattern order (marks table): Q6 Matching,
+        // Q7 Re-arranging, Q8 Poems, Q9 Stories, তারপর
+        // Written Q10 Completing Story, Q11 Dialogue।
+        EnglishSection('Cloze Test & Rearranging', <EnglishTopic>[
+          EnglishTopic('Matching',
+              marks: 'Q6 · 5', keywords: <String>['matching']),
+          EnglishTopic('Rearrangement',
+              marks: 'Q7 · 8',
+              chapter: 'Rearranging',
+              keywords: <String>['rearrang', 're-arrang']),
+          EnglishTopic('Fill in the Blanks with Clues',
+              chapter: 'Cloze Test with Clues',
+              keywords: <String>['cloze', 'with clues']),
+          EnglishTopic('Fill in the Blanks without Clues',
+              chapter: 'Cloze Test without Clues',
+              keywords: <String>['cloze', 'without clues']),
+          EnglishTopic('Answering Questions from Poems',
+              marks: 'Q8 · 10',
+              chapter: 'Poems',
+              keywords: <String>['poem']),
+          EnglishTopic('Answering Questions from Stories',
+              marks: 'Q9 · 10',
+              chapter: 'Stories',
+              keywords: <String>['stories', 'story']),
+        ]),
+        EnglishSection('Written', <EnglishTopic>[
+          EnglishTopic('Completing Story',
+              marks: 'Q10 · 15',
+              keywords: <String>['completing story', 'complete the story']),
+          EnglishTopic('Dialogue',
+              marks: 'Q11 · 15', keywords: <String>['dialogue']),
+          EnglishTopic('Letter / E-mail',
+              chapter: 'Letter',
+              keywords: <String>['letter', 'e-mail', 'email']),
+          EnglishTopic('Paragraph', keywords: <String>['paragraph']),
+          EnglishTopic('Graph / Chart',
+              chapter: 'Graph', keywords: <String>['graph', 'chart']),
+        ], peach: true),
+      ];
+    }
+    if (c == 11) {
+      return const <EnglishSection>[
+        EnglishSection('Cloze Test & Rearranging', <EnglishTopic>[
+          EnglishTopic('Rearrangement',
+              chapter: 'Part B: Rearranging Sentences',
+              keywords: <String>['rearrang']),
+          EnglishTopic('Fill in the Blanks with Clues',
+              chapter: 'Part B: Cloze Test with Clues',
+              keywords: <String>['cloze test with clues']),
+          EnglishTopic('Fill in the Blanks without Clues',
+              chapter: 'Part B: Cloze Test without Clues',
+              keywords: <String>['cloze test without clues']),
+        ]),
+        EnglishSection('Writing Part', <EnglishTopic>[
+          EnglishTopic('Paragraph',
+              chapter: 'Writing Paragraph',
+              keywords: <String>['paragraph']),
+          EnglishTopic('Completing Story',
+              keywords: <String>['completing story', 'complete the story']),
+          EnglishTopic('E-mail',
+              keywords: <String>['e-mail', 'email']),
+          EnglishTopic('Report', keywords: <String>['report']),
+          EnglishTopic('Theme Writing',
+              chapter: 'Theme', keywords: <String>['theme']),
+          EnglishTopic('Summarize',
+              chapter: 'Summary', keywords: <String>['summar']),
+          EnglishTopic('Letter',
+              chapter: 'Writing Formal Letter',
+              keywords: <String>['formal letter', 'letter']),
+          EnglishTopic('Informal Letter',
+              chapter: 'Writing Informal Letter (Part C)',
+              keywords: <String>['informal letter']),
+          EnglishTopic('Graph / Chart',
+              chapter: 'Analysing Graph/Chart/Map (Part C)',
+              keywords: <String>['graph', 'chart']),
+          EnglishTopic('Appreciating Short Story / Poem',
+              chapter: 'Appreciating Short Story/Poem (Part C)',
+              keywords: <String>['appreciating', 'short story', 'poem']),
+        ], peach: true),
+      ];
+    }
+    return const <EnglishSection>[]; // Class 7–8: textbook Unit তালিকা
+  }
+  if (isEnglishSecondPaperName(c, subject)) {
+    if (c == 6) {
+      return _grammar68Sections(const <EnglishTopic>[
+        EnglishTopic('Letters and E-mails',
+            chapter: 'Letter',
+            keywords: <String>['letter', 'e-mail', 'email']),
+        EnglishTopic('Writing Composition',
+            chapter: 'Composition', keywords: <String>['composition']),
+      ]);
+    }
+    if (c == 7 || c == 8) {
+      return _grammar68Sections(const <EnglishTopic>[
+        EnglishTopic('Letter',
+            chapter: 'Letter writing', keywords: <String>['letter']),
+        EnglishTopic('E-mail',
+            chapter: 'Writing email',
+            keywords: <String>['e-mail', 'email']),
+        EnglishTopic('Composition',
+            chapter: 'Developing Composition',
+            keywords: <String>['composition']),
+      ]);
+    }
+    if (c == 9) {
+      return const <EnglishSection>[
+        EnglishSection('Grammar (SSC Syllabus)', <EnglishTopic>[
+          EnglishTopic('Preposition', keywords: <String>['preposition']),
+          EnglishTopic('Sentences',
+              chapter: 'Sentences', keywords: <String>['sentence']),
+          EnglishTopic('Fill in the Blanks',
+              keywords: <String>['fill in the blank', 'gap filling']),
+          EnglishTopic('Right Form of Verbs',
+              keywords: <String>['right form of verb']),
+          EnglishTopic('Narration',
+              keywords: <String>['narration', 'narrative', 'speech']),
+          EnglishTopic('Changing Sentence',
+              chapter: 'Changing Sentences',
+              keywords: <String>[
+                'changing sentence',
+                'transformation of sentence'
+              ]),
+          EnglishTopic('Suffix and Prefix',
+              chapter: 'Suffix & Prefix',
+              keywords: <String>['suffix', 'prefix']),
+          EnglishTopic('Tag Question',
+              chapter: 'Tag Questions', keywords: <String>['tag question']),
+          EnglishTopic('Use of Connectors',
+              chapter: 'Connectors', keywords: <String>['connector']),
+          EnglishTopic('Capitalization & Punctuation',
+              keywords: <String>[
+                'capitalization',
+                'capitalisation',
+                'punctuation'
+              ]),
+          EnglishTopic('Completing Sentence',
+              keywords: <String>['completing sentence']),
+          EnglishTopic('Matching', keywords: <String>['matching']),
+        ]),
+        EnglishSection('Written / Composition', <EnglishTopic>[
+          EnglishTopic('Paragraph Writing',
+              chapter: 'Paragraph', keywords: <String>['paragraph']),
+          EnglishTopic('Formal Letter / Email',
+              chapter: 'Formal Letter',
+              keywords: <String>['formal letter', 'letter', 'email']),
+          EnglishTopic('Dialogue Writing',
+              chapter: 'Dialogue', keywords: <String>['dialogue']),
+          EnglishTopic('Completing Story',
+              keywords: <String>['completing story', 'complete the story']),
+          EnglishTopic('Composition', keywords: <String>['composition']),
+        ], peach: true),
+      ];
+    }
+    if (c == 11) {
+      return const <EnglishSection>[
+        EnglishSection('Admission Grammar — MCQ', _admissionGrammarTopics),
+        EnglishSection(
+            'Admission Vocabulary — MCQ', _admissionVocabularyTopics,
+            peach: true),
+        EnglishSection(
+            'Board Exam Grammar — Part A · 60 marks', <EnglishTopic>[
+          EnglishTopic('Q1 Articles',
+              subtitle: 'Gap filling without clues',
+              marks: '0.5×10=5',
+              chapter:
+                  'Question No 1: Gap Filling Activities by Using Articles',
+              keywords: <String>['question no 1', 'articles']),
+          EnglishTopic('Q2 Prepositions',
+              subtitle: 'Gap filling without clues',
+              marks: '0.5×10=5',
+              chapter:
+                  'Question No 2: Gap Filling Activities by Using Suitable Prepositions',
+              keywords: <String>['question no 2', 'preposition']),
+          EnglishTopic('Q3 Special Phrases',
+              subtitle: 'was born · would rather · let alone…',
+              marks: '0.5×10=5',
+              chapter:
+                  'Question No 3: Gap Filling with Clues by Using Some Special Phrases/Words',
+              keywords: <String>['question no 3', 'special phrase']),
+          EnglishTopic('Q4 Completing Sentences',
+              subtitle: 'suitable clauses / phrases',
+              marks: '0.5×10=5',
+              chapter: 'Question No 4: Completing Sentences',
+              keywords: <String>['question no 4', 'completing sentence']),
+          EnglishTopic('Q5 Right Form of Verbs',
+              subtitle: 'subject ও context অনুযায়ী',
+              marks: '0.5×10=5',
+              chapter:
+                  'Question No 5: Filling in the Gaps by Using Right Form of Verbs',
+              keywords: <String>['question no 5', 'right form of verb']),
+          EnglishTopic('Q6 Changing Sentences',
+              subtitle: 'simple/complex/compound/voice/degree',
+              marks: '1×5=5',
+              chapter: 'Question No 6: Changing Sentences',
+              keywords: <String>['question no 6', 'changing sentence']),
+          EnglishTopic('Q7 Narration',
+              subtitle: 'direct → indirect',
+              marks: '5',
+              chapter: 'Question No 7: Changing Narrative Style',
+              keywords: <String>['question no 7', 'narrative', 'narration']),
+          EnglishTopic('Q8 Pronoun Reference',
+              subtitle: 'unclear pronoun ঠিক করা',
+              marks: '1×5=5',
+              chapter:
+                  'Question No 8: Pronoun Reference/Pronoun Agreement',
+              keywords: <String>['question no 8', 'pronoun reference']),
+          EnglishTopic('Q9 Modifiers',
+              subtitle: 'pre-modify / post-modify',
+              marks: '0.5×10=5',
+              chapter: 'Question No 9: Use of Modifiers',
+              keywords: <String>['question no 9', 'modifier']),
+          EnglishTopic('Q10 Connectors',
+              subtitle: 'sentence connectors',
+              marks: '0.5×10=5',
+              chapter: 'Question No 10: Use of Sentence Connectors',
+              keywords: <String>['question no 10', 'connector']),
+          EnglishTopic('Q11 Synonym / Antonym',
+              subtitle: 'passage থেকে',
+              marks: '0.5×10=5',
+              chapter: 'Question No 11: Use of Synonym and Antonym',
+              keywords: <String>['question no 11', 'synonym']),
+          EnglishTopic('Q12 Punctuation',
+              subtitle: 'ভুল ঠিক করে আবার লেখা',
+              marks: '0.5×10=5',
+              chapter: 'Question No 12: Punctuation',
+              keywords: <String>['question no 12', 'punctuation']),
+        ]),
+        EnglishSection(
+            'Writing / Composition — Part B · 40 marks', <EnglishTopic>[
+          EnglishTopic('Q13 Application / Formal Letter',
+              marks: '8',
+              chapter: 'Question No 13: Writing Formal Letter',
+              keywords: <String>['question no 13', 'formal letter']),
+          EnglishTopic('Q14 Report Writing',
+              marks: '8',
+              chapter: 'Report Writing',
+              keywords: <String>['report writing', 'report']),
+          EnglishTopic('Q15 Paragraph Writing',
+              subtitle: '150 words',
+              marks: '10',
+              chapter: 'Paragraph Writing',
+              keywords: <String>['paragraph']),
+          EnglishTopic('Q16 Composition',
+              subtitle: '200 words',
+              marks: '14',
+              chapter: 'Composition',
+              keywords: <String>['composition']),
+        ], peach: true),
+      ];
+    }
+  }
+  return const <EnglishSection>[];
+}
+
+/// Topic tap-এ কোন chapter filter খুলবে: taxonomy/cache-এ
+/// জানা আসল chapter নাম থাকলে সেটাই (server chapter filter
+/// prefix মেলায় — 'Preposition' দিয়ে 'Question No 2: …
+/// Prepositions' আসে না), না থাকলে topic-এর নিজের নাম।
+/// শুধু জানা তালিকা scan হয়, প্রশ্ন load হয় না।
+String resolveEnglishTopicChapter(
+    EnglishTopic topic, List<String> availableChapters) {
+  final String want = topic.chapterFilter.trim();
+  String? exact;
+  String? prefix;
+  for (final String ch in availableChapters) {
+    if (ch.trim().toLowerCase() == want.toLowerCase()) {
+      exact = ch;
+      break;
+    }
+    if (prefix == null && chapterMatches(ch, want)) prefix = ch;
+  }
+  if (exact != null) return exact;
+  if (prefix != null) return prefix;
+  final List<String> kws = <String>[
+    ...topic.keywords,
+    want.toLowerCase(),
+  ].where((String k) => k.trim().length >= 4).toList();
+  String? best;
+  int bestScore = 0;
+  for (final String ch in availableChapters) {
+    final String low = ch.toLowerCase();
+    int score = 0;
+    for (final String kw in kws) {
+      if (low.contains(kw.trim().toLowerCase())) {
+        score += kw.trim().length;
+      }
+    }
+    if (score > bestScore ||
+        (score == bestScore &&
+            score > 0 &&
+            best != null &&
+            ch.length < best.length)) {
+      best = ch;
+      bestScore = score;
+    }
+  }
+  return best ?? want;
+}
+
+/// Passage pack load fail-এর সৎ কারণ + ছোট code (akter
+/// ২০২৬-১২-২৫ screenshot: সব fail-এ একই "not uploaded /
+/// no internet" — কোনটা সত্য বোঝা যেত না)। ফেরত:
+/// (code, বাংলা বার্তা, English বার্তা)।
+(String, String, String) passagePackErrorInfo(Object error) {
+  final String msg = error.toString();
+  final String low = msg.toLowerCase();
+  if (msg.contains('DL-HTTP-404') ||
+      msg.contains('pack download 404') ||
+      low.contains('not found')) {
+    return (
+      'P404',
+      'Passage pack এখনো server-এ ওঠেনি (P404) — পরিচালনা → File storage-এ Merge OFF দিয়ে passage JSON upload করলেই আসবে।',
+      'Passage pack is not on the server yet (P404) — upload the passage JSON in Management → File storage with Merge OFF.'
+    );
+  }
+  if (msg.contains('DL-NET') ||
+      low.contains('socket') ||
+      low.contains('timeout') ||
+      low.contains('network') ||
+      low.contains('connection')) {
+    return (
+      'PNET',
+      'ইন্টারনেটে passage download হয়নি (PNET) — net দেখে আবার চেষ্টা করো।',
+      'Passages could not download (PNET) — check internet and retry.'
+    );
+  }
+  if (msg.contains('DL-EMPTY') ||
+      msg.contains('DL-VERIFY') ||
+      low.contains('empty')) {
+    return (
+      'PEMPTY',
+      'Passage pack ফাঁকা/ভাঙা এসেছে (PEMPTY) — ঠিক JSON আবার upload করতে হবে।',
+      'The passage pack arrived empty/broken (PEMPTY) — the JSON needs re-uploading.'
+    );
+  }
+  if (msg.contains('DL-HTTP-')) {
+    final String code =
+        'P${msg.substring(msg.indexOf('DL-HTTP-') + 8).split(RegExp(r'[^0-9]')).first}';
+    return (
+      code,
+      'Server passage দিল না ($code) — একটু পরে আবার চেষ্টা করো।',
+      'The server refused the passage pack ($code) — try again shortly.'
+    );
+  }
+  return (
+    'PERR',
+    'Passage load হয়নি (PERR) — আবার চেষ্টা করো; বারবার হলে code-টা জানাও।',
+    'Passages did not load (PERR) — retry; if it repeats, report the code.'
+  );
+}
+
 /// নবম ও দশম শ্রেণির গণিত বইয়ের আসল অধ্যায় (১৭টি)।
 const List<String> mathChapters910 = <String>[
   'অধ্যায় ১: বাস্তব সংখ্যা',

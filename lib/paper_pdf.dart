@@ -254,7 +254,10 @@ double paperPreviewScale({
   return fit.clamp(0.05, 2.0) * zoom;
 }
 
-/// কাগজের মাঝখানে হালকা Examelia watermark।
+/// কাগজের মাঝখানে Examelia watermark: print-এর পরেও
+/// একটু গাঢ়/দৃশ্যমান (akter, ২০২৬-১২-২৫: alpha 0.08
+/// ছাপায় প্রায় দেখাই যেত না, এখন 0.14 — তবু হালকা,
+/// লেখা পড়তে বাধা নয়)।
 Widget paperWatermark(String text) {
   return Center(
     child: Transform.rotate(
@@ -264,7 +267,7 @@ Widget paperWatermark(String text) {
         style: TextStyle(
           fontSize: 72,
           fontWeight: FontWeight.w900,
-          color: const Color(0xFF0E7569).withValues(alpha: 0.08),
+          color: const Color(0xFF0E7569).withValues(alpha: 0.14),
           letterSpacing: 4,
         ),
       ),

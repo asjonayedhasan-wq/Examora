@@ -114,6 +114,7 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
         e.markNeedsBuild();
         e.visitChildElements(walk);
       }
+
       (context as Element).visitChildElements(walk);
     });
   }
@@ -240,7 +241,10 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               data: mq.copyWith(
                 textScaler: TextScaler.linear(Store.instance.fontScale),
               ),
-              child: child ?? const SizedBox.shrink(),
+              child: _WebZoomCentre(
+                background: pal.bg,
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
           home: AnimatedBuilder(
@@ -261,14 +265,12 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               // শুরু হয় (আগের user-এর অবস্থা থাকে না)।
               return Stack(
                 children: <Widget>[
-                  if (_shellMounted)
-                    Shell(key: ValueKey<int>(auth.shellEpoch)),
+                  if (_shellMounted) Shell(key: ValueKey<int>(auth.shellEpoch)),
                   if (!showShell)
                     Positioned.fill(
                       child: switch (auth.phase) {
                         AuthPhase.loading => const AuthLoadingScreen(),
-                        AuthPhase.setupNeeded =>
-                          const SetupNeededScreen(),
+                        AuthPhase.setupNeeded => const SetupNeededScreen(),
                         AuthPhase.signedOut => const AuthScreen(),
                         AuthPhase.needsProfileSetup =>
                           const ProfileSetupScreen(),
@@ -281,6 +283,85 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
           ),
         );
       },
+    );
+  }
+}
+
+/// Web zoom-এ interface মাঝখানে, একই অনুপাতে (akter,
+/// ২০২৬-১২-২৫): browser zoom out করলে layout viewport
+/// চওড়া হয়ে AppBar/action/তালিকা কোণায় ছড়িয়ে যেত, zoom
+/// in-এ একদিকে সরে যেত। এখন ঢোকার সময়ের প্রস্থই (normal
+/// entry size, ছোট নয়) layout প্রস্থ থাকে — zoom out-এ
+/// পুরো interface অনুপাতে ছোট হয়ে মাঝখানে, zoom in-এ বড়
+/// হয়ে মাঝখান থেকে শুরু (দরকারে পাশে scroll করে দেখা
+/// যায়)। Window resize (zoom নয়, devicePixelRatio একই)
+/// হলে আগের মতোই responsive — নতুন প্রস্থই base হয়।
+/// Mobile app-এ কোনো বদল নেই।
+class _WebZoomCentre extends StatefulWidget {
+  const _WebZoomCentre({required this.background, required this.child});
+  final Color background;
+  final Widget child;
+  @override
+  State<_WebZoomCentre> createState() => _WebZoomCentreState();
+}
+
+class _WebZoomCentreState extends State<_WebZoomCentre> {
+  double? _baseWidth;
+  double? _baseRatio;
+  double _lastZoom = 1;
+  final ScrollController _pan = ScrollController();
+
+  @override
+  void dispose() {
+    _pan.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kIsWeb) return widget.child;
+    final MediaQueryData mq = MediaQuery.of(context);
+    final double viewportWidth = mq.size.width;
+    final double ratio = mq.devicePixelRatio;
+    if (viewportWidth <= 0 || ratio <= 0) return widget.child;
+    if (_baseWidth == null || _baseRatio == null) {
+      _baseWidth = viewportWidth;
+      _baseRatio = ratio;
+    }
+    final double zoom = ratio / _baseRatio!;
+    if ((zoom - 1).abs() < 0.01) {
+      // Zoom নেই: window resize/rotate-এ responsive আগের মতো।
+      _baseWidth = viewportWidth;
+      _baseRatio = ratio;
+    }
+    final double contentWidth = _baseWidth!;
+    if ((zoom - _lastZoom).abs() > 0.01) {
+      _lastZoom = zoom;
+      // Zoom বদলালেই মাঝখানে ফেরত: কোণায় আটকে থাকবে না।
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_pan.hasClients) {
+          final double max = _pan.position.maxScrollExtent;
+          if (max > 0) _pan.jumpTo(max / 2);
+        }
+      });
+    }
+    final Widget centred = MediaQuery(
+      data: mq.copyWith(size: Size(contentWidth, mq.size.height)),
+      child: SizedBox(width: contentWidth, child: widget.child),
+    );
+    if (contentWidth <= viewportWidth + 0.5) {
+      return ColoredBox(
+        color: widget.background,
+        child: Center(child: centred),
+      );
+    }
+    return ColoredBox(
+      color: widget.background,
+      child: SingleChildScrollView(
+        controller: _pan,
+        scrollDirection: Axis.horizontal,
+        child: centred,
+      ),
     );
   }
 }
@@ -431,8 +512,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       // পুরোপুরি exit: পরেরবার Home থেকেই শুরু হবে।
       unawaited(() async {
         try {
-          final SharedPreferences prefs =
-              await SharedPreferences.getInstance();
+          final SharedPreferences prefs = await SharedPreferences.getInstance();
           await prefs.remove(_navKey);
         } catch (_) {}
       }());
@@ -589,10 +669,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           index: _tab,
           children: <Widget>[
             HomeTab(),
-            if (_visitedTabs.contains(1))
-              SetTab()
-            else
-              const SizedBox.shrink(),
+            if (_visitedTabs.contains(1)) SetTab() else const SizedBox.shrink(),
             if (_visitedTabs.contains(2))
               PracticeTab()
             else
@@ -720,7 +797,6 @@ Future<int> _checkUpdateOnce() async {
     _updateChecking = false;
   }
 }
-
 
 /// Hamburger "Check for update" (akter, 2026-12-25): automatic
 /// popup কোনো কারণে না এলে এখান থেকে জোর করে নতুন check —

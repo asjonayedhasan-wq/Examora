@@ -101,8 +101,25 @@ String formulaPackPath(int classNo, String subject) =>
 /// Passage pack (English 1st, Class 6–HSC): সূত্রের একই file-storage bucket-এ
 /// আলাদা passages/ folder — নতুন bucket/SQL লাগে না, author policy-ও
 /// একই। Path: passages/<classNo>/<slug>.json
+/// English বিষয়ের একটাই slug: 'English 1st Paper' আর
+/// 'ইংরেজি ১ম পত্র' দুই নামেই একই pack path — নাহলে upload
+/// এক path-এ, download অন্য path-এ গিয়ে 404 (akter
+/// ২০২৬-১২-২৫ Seen/Unseen load না হওয়া)। Class-ও normalize:
+/// HSC 12 দিয়ে খুললেও pack passages/11/-তেই থাকে।
+String englishPackSlug(String subject) {
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  if (sub.contains('1st') || sub.contains('১ম') || sub.contains('first')) {
+    return 'english-1st-paper';
+  }
+  if (sub.contains('2nd') || sub.contains('২য়') || sub.contains('second')) {
+    return 'english-2nd-paper';
+  }
+  if (sub == 'english' || sub == 'ইংরেজি') return 'english';
+  return storageSlugForSubject(subject);
+}
+
 String passagePackPath(int classNo, String subject) =>
-    'passages/$classNo/${storageSlugForSubject(subject)}.json';
+    'passages/${normalizeClassNo(classNo)}/${englishPackSlug(subject)}.json';
 
 /// Grammar rules pack (akter, ২০২৬-১২-২৫): SSC/HSC/Admission
 /// English grammar-এর নিয়ম+example, প্রশ্নের আগে hide/show।
@@ -114,7 +131,7 @@ String passagePackPath(int classNo, String subject) =>
 /// "example":...,"note":...}]}]}
 String grammarRulesPackPath(int classNo, String subject) =>
     'grammar/${normalizeClassNo(classNo)}/'
-    '${storageSlugForSubject(canonicalSubject(subject))}.json';
+    '${englishPackSlug(subject)}.json';
 
 /// CQ উত্তর pack (akter, ২০২৬-১২-২২): শুধু সৃজনশীলের পূর্ণ
 /// উত্তর file storage-এ, সেখান থেকে load হবে — database-এ
@@ -2807,6 +2824,7 @@ class AuthController extends ChangeNotifier {
           .toList();
       final List<String> subjects = _subjectVariants(subject);
       Map<String, int> counts = <String, int>{};
+      bool rpcOk = false;
       try {
         final dynamic res = await _db.rpc<dynamic>(
           'examelia_chapter_taxonomy',
@@ -2816,6 +2834,7 @@ class AuthController extends ChangeNotifier {
           },
         ).timeout(const Duration(seconds: 15));
         if (res is List<dynamic>) {
+          rpcOk = true;
           for (final dynamic r in res) {
             if (r is! Map) continue;
             final String ch = '${r['chapter'] ?? ''}'.trim();
@@ -2827,11 +2846,13 @@ class AuthController extends ChangeNotifier {
       } catch (_) {
         counts = <String, int>{};
       }
-      if (counts.isEmpty) {
-        // Direct fallback: শুধু chapter column, page ধরে,
-        // সর্বোচ্চ 20000 row — পুরো প্রশ্ন নয়।
+      if (counts.isEmpty && !rpcOk) {
+        // Direct fallback শুধু RPC না থাকলেই (RPC চললে ফাঁকা
+        // মানেই সত্যিই chapter নেই — ২০ হাজার row scan করে
+        // chapter list দেরি করানো নয়, akter ২০২৬-১২-২৫)।
+        // শুধু chapter column, page ধরে, সর্বোচ্চ 5000 row।
         int offset = 0;
-        while (offset < 20000) {
+        while (offset < 5000) {
           final List<dynamic> rows = await _db
               .from('questions')
               .select('chapter')

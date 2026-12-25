@@ -79,6 +79,11 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
   /// ড্যাশবোর্ড টেবিলের সারি (Supabase থেকে live)।
   List<DashboardRow>? _dash;
+  // Class অনুযায়ী dashboard সারি cache: ExpansionTile বন্ধ
+  // থাকলেও children argument প্রতি build-এ ১১ ক্লাসের সব
+  // সারি আবার বানাত (dashboard scroll slow)।
+  List<DashboardRow>? _dashChildrenFor;
+  final Map<int, List<Widget>> _dashChildrenCache = <int, List<Widget>>{};
   bool _dashLoading = false;
   String? _dashError;
 
@@ -227,6 +232,18 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   /// এক ক্লাসের সব সারি: প্রত্যাশিত বিষয়/উৎস (data.dart অনুযায়ী) +
   /// database-এ থাকা অতিরিক্ত বিষয়/উৎস/বিভাগও সারি হয়ে আসে।
   List<Widget> _dashClassChildren(int classNo) {
+    if (!identical(_dashChildrenFor, _dash)) {
+      _dashChildrenFor = _dash;
+      _dashChildrenCache.clear();
+    }
+    final List<Widget>? hit = _dashChildrenCache[classNo];
+    if (hit != null) return hit;
+    final List<Widget> built = _buildDashClassChildren(classNo);
+    _dashChildrenCache[classNo] = built;
+    return built;
+  }
+
+  List<Widget> _buildDashClassChildren(int classNo) {
     // পুরনো সেভ করা dashboard-এ বিভাগ/বানান ভিন্ন থাকলেও
     // আসল সারির সঙ্গে মিলিয়ে নেওয়া (নাহলে সংখ্যা 'নেই' দেখায়)।
     final Map<String, DashboardRow> byKey = <String, DashboardRow>{};
@@ -1330,25 +1347,45 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(child: Text(_error!))
-              : ListView(
+              : ListView.builder(
                   padding: const EdgeInsets.all(16),
-                  children: <Widget>[
-                    Text(
-                      tr('Home-এর মতো filter করে বেছে নাও। অনিশ্চিত প্রশ্ন file storage-এ থাকে — তালিকা দেখতে ক্লাস+বিষয় বাছো। প্রশ্নে tap করে edit করো: Draft save = file-এই থাকবে, Publish confirm = main bank-এ যাবে।',
-                          'Filter like Home. Uncertain questions live in file storage — pick class+subject to list them. Tap to edit: Draft save keeps it in the file, Publish confirm moves it to the main bank.'),
-                      style: TextStyle(color: kMuted, height: 1.4),
-                    ),
-                    const SizedBox(height: 12),
-                    const SizedBox(height: 8),
-                    if (_rowsLoading && _rows.isEmpty)
-                      const Center(child: CircularProgressIndicator())
-                    else if (_rows.isEmpty)
-                      Center(
-                          child: Text(tr('এই filter-এ লুকানো প্রশ্ন নেই ✓',
-                              'No hidden questions in this filter ✓')))
-                    else ...<Widget>[
-                      for (final Map<String, dynamic> r in _rows)
-                        Card(
+                  // Lazy: ১০০টা করে row এলেও সব card একসঙ্গে নয়।
+                  itemCount: _rows.length + 2,
+                  itemBuilder: (BuildContext context, int i) {
+                    if (i == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: Text(
+                          tr('Home-এর মতো filter করে বেছে নাও। অনিশ্চিত প্রশ্ন file storage-এ থাকে — তালিকা দেখতে ক্লাস+বিষয় বাছো। প্রশ্নে tap করে edit করো: Draft save = file-এই থাকবে, Publish confirm = main bank-এ যাবে।',
+                              'Filter like Home. Uncertain questions live in file storage — pick class+subject to list them. Tap to edit: Draft save keeps it in the file, Publish confirm moves it to the main bank.'),
+                          style: TextStyle(color: kMuted, height: 1.4),
+                        ),
+                      );
+                    }
+                    if (i == _rows.length + 1) {
+                      if (_rowsLoading && _rows.isEmpty) {
+                        return const Center(
+                            child: CircularProgressIndicator());
+                      }
+                      if (_rows.isEmpty) {
+                        return Center(
+                            child: Text(tr('এই filter-এ লুকানো প্রশ্ন নেই ✓',
+                                'No hidden questions in this filter ✓')));
+                      }
+                      if (_more) {
+                        return Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: OutlinedButton(
+                            onPressed:
+                                _rowsLoading ? null : () => _loadRows(),
+                            child: Text(tr('আরো দেখাও', 'Show more')),
+                          ),
+                        );
+                      }
+                      return const SizedBox.shrink();
+                    }
+                    final Map<String, dynamic> r = _rows[i - 1];
+                    return Card(
                           child: ListTile(
                             leading: const Icon(Icons.edit_outlined),
                             title: Text((r['stem'] ?? '').toString(),
@@ -1375,17 +1412,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                               _loadFacets();
                             },
                           ),
-                        ),
-                      if (_more)
-                        Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: OutlinedButton(
-                            onPressed: _rowsLoading ? null : () => _loadRows(),
-                            child: Text(tr('আরো দেখাও', 'Show more')),
-                          ),
-                        ),
-                    ],
-                  ],
+                    );
+                  },
                 )),
     );
   }
@@ -1826,35 +1854,54 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
       ),
       body: _managementColumn(_loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : ListView.builder(
               padding: const EdgeInsets.all(14),
-              children: <Widget>[
-                TextField(
-                  controller: _search,
-                  decoration: InputDecoration(
-                    hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: IconButton(
-                        icon: const Icon(Icons.arrow_forward),
-                        onPressed: () => _loadRows(reset: true)),
-                  ),
-                  onSubmitted: (_) => _loadRows(reset: true),
-                ),
-                const SizedBox(height: 10),
-                if (_rowsLoading && _rows.isEmpty)
-                  const Center(child: CircularProgressIndicator())
-                else if (_rows.isEmpty)
-                  Center(
-                    child: Text(
-                      tr('এই filter-এ প্রশ্ন নেই।',
-                          'No questions in this filter.'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: kMuted),
+              // Lazy: ১০০টা করে row এলেও সব card একসঙ্গে নয়।
+              itemCount: _rows.length + 2,
+              itemBuilder: (BuildContext context, int i) {
+                if (i == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: TextField(
+                      controller: _search,
+                      decoration: InputDecoration(
+                        hintText: tr('প্রশ্ন খুঁজো…', 'Search questions…'),
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: IconButton(
+                            icon: const Icon(Icons.arrow_forward),
+                            onPressed: () => _loadRows(reset: true)),
+                      ),
+                      onSubmitted: (_) => _loadRows(reset: true),
                     ),
-                  )
-                else ...<Widget>[
-                  for (final Map<String, dynamic> r in _rows)
-                    Builder(builder: (BuildContext context) {
+                  );
+                }
+                if (i == _rows.length + 1) {
+                  if (_rowsLoading && _rows.isEmpty) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (_rows.isEmpty) {
+                    return Center(
+                      child: Text(
+                        tr('এই filter-এ প্রশ্ন নেই।',
+                            'No questions in this filter.'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: kMuted),
+                      ),
+                    );
+                  }
+                  if (_more) {
+                    return Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: OutlinedButton(
+                        onPressed: _rowsLoading ? null : () => _loadRows(),
+                        child: Text(tr('আরো দেখাও', 'Show more')),
+                      ),
+                    );
+                  }
+                  return const SizedBox.shrink();
+                }
+                final Map<String, dynamic> r = _rows[i - 1];
+                return Builder(builder: (BuildContext context) {
                       final bool published = r['is_published'] == true;
                       final bool deleted = r['is_deleted'] == true;
                       return Card(
@@ -1917,17 +1964,8 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                           ),
                         ),
                       );
-                    }),
-                  if (_more)
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: OutlinedButton(
-                        onPressed: _rowsLoading ? null : () => _loadRows(),
-                        child: Text(tr('আরো দেখাও', 'Show more')),
-                      ),
-                    ),
-                ],
-              ],
+                });
+              },
             )),
     );
   }
