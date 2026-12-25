@@ -216,6 +216,146 @@ class Question {
   }
 }
 
+
+// ---- উদ্দীপকভিত্তিক MCQ grouping (akter, ২০২৬-১২-২৫) ----
+// Data-তে আলাদা stimulus field নেই: প্রতিটা linked MCQ-র
+// stem-এই heading + উদ্দীপক + নিজের প্রশ্ন থাকে। একই
+// board/year/source/chapter-এর MCQ গুলো লম্বা common prefix
+// (heading+উদ্দীপক) ভাগ করলে সেগুলো এক group: উদ্দীপক একবার,
+// সব linked প্রশ্ন একসঙ্গে, কখনো আলাদা পেজে/তালিকায় নয়।
+
+class StimulusMcqGroup {
+  const StimulusMcqGroup({
+    required this.stimulus,
+    required this.questions,
+    required this.questionTexts,
+  });
+  final String stimulus;
+  final List<Question> questions;
+  final List<String> questionTexts;
+}
+
+final RegExp _stimulusHeadingRe = RegExp(
+    r'^\s*[^।:\n]{0,90}?(?:উদ্দীপক|অনুচ্ছেদ|চিত্র|গ্রাফ|সারণি|তথ্য)[^।:\n]{0,70}?উত্তর\s*দাও\s*[।:]?\s*');
+
+bool isStimulusMcq(Question q) =>
+    q.type == 'mcq' && _stimulusHeadingRe.hasMatch(q.stem.trim());
+
+String _normStem(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+int _commonPrefixLen(String a, String b) {
+  final int n = a.length < b.length ? a.length : b.length;
+  int i = 0;
+  while (i < n && a.codeUnitAt(i) == b.codeUnitAt(i)) {
+    i++;
+  }
+  return i;
+}
+
+/// তালিকাকে display item-এ ভাগ করে: সাধারণ প্রশ্ন যেমন আছে,
+/// উদ্দীপক group এক item হিসেবে প্রথম সদস্যের জায়গায় (বাকি
+/// সদস্য যেখানেই থাকুক টেনে একসঙ্গে আনা হয়)।
+List<Object> groupStimulusItems(List<Question> questions) {
+  final Map<String, List<int>> buckets = <String, List<int>>{};
+  for (int i = 0; i < questions.length; i++) {
+    final Question q = questions[i];
+    if (!isStimulusMcq(q)) continue;
+    final String scope =
+        '${q.classNo}|${q.subject}|${q.chapter}|${q.source}|${q.board}|${q.year}|${q.institution}';
+    final String norm = _normStem(q.stem);
+    final String head = norm.length > 60 ? norm.substring(0, 60) : norm;
+    buckets.putIfAbsent('$scope#$head', () => <int>[]).add(i);
+  }
+  final Map<int, StimulusMcqGroup> groupAt = <int, StimulusMcqGroup>{};
+  final Set<int> consumed = <int>{};
+  for (final List<int> idxs in buckets.values) {
+    if (idxs.length < 2) continue;
+    // Bucket-এর ভেতরে greedy cluster: প্রথম সদস্যের সঙ্গে
+    // লম্বা common prefix থাকলেই এক group।
+    final List<int> rest = List<int>.of(idxs);
+    while (rest.length >= 2) {
+      final int first = rest.first;
+      final String firstStem = questions[first].stem.trim();
+      final List<int> members = <int>[first];
+      int prefixLen = firstStem.length;
+      for (final int i in rest.skip(1)) {
+        final int c =
+            _commonPrefixLen(firstStem, questions[i].stem.trim());
+        if (c >= 70) {
+          members.add(i);
+          if (c < prefixLen) prefixLen = c;
+        }
+      }
+      if (members.length < 2) {
+        rest.removeAt(0);
+        continue;
+      }
+      // Prefix-টা বাক্য/লাইনের সীমানায় কাটো, যাতে উদ্দীপক
+      // অর্ধেক শব্দে না থামে আর প্রশ্নের অংশ উদ্দীপকে না ঢোকে।
+      String prefix = firstStem.substring(0, prefixLen);
+      final int cut = prefix.lastIndexOf(RegExp(r'[\n।]'));
+      if (cut >= 60) prefix = prefix.substring(0, cut + 1);
+      final String stimulus =
+          prefix.replaceFirst(_stimulusHeadingRe, '').trim();
+      final List<String> texts = <String>[];
+      bool ok = stimulus.length >= 30;
+      for (final int i in members) {
+        String tail = questions[i].stem.trim().substring(prefix.length).trim();
+        tail = tail.replaceFirst(
+            RegExp(r'^[০-৯0-9]{1,3}\s*[।.)]\s*'), '');
+        if (tail.isEmpty) ok = false;
+        texts.add(tail);
+      }
+      if (!ok) {
+        rest.removeAt(0);
+        continue;
+      }
+      groupAt[first] = StimulusMcqGroup(
+        stimulus: stimulus,
+        questions: <Question>[for (final int i in members) questions[i]],
+        questionTexts: texts,
+      );
+      consumed.addAll(members);
+      rest.removeWhere(members.contains);
+    }
+  }
+  if (groupAt.isEmpty) return List<Object>.of(questions);
+  final List<Object> out = <Object>[];
+  for (int i = 0; i < questions.length; i++) {
+    final StimulusMcqGroup? g = groupAt[i];
+    if (g != null) {
+      out.add(g);
+    } else if (!consumed.contains(i)) {
+      out.add(questions[i]);
+    }
+  }
+  return out;
+}
+
+/// Group-এর সব প্রশ্নসহ সমতল তালিকা (paper/Auto-র জন্য):
+/// সদস্যরা একসঙ্গে, প্রথম সদস্যের জায়গায়।
+List<Question> stimulusGroupedQuestions(List<Question> questions) =>
+    <Question>[
+      for (final Object item in groupStimulusItems(questions))
+        if (item is StimulusMcqGroup) ...item.questions else item as Question,
+    ];
+
+/// "উদ্দীপকটি পড়ে ৫ ও ৬ নম্বর প্রশ্নের উত্তর দাও" /
+/// "উদ্দীপকটি পড়ে ১০, ১১ ও ১২ নম্বর প্রশ্নের উত্তর দাও"।
+String stimulusHeading(List<int> numbers, {bool english = false}) {
+  if (english) {
+    final String list = numbers.length <= 2
+        ? numbers.join(' and ')
+        : '${numbers.sublist(0, numbers.length - 1).join(', ')} and ${numbers.last}';
+    return 'Read the stimulus and answer questions $list';
+  }
+  final List<String> bn = numbers.map(bnNum).toList();
+  final String list = bn.length <= 2
+      ? bn.join(' ও ')
+      : '${bn.sublist(0, bn.length - 1).join(', ')} ও ${bn.last}';
+  return 'উদ্দীপকটি পড়ে $list নম্বর প্রশ্নের উত্তর দাও';
+}
+
 class QuestionSet {
   QuestionSet({
     required this.id,
@@ -1193,6 +1333,7 @@ class Store extends ChangeNotifier {
         }
         currentPalette = paletteFor(themeName);
         _settingsLoaded = true;
+        _appearanceChanged();
         notifyListeners();
         return;
       }
@@ -1238,6 +1379,7 @@ class Store extends ChangeNotifier {
     } catch (_) {}
     currentPalette = paletteFor(themeName);
     _settingsLoaded = true;
+    _appearanceChanged();
     notifyListeners();
     // পুরনো prefs থেকে পড়া settings secure ফাইলে তুলে রাখো —
     // পরেরবার থেকে kill হলেও হারাবে না।
@@ -1311,6 +1453,13 @@ class Store extends ChangeNotifier {
   /// Marks (reaction/priority/star) বদলালে বাড়ে — কার্ডের marks সারি
   /// শুধু তখনই rebuild হয়, Store-এর যেকোনো notify-তে নয়।
   final ValueNotifier<int> marksVersion = ValueNotifier<int>(0);
+
+  /// শুধু theme/language/font বদলালে বাড়ে — root MaterialApp
+  /// শুধু এতেই rebuild হয়। আগে Store-এর যেকোনো notify-তে
+  /// (background sync/download/cache) পুরো app tree rebuild
+  /// হতো, চলমান Self Test-এর মাঝখানেও (akter, ২০২৬-১২-২৫)।
+  final ValueNotifier<int> appearanceVersion = ValueNotifier<int>(0);
+  void _appearanceChanged() => appearanceVersion.value++;
   List<QuestionSet> sets = <QuestionSet>[];
 
   /// নিজের যোগ করা প্রশ্ন (ফোনে সেভ থাকে) আর Supabase থেকে আসা
@@ -2571,12 +2720,14 @@ class Store extends ChangeNotifier {
   Future<void> setTheme(String name) async {
     themeName = name;
     currentPalette = paletteFor(name);
+    _appearanceChanged();
     notifyListeners();
     await _saveSettings();
   }
 
   Future<void> setLanguage(String lang) async {
     language = lang == 'en' ? 'en' : 'bn';
+    _appearanceChanged();
     notifyListeners();
     await _saveSettings();
   }
@@ -2623,6 +2774,7 @@ class Store extends ChangeNotifier {
 
   Future<void> setFontScale(double scale) async {
     fontScale = scale.clamp(1.05, 1.65);
+    _appearanceChanged();
     notifyListeners();
     await _saveSettings();
   }

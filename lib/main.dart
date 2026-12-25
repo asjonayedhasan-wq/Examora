@@ -153,8 +153,10 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // Root শুধু theme/language/font বদলেই rebuild — Store-এর
+    // background notify-তে চলমান পরীক্ষা/তালিকা আটকাবে না।
     return AnimatedBuilder(
-      animation: Store.instance,
+      animation: Store.instance.appearanceVersion,
       builder: (BuildContext context, Widget? child) {
         final AppPalette pal = currentPalette;
         return MaterialApp(

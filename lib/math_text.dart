@@ -16,6 +16,70 @@ import 'package:flutter/material.dart';
 /// on weird input. A `/` only becomes a fraction when both sides look like
 /// maths operands, so Bengali words, dates (`12/05/2026`), acronyms
 /// (`MCQ/CQ`) and units (`km/h`) stay as ordinary text.
+/// MathText-এর effective style — build আর pre-warm দুটোই
+/// একই হিসাব ব্যবহার করে, যাতে warm করা span cache-এই
+/// scroll-এর সময় hit হয়।
+TextStyle mathTextEffectiveStyle(BuildContext context,
+    {TextStyle? style, bool exactStyle = false, bool answerSteps = false}) {
+  final TextStyle base = DefaultTextStyle.of(context).style.merge(style);
+  // The maths widgets inside the spans are laid out at a fixed size, so
+  // bake the system text scaling into the font size once here and turn
+  // scaling off for the RichText itself (otherwise it would apply twice).
+  final double fontSize =
+      MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14);
+  // প্রশ্নপত্রের মতো সুন্দর বাংলা: SolaimanLipi (SIL OFL),
+  // English Times-like LiberationSerif — Bangla glyph
+  // fallback-এ SolaimanLipi। স্বাভাবিক ওজন, line height বেশি।
+  final FontWeight w = base.fontWeight ?? FontWeight.normal;
+  return base.copyWith(
+    fontStyle:
+        exactStyle ? (base.fontStyle ?? FontStyle.normal) : FontStyle.normal,
+    fontSize: fontSize,
+    fontFamily: 'LiberationSerif',
+    fontFamilyFallback: const <String>[
+      'SolaimanLipi',
+      'HindSiliguri',
+      'Noto Serif Bengali',
+      'Noto Sans Bengali',
+      'serif',
+    ],
+    fontWeight: exactStyle
+        ? w
+        : (w.value > FontWeight.w500.value ? FontWeight.w500 : w),
+    // উত্তরের ধাপে stacked ভগ্নাংশ (উচ্চতা ~১.৮×font) যাতে
+    // পাশের লাইনের গায়ে না লাগে: কমপক্ষে ২.০ line height।
+    // Paper-এ (exactStyle) মাপ pagination-এর সঙ্গে মিলিয়ে
+    // caller-ই height দেয়, তাই সেখানে বদল নয়।
+    height: answerSteps && !exactStyle
+        ? ((base.height ?? 1.55) < 2.0 ? 2.0 : base.height)
+        : base.height ?? 1.55,
+    color: base.color ?? Theme.of(context).colorScheme.onSurface,
+  );
+}
+
+/// পরীক্ষা শুরুর পর background-এ একটা লেখার math parse আগেই
+/// cache-এ তুলে রাখে — scroll করে কার্ড এলে parse-এর জন্য
+/// frame আটকায় না (akter, ২০২৬-১২-২৫ Self Test hang)।
+void warmMathText(BuildContext context, String text, {TextStyle? style}) {
+  try {
+    final String displayText = formatCqStem(text);
+    final TextStyle effective =
+        mathTextEffectiveStyle(context, style: style);
+    for (final MarkupSegment seg in markupSegments(displayText)) {
+      mathSpans(
+        seg.text,
+        effective.copyWith(
+          fontWeight: seg.bold ? FontWeight.w700 : effective.fontWeight,
+          fontStyle: seg.italic ? FontStyle.italic : effective.fontStyle,
+          decoration: seg.underline
+              ? TextDecoration.underline
+              : effective.decoration,
+        ),
+      );
+    }
+  } catch (_) {}
+}
+
 class MathText extends StatelessWidget {
   const MathText(
     this.text, {
@@ -137,40 +201,8 @@ class MathText extends StatelessWidget {
         children: children,
       );
     }
-    final base = DefaultTextStyle.of(context).style.merge(style);
-    // The maths widgets inside the spans are laid out at a fixed size, so
-    // bake the system text scaling into the font size once here and turn
-    // scaling off for the RichText itself (otherwise it would apply twice).
-    final fontSize =
-        MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14);
-    // প্রশ্নপত্রের মতো সুন্দর বাংলা: SolaimanLipi (SIL OFL),
-    // English Times-like LiberationSerif — Bangla glyph
-    // fallback-এ SolaimanLipi। স্বাভাবিক ওজন, line height বেশি।
-    final FontWeight w = base.fontWeight ?? FontWeight.normal;
-    final effective = base.copyWith(
-      fontStyle:
-          exactStyle ? (base.fontStyle ?? FontStyle.normal) : FontStyle.normal,
-      fontSize: fontSize,
-      fontFamily: 'LiberationSerif',
-      fontFamilyFallback: const <String>[
-        'SolaimanLipi',
-        'HindSiliguri',
-        'Noto Serif Bengali',
-        'Noto Sans Bengali',
-        'serif',
-      ],
-      fontWeight: exactStyle
-          ? w
-          : (w.value > FontWeight.w500.value ? FontWeight.w500 : w),
-      // উত্তরের ধাপে stacked ভগ্নাংশ (উচ্চতা ~১.৮×font) যাতে
-      // পাশের লাইনের গায়ে না লাগে: কমপক্ষে ২.০ line height।
-      // Paper-এ (exactStyle) মাপ pagination-এর সঙ্গে মিলিয়ে
-      // caller-ই height দেয়, তাই সেখানে বদল নয়।
-      height: answerSteps && !exactStyle
-          ? ((base.height ?? 1.55) < 2.0 ? 2.0 : base.height)
-          : base.height ?? 1.55,
-      color: base.color ?? Theme.of(context).colorScheme.onSurface,
-    );
+    final TextStyle effective = mathTextEffectiveStyle(context,
+        style: style, exactStyle: exactStyle, answerSteps: answerSteps);
     return RichText(
       text: TextSpan(style: effective, children: <InlineSpan>[
         for (final MarkupSegment seg in markupSegments(displayText))
@@ -2076,6 +2108,9 @@ class QuestionFigure extends StatelessWidget {
       child = Image.network(
         s,
         height: 180,
+        // পুরো বড় ছবি decode নয় — দেখানো মাপেই সীমা,
+        // scroll-এর মাঝে decode-এ frame আটকায় না।
+        cacheWidth: 720,
         fit: BoxFit.contain,
         errorBuilder: (_, __, ___) => const SizedBox.shrink(),
       );
@@ -2087,6 +2122,7 @@ class QuestionFigure extends StatelessWidget {
               Uri.parse(s).data?.contentAsBytes() ??
                   Uint8List.fromList(const <int>[]),
               height: 180,
+              cacheWidth: 720,
               fit: BoxFit.contain,
               errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             );

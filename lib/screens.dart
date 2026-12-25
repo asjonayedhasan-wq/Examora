@@ -80,43 +80,6 @@ Widget managementButton(BuildContext context) {
 }
 
 
-/// Home-এর author-only Download মেনু (akter, ২০২৬-১২-২৫):
-/// সাধারণ user কখনো দেখবে না, "Author" লেখাও নয়।
-Widget authorDownloadButton(BuildContext context) {
-  try {
-    AuthController.instance.ensureAuthorRoleRefresh();
-  } catch (_) {}
-  return AnimatedBuilder(
-    animation: AuthController.instance,
-    builder: (BuildContext context, Widget? child) =>
-        AuthController.instance.isAuthor
-            ? Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-                child: Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: kSoft,
-                      child: Icon(Icons.download_rounded, color: kPrimary),
-                    ),
-                    title: Text(tr('ডাউনলোড', 'Download'),
-                        style: TextStyle(
-                            fontWeight: FontWeight.w800, color: kInk)),
-                    subtitle: Text(tr(
-                        'পুরো class একসাথে download করে offline রাখো',
-                        'Download a whole class for offline use')),
-                    trailing: Icon(Icons.chevron_right, color: kMuted),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const DownloadCentreScreen(),
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            : const SizedBox.shrink(),
-  );
-}
-
 String _mbText(int bytes) {
   if (bytes <= 0) return '—';
   final double mb = bytes / 1048576;
@@ -2396,8 +2359,10 @@ class _HomeTabState extends State<HomeTab> {
     if (encoded == _lastPersistedCounts) return;
     _lastPersistedCounts = encoded;
     _cachedCounts = merged;
-    // Secure ফাইলে save — kill হলেও cached total থাকবে।
-    unawaited(Store.instance.saveHomeCounts(merged));
+    // build-এর ভেতরে file write নয় — frame-এর পরে।
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(Store.instance.saveHomeCounts(merged));
+    });
   }
 
   void _openClass(BuildContext context, int c) {
@@ -2551,6 +2516,7 @@ class _HomeTabState extends State<HomeTab> {
               onRefresh: _refresh,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
+                cacheExtent: 600,
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                 children: <Widget>[
                   // স্বাগতম কার্ড
@@ -2653,9 +2619,9 @@ class _HomeTabState extends State<HomeTab> {
                     ],
                   ),
                   // বড় 3D কার্ড: প্র্যাকটিস / প্রশ্ন বানানো / সূত্র
-                  const ShelfHome(),
+                  const RepaintBoundary(child: ShelfHome()),
                   // বড় বাটন: Search / Auto / Self Test
-                  const QuickActions(),
+                  const RepaintBoundary(child: QuickActions()),
                   // Home-এর নিচের দিকে OMR menu (akter, ২০২৬-১২-২৪)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
@@ -2678,9 +2644,11 @@ class _HomeTabState extends State<HomeTab> {
                     ),
                   ),
                   // Home menu-র নিচে পর্যায় সারণী (akter, ২০২৬-১২-২৪)
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 2),
-                    child: PeriodicTableCard(),
+                  const RepaintBoundary(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(16, 12, 16, 2),
+                      child: PeriodicTableCard(),
+                    ),
                   ),
                   // Website থেকে মোবাইলে app download (akter,
                   // ২০২৬-১২-২৪): web Home-এ এই card, app-এর
@@ -2722,8 +2690,8 @@ class _HomeTabState extends State<HomeTab> {
                                       fontWeight: FontWeight.w700,
                                       color: kInk)),
                               subtitle: Text(tr(
-                                  '${numStr(store.questionsOfSet(set).length)}টি প্রশ্ন',
-                                  '${numStr(store.questionsOfSet(set).length)} questions')),
+                                  '${numStr(set.questionIds.length)}টি প্রশ্ন',
+                                  '${numStr(set.questionIds.length)} questions')),
                               trailing:
                                   Icon(Icons.chevron_right, color: kMuted),
                               onTap: () => Navigator.of(context).push(
@@ -2745,10 +2713,9 @@ class _HomeTabState extends State<HomeTab> {
                         style: TextStyle(color: kMuted, height: 1.5),
                       ),
                     ),
-                  // Author-only Download মেনু Home-এর একদম
-                  // নিচে, সাম্প্রতিক সেটেরও পরে, সবার শেষে
-                  // (akter, ২০২৬-১২-২৫)।
-                  authorDownloadButton(context),
+                  // Download centre Home-এ নয়, পরিচালনার ভেতরে
+                  // (akter, ২০২৬-১২-২৫) — Home হালকা থাকে,
+                  // ওর data খুললেই background-এ load হয়।
                 ],
               ),
             ),
@@ -5461,25 +5428,81 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                           'Try changing the filter.')))
                       : RefreshIndicator(
                           onRefresh: () => _loadPage(_page, force: true),
-                          child: ListView.builder(
-                            controller: _listScroll,
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                            itemCount: list.length,
-                            itemBuilder: (BuildContext context, int i) {
-                              return RepaintBoundary(
-                                key: ValueKey<String>(list[i].id),
-                                child: QuestionCard(
-                                  question: list[i],
-                                  number:
-                                      (_page - 1) * kQuestionsPerPage + i + 1,
-                                  selectable: widget.makeMode,
-                                  selectionClassNo: _classNo,
-                                  selectionSubject: _subject,
-                                ),
-                              );
-                            },
-                          ),
+                          child: Builder(builder: (BuildContext context) {
+                            // উদ্দীপক group: উদ্দীপক একবার, সব
+                            // linked MCQ একসঙ্গে (akter,
+                            // ২০২৬-১২-২৫) — পেজের ভেতরে ভাঙবে না।
+                            final List<Object> items =
+                                groupStimulusItems(list);
+                            final List<int> starts = <int>[];
+                            int running =
+                                (_page - 1) * kQuestionsPerPage + 1;
+                            for (final Object item in items) {
+                              starts.add(running);
+                              running += item is StimulusMcqGroup
+                                  ? item.questions.length
+                                  : 1;
+                            }
+                            return ListView.builder(
+                              controller: _listScroll,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                              itemCount: items.length,
+                              itemBuilder: (BuildContext context, int i) {
+                                final Object item = items[i];
+                                if (item is StimulusMcqGroup) {
+                                  final List<int> numbers = <int>[
+                                    for (int k = 0;
+                                        k < item.questions.length;
+                                        k++)
+                                      starts[i] + k,
+                                  ];
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: <Widget>[
+                                      stimulusHeaderCard(
+                                          numbers, item.stimulus),
+                                      for (int k = 0;
+                                          k < item.questions.length;
+                                          k++)
+                                        RepaintBoundary(
+                                          key: ValueKey<String>(
+                                              item.questions[k].id),
+                                          child: QuestionCard(
+                                            question: item.questions[k]
+                                                .copyWith(
+                                                    stem:
+                                                        item.questionTexts[k]),
+                                            number: numbers[k],
+                                            selectable: widget.makeMode,
+                                            selectionClassNo: _classNo,
+                                            selectionSubject: _subject,
+                                            groupIds: <String>[
+                                              for (final Question gq
+                                                  in item.questions)
+                                                gq.id,
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                }
+                                final Question q = item as Question;
+                                return RepaintBoundary(
+                                  key: ValueKey<String>(q.id),
+                                  child: QuestionCard(
+                                    question: q,
+                                    number: starts[i],
+                                    selectable: widget.makeMode,
+                                    selectionClassNo: _classNo,
+                                    selectionSubject: _subject,
+                                  ),
+                                );
+                              },
+                            );
+                          }),
                         ),
             ),
             if ((_loadingPage || _revealing) && list.isNotEmpty)
@@ -5730,6 +5753,28 @@ Widget questionStemBlock(int number, Question q, TextStyle style,
   );
 }
 
+/// উদ্দীপক group-এর header: heading-এ আসল প্রশ্ন নম্বর,
+/// তার নিচে উদ্দীপক একবারই (akter, ২০২৬-১২-২৫)।
+Widget stimulusHeaderCard(List<int> numbers, String stimulus) {
+  return Card(
+    color: kSoft,
+    child: Padding(
+      padding: const EdgeInsets.all(13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(stimulusHeading(numbers, english: isEn),
+              style: TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w800, color: kPrimary)),
+          const SizedBox(height: 6),
+          MathText(stimulus,
+              style: TextStyle(fontSize: 15.5, color: kInk, height: 1.5)),
+        ],
+      ),
+    ),
+  );
+}
+
 class QuestionCard extends StatefulWidget {
   const QuestionCard({
     super.key,
@@ -5739,6 +5784,7 @@ class QuestionCard extends StatefulWidget {
     this.showAnswer = true,
     this.selectionClassNo,
     this.selectionSubject,
+    this.groupIds = const <String>[],
   });
   final Question question;
   final int number;
@@ -5748,6 +5794,11 @@ class QuestionCard extends StatefulWidget {
   /// না দিলে প্রশ্নের নিজের class+subject।
   final int? selectionClassNo;
   final String? selectionSubject;
+
+  /// উদ্দীপক group-এর সদস্য হলে সব সদস্যের id — একটায় tap
+  /// করলে পুরো group একসঙ্গে select/deselect হয়, group
+  /// কখনো ভাঙে না।
+  final List<String> groupIds;
 
   /// উত্তর/ব্যাখ্যা শুধু Practice-এ। প্রশ্ন বানানো/Auto/সেট দেখায়
   /// false — ব্যাখ্যা Practice-only (standing rule)।
@@ -5769,15 +5820,28 @@ class _QuestionCardState extends State<QuestionCard> {
     // এক build-এ একবারই হিসাব (আগে option-প্রতি আবার হতো)।
     final String sourceTag = questionSourceTag(q);
     final int? correctIndex = correctOptionIndex(q);
+    void toggleSelect() {
+      if (widget.groupIds.length > 1) {
+        final bool all = widget.groupIds
+            .every((String id) => Store.instance.selectedIds.contains(id));
+        if (all) {
+          Store.instance.deselectAll(widget.groupIds);
+        } else {
+          Store.instance.selectAll(widget.groupIds,
+              classNo: widget.selectionClassNo ?? q.classNo,
+              subject: widget.selectionSubject ?? q.subject);
+        }
+      } else {
+        Store.instance.toggleSelected(q.id,
+            classNo: widget.selectionClassNo ?? q.classNo,
+            subject: widget.selectionSubject ?? q.subject);
+      }
+    }
     return Card(
       // প্রশ্ন বানানো (selectable) mode-এ পুরো কার্ডে tap = select/deselect।
       // Practice mode-এ selectable false, তাই আগের মতোই।
       child: InkWell(
-        onTap: selectable
-            ? () => Store.instance.toggleSelected(q.id,
-                classNo: widget.selectionClassNo ?? q.classNo,
-                subject: widget.selectionSubject ?? q.subject)
-            : null,
+        onTap: selectable ? toggleSelect : null,
         child: Padding(
           padding: const EdgeInsets.all(13),
           child: Column(
@@ -5795,9 +5859,7 @@ class _QuestionCardState extends State<QuestionCard> {
                       builder:
                           (BuildContext context, bool selected, Widget? child) {
                         return InkWell(
-                          onTap: () => Store.instance.toggleSelected(q.id,
-                              classNo: widget.selectionClassNo ?? q.classNo,
-                              subject: widget.selectionSubject ?? q.subject),
+                          onTap: toggleSelect,
                           child: Container(
                             width: 24,
                             height: 24,
@@ -8308,6 +8370,36 @@ class _PracticeScreenState extends State<PracticeScreen> {
   late final Map<String, int?> _correct = <String, int?>{
     for (final Question q in widget.questions) q.id: correctOptionIndex(q),
   };
+  // উদ্দীপক group display (akter, ২০২৬-১২-২৫)।
+  late final List<Object> _displayItems =
+      groupStimulusItems(widget.questions);
+  late final Map<String, String> _stemOverride = <String, String>{
+    for (final Object item in _displayItems)
+      if (item is StimulusMcqGroup)
+        for (int k = 0; k < item.questions.length; k++)
+          item.questions[k].id: item.questionTexts[k],
+  };
+  late final List<(StimulusMcqGroup?, Question?, int)> _flatItems =
+      _buildFlatItems();
+
+  List<(StimulusMcqGroup?, Question?, int)> _buildFlatItems() {
+    final List<(StimulusMcqGroup?, Question?, int)> out =
+        <(StimulusMcqGroup?, Question?, int)>[];
+    int number = 1;
+    for (final Object item in _displayItems) {
+      if (item is StimulusMcqGroup) {
+        out.add((item, null, number));
+        for (final Question q in item.questions) {
+          out.add((null, q, number));
+          number++;
+        }
+      } else {
+        out.add((null, item as Question, number));
+        number++;
+      }
+    }
+    return out;
+  }
 
   String get _feedbackSummary {
     int right = 0;
@@ -8392,9 +8484,19 @@ class _PracticeScreenState extends State<PracticeScreen> {
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.all(16),
-                    itemCount: widget.questions.length,
+                    itemCount: _flatItems.length,
                     itemBuilder: (BuildContext context, int i) {
-                      final Question q = widget.questions[i];
+                      final (StimulusMcqGroup? group, Question? qOrNull,
+                          int number) = _flatItems[i];
+                      if (group != null) {
+                        return stimulusHeaderCard(
+                            <int>[
+                              for (int k = 0; k < group.questions.length; k++)
+                                number + k,
+                            ],
+                            group.stimulus);
+                      }
+                      final Question q = qOrNull!;
                       return Card(
                         child: Padding(
                           padding: const EdgeInsets.all(13),
@@ -8402,8 +8504,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               questionStemBlock(
-                                  i + 1,
-                                  q,
+                                  number,
+                                  _stemOverride[q.id] == null
+                                      ? q
+                                      : q.copyWith(stem: _stemOverride[q.id]),
                                   TextStyle(
                                     fontSize: 16.5,
                                     fontWeight: FontWeight.w600,
@@ -11322,11 +11426,37 @@ List<Question> autoPickQuestions({
     }
   }
   final Set<String> stems = <String>{};
-  return <Question>[
+  final List<Question> out = <Question>[
     for (final String t in counts.keys)
       ...picked[t]!
           .where((Question q) => stems.add(q.stem.trim().toLowerCase())),
   ];
+  // উদ্দীপক group ভাঙা যাবে না (akter, ২০২৬-১২-২৫): বাছাইয়ে
+  // এক সদস্য এলে pool থেকে বাকি সদস্যও একসঙ্গে আসবে
+  // (সংখ্যা সর্বোচ্চ ২টা বাড়তে পারে), ক্রম group অনুযায়ী।
+  final List<Object> poolItems = groupStimulusItems(
+      pool.where((Question q) => q.type == 'mcq' && accept(q)).toList());
+  final List<Question> expanded = <Question>[];
+  final Set<String> added = <String>{};
+  for (final Question q in out) {
+    if (!added.add(q.id)) continue;
+    StimulusMcqGroup? group;
+    for (final Object item in poolItems) {
+      if (item is StimulusMcqGroup &&
+          item.questions.any((Question gq) => gq.id == q.id)) {
+        group = item;
+        break;
+      }
+    }
+    if (group == null) {
+      expanded.add(q);
+    } else {
+      for (final Question gq in group.questions) {
+        if (added.add(gq.id)) expanded.add(gq);
+      }
+    }
+  }
+  return expanded;
 }
 
 /// Auto প্রশ্ন — ধরন অনুযায়ী সংখ্যা দিলে এলোমেলো প্রশ্নে সেট বানায়।
@@ -12869,7 +12999,8 @@ class SelfTestScreen extends StatefulWidget {
   State<SelfTestScreen> createState() => _SelfTestScreenState();
 }
 
-class _SelfTestScreenState extends State<SelfTestScreen> {
+class _SelfTestScreenState extends State<SelfTestScreen>
+    with WidgetsBindingObserver {
   // CQ কোনোভাবেই পরীক্ষায় ঢুকবে না (পুরনো history-র ভুল
   // প্রশ্ন থেকেও নয়)।
   late final List<Question> _questions = widget.questions
@@ -12898,6 +13029,40 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
       ValueNotifier<int>(_remainingSeconds());
   Timer? _timer;
   Timer? _persistTimer;
+  // Session save-এ প্রশ্নের JSON একবারই বানানো — প্রতি tap-এ
+  // আবার encode নয়।
+  late final List<Map<String, dynamic>> _questionsJson =
+      _questions.map((Question q) => q.toJson()).toList();
+  // উদ্দীপক group display: header item + প্রশ্ন item, নম্বর
+  // display ক্রমে (akter, ২০২৬-১২-২৫)।
+  late final List<Object> _displayItems = groupStimulusItems(_questions);
+  late final Map<String, String> _stemOverride = <String, String>{
+    for (final Object item in _displayItems)
+      if (item is StimulusMcqGroup)
+        for (int k = 0; k < item.questions.length; k++)
+          item.questions[k].id: item.questionTexts[k],
+  };
+  late final List<(StimulusMcqGroup?, Question?, int)> _flatItems =
+      _buildFlatItems();
+
+  List<(StimulusMcqGroup?, Question?, int)> _buildFlatItems() {
+    final List<(StimulusMcqGroup?, Question?, int)> out =
+        <(StimulusMcqGroup?, Question?, int)>[];
+    int number = 1;
+    for (final Object item in _displayItems) {
+      if (item is StimulusMcqGroup) {
+        out.add((item, null, number));
+        for (final Question q in item.questions) {
+          out.add((null, q, number));
+          number++;
+        }
+      } else {
+        out.add((null, item as Question, number));
+        number++;
+      }
+    }
+    return out;
+  }
   bool _submitted = false;
   final int _resultAt = DateTime.now().millisecondsSinceEpoch;
 
@@ -12923,7 +13088,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
             'minutes': widget.minutes,
             'negative': widget.negative,
             'endAtMs': _endAtMs,
-            'questions': _questions.map((Question q) => q.toJson()).toList(),
+            'questions': _questionsJson,
             'answers': _answers,
             'written': <String, String>{
               for (final MapEntry<String, TextEditingController> e
@@ -12937,13 +13102,59 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
   }
 
   void _persistSoon() {
+    // প্রতি tap-এ সঙ্গে সঙ্গে SharedPreferences লেখা নয় —
+    // ওই file-এ MB-র cache-ও থাকে, প্রতি লেখায় পুরো file
+    // rewrite হয়ে scroll/tap আটকে যেত (akter, ২০২৬-১২-২৫)।
+    // শেষ tap-এর ৭০০ms পরে একবার; app background/বন্ধ হলে
+    // lifecycle flush-এ তখনই লেখা হয়, উত্তর হারায় না।
     _persistTimer?.cancel();
-    _persistTimer = Timer(const Duration(milliseconds: 500), _persistSession);
+    _persistTimer = Timer(const Duration(milliseconds: 700), _persistSession);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _persistTimer?.cancel();
+      _persistSession();
+    }
+  }
+
+  /// পরীক্ষা খোলার পর background-এ অল্প অল্প করে সব প্রশ্নের
+  /// math parse cache-এ তোলা — scroll করে নতুন কার্ড এলে
+  /// parse-এর জন্য আটকাবে না। প্রতি ধাপে yield, UI মুক্ত।
+  Future<void> _warmQuestionMath() async {
+    final TextStyle stemStyle = TextStyle(
+      fontSize: 16.5,
+      fontWeight: FontWeight.w600,
+      color: kInk,
+      height: 1.45,
+    );
+    final TextStyle optionStyle = TextStyle(fontSize: 13.5, color: kInk);
+    for (final Object item in _displayItems) {
+      if (item is StimulusMcqGroup) {
+        warmMathText(context, item.stimulus, style: stemStyle);
+      }
+    }
+    for (final Question q in _questions) {
+      if (!mounted || _submitted) return;
+      warmMathText(
+          context,
+          stripEmbeddedBoardTag(
+              stripCqMarks(_stemOverride[q.id] ?? q.stem), q.classNo),
+          style: stemStyle);
+      for (final String opt in q.options) {
+        warmMathText(context, opt, style: optionStyle);
+      }
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _answers.addAll(widget.restoredAnswers);
     widget.restoredWritten.forEach((String id, String text) {
       _writtenFor(id).text = text;
@@ -12956,6 +13167,9 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
         if (mounted) _submit();
       });
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_warmQuestionMath());
+    });
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted || _submitted) return;
       _secondsLeft.value = _remainingSeconds();
@@ -12965,8 +13179,12 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    _persistTimer?.cancel();
+    if (_persistTimer?.isActive ?? false) {
+      _persistTimer?.cancel();
+      _persistSession();
+    }
     _secondsLeft.dispose();
     for (final TextEditingController c in _written.values) {
       c.dispose();
@@ -13172,9 +13390,22 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
               Expanded(
                 child: ListView.builder(
                   padding: const EdgeInsets.all(16),
-                  itemCount: _questions.length,
+                  // সামনের কার্ড আগেই তৈরি থাকে — scroll-এর
+                  // মাঝে হঠাৎ নতুন কার্ড বানাতে গিয়ে আটকায় না।
+                  cacheExtent: 1000,
+                  itemCount: _flatItems.length,
                   itemBuilder: (BuildContext context, int i) {
-                    final Question q = _questions[i];
+                    final (StimulusMcqGroup? group, Question? qOrNull,
+                        int number) = _flatItems[i];
+                    if (group != null) {
+                      return stimulusHeaderCard(
+                          <int>[
+                            for (int k = 0; k < group.questions.length; k++)
+                              number + k,
+                          ],
+                          group.stimulus);
+                    }
+                    final Question q = qOrNull!;
                     final int? correct = _correct[q.id];
                     return RepaintBoundary(
                       key: ValueKey<String>('selftest-${q.id}'),
@@ -13185,8 +13416,10 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               questionStemBlock(
-                                  i + 1,
-                                  q,
+                                  number,
+                                  _stemOverride[q.id] == null
+                                      ? q
+                                      : q.copyWith(stem: _stemOverride[q.id]),
                                   TextStyle(
                                     fontSize: 16.5,
                                     fontWeight: FontWeight.w600,
@@ -13229,7 +13462,7 @@ class _SelfTestScreenState extends State<SelfTestScreen> {
                                               : () {
                                                   _answers[q.id] = j;
                                                   setLocal(() {});
-                                                  _persistSession();
+                                                  _persistSoon();
                                                 },
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(
@@ -13462,14 +13695,20 @@ Map<int, List<String>> liveCqImagesOf(Map<String, dynamic> answers) {
   };
 }
 
-Future<String?> liveCqSignedUrl(String path) async {
-  try {
-    return await Supabase.instance.client.storage
-        .from(liveCqBucket)
-        .createSignedUrl(path, 3600);
-  } catch (_) {
-    return null;
-  }
+final Map<String, Future<String?>> _liveCqUrlCache =
+    <String, Future<String?>>{};
+
+Future<String?> liveCqSignedUrl(String path) {
+  // rebuild-এ বারবার signed-url network call নয় (hang fix)।
+  return _liveCqUrlCache.putIfAbsent(path, () async {
+    try {
+      return await Supabase.instance.client.storage
+          .from(liveCqBucket)
+          .createSignedUrl(path, 3600);
+    } catch (_) {
+      return null;
+    }
+  });
 }
 
 Widget liveCqThumb(String path, {Uint8List? bytes, double size = 92}) {
@@ -13478,7 +13717,10 @@ Widget liveCqThumb(String path, {Uint8List? bytes, double size = 92}) {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: Image(
-              image: provider, width: size, height: size, fit: BoxFit.cover),
+              image: ResizeImage(provider, width: (size * 3).round()),
+              width: size,
+              height: size,
+              fit: BoxFit.cover),
         ),
       );
   if (bytes != null) return img(MemoryImage(bytes));
@@ -14306,7 +14548,8 @@ class LiveExamScreen extends StatefulWidget {
   State<LiveExamScreen> createState() => _LiveExamScreenState();
 }
 
-class _LiveExamScreenState extends State<LiveExamScreen> {
+class _LiveExamScreenState extends State<LiveExamScreen>
+    with WidgetsBindingObserver {
   late final String _code = widget.data['code'].toString();
   late final List<Map<String, dynamic>> _questions =
       ((widget.data['questions'] as List<dynamic>?) ?? <dynamic>[])
@@ -14327,6 +14570,55 @@ class _LiveExamScreenState extends State<LiveExamScreen> {
   Timer? _persistTimer;
   bool _submitting = false;
   Map<String, dynamic>? _result;
+  // উদ্দীপক group display (akter, ২০২৬-১২-২৫): header +
+  // প্রশ্ন, আসল index (উত্তরের key) অপরিবর্তিত।
+  late final List<(StimulusMcqGroup?, Map<String, dynamic>?, int, int)>
+      _flatItems = _buildFlatItems();
+  late final Map<int, String> _stemOverride = <int, String>{};
+
+  List<(StimulusMcqGroup?, Map<String, dynamic>?, int, int)>
+      _buildFlatItems() {
+    final List<Question> asQuestions = <Question>[
+      for (int idx = 0; idx < _questions.length; idx++)
+        Question(
+          id: '${_questions[idx]['i'] ?? idx}',
+          classNo: 9,
+          division: '',
+          subject: '',
+          chapter: '',
+          source: 'board',
+          type: (_questions[idx]['type'] ?? 'mcq').toString(),
+          stem: (_questions[idx]['stem'] ?? '').toString(),
+          options: const <String>[],
+        ),
+    ];
+    final List<Object> items = groupStimulusItems(asQuestions);
+    final Map<String, Map<String, dynamic>> byId =
+        <String, Map<String, dynamic>>{
+      for (int idx = 0; idx < _questions.length; idx++)
+        '${_questions[idx]['i'] ?? idx}': _questions[idx],
+    };
+    final List<(StimulusMcqGroup?, Map<String, dynamic>?, int, int)> out =
+        <(StimulusMcqGroup?, Map<String, dynamic>?, int, int)>[];
+    int number = 1;
+    for (final Object item in items) {
+      if (item is StimulusMcqGroup) {
+        out.add((item, null, number, -1));
+        for (int k = 0; k < item.questions.length; k++) {
+          final int qi = int.tryParse(item.questions[k].id) ?? -1;
+          _stemOverride[qi] = item.questionTexts[k];
+          out.add((null, byId[item.questions[k].id], number, qi));
+          number++;
+        }
+      } else {
+        final Question q = item as Question;
+        final int qi = int.tryParse(q.id) ?? -1;
+        out.add((null, byId[q.id], number, qi));
+        number++;
+      }
+    }
+    return out;
+  }
 
   int _remainingSeconds() {
     final int ms = _endAtMs - DateTime.now().millisecondsSinceEpoch;
@@ -14336,45 +14628,80 @@ class _LiveExamScreenState extends State<LiveExamScreen> {
   TextEditingController _writtenFor(int i) =>
       _written.putIfAbsent(i, () => TextEditingController());
 
+  // প্রশ্নের data একবারই encode — প্রতি tap-এ পুরো exam
+  // আবার jsonEncode + prefs rewrite হলে scroll/tap আটকে
+  // যেত (Self Test-এর একই hang, akter ২০২৬-১২-২৫)।
+  late final String _dataJson = jsonEncode(widget.data);
+
   void _persistSession() {
     if (_result != null) return;
+    final String payload = '{'
+        '"code":${jsonEncode(_code)},'
+        '"data":$_dataJson,'
+        '"endAtMs":$_endAtMs,'
+        '"answers":${jsonEncode(<String, int>{
+      for (final MapEntry<int, int> e in _answers.entries) '${e.key}': e.value,
+    })},'
+        '"written":${jsonEncode(<String, String>{
+      for (final MapEntry<int, TextEditingController> e in _written.entries)
+        if (e.value.text.trim().isNotEmpty) '${e.key}': e.value.text,
+    })},'
+        '"cqImages":${jsonEncode(<String, List<String>>{
+      for (final MapEntry<int, List<String>> e in _cqImages.entries)
+        if (e.value.isNotEmpty) '${e.key}': e.value,
+    })}'
+        '}';
     unawaited(() async {
       try {
         final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setString(
-          liveExamSessionKey,
-          jsonEncode(<String, dynamic>{
-            'code': _code,
-            'data': widget.data,
-            'endAtMs': _endAtMs,
-            'answers': <String, int>{
-              for (final MapEntry<int, int> e in _answers.entries)
-                '${e.key}': e.value,
-            },
-            'written': <String, String>{
-              for (final MapEntry<int, TextEditingController> e
-                  in _written.entries)
-                if (e.value.text.trim().isNotEmpty) '${e.key}': e.value.text,
-            },
-            'cqImages': <String, List<String>>{
-              for (final MapEntry<int, List<String>> e in _cqImages.entries)
-                if (e.value.isNotEmpty) '${e.key}': e.value,
-            },
-          }),
-        );
+        await prefs.setString(liveExamSessionKey, payload);
       } catch (_) {}
     }());
   }
 
   void _persistSoon() {
     _persistTimer?.cancel();
-    _persistTimer = Timer(const Duration(milliseconds: 500), _persistSession);
+    _persistTimer = Timer(const Duration(milliseconds: 700), _persistSession);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _persistTimer?.cancel();
+      _persistSession();
+    }
+  }
+
+  /// পরীক্ষা খোলার পর background-এ অল্প অল্প করে math
+  /// parse cache — scroll-এ নতুন কার্ডে parse আটকাবে না।
+  Future<void> _warmLiveMath() async {
+    final TextStyle stemStyle =
+        TextStyle(fontSize: 16, height: 1.55, color: kInk);
+    final TextStyle optionStyle =
+        TextStyle(fontSize: 15.5, height: 1.45, color: kInk);
+    for (final Map<String, dynamic> q in _questions) {
+      if (!mounted || _result != null) return;
+      final int i = (q['i'] as num?)?.toInt() ?? -1;
+      warmMathText(context, _stemOverride[i] ?? q['stem'].toString(),
+          style: stemStyle);
+      for (final dynamic opt
+          in (q['options'] as List<dynamic>?) ?? <dynamic>[]) {
+        warmMathText(context, opt.toString(), style: optionStyle);
+      }
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _restore();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_warmLiveMath());
+    });
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted || _result != null) return;
       _secondsLeft.value = _remainingSeconds();
@@ -14412,8 +14739,12 @@ class _LiveExamScreenState extends State<LiveExamScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    _persistTimer?.cancel();
+    if (_persistTimer?.isActive ?? false) {
+      _persistTimer?.cancel();
+      _persistSession();
+    }
     _secondsLeft.dispose();
     for (final TextEditingController c in _written.values) {
       c.dispose();
@@ -14586,10 +14917,25 @@ class _LiveExamScreenState extends State<LiveExamScreen> {
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.all(16),
-                itemCount: _questions.length,
+                cacheExtent: 1000,
+                itemCount: _flatItems.length,
                 itemBuilder: (BuildContext context, int index) {
-                  final Map<String, dynamic> q = _questions[index];
-                  final int i = (q['i'] as num?)?.toInt() ?? index;
+                  final (StimulusMcqGroup? group,
+                      Map<String, dynamic>? qOrNull,
+                      int displayNumber,
+                      int flatI) = _flatItems[index];
+                  if (group != null) {
+                    return stimulusHeaderCard(
+                        <int>[
+                          for (int k = 0; k < group.questions.length; k++)
+                            displayNumber + k,
+                        ],
+                        group.stimulus);
+                  }
+                  final Map<String, dynamic> q = qOrNull!;
+                  final int i = flatI >= 0
+                      ? flatI
+                      : (q['i'] as num?)?.toInt() ?? index;
                   final String type = (q['type'] ?? 'mcq').toString();
                   final List<String> options =
                       ((q['options'] as List<dynamic>?) ?? <dynamic>[])
@@ -14609,7 +14955,7 @@ class _LiveExamScreenState extends State<LiveExamScreen> {
                                   radius: 14,
                                   backgroundColor:
                                       kPrimary.withValues(alpha: 0.12),
-                                  child: Text(numStr(index + 1),
+                                  child: Text(numStr(displayNumber),
                                       style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w800,
@@ -14622,7 +14968,7 @@ class _LiveExamScreenState extends State<LiveExamScreen> {
                               ],
                             ),
                             const SizedBox(height: 8),
-                            MathText(q['stem'].toString(),
+                            MathText(_stemOverride[i] ?? q['stem'].toString(),
                                 style: TextStyle(
                                     fontSize: 16, height: 1.55, color: kInk)),
                             const SizedBox(height: 10),
@@ -14645,7 +14991,7 @@ class _LiveExamScreenState extends State<LiveExamScreen> {
                                                 : () {
                                                     _answers[i] = j;
                                                     setLocal(() {});
-                                                    _persistSession();
+                                                    _persistSoon();
                                                   },
                                             child: Container(
                                               width: double.infinity,

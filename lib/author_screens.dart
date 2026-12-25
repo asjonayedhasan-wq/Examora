@@ -13,6 +13,7 @@ import 'auth_service.dart';
 import 'data.dart';
 import 'i18n.dart';
 import 'math_text.dart';
+import 'screens.dart' show DownloadCentreScreen;
 import 'store.dart';
 import 'theme.dart';
 
@@ -862,6 +863,13 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         modeColor(
                             const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
                         () => push(const AuthorHiddenScreen())),
+                    action(
+                        Icons.download_rounded,
+                        tr('ডাউনলোড', 'Download'),
+                        tr('পুরো class একসাথে download করে offline রাখো',
+                            'Download a whole class for offline use'),
+                        kPrimary,
+                        () => push(const DownloadCentreScreen())),
                     action(
                         Icons.groups,
                         tr('User ও পরিচালক', 'Users & managers'),

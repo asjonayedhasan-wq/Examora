@@ -1335,6 +1335,7 @@ class PaperBlock {
     this.showMarks = true,
     this.spaceBefore = 0,
     this.spaceAfter = 0,
+    this.groupKey = '',
   });
   final int qIndex;
   final int serial;
@@ -1353,6 +1354,9 @@ class PaperBlock {
   // Tap-spacing: প্রথম block-এর আগে / শেষ block-এর পরে ফাঁক।
   final double spaceBefore;
   final double spaceAfter;
+  // উদ্দীপক group-এর block গুলো একই key — pagination-এ
+  // পুরো group এক column-এ রাখা হয় (ধরলে)।
+  final String groupKey;
 
   PaperBlock copyWith(
           {String? text,
@@ -1376,6 +1380,7 @@ class PaperBlock {
         showMarks: showMarks ?? this.showMarks,
         spaceBefore: spaceBefore ?? this.spaceBefore,
         spaceAfter: spaceAfter ?? this.spaceAfter,
+        groupKey: groupKey,
       );
 }
 
@@ -1447,6 +1452,15 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
       }
     case 'answer':
       h = 6 + paperAnswerTextHeight(b.text, f, colW - 34);
+    case 'stimulus':
+      h = 4 + paperTextHeight(b.text, stemStyle, colW);
+      if (!b.continuation) {
+        final (String _, List<String> figs) = splitFigures(b.text);
+        for (final String fig in figs) {
+          final String s = fig.trim();
+          h += (s.startsWith('http') || s.startsWith('data:image')) ? 196 : 176;
+        }
+      }
   }
   if (b.lastOfQuestion) h += 10;
   return h * 1.03 + b.spaceBefore + b.spaceAfter;
@@ -1460,12 +1474,13 @@ List<PaperBlock> paperQuestionBlocks(
   bool answerOnly = false,
   bool heading = false,
   List<double>? spacing,
+  String groupKey = '',
 }) {
   final List<PaperBlock> out = <PaperBlock>[];
   final int serial = qIndex + 1;
   if (heading) {
     out.add(PaperBlock(
-        qIndex: qIndex, serial: serial, kind: 'heading', q: q, text: q.type));
+        qIndex: qIndex, serial: serial, kind: 'heading', q: q, text: q.type, groupKey: groupKey));
   }
   final (String clean, List<String> _) =
       splitFigures(cleanPaperStem(q.stem, classNo: q.classNo));
@@ -1478,7 +1493,8 @@ List<PaperBlock> paperQuestionBlocks(
       serial: serial,
       kind: 'main',
       q: q,
-      text: cqParts.isNotEmpty ? stimulus : clean));
+      text: cqParts.isNotEmpty ? stimulus : clean,
+      groupKey: groupKey));
   for (final (String letter, String body, String marks) in cqParts) {
     out.add(PaperBlock(
         qIndex: qIndex,
@@ -1487,7 +1503,8 @@ List<PaperBlock> paperQuestionBlocks(
         q: q,
         text: body,
         letter: letter,
-        marks: marks));
+        marks: marks,
+        groupKey: groupKey));
   }
   if (!answerOnly && q.options.isNotEmpty) {
     out.add(PaperBlock(
@@ -1496,7 +1513,8 @@ List<PaperBlock> paperQuestionBlocks(
         kind: 'options',
         q: q,
         optionStart: 0,
-        optionCount: q.options.length));
+        optionCount: q.options.length,
+        groupKey: groupKey));
   }
   if (showAnswer && (q.answer.isNotEmpty || answerOnly)) {
     out.add(PaperBlock(
@@ -1506,7 +1524,8 @@ List<PaperBlock> paperQuestionBlocks(
         q: q,
         text: q.answer.isEmpty
             ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
-            : formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${q.answer}')));
+            : formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${q.answer}'),
+        groupKey: groupKey));
   }
   if (out.isNotEmpty) {
     out[out.length - 1] = out.last.copyWith(
@@ -1609,19 +1628,59 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     double headerHeight = 0,
     bool hasFooter = false,
     Map<String, List<double>> spacing = const <String, List<double>>{}}) {
-  final List<Question> questions = paperDedupePassages(questionsIn);
+  final List<Question> deduped = paperDedupePassages(questionsIn);
+  // উদ্দীপক group (akter, ২০২৬-১২-২৫): উদ্দীপক একবার,
+  // সব linked MCQ একসঙ্গে, heading-এ আসল নম্বর।
+  final List<Object> items = groupStimulusItems(deduped);
+  final List<Question> questions = <Question>[
+    for (final Object item in items)
+      if (item is StimulusMcqGroup) ...item.questions else item as Question,
+  ];
   final int cols = format.columns.clamp(1, 4);
   final bool mixedTypes =
       questions.map((Question q) => q.type).toSet().length > 1;
   final List<PaperBlock> blocks = <PaperBlock>[];
   String prevType = '';
-  for (int i = 0; i < questions.length; i++) {
-    blocks.addAll(paperQuestionBlocks(questions[i], i, format,
-        showAnswer: withAnswers,
-        answerOnly: answerOnly,
-        heading: mixedTypes && questions[i].type != prevType,
-        spacing: spacing[questions[i].id]));
-    prevType = questions[i].type;
+  int qi = 0;
+  for (final Object item in items) {
+    if (item is StimulusMcqGroup) {
+      final String gk = 'stim-${item.questions.first.id}';
+      final List<int> numbers = <int>[
+        for (int k = 0; k < item.questions.length; k++) qi + k + 1,
+      ];
+      if (!answerOnly) {
+        blocks.add(PaperBlock(
+          qIndex: qi,
+          serial: qi + 1,
+          kind: 'stimulus',
+          q: item.questions.first,
+          text:
+              '${stimulusHeading(numbers, english: isEn)}\n${item.stimulus}',
+          groupKey: gk,
+        ));
+      }
+      for (int k = 0; k < item.questions.length; k++) {
+        final Question gq =
+            item.questions[k].copyWith(stem: item.questionTexts[k]);
+        blocks.addAll(paperQuestionBlocks(gq, qi, format,
+            showAnswer: withAnswers,
+            answerOnly: answerOnly,
+            heading: mixedTypes && gq.type != prevType,
+            spacing: spacing[item.questions[k].id],
+            groupKey: gk));
+        prevType = gq.type;
+        qi++;
+      }
+    } else {
+      final Question q = item as Question;
+      blocks.addAll(paperQuestionBlocks(q, qi, format,
+          showAnswer: withAnswers,
+          answerOnly: answerOnly,
+          heading: mixedTypes && q.type != prevType,
+          spacing: spacing[q.id]));
+      prevType = q.type;
+      qi++;
+    }
   }
   final List<List<List<PaperBlock>>> pages = <List<List<PaperBlock>>>[];
   List<List<PaperBlock>> page = <List<PaperBlock>>[];
@@ -1646,6 +1705,24 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   while (pending != null || bi < blocks.length) {
     final PaperBlock b = pending ?? blocks[bi++];
     pending = null;
+    // উদ্দীপক group পুরোটা এক column-এ ধরলে ভাঙা যাবে না:
+    // বাকি জায়গায় না ধরলে পুরো group পরের column-এ।
+    if (b.groupKey.isNotEmpty &&
+        !b.continuation &&
+        column.isNotEmpty &&
+        (column.isEmpty || column.last.groupKey != b.groupKey)) {
+      double groupH = _paperBlockHeight(b, format,
+          showAnswer: withAnswers, answerOnly: answerOnly);
+      for (int j = bi; j < blocks.length && blocks[j].groupKey == b.groupKey; j++) {
+        groupH += _paperBlockHeight(blocks[j], format,
+            showAnswer: withAnswers, answerOnly: answerOnly);
+      }
+      if (groupH <= usable() && used + groupH > usable()) {
+        pending = b;
+        nextColumn();
+        continue;
+      }
+    }
     final double h = _paperBlockHeight(b, format,
         showAnswer: withAnswers, answerOnly: answerOnly);
     final double limit = usable();
@@ -1762,6 +1839,11 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
             );
           }),
         ),
+      ),
+    'stimulus' => Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 2),
+        child: justified(b.text,
+            style: stemStyle.copyWith(fontWeight: FontWeight.w600)),
       ),
     'answer' => Padding(
         padding: const EdgeInsets.only(top: 6, left: serialW),

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:examelia/auth_service.dart';
 import 'package:examelia/download_engine.dart';
 import 'package:examelia/screens.dart';
@@ -214,23 +215,12 @@ void main() {
     engine.disposeEngine();
   });
 
-  testWidgets('author Download মেনু: সাধারণ user দেখে না, author দেখে',
-      (WidgetTester tester) async {
-    AuthController.instance.isAuthor = false;
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Builder(
-            builder: (BuildContext c) => authorDownloadButton(c)),
-      ),
-    ));
-    await tester.pump();
-    expect(find.textContaining('পুরো class'), findsNothing);
-
-    AuthController.instance.isAuthor = true;
-    AuthController.instance.notifyListeners();
-    await tester.pump();
-    expect(find.textContaining('পুরো class'), findsOneWidget);
-    AuthController.instance.isAuthor = false;
+  test('Download centre পরিচালনায়, Home-এ নয় (akter 2026-12-25)', () {
+    final String screens = File('lib/screens.dart').readAsStringSync();
+    final String author = File('lib/author_screens.dart').readAsStringSync();
+    expect(screens.contains('authorDownloadButton(context)'), isFalse);
+    expect(author.contains('DownloadCentreScreen'), isTrue);
+    expect(author.contains('পুরো class একসাথে'), isTrue);
   });
 
   test('failure injection: server 500/timeout -> waiting, পরে resume',

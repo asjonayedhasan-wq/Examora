@@ -108,11 +108,11 @@ void main() {
     expect(s, contains('isTextbookInternalSource(e.source)'));
   });
 
-  test('about mail replaced in auth_screens, marker -h', () {
+  test('about mail replaced in auth_screens, marker -i', () {
     final String a = File('lib/auth_screens.dart').readAsStringSync();
     expect(a, contains('rajonayed@gmail.com'));
     expect(a, isNot(contains('asjonayedhasan@gmail.com')));
     expect(File('lib/theme.dart').readAsStringSync(),
-        contains('build 2026.12.25-h'));
+        contains('build 2026.12.25-i'));
   });
 }
