@@ -584,14 +584,21 @@ class DownloadEngine extends ChangeNotifier {
     }
   }
 
-  Future<void> _persistNow() async {
-    _lastPersist = DateTime.now();
-    try {
-      await _persistence.write(jsonEncode(<String, dynamic>{
-        'v': 1,
-        'jobs': jobs.map((DownloadJob j) => j.toJson()).toList(),
-      }));
-    } catch (_) {}
+  Future<void> _persistChain = Future<void>.value();
+
+  Future<void> _persistNow() {
+    // Parallel unit-এর persist একসঙ্গে file-এ লিখলে queue
+    // file নষ্ট হতে পারে — chain দিয়ে serial।
+    _persistChain = _persistChain.then((_) async {
+      _lastPersist = DateTime.now();
+      try {
+        await _persistence.write(jsonEncode(<String, dynamic>{
+          'v': 1,
+          'jobs': jobs.map((DownloadJob j) => j.toJson()).toList(),
+        }));
+      } catch (_) {}
+    });
+    return _persistChain;
   }
 
   @visibleForTesting
@@ -624,80 +631,98 @@ class DownloadEngine extends ChangeNotifier {
     }
   }
 
+  /// একসঙ্গে সর্বোচ্চ কয়টা unit (subject) নামবে — author
+  /// পুরো-class download একটার পর একটা বলে খুব slow ছিল
+  /// (akter, 2026-12-25)। 3টা parallel, তার বেশি নয়
+  /// (server/phone দুটোই চাপমুক্ত), resume/percent নিয়ম একই।
+  static const int maxParallelUnits = 3;
+
   Future<void> _runJob(DownloadJob job) async {
     job.state = DownloadJobState.active;
     await _persistNow();
     notifyListeners();
-    for (final DownloadUnit unit in job.units) {
-      if (unit.isDone) continue;
-      if (_cancelRequested.contains(job.id)) {
-        job.state = DownloadJobState.cancelled;
+    bool stopTaking = false;
+    String stopState = '';
+    Future<void> worker() async {
+      while (!stopTaking) {
+        if (_cancelRequested.contains(job.id)) {
+          stopTaking = true;
+          stopState = 'cancelled';
+          return;
+        }
+        if (_pauseRequested.contains(job.id)) {
+          stopTaking = true;
+          stopState = 'paused';
+          return;
+        }
+        DownloadUnit? unit;
+        for (final DownloadUnit u in job.units) {
+          if (u.state == DownloadUnitState.pending) {
+            unit = u;
+            break;
+          }
+        }
+        if (unit == null) return;
+        unit.state = DownloadUnitState.active;
+        unit.attempts++;
         await _persistNow();
         notifyListeners();
-        _completeWaiter(job);
-        return;
+        try {
+          await executor!(
+              job, unit, DownloadProgressSink(this, job, unit));
+          unit.state = DownloadUnitState.done;
+          unit.doneQuestions = unit.count;
+          unit.lastError = '';
+        } on DownloadPausedException {
+          unit.state = DownloadUnitState.pending;
+          stopTaking = true;
+          stopState =
+              _cancelRequested.contains(job.id) ? 'cancelled' : 'paused';
+        } on DownloadNetworkException catch (e) {
+          // ২৫% rule: হয়ে যাওয়া অংশ + percent থাকে, failure
+          // নয় — waitingNetwork, net এলে নিজে resume।
+          unit.state = DownloadUnitState.pending;
+          unit.lastError = e.code;
+          stopTaking = true;
+          stopState = 'waiting';
+        } catch (e) {
+          unit.state = DownloadUnitState.failed;
+          final String full = e is StateError ? e.message : e.toString();
+          unit.lastError =
+              full.length > 180 ? full.substring(0, 180) : full;
+        }
+        final int pct = job.percent;
+        if (pct > job.highWaterPercent) job.highWaterPercent = pct;
+        await _persistNow();
+        notifyListeners();
       }
-      if (_pauseRequested.contains(job.id)) {
-        job.state = DownloadJobState.paused;
-        await _persistNow();
-        notifyListeners();
-        _completeWaiter(job);
-        return;
-      }
-      unit.state = DownloadUnitState.active;
-      unit.attempts++;
-      await _persistNow();
-      notifyListeners();
-      try {
-        await executor!(
-            job, unit, DownloadProgressSink(this, job, unit));
-        unit.state = DownloadUnitState.done;
-        unit.doneQuestions = unit.count;
-        unit.lastError = '';
-      } on DownloadPausedException {
-        unit.state = DownloadUnitState.pending;
-        job.state = _cancelRequested.contains(job.id)
-            ? DownloadJobState.cancelled
-            : DownloadJobState.paused;
-        await _persistNow();
-        notifyListeners();
-        _completeWaiter(job);
-        return;
-      } on DownloadNetworkException catch (e) {
-        // ২৫% rule: হয়ে যাওয়া অংশ + percent থাকে, failure
-        // নয় — waitingNetwork, net এলে নিজে resume।
-        unit.state = DownloadUnitState.pending;
-        unit.lastError = e.code;
-        job.state = DownloadJobState.waitingNetwork;
-        await _persistNow();
-        notifyListeners();
-        _scheduleProbe();
-        return;
-      } catch (e) {
-        // এক unit fail হলে পুরো class আটকায় না: unit
-        // failed চিহ্নিত, বাকিগুলো চলবে, শেষে সৎ partial।
-        unit.state = DownloadUnitState.failed;
-        // শুধু type নয় (PlatformException-এর code/message
-        // screenshot-এ দেখা যেত না) — পুরো বার্তা, ছোট করে।
-        final String full =
-            e is StateError ? e.message : e.toString();
-        unit.lastError =
-            full.length > 180 ? full.substring(0, 180) : full;
-      }
-      final int pct = job.percent;
-      if (pct > job.highWaterPercent) job.highWaterPercent = pct;
-      await _persistNow();
-      notifyListeners();
     }
-    job.state = job.failedUnits > 0
-        ? DownloadJobState.failed
-        : DownloadJobState.done;
-    if (job.state == DownloadJobState.done) {
-      job.highWaterPercent = 100;
+
+    final int workers = job.units.length < maxParallelUnits
+        ? (job.units.isEmpty ? 1 : job.units.length)
+        : maxParallelUnits;
+    await Future.wait<void>(
+        List<Future<void>>.generate(workers, (_) => worker()));
+    if (stopState == 'cancelled') {
+      job.state = DownloadJobState.cancelled;
+    } else if (stopState == 'paused') {
+      job.state = DownloadJobState.paused;
+    } else if (stopState == 'waiting') {
+      job.state = DownloadJobState.waitingNetwork;
+      _scheduleProbe();
+    } else {
+      job.state = job.failedUnits > 0
+          ? DownloadJobState.failed
+          : DownloadJobState.done;
+      if (job.state == DownloadJobState.done) {
+        job.highWaterPercent = 100;
+      }
     }
     await _persistNow();
     notifyListeners();
-    _completeWaiter(job);
+    // waitingNetwork-এ waiter শেষ নয়: probe resume-এর পর
+    // job সত্যিই শেষ হলে তবেই enqueue future complete।
+    if (stopState != 'waiting') _completeWaiter(job);
   }
 
   void _scheduleProbe() {

@@ -16,6 +16,8 @@ import 'author_screens.dart';
 import 'screens.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'web_update_stub.dart'
+    if (dart.library.js_interop) 'web_update_web.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -483,6 +485,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       builder: (_) => const AuthorDashboardScreen(),
                     ),
                   ),
+                  () => unawaited(checkExameliaUpdateManual()),
                 ),
               ),
         appBar: AppBar(
@@ -658,13 +661,18 @@ DateTime _lastUpdateCheck = DateTime.fromMillisecondsSinceEpoch(0);
 Timer? _updateTimer;
 
 Future<void> checkExameliaUpdate() async {
-  if (kIsWeb || kExameliaBuild <= 0 || _updateChecking) return;
+  await _checkUpdateOnce();
+}
+
+/// একবার update check; নতুন popup দেখালে true।
+Future<int> _checkUpdateOnce() async {
+  if (kIsWeb || kExameliaBuild <= 0 || _updateChecking) return -1;
   _updateTimer ??= Timer.periodic(
     const Duration(minutes: 5),
     (_) => unawaited(checkExameliaUpdate()),
   );
   final DateTime now = DateTime.now();
-  if (now.difference(_lastUpdateCheck).inSeconds < 30) return;
+  if (now.difference(_lastUpdateCheck).inSeconds < 30) return -1;
   _lastUpdateCheck = now;
   _updateChecking = true;
   try {
@@ -674,11 +682,11 @@ Future<void> checkExameliaUpdate() async {
         'url': '$_kUpdateJsonUrl?t=${now.millisecondsSinceEpoch}'
       },
     );
-    if (raw == null || raw.isEmpty) return;
+    if (raw == null || raw.isEmpty) return -1;
     final dynamic j = jsonDecode(raw);
-    if (j is! Map) return;
+    if (j is! Map) return -1;
     final int build = int.tryParse('${j['build']}') ?? 0;
-    if (build <= kExameliaBuild) return;
+    if (build <= kExameliaBuild) return 0;
     final String version = '${j['version'] ?? ''}';
     final String notes = '${j['notes'] ?? ''}'.trim();
     // update.json-এ APK link থাকলে সেটাই; না থাকলে উপরের default।
@@ -702,10 +710,81 @@ Future<void> checkExameliaUpdate() async {
       }
     } catch (_) {}
     _showUpdateRequiredDialog(build, version, notes, apkArm64, apkArm32);
+    return 1;
   } catch (_) {
     // Internet না থাকলে চুপচাপ; পরের check-এ আবার হবে।
+    return -1;
   } finally {
     _updateChecking = false;
+  }
+}
+
+
+/// Hamburger "Check for update" (akter, 2026-12-25): automatic
+/// popup কোনো কারণে না এলে এখান থেকে জোর করে নতুন check —
+/// throttle নেই, update.json no-cache fetch। নতুন থাকলে একই
+/// popup/download, না থাকলে "up to date" বার্তা।
+Future<void> checkExameliaUpdateManual() async {
+  final BuildContext? ctx = exameliaNavKey.currentContext;
+  void say(String bn, String en) {
+    final BuildContext? c = exameliaNavKey.currentContext;
+    if (c == null || !c.mounted) return;
+    ScaffoldMessenger.of(c).showSnackBar(
+      SnackBar(content: Text(tr(bn, en)), duration: const Duration(seconds: 3)),
+    );
+  }
+
+  if (ctx != null && ctx.mounted) {
+    say('আপডেট check হচ্ছে…', 'Checking for update…');
+  }
+  if (kIsWeb) {
+    final int latest = await checkWebUpdateNow(kExameliaBuild);
+    if (latest < 0) {
+      say('আপডেট check করা গেল না — internet দেখে আবার চেষ্টা করো।',
+          'Could not check for update — check internet and retry.');
+      return;
+    }
+    if (latest <= kExameliaBuild) {
+      say('তুমি সর্বশেষ version-এই আছো (build $kExameliaBuild)।',
+          'You are on the latest version (build $kExameliaBuild).');
+      return;
+    }
+    final BuildContext? c = exameliaNavKey.currentContext;
+    if (c == null || !c.mounted) return;
+    await showDialog<void>(
+      context: c,
+      builder: (BuildContext d) => AlertDialog(
+        icon: Icon(Icons.system_update_rounded, size: 36, color: kAmber),
+        title: Text(tr('নতুন version এসেছে', 'New version available')),
+        content: Text(tr(
+          'নতুন build $latest এসেছে। এখনই update করলে page reload হয়ে নতুন version চলবে।',
+          'Build $latest is available. Update now to reload with the new version.',
+        )),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(),
+            child: Text(tr('পরে', 'Later')),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(d).pop();
+              unawaited(forceWebUpdate());
+            },
+            child: Text(tr('এখনই আপডেট করো', 'Update now')),
+          ),
+        ],
+      ),
+    );
+    return;
+  }
+  _lastUpdateCheck = DateTime.fromMillisecondsSinceEpoch(0);
+  final int st = await _checkUpdateOnce();
+  if (st == 0) {
+    say('তুমি সর্বশেষ version-এই আছো (build $kExameliaBuild)।',
+        'You are on the latest version (build $kExameliaBuild).');
+  } else if (st < 0) {
+    say('আপডেট check করা গেল না — internet দেখে আবার চেষ্টা করো।',
+        'Could not check for update — check internet and retry.');
   }
 }
 

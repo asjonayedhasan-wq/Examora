@@ -276,6 +276,17 @@ bool isSubChapterRpcMissingError(Object e) {
 /// English 1st Paper Class 6, 7, 8, SSC (9/10) ও HSC (11/12) —
 /// সব ক্লাসেই chapter > lesson (passage আছে এমন lesson) >
 /// passage > অর্থ > word meaning > প্রশ্ন এই সাজ (akter)।
+bool isEnglishSecondPaper(int classNo, String subject) {
+  if (!const <int>[6, 7, 8, 9, 11, 13].contains(normalizeClassNo(classNo))) {
+    return false;
+  }
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  return sub == 'english 2nd paper' ||
+      sub == 'english second paper' ||
+      sub.contains('ইংরেজি ২য়') ||
+      sub.contains('english ২য়');
+}
+
 bool isEnglishFirstPaper(int classNo, String subject) {
   if (!const <int>[6, 7, 8, 9, 11].contains(normalizeClassNo(classNo))) {
     return false;
@@ -2767,6 +2778,91 @@ class AuthController extends ChangeNotifier {
   /// 'admission' source = HSC-তে Admission (13) প্রশ্ন;
   /// 'english_version' source = EV প্রশ্ন। Reaction/priority/
   /// rating ফোনের marks — ওগুলো UI local filter-এ থাকে।
+
+  final Set<String> _taxonomyJobs = <String>{};
+  final Map<String, int> _taxonomyFetchedAt = <String, int>{};
+
+  /// Server chapter taxonomy (akter, 2026-12-25): আসল chapter
+  /// নাম+count server থেকে — cache-এর 2 chapter বা বানানো
+  /// অধ্যায় ১-১২ দিয়ে list নয়। RPC থাকলে এক query
+  /// (supabase/examelia-chapter-taxonomy-run-once.sql), না
+  /// থাকলে chapter column-এর capped direct scan। ফল
+  /// Store-এ cache (prefs-এও, offline চলবে)। একই
+  /// class+subject 10 মিনিটে একবারের বেশি নয়।
+  Future<void> ensureChapterTaxonomy(int classNo, String subject) async {
+    classNo = normalizeClassNo(classNo);
+    final String key = '$classNo|$subject';
+    if (_taxonomyJobs.contains(key)) return;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (now - (_taxonomyFetchedAt[key] ?? 0) < 10 * 60 * 1000 &&
+        Store.instance.hasChapterTaxonomy(classNo, subject)) {
+      return;
+    }
+    _taxonomyJobs.add(key);
+    try {
+      await Store.instance.loadChapterTaxonomyCache();
+      if (!await _ensurePackSession()) return;
+      final List<int> classNos = visibleClassNos(classNo)
+          .where((int c) => c != 13 || classNo == 13)
+          .toList();
+      final List<String> subjects = _subjectVariants(subject);
+      Map<String, int> counts = <String, int>{};
+      try {
+        final dynamic res = await _db.rpc<dynamic>(
+          'examelia_chapter_taxonomy',
+          params: <String, dynamic>{
+            'p_classes': classNos,
+            'p_subjects': subjects,
+          },
+        ).timeout(const Duration(seconds: 15));
+        if (res is List<dynamic>) {
+          for (final dynamic r in res) {
+            if (r is! Map) continue;
+            final String ch = '${r['chapter'] ?? ''}'.trim();
+            if (ch.isEmpty) continue;
+            counts[ch] =
+                (counts[ch] ?? 0) + ((r['total'] as num?)?.toInt() ?? 0);
+          }
+        }
+      } catch (_) {
+        counts = <String, int>{};
+      }
+      if (counts.isEmpty) {
+        // Direct fallback: শুধু chapter column, page ধরে,
+        // সর্বোচ্চ 20000 row — পুরো প্রশ্ন নয়।
+        int offset = 0;
+        while (offset < 20000) {
+          final List<dynamic> rows = await _db
+              .from('questions')
+              .select('chapter')
+              .eq('is_published', true)
+              .eq('is_deleted', false)
+              .inFilter('class_no', classNos)
+              .inFilter('subject', subjects)
+              .order('chapter')
+              .range(offset, offset + 999)
+              .timeout(const Duration(seconds: 15));
+          for (final dynamic r in rows) {
+            if (r is! Map) continue;
+            final String ch = '${r['chapter'] ?? ''}'.trim();
+            if (ch.isEmpty) continue;
+            counts[ch] = (counts[ch] ?? 0) + 1;
+          }
+          if (rows.length < 1000) break;
+          offset += 1000;
+        }
+      }
+      if (counts.isNotEmpty) {
+        _taxonomyFetchedAt[key] = now;
+        Store.instance.setChapterTaxonomy(classNo, subject, counts);
+      }
+    } catch (_) {
+      // Offline/server ধীর: cache-এর taxonomy-ই চলবে।
+    } finally {
+      _taxonomyJobs.remove(key);
+    }
+  }
+
   Future<QuestionPageResult> fetchQuestionPage({
     required int classNo,
     required String division,
@@ -2893,7 +2989,10 @@ class AuthController extends ChangeNotifier {
             return QuestionPageResult(
                 questions: out, total: first.total, page: wantPage);
           }
-          if (total == 0 && chapter.isNotEmpty) {
+          if (total == 0) {
+            // RPC 0 মানেই ফাঁকা নয় (chapter খালি থাকলেও):
+            // direct query-তে যাচাই হবে (akter, 2026-12-25 —
+            // প্রথম load blank, filter বদলালে প্রশ্ন আসত)।
             // পুরনো RPC অধ্যায় হুবহু মেলাত: সাধারণ নাম
             // ('অধ্যায় ১') database-এর পূর্ণ নামের
             // ('অধ্যায় ১: গুণ ও ভাগ') সঙ্গে মিলত না, সরাসরি
@@ -4554,7 +4653,7 @@ cq = cq.eq('chapter', chapter);
     final Set<String> tombs = await _tombstonesSafe();
     // ছোট page: বড় page-এ server statement timeout (57014)
     // হয়। Fail হলে page আরও ছোট করে একই জায়গা থেকে retry।
-    int pageSize = chapter.isNotEmpty ? 100 : 400;
+    int pageSize = chapter.isNotEmpty ? 200 : 600;
     int fetched = 0;
     bool complete = false;
     bool failed = false;
@@ -4578,7 +4677,8 @@ cq = cq.eq('chapter', chapter);
     // (akter, ২০২৬-১২-২৫)। আসল তালিকা না থাকলে সরাসরি
     // পুরো-বিষয় keyset পথ।
     final bool hasRealChapterList =
-        subjectChapters['$subject|${normalizeClassNo(classNo)}'] != null ||
+        Store.instance.hasChapterTaxonomy(classNo, subject) ||
+            subjectChapters['$subject|${normalizeClassNo(classNo)}'] != null ||
             (normalizeClassNo(classNo) == 13 &&
                 subjectChapters['$subject|11'] != null) ||
             (normalizeClassNo(classNo) == 11 &&
@@ -4599,7 +4699,7 @@ cq = cq.eq('chapter', chapter);
     if (stage == 2) {
       stageChapters = stageChapterList;
       chapterFilter = stageChapters.first;
-      pageSize = 200;
+      pageSize = 400;
     }
     Future<bool> advanceStage() async {
       if (chapter.isNotEmpty) return false;

@@ -74,7 +74,7 @@ void main() {
       expect(screens, contains('_savePackCache'));
       // Cache থাকলে সরাসরি খুলবে — network অপেক্ষা নয়।
       final int i = screens.indexOf('Future<void> _openSubject');
-      final String open = screens.substring(i, i + 1600);
+      final String open = screens.substring(i, i + 3200);
       expect(open.indexOf('_open(subject, cached)'),
           lessThan(open.indexOf('downloadFormulaPack')));
     });

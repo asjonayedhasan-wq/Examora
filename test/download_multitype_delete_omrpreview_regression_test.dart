@@ -22,7 +22,7 @@ void main() {
     expect(auth, contains("q.inFilter('chapter', <String>{"));
     expect(auth, contains('chapterFilterRegex(chapterFilter)'));
     expect(auth, contains("cq = cq.eq('chapter', chapter)"));
-    expect(auth, contains('chapter.isNotEmpty ? 100 : 400'));
+    expect(auth, contains('chapter.isNotEmpty ? 200 : 600'));
   });
 
   test('question type multi-select in Practice/Make and Search', () {

@@ -146,9 +146,22 @@ String canonicalSubject(String subject) {
 /// গণিত, ২০২৬-১২-২২)। তাই সীমানা (:, ফাঁকা, -) ধরে prefix
 /// মিলও চলবে, দুই দিকেই; 'অধ্যায় ১' কিন্তু 'অধ্যায় ১০'-এর
 /// সঙ্গে মিলবে না (পরের অক্ষর সংখ্যা, সীমানা নয়)।
+/// অধ্যায় নামের সংখ্যা এক রূপে: পাঠ ১ আর পাঠ 1 একই অধ্যায়
+/// (Class 3 বাংলা বাংলা সংখ্যা, Class 4 English সংখ্যা —
+/// akter, 2026-12-25)। মিল/duplicate দুটোতেই এটা চলবে।
+String normalizeChapterDigits(String name) {
+  const Map<String, String> bn = <String, String>{
+    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+  };
+  String t = name.trim();
+  bn.forEach((String k, String v) => t = t.replaceAll(k, v));
+  return t;
+}
+
 bool chapterMatches(String stored, String filter) {
-  final String a = stored.trim();
-  final String b = filter.trim();
+  final String a = normalizeChapterDigits(stored);
+  final String b = normalizeChapterDigits(filter);
   if (b.isEmpty) return true;
   if (a == b) return true;
   bool boundary(String longer, String shorter) =>
@@ -730,7 +743,7 @@ List<String> sourcesForSubject(int classNo, String subject) {
 List<String> sourcesForClass(int classNo) {
   classNo = normalizeClassNo(classNo);
   if (classNo <= 8) {
-    return const <String>['textbook', 'extra', 'general', 'book'];
+    return const <String>['textbook', 'school', 'extra', 'general', 'book'];
   }
   if (classNo == 13) {
     return const <String>['general', 'extra', 'book', 'textbook'];

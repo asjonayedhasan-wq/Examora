@@ -2370,7 +2370,8 @@ Future<void> showLogoutDialog(BuildContext context) async {
 }
 
 /// Drawer-এর ভিতরের অংশ (main.dart থেকে ব্যবহার হয়)।
-Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
+Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
+    [VoidCallback? checkUpdate]) {
   final AuthController auth = AuthController.instance;
   auth.ensureAuthorRoleRefresh();
   final UserProfile? p = auth.profile;
@@ -2482,6 +2483,18 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
           ),
           // কোন build চলছে চোখে দেখা যাবে — web-এ পুরনো build
           // আটকে আছে কিনা বোঝার জন্য (akter, ২০২৬-১২-২১)।
+          // Check for update (akter, 2026-12-25): automatic
+          // popup না এলে hamburger থেকে জোর করে check।
+          ListTile(
+            leading: const Icon(Icons.system_update_rounded),
+            title: Text(tr('আপডেট check করো', 'Check for update')),
+            subtitle: Text(tr('নতুন version আছে কিনা দেখো',
+                'See if a new version is available')),
+            onTap: () {
+              Navigator.of(context).pop();
+              checkUpdate?.call();
+            },
+          ),
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('Build ${const int.fromEnvironment('EXAMELIA_BUILD')}'),

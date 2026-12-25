@@ -2756,7 +2756,76 @@ class Store extends ChangeNotifier {
     return List<String>.of(out);
   }
 
-  /// অধ্যায়ের তালিকা: বইয়ের জানা অধ্যায় + প্রশ্ন থেকে পাওয়া নতুন অধ্যায়।
+  // ---- Server chapter taxonomy (akter, 2026-12-25) ----
+  // আগে chapter list শুধু cache/download করা প্রশ্ন থেকে
+  // বানানো হতো: cache-এ 2 chapter থাকলে list-এ 2টাই,
+  // cache খালি হলে বানানো অধ্যায় ১-১২ (বাংলা পাঠ/গল্প আর
+  // English Unit-এর সঙ্গে মিলত না — প্রথমে blank)।
+  // এখন server থেকে আসল chapter নাম+count আসে
+  // (AuthController.ensureChapterTaxonomy), prefs-এ cache
+  // থাকে offline-এর জন্য, list-এ সেটাই আগে।
+  final Map<String, List<String>> _taxonomyChapters =
+      <String, List<String>>{};
+  final Map<String, Map<String, int>> _taxonomyCounts =
+      <String, Map<String, int>>{};
+  bool _taxonomyLoaded = false;
+
+  bool hasChapterTaxonomy(int classNo, String subject) =>
+      (_taxonomyChapters['${normalizeClassNo(classNo)}|$subject'] ??
+              const <String>[])
+          .isNotEmpty;
+
+  Map<String, int> chapterTaxonomyCounts(int classNo, String subject) =>
+      _taxonomyCounts['${normalizeClassNo(classNo)}|$subject'] ??
+      const <String, int>{};
+
+  Future<void> loadChapterTaxonomyCache() async {
+    if (_taxonomyLoaded) return;
+    _taxonomyLoaded = true;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString('examelia_chapter_taxonomy_v1');
+      if (raw == null || raw.isEmpty) return;
+      final Object? d = jsonDecode(raw);
+      if (d is! Map) return;
+      d.forEach((Object? k, Object? v) {
+        if (v is! Map) return;
+        final List<String> names = <String>[];
+        final Map<String, int> counts = <String, int>{};
+        v.forEach((Object? name, Object? n) {
+          names.add('$name');
+          counts['$name'] = (n as num?)?.toInt() ?? 0;
+        });
+        _taxonomyChapters['$k'] = sortChapterNames(names);
+        _taxonomyCounts['$k'] = counts;
+      });
+      _chaptersCache.clear();
+      dataVersion.value++;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  void setChapterTaxonomy(
+      int classNo, String subject, Map<String, int> counts) {
+    if (counts.isEmpty) return;
+    final String key = '${normalizeClassNo(classNo)}|$subject';
+    _taxonomyChapters[key] = sortChapterNames(counts.keys);
+    _taxonomyCounts[key] = Map<String, int>.of(counts);
+    _chaptersCache.remove(key);
+    dataVersion.value++;
+    notifyListeners();
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setString(
+            'examelia_chapter_taxonomy_v1', jsonEncode(_taxonomyCounts));
+      } catch (_) {}
+    }());
+  }
+
+  /// অধ্যায়ের তালিকা: server taxonomy + বইয়ের জানা অধ্যায় +
+  /// প্রশ্ন থেকে পাওয়া নতুন অধ্যায়।
   /// জানা তালিকা না থাকলে প্রশ্নের অধ্যায়গুলোই দেখায় (সাধারণ
   /// 'অধ্যায় ১-১২' নাম দিয়ে ভরে না); প্রশ্নও না থাকলে সাধারণ নাম।
   List<String> chaptersWithRemote(String subject, int classNo) {
@@ -2773,17 +2842,22 @@ class Store extends ChangeNotifier {
       }
     }
     final List<String>? known = knownChapters(subject, classNo);
-    final List<String> out;
-    if (known != null) {
-      out = <String>[
-        ...known,
-        ...fromQuestions.where((String c) => !known.contains(c)),
-      ];
-    } else if (fromQuestions.isNotEmpty) {
-      out = fromQuestions;
-    } else {
-      out = chaptersFor(subject, classNo);
-    }
+    final List<String> taxonomy =
+        _taxonomyChapters[cacheKey] ?? const <String>[];
+    // Taxonomy/known/cache যেকোনো একটা থাকলেই বানানো
+    // অধ্যায় ১-১২ নয় — ওগুলো আসল নামের সঙ্গে মিলত না
+    // বলেই প্রথম load blank হতো। কিছুই না থাকলে ফাঁকা
+    // তালিকা (UI-তে 'সব অধ্যায়' থাকেই), taxonomy এলে
+    // dataVersion বেড়ে তালিকা নিজে ভরে যাবে।
+    final Set<String> seenNorm = <String>{};
+    final List<String> out = <String>[
+      for (final String c in <String>[
+        ...taxonomy,
+        ...?known,
+        ...fromQuestions,
+      ])
+        if (seenNorm.add(normalizeChapterDigits(c))) c,
+    ];
     // স্বাভাবিক ক্রমে: cache-এ প্রশ্ন যে ক্রমে এসেছে সেই
     // ক্রমে অধ্যায় দেখাবে না (১-এর পর ৮,৭,৬… নয়)।
     final List<String> sorted = sortChapterNames(out);

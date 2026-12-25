@@ -110,6 +110,22 @@ void watchWebUpdate(int build, void Function() onUpdate) {
   } catch (_) {}
 }
 
+/// Manual "Check for update" (akter, 2026-12-25): update.json
+/// no-store fetch করে latest build ফেরত দেয়; ব্যর্থ হলে -1।
+Future<int> checkWebUpdateNow(int build) async {
+  try {
+    final int t = DateTime.now().millisecondsSinceEpoch;
+    final _Response r = await _fetch(
+      '/update.json?t=$t'.toJS,
+      <String, String>{'cache': 'no-store'}.jsify()! as JSObject,
+    ).toDart;
+    final String raw = (await r.text().toDart).toDart;
+    final dynamic j = jsonDecode(raw);
+    if (j is Map) return int.tryParse('${j['build']}') ?? -1;
+  } catch (_) {}
+  return -1;
+}
+
 /// Update চাপলে জোর করে নতুন version: service worker unregister +
 /// সব cache মুছে version query দিয়ে reload। সাধারণ reload-এ
 /// পুরনো cache থেকে যাওয়ার সমস্যা এতে থাকে না।

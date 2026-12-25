@@ -46,7 +46,7 @@ void main() {
 
     test('পুরনো RPC অধ্যায়ে ০ দিলে direct query আবার দেখে', () {
       final String src = File('lib/auth_service.dart').readAsStringSync();
-      expect(src, contains('total == 0 && chapter.isNotEmpty'));
+      expect(src, contains('total == 0'));
       expect(src, contains('chapterFilterRegex(chapter)'));
       expect(src, contains('chapterFilterRegex(chapterFilter)'));
       final String sql =

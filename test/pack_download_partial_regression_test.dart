@@ -22,13 +22,13 @@ void main() {
     // পুরনো আচরণ (শেষে একবার merge, প্রথম page persist ছাড়া)
     // ফিরে আসবে না।
     expect(auth, isNot(contains('hadCached')));
-    expect(auth, contains('int pageSize = chapter.isNotEmpty ? 100 : 400;'));
+    expect(auth, contains('int pageSize = chapter.isNotEmpty ? 200 : 600;'));
   });
 
   test('download resumes from cursor with smaller pages on timeout', () {
     expect(auth, contains('_packCursorKey'));
     expect(auth, contains('_savePackCursor'));
-    expect(auth, contains('int pageSize = chapter.isNotEmpty ? 100 : 400;'));
+    expect(auth, contains('int pageSize = chapter.isNotEmpty ? 200 : 600;'));
     expect(auth, contains('pageSize = pageSize ~/ 2'));
     // Cache-এ প্রশ্ন না থাকলে cursor বিশ্বাস নয়।
     expect(auth, contains('hasSubjectQuestions(classNo, subject)'));

@@ -68,8 +68,9 @@ void main() {
     }
     final DownloadJob waiting = engine.jobById('class-9')!;
     expect(waiting.state, DownloadJobState.waitingNetwork);
-    // ১টা পুরো (২৫%) + পরেরটার অর্ধেক = ৩৭%, কমেনি।
-    expect(waiting.percent, 37);
+    // Parallel (akter 2026-12-25 speed): অন্য subject-গুলো
+    // শেষ হয়ে percent আরও এগিয়ে থাকতে পারে, কমেনি কখনো।
+    expect(waiting.percent, greaterThanOrEqualTo(37));
     expect(waiting.units.first.isDone, isTrue);
     expect(persistence.raw, contains('waitingNetwork'));
     expect(persistence.raw, contains('"doneQuestions":50'));

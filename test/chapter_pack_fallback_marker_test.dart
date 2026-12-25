@@ -45,7 +45,7 @@ void main() {
   });
 
   test('build marker আছে', () {
-    expect(kBuildMarker, 'build 2026.12.25-e');
+    expect(kBuildMarker, 'build 2026.12.25-f');
   });
 
   test('file write ব্যর্থ হলেও stream chunked fallback-এ 1347 সেভ',
