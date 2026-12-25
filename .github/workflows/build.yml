@@ -895,10 +895,17 @@ jobs:
                   if 'name="viewport"' not in text:
                       text = text.replace('</head>',
                           '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes"></head>', 1)
+                  # FIX -h: আগের unlock() প্রতিবার setAttribute করত,
+                  # attributes observer আবার unlock ডাকত — infinite
+                  # loop, web white page/unresponsive। এখন value
+                  # একই হলে set করে না, 15s পর observer বন্ধ।
                   zoom_js = ("<script>// examelia-zoom\n"
-                      "(function(){function unlock(){var m=document.querySelector('meta[name=viewport]');"
-                      "if(m){m.setAttribute('content','width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes');}}"
-                      "unlock();new MutationObserver(unlock).observe(document.head,{childList:true,subtree:true,attributes:true});"
+                      "(function(){var T='width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes';"
+                      "function unlock(){var m=document.querySelector('meta[name=viewport]');"
+                      "if(m&&m.getAttribute('content')!==T){m.setAttribute('content',T);}}"
+                      "unlock();var ob=new MutationObserver(unlock);"
+                      "ob.observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});"
+                      "setTimeout(function(){ob.disconnect();},15000);"
                       "document.addEventListener('wheel',function(e){if(e.ctrlKey){e.stopPropagation();}},{capture:true,passive:true});"
                       "})();</script>")
                   text = text.replace('</body>', zoom_js + '</body>', 1)
