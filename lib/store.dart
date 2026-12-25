@@ -59,6 +59,30 @@ bool questionMatchesSubject(Question q, int wantClassNo, String wantSubject) {
   return subjectMatchesInClass(q.classNo, q.subject, wantClassNo, wantSubject);
 }
 
+
+/// Rearrange (sentence order) answer: শুধু order line
+/// (c-a-... / iv-vii-...), নিচে পুরো সাজানো passage নয়
+/// (akter, 2026-12-26)। Data-তে order-এর পর passage
+/// জোড়া থাকলেও app/PDF-এ শুধু order দেখাবে।
+String rearrangeOrderOnly(String chapter, String stem, String answer) {
+  final String c = chapter.toLowerCase();
+  final bool isRearrange = (c.contains('rearrang') || c.contains('re-arrang')) &&
+      !c.contains('words');
+  if (!isRearrange || answer.trim().isEmpty) return answer;
+  final RegExp re = RegExp(
+      r'^\s*(?:answer\s*[:\-]?\s*)?\(?([a-z]+|[ivx]+)\)?\s*(?:→|->|-|–|,|>)\s*\(?([a-z]+|[ivx]+)\)?((?:\s*(?:→|->|-|–|,|>)\s*\(?[a-z]+\s*\)?|\s*(?:→|->|-|–|,|>)\s*\(?[ivx]+\s*\)?)+)',
+      caseSensitive: false);
+  final Match? m = re.firstMatch(answer.trim());
+  if (m == null) return answer;
+  final List<String> parts = RegExp(r'[a-z]+|[ivx]+', caseSensitive: false)
+      .allMatches(m.group(0)!)
+      .map((Match e) => e.group(0)!.toLowerCase())
+      .where((String e) => e != 'answer')
+      .toList();
+  if (parts.length < 3) return answer;
+  return parts.join('-');
+}
+
 class Question {
   Question({
     required this.id,
@@ -205,7 +229,8 @@ class Question {
       board: (j['board'] ?? '').toString(),
       year: (j['year'] ?? '').toString(),
       institution: (j['institution'] ?? '').toString(),
-      answer: (j['answer'] ?? '').toString(),
+      answer: rearrangeOrderOnly((j['chapter'] ?? '').toString(),
+          stemText, (j['answer'] ?? '').toString()),
       explanation: (j['explanation'] ?? '').toString(),
       sourceLabel: (j['sourceLabel'] ?? j['source_label'] ?? '').toString(),
       // Import JSON-এ subChapter বা sub_chapter দুটোই চলবে;

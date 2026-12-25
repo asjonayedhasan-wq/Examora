@@ -1541,7 +1541,7 @@ Widget subjectRow({
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
       leading: subjectTile(subject, size: 36),
       title: Text(title,
-          maxLines: 2,
+          maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
               fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
@@ -17298,15 +17298,6 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
   late final Map<String, List<Map<dynamic, dynamic>>> byChapter =
       _groupByChapter();
   late final List<String> chapters = sortChapterNames(byChapter.keys);
-  late final Map<String, int> _lessonCounts = <String, int>{
-    for (final MapEntry<String, List<Map<dynamic, dynamic>>> e
-        in byChapter.entries)
-      e.key: e.value
-          .map(_passageLesson)
-          .where((String l) => l.isNotEmpty)
-          .toSet()
-          .length,
-  };
 
   Map<String, List<Map<dynamic, dynamic>>> _groupByChapter() {
     final Map<String, List<Map<dynamic, dynamic>>> out =
@@ -17416,9 +17407,6 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                       title: Text(
                           unitMode ? chapter : _seenChapterLabel(chapter),
                           style: const TextStyle(fontWeight: FontWeight.w800)),
-                      subtitle: Text(tr(
-                          '${numStr(_lessonCounts[chapter] ?? 0)}টি lesson · ${numStr(byChapter[chapter]!.length)}টি passage',
-                          '${_lessonCounts[chapter] ?? 0} lessons · ${byChapter[chapter]!.length} passages')),
                       trailing: Icon(Icons.chevron_right, color: kMuted),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -17461,16 +17449,9 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                             ? '${first.substring(0, 70)}…'
                             : first;
                       }(),
-                          maxLines: 2,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w800)),
-                      subtitle: Text(<String>[
-                        if (_allPassageLabels(unseen[i]).isNotEmpty)
-                          ..._allPassageLabels(unseen[i]),
-                        if (unseen[i]['questions'] is List)
-                          tr('${numStr((unseen[i]['questions'] as List).length)}টি প্রশ্ন',
-                              '${(unseen[i]['questions'] as List).length} questions'),
-                      ].join(' · ')),
                       trailing: Icon(Icons.chevron_right, color: kMuted),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -17543,20 +17524,6 @@ class PassageLessonScreen extends StatelessWidget {
               final Map<dynamic, dynamic> p = list[i];
               final String lesson = _passageLesson(p);
               final String title = _pStr(p, <String>['title', 'name']);
-              final String meaning = _pStr(p,
-                  <String>['meaning', 'banglaMeaning', 'translation', 'অর্থ']);
-              final dynamic words = p['wordMeanings'] ??
-                  p['word_meanings'] ??
-                  p['words'] ??
-                  p['vocabulary'];
-              final int wordCount = words is List
-                  ? words.length
-                  : words is Map
-                      ? words.length
-                      : 0;
-              final dynamic qs = p['questions'];
-              final int qCount = qs is List ? qs.length : 0;
-              final List<String> labels = _allPassageLabels(p);
               final String head = <String>[
                 if (lesson.isNotEmpty) lesson,
                 if (title.isNotEmpty && title != lesson) title,
@@ -17568,20 +17535,9 @@ class PassageLessonScreen extends StatelessWidget {
                       head.isEmpty
                           ? tr('Passage ${numStr(i + 1)}', 'Passage ${i + 1}')
                           : head,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w800)),
-                  subtitle: Text(<String>[
-                    if (meaning.isEmpty)
-                      tr('passage আছে · অর্থ পরে আসবে',
-                          'passage only · meaning coming')
-                    else
-                      tr('অর্থ আছে', 'meaning included'),
-                    if (wordCount > 0)
-                      tr('${numStr(wordCount)}টি word meaning',
-                          '$wordCount word meanings'),
-                    if (qCount > 0)
-                      tr('${numStr(qCount)}টি প্রশ্ন', '$qCount questions'),
-                    ...labels,
-                  ].join(' · ')),
                   trailing: Icon(Icons.chevron_right, color: kMuted),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -17611,12 +17567,9 @@ String _stablePassageId(int classNo, String text, int index) {
   return 'passage-$classNo-${h.toRadixString(16)}-$index';
 }
 
-/// শব্দার্থ table (akter, ২০২৬-১২-২৫, সব class): দুটো
-/// table পাশাপাশি, প্রতি table-এ শব্দ | অর্থ দুটো column,
-/// প্রতিটা শব্দ/অর্থ bordered cell-এর ভেতরে (Excel-এর
-/// মতো)। সরু ফোনে table ছোট হবে, লেখা wrap হবে —
-/// overflow নয়। Data আগের pack format-ই (word/meaning
-/// জোড়া), শুধু দেখানোর ধরন বদল।
+/// শব্দার্থ table (akter, ২০২৬-১২-২৬, সব class): শুধু
+/// একটা table, মোট ২ column — শব্দ | অর্থ। আগের দুটো
+/// পাশাপাশি table (মোট ৪ column) বাদ।
 Widget wordMeaningTables(
   List<(String, String)> words, {
   required Color ink,
@@ -17624,7 +17577,6 @@ Widget wordMeaningTables(
   required Color headerBg,
   double fontSize = 15,
 }) {
-  final int half = (words.length / 2).ceil();
   Widget oneTable(List<(String, String)> part) {
     Widget cell(String text, {bool header = false, bool bold = false}) =>
         Padding(
@@ -17657,15 +17609,7 @@ Widget wordMeaningTables(
     );
   }
 
-  if (words.length <= 2) return oneTable(words);
-  return Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: <Widget>[
-      Expanded(child: oneTable(words.sublist(0, half))),
-      const SizedBox(width: 10),
-      Expanded(child: oneTable(words.sublist(half))),
-    ],
-  );
+  return oneTable(words);
 }
 
 class PassageReadingScreen extends StatefulWidget {
@@ -17688,6 +17632,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
   final Map<int, int> _picked = <int, int>{};
   bool _showPassage = true; // passage default দেখা যাবে
   bool _showMeaning = false; // বাংলা অর্থ default লুকানো
+  bool _showWords = true; // Word Meaning-ও passage-এর মতো dropdown
 
   List<(String, String)> get _words {
     final dynamic raw = widget.passage['wordMeanings'] ??
@@ -17939,14 +17884,29 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(tr('Word Meaning', 'Word Meaning'),
-                            style: TextStyle(
-                                color: kPrimary,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900)),
-                        const SizedBox(height: 8),
-                        wordMeaningTables(words,
-                            ink: kInk, border: kBorder, headerBg: kSoft),
+                        InkWell(
+                          onTap: () =>
+                              setState(() => _showWords = !_showWords),
+                          child: Row(children: <Widget>[
+                            Expanded(
+                              child: Text(tr('Word Meaning', 'Word Meaning'),
+                                  style: TextStyle(
+                                      color: kPrimary,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w900)),
+                            ),
+                            Icon(
+                                _showWords
+                                    ? Icons.expand_less
+                                    : Icons.expand_more,
+                                color: kPrimary),
+                          ]),
+                        ),
+                        if (_showWords) ...<Widget>[
+                          const SizedBox(height: 8),
+                          wordMeaningTables(words,
+                              ink: kInk, border: kBorder, headerBg: kSoft),
+                        ],
                       ],
                     ),
                   ),
@@ -18128,6 +18088,7 @@ class _PassageFullscreenReadingScreenState
     extends State<PassageFullscreenReadingScreen> {
   double _fontSize = 19;
   bool _showMeaning = false;
+  bool _showWords = true;
 
   @override
   Widget build(BuildContext context) {
@@ -18243,15 +18204,29 @@ class _PassageFullscreenReadingScreenState
                   ],
                   if (widget.words.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 22),
-                    Text(tr('Word Meaning', 'Word Meaning'),
-                        style: passageStyle.copyWith(
-                            fontSize: 16, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 8),
-                    wordMeaningTables(widget.words,
-                        ink: ink,
-                        border: const Color(0xFF9A9A9A),
-                        headerBg: const Color(0xFFF0F0F0),
-                        fontSize: _fontSize - 3),
+                    InkWell(
+                      onTap: () => setState(() => _showWords = !_showWords),
+                      child: Row(children: <Widget>[
+                        Expanded(
+                          child: Text(tr('Word Meaning', 'Word Meaning'),
+                              style: passageStyle.copyWith(
+                                  fontSize: 16, fontWeight: FontWeight.w800)),
+                        ),
+                        Icon(
+                            _showWords
+                                ? Icons.expand_less
+                                : Icons.expand_more,
+                            color: ink),
+                      ]),
+                    ),
+                    if (_showWords) ...<Widget>[
+                      const SizedBox(height: 8),
+                      wordMeaningTables(widget.words,
+                          ink: ink,
+                          border: const Color(0xFF9A9A9A),
+                          headerBg: const Color(0xFFF0F0F0),
+                          fontSize: _fontSize - 3),
+                    ],
                   ],
                 ],
               ),

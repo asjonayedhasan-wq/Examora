@@ -7663,7 +7663,7 @@ Future<int> fillCqAnswersFromPack(List<Question> questions) async {
       if ((q.type == 'cq' || q.type == 'short') && q.answer.trim().isEmpty) {
         final String? ans = answers[q.id];
         if (ans != null && ans.isNotEmpty) {
-          q.answer = ans;
+          q.answer = rearrangeOrderOnly(q.chapter, q.stem, ans);
           filled++;
         }
       }

@@ -161,6 +161,9 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
       builder: (BuildContext context, Widget? child) {
         final AppPalette pal = currentPalette;
         return MaterialApp(
+          // Home বাটনে বেরিয়ে ফিরলে আগের screen/state restore
+          // (akter, ২০২৬-১২-২৬ regression)।
+          restorationScopeId: 'examelia',
           navigatorKey: exameliaNavKey,
           title: 'Examelia',
           debugShowCheckedModeBanner: false,
