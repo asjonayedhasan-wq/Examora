@@ -582,7 +582,8 @@ bool _isSampleInstruction(String line) {
 
 List<SampleBlock> parseSampleBlocks(String raw) {
   final List<SampleBlock> out = <SampleBlock>[];
-  final List<String> lines = raw.split('\n');
+  final List<String> lines =
+      raw.replaceAll('(text cut off)', '').split('\n');
   int i = 0;
   void addText(String text, {String marks = '', bool bold = false}) {
     final String t = text.trim();
@@ -782,6 +783,8 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     final bool tableInstruction =
         lowerLine.contains('complete the table') ||
             lowerLine.contains('substitution table') ||
+            lowerLine.contains('each column of the table') ||
+            lowerLine.contains('parts of sentences from') ||
             lowerLine.contains('words from the box') ||
             lowerLine.contains('words in the box') ||
             lowerLine.contains('words given in the box');
@@ -881,8 +884,10 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         // header-সংখ্যা ধরে row।
         if (!handled) {
           const List<String> headerWords = <String>[
-            'who/what', 'who', 'event', 'year/when', 'when/where',
-            'when', 'where', 'topic', 'information', 'purpose',
+            'who/what', 'who', 'event', 'event/activities', 'activity',
+            'year/when', 'time/when', 'when/where', 'place/where',
+            'time/place', 'when', 'where', 'place', 'time', 'topic',
+            'information', 'purpose',
           ];
           int headerAt = -1;
           int headerCount = 0;
@@ -911,10 +916,18 @@ List<SampleBlock> parseSampleBlocks(String raw) {
             }
             final List<String> rest =
                 chunk.sublist(headerAt + headerCount);
-            if (rest.isNotEmpty && rest.length % headerCount == 0) {
+            if (rest.isNotEmpty) {
               rows.add(chunk.sublist(headerAt, headerAt + headerCount));
               for (int r = 0; r < rest.length; r += headerCount) {
-                rows.add(rest.sublist(r, r + headerCount));
+                final List<String> row = rest.sublist(
+                    r,
+                    r + headerCount <= rest.length
+                        ? r + headerCount
+                        : rest.length);
+                while (row.length < headerCount) {
+                  row.add('');
+                }
+                rows.add(row);
               }
               out.add(SampleBlock('', bold: true, rows: rows));
               handled = true;
@@ -1249,9 +1262,9 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                 clipBehavior: Clip.antiAlias,
                 child: Table(
                   columnWidths: const <int, TableColumnWidth>{
-                    0: FixedColumnWidth(92),
+                    0: FixedColumnWidth(84),
                     1: FlexColumnWidth(1),
-                    2: FixedColumnWidth(64),
+                    2: FixedColumnWidth(78),
                   },
                   border: TableBorder.all(color: kBorder, width: 0.7),
                   children: <TableRow>[

@@ -745,6 +745,7 @@ const Map<String, String> questionTypes = <String, String>{
   'mcq': 'MCQ',
   'cq': 'সৃজনশীল',
   'short': 'সংক্ষিপ্ত',
+  'textbook': 'টেক্সটবুক প্রশ্ন',
 };
 
 // প্রশ্নের উৎস (source) — সব ক্লাসের জন্য।
@@ -1389,6 +1390,368 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
     }
   }
   return const <EnglishSection>[];
+}
+
+/// English pattern-এর একটাই root model (akter, 2026-12-26
+/// build 173): main number (Q1/Q2…) + তার অধীনে sub-number
+/// (a)(b)(c)…, আসল marks, section heading (Reading Test /
+/// Writing Test) আর instruction — Practice, প্রশ্ন বানানো,
+/// Sample, paper preview, PDF সবাই এখান থেকেই নেয়। আগে
+/// প্রতিটা জায়গায় আলাদা হিসাব ছিল বলে paper-এ sequential
+/// নম্বর (Substitution Q18), সব short-এ marks 2, আর Full
+/// Standard-এ slot count 1 হয়ে যেত।
+class EnglishPatternSlot {
+  const EnglishPatternSlot({
+    required this.q,
+    required this.label,
+    required this.marks,
+    required this.count,
+    required this.section,
+    required this.instruction,
+    this.chapter = '',
+    this.keywords = const <String>[],
+    this.passageKind = '',
+    this.passageSection = '',
+    this.wholeTable = false,
+  });
+  final String q; // Q1, Q2…
+  final String label;
+  final double marks; // পুরো slot-এর marks
+  final int count; // sub-item কয়টা (a)(b)…
+  final String section; // Reading Test / Writing Test / Grammar…
+  final String instruction;
+  final String chapter;
+  final List<String> keywords;
+  final String passageKind; // seen / unseen / ''
+  final String passageSection; // Q1, Q2, Q1A…
+  final bool wholeTable; // Information Transfer: পুরো টেবিল এক item
+
+  String get key => '$q|$label';
+  double get perItemMarks => count <= 1 ? marks : marks / count;
+  String get marksText => englishMarksText(marks);
+  String get perItemMarksText => englishMarksText(perItemMarks);
+  String get heading => '$q. $instruction';
+}
+
+String englishMarksText(double marks) {
+  if (marks == marks.roundToDouble()) return '${marks.round()}';
+  return marks.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
+}
+
+double _englishTopicMarks(String marks) {
+  final List<RegExpMatch> all =
+      RegExp(r'\d+(?:\.\d+)?').allMatches(marks).toList();
+  if (all.isEmpty) return 0;
+  // 'Q6 · 5' → শেষ সংখ্যা; '0.5×10=5' → শেষ সংখ্যা; '5' → 5।
+  return double.tryParse(all.last.group(0)!) ?? 0;
+}
+
+String _englishSectionHeading(String sectionTitle) {
+  final String s = sectionTitle.toLowerCase();
+  if (s.contains('writing') ||
+      s.contains('written') ||
+      s.contains('composition')) {
+    return 'Writing Test';
+  }
+  if (s.contains('grammar')) return 'Grammar';
+  return 'Reading Test';
+}
+
+String englishSlotInstruction(String label, String chapter) {
+  final String c = '$label $chapter'.toLowerCase();
+  if (c.contains('information transfer')) {
+    return 'Read the following passage and complete the table with information from the passage.';
+  }
+  if (c.contains('flow chart')) {
+    return 'Make a flow chart showing the information in the passage.';
+  }
+  if (c.contains('summary')) {
+    return 'Read the following passage and write a summary of it.';
+  }
+  if (c.contains('matching')) {
+    return 'Match the parts of sentences given in Column A, B and C to make five complete sentences.';
+  }
+  if (c.contains('rearrang') || c.contains('re-arrang')) {
+    return 'Rearrange the following sentences in a coherent order.';
+  }
+  if (c.contains('poem') && c.contains('theme')) {
+    return 'Write the theme of the following poem.';
+  }
+  if (c.contains('poem')) {
+    return 'Answer the following questions from poems. (Any five)';
+  }
+  if (c.contains('stories') || c.contains('story questions')) {
+    return 'Answer the following questions from stories. (Any five)';
+  }
+  if (c.contains('substitution')) {
+    return 'Make five sentences using parts of sentences from each column of the table below.';
+  }
+  if (c.contains('true/false')) {
+    return 'Read the following passage and write true or false beside the statements.';
+  }
+  if (c.contains('vocabulary') || c.contains('synonym')) {
+    return 'Give the synonym or antonym of the following words.';
+  }
+  if (c.contains('gap filling') || c.contains('fill in')) {
+    return 'Fill in the gaps in the following text with suitable words.';
+  }
+  if (c.contains('cloze') && c.contains('without')) {
+    return 'Fill in the blanks with suitable words. Use only one word for each gap.';
+  }
+  if (c.contains('cloze') || c.contains('with clues') || c.contains('box')) {
+    return 'Fill in the blanks with suitable words from the box. There are more words than necessary. Make any grammatical change if necessary.';
+  }
+  if (c.contains('mcq')) {
+    return 'Read the following passage and choose the correct answer from the alternatives.';
+  }
+  if (c.contains('answering')) {
+    return 'Read the following passage and answer the following questions.';
+  }
+  return '';
+}
+
+/// Sub-item সংখ্যা: poem/story প্রশ্ন আলাদা আলাদা item
+/// (7টা, any 5); Matching/Rearranging/Cloze/Substitution/
+/// Gap একটাই পুরো প্রশ্ন (ভেতরে a–i / gap থাকে)।
+int _englishSlotCount(String label, String chapter) {
+  final String c = '$label $chapter'.toLowerCase();
+  if ((c.contains('poem') && !c.contains('theme')) ||
+      c.contains('stories')) {
+    return 7;
+  }
+  return 1;
+}
+
+/// Class 6–HSC English 1st/2nd-এর পুরো pattern, sample order-এ।
+List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
+  final int c = normalizeClassNo(classNo);
+  if (!const <int>[6, 7, 8, 9, 11].contains(c)) {
+    return const <EnglishPatternSlot>[];
+  }
+  final bool first = isEnglishFirstPaperName(c, subject);
+  final bool second = isEnglishSecondPaperName(c, subject);
+  if (!first && !second) return const <EnglishPatternSlot>[];
+  EnglishPatternSlot slot(String q, String label, double marks, int count,
+          {String section = 'Reading Test',
+          String chapter = '',
+          List<String> keywords = const <String>[],
+          String passageKind = '',
+          String passageSection = '',
+          bool wholeTable = false}) =>
+      EnglishPatternSlot(
+        q: q,
+        label: label,
+        marks: marks,
+        count: count,
+        section: section,
+        instruction: englishSlotInstruction(label, chapter),
+        chapter: chapter.isEmpty ? label : chapter,
+        keywords: keywords,
+        passageKind: passageKind,
+        passageSection: passageSection,
+        wholeTable: wholeTable,
+      );
+  final List<EnglishPatternSlot> out = <EnglishPatternSlot>[];
+  if (first && c >= 6 && c <= 8) {
+    out.addAll(<EnglishPatternSlot>[
+      slot('Q1', 'Seen Passage · MCQ', 7, 7,
+          passageKind: 'seen', passageSection: 'Q1'),
+      slot('Q2', 'Seen Passage · Answering Questions', 10, 5,
+          passageKind: 'seen', passageSection: 'Q2'),
+      slot('Q3', 'Seen Passage · Gap Filling', 5, 1,
+          passageKind: 'seen', passageSection: 'Q3'),
+      slot('Q4', 'Seen Passage · Vocabulary', 5, 5,
+          passageKind: 'seen', passageSection: 'Q4'),
+      slot('Q5', 'Unseen Passage · Information Transfer', 5, 1,
+          passageKind: 'unseen', passageSection: 'Q5', wholeTable: true),
+      slot('Q6', 'Unseen Passage · True/False', 5, 5,
+          passageKind: 'unseen', passageSection: 'Q6'),
+      slot('Q7', 'Unseen Passage · Summary', 10, 1,
+          passageKind: 'unseen', passageSection: 'Q7'),
+    ]);
+  } else if (first && c == 9) {
+    out.addAll(<EnglishPatternSlot>[
+      slot('Q1', 'Seen Passage · MCQ', 7, 7,
+          passageKind: 'seen', passageSection: 'Q1'),
+      slot('Q2', 'Seen Passage · Answering Questions', 10, 5,
+          passageKind: 'seen', passageSection: 'Q2'),
+      slot('Q3', 'Seen Passage · Gap Filling', 5, 1,
+          chapter: 'Seen Passage Gap Filling',
+          keywords: const <String>['gap filling', 'fill in the gaps'],
+          passageKind: 'seen',
+          passageSection: 'Q3'),
+      slot('Q4', 'Unseen Passage · Information Transfer', 5, 1,
+          passageKind: 'unseen', passageSection: 'Q4', wholeTable: true),
+      slot('Q5', 'Unseen Passage · Summary', 10, 1,
+          passageKind: 'unseen', passageSection: 'Q5'),
+    ]);
+  } else if (first && c == 11) {
+    out.addAll(<EnglishPatternSlot>[
+      slot('Q1', 'Seen Passage · MCQ', 5, 5,
+          passageKind: 'seen', passageSection: 'Q1A'),
+      slot('Q1', 'Seen Passage · Answering Questions', 10, 5,
+          passageKind: 'seen', passageSection: 'Q1B'),
+      slot('Q2', 'Flow Chart', 10, 1,
+          chapter: 'Q2: Flow Chart',
+          keywords: const <String>['flow chart'],
+          passageKind: 'seen',
+          passageSection: 'Q2'),
+      slot('Q3', 'Summary', 10, 1,
+          chapter: 'Q3: Summary Writing',
+          keywords: const <String>['summary'],
+          passageKind: 'seen',
+          passageSection: 'Q3'),
+    ]);
+  }
+  for (final EnglishSection section in englishSectionsFor(c, subject)) {
+    for (final EnglishTopic topic in section.topics) {
+      final RegExpMatch? qm = RegExp(r'Q(\d+)').firstMatch(topic.marks);
+      final String q = qm == null
+          ? (RegExp(r'^Q\d+').firstMatch(topic.title)?.group(0) ?? '')
+          : 'Q${qm.group(1)}';
+      if (q.isEmpty) continue;
+      // HSC Q2/Q3 passage slot-এ আগেই আছে।
+      if (first && c == 11 && (q == 'Q2' || q == 'Q3')) continue;
+      out.add(slot(q, topic.title, _englishTopicMarks(topic.marks),
+          _englishSlotCount(topic.title, topic.chapterFilter),
+          section: _englishSectionHeading(section.title),
+          chapter: topic.chapterFilter,
+          keywords: topic.keywords,
+          wholeTable: topic.title.toLowerCase().contains('substitution')));
+    }
+  }
+  return out;
+}
+
+/// প্রশ্নের chapter/stem দেখে তার pattern slot। Chapter-এ
+/// 'Q6 · Matching [5]' (standard) বা 'Matching (Q.6)' বা
+/// শুধু 'Matching' — সব রূপেই মিলবে। মিল না হলে null।
+EnglishPatternSlot? englishPatternSlotFor({
+  required int classNo,
+  required String subject,
+  required String chapter,
+  String stem = '',
+}) {
+  final List<EnglishPatternSlot> slots =
+      englishPatternSlots(classNo, subject);
+  if (slots.isEmpty) return null;
+  final String ch = chapter.trim().toLowerCase();
+  // Standard chapter: 'Q7 · Paragraph [10]' — q + label মিল।
+  final RegExpMatch? std =
+      RegExp(r'^(q\d+)\s*·\s*(.*?)(?:\s*\[[\d.]+\])?$').firstMatch(ch);
+  if (std != null) {
+    String flat(String x) =>
+        x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    for (final EnglishPatternSlot s in slots) {
+      if (s.q.toLowerCase() == std.group(1) &&
+          (flat(s.label) == flat(std.group(2)!) ||
+              flat(std.group(2)!).contains(flat(s.label)) ||
+              flat(s.label).contains(flat(std.group(2)!)))) {
+        return s;
+      }
+    }
+    // Label অন্য slot-এর হলে Q নম্বর দিয়ে জোর করে মেলানো
+    // নয় (SSC Q7 Paragraph আসলে HSC slot)।
+    final String stdLabel = std.group(2)!.trim();
+    for (final EnglishPatternSlot s in slots) {
+      if (stdLabel == s.label.toLowerCase() ||
+          s.keywords.any((String k) =>
+              RegExp('(^|[^a-z])${RegExp.escape(k)}([^a-z]|\$)')
+                  .hasMatch(stdLabel))) {
+        return s;
+      }
+    }
+    // Label আছে কিন্তু এই pattern-এ নেই: null (fallback
+    // chapter-এর [marks] ব্যবহার করবে)।
+    if (stdLabel.isNotEmpty) return null;
+    for (final EnglishPatternSlot s in slots) {
+      if (s.q.toLowerCase() == std.group(1)) return s;
+    }
+  }
+  String norm(String x) =>
+      x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  final String chNorm = norm(chapter);
+  EnglishPatternSlot? best;
+  int bestLen = 0;
+  for (final EnglishPatternSlot s in slots) {
+    final List<String> names = <String>[
+      s.chapter,
+      s.label,
+      ...s.keywords,
+    ];
+    for (final String name in names) {
+      final String n = norm(name);
+      if (n.length < 5) continue;
+      if (chNorm == n || chNorm.contains(n)) {
+        if (n.length > bestLen) {
+          bestLen = n.length;
+          best = s;
+        }
+      }
+    }
+  }
+  if (best != null) return best;
+  // Chapter-এ Q নম্বর থাকলে ('Poems (Q.8)') ওই slot।
+  final RegExpMatch? qm =
+      RegExp(r'q\.?\s*(\d+)', caseSensitive: false).firstMatch(chapter);
+  if (qm != null) {
+    for (final EnglishPatternSlot s in slots) {
+      if (s.q == 'Q${qm.group(1)}') return s;
+    }
+  }
+  return null;
+}
+
+/// English stem-এর root পরিষ্কার (akter, build 173):
+/// * Paragraph: 'by answering the following questions' +
+///   নিচের প্রশ্ন তালিকা পুরোপুরি বাদ — শুধু main প্রশ্ন।
+/// * Rearranging: (a)…(b)…(i) প্রতিটা আলাদা লাইনে।
+/// * Information Transfer row: '(i) —' জাতীয় ফাঁকা label বাদ।
+/// অন্য subject/chapter-এ stem হুবহু থাকে।
+String normalizeEnglishStem(String stem,
+    {required String subject, String chapter = ''}) {
+  final String sub = subject.toLowerCase();
+  if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;
+  String s = stem.trim();
+  final String ch = chapter.toLowerCase();
+  final String low = s.toLowerCase();
+  // Paragraph sub-questions বাদ।
+  if (ch.contains('paragraph') || low.contains('write a paragraph')) {
+    final RegExpMatch? m = RegExp(
+            r'\s*(?:by\s+)?(?:answering|answer|include[^.]*answers?\s+of)\s+the\s+following\s+questions?[^:]*[:.]?|\s*you should include[^.]*following questions?[^.]*\.?',
+            caseSensitive: false)
+        .firstMatch(s);
+    if (m != null) {
+      s = s.substring(0, m.start).trim();
+      if (!s.endsWith('.') && !s.endsWith('?')) s = '$s.';
+      return s;
+    }
+    // 'Write a paragraph on X.'-এর পরে a/b/c প্রশ্ন তালিকা।
+    final List<String> lines = s.split('\n');
+    if (lines.length > 1 &&
+        RegExp(r'^write a paragraph', caseSensitive: false)
+            .hasMatch(lines.first.trim())) {
+      final bool restAreQuestions = lines.skip(1).every((String l) =>
+          l.trim().isEmpty ||
+          RegExp(r'^\s*(?:\(?[a-e]\)|[a-e][.)])\s+').hasMatch(l) ||
+          l.trim().endsWith('?'));
+      if (restAreQuestions) return lines.first.trim();
+    }
+    return s;
+  }
+  // Rearranging item প্রতিটা লাইনে।
+  if (ch.contains('rearrang') ||
+      low.contains('rearrange the following') ||
+      low.contains('re-arrange the following')) {
+    // Instruction আলাদা লাইনে, তারপর (a) থেকে।
+    s = s.replaceAllMapped(
+        RegExp(r'\s+(?=\([a-l]\)\s)'), (Match m) => '\n');
+    // 'a. … b. …' রূপ (লাইনের শুরুতে না থাকলে)।
+    s = s.replaceAllMapped(
+        RegExp(r'\s+(?=[b-l][.)]\s+[A-Z])'), (Match m) => '\n');
+    return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+  }
+  return s;
 }
 
 /// Topic tap-এ কোন chapter filter খুলবে: taxonomy/cache-এ

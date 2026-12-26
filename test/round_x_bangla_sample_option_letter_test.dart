@@ -28,11 +28,16 @@ void main() {
 
   test('option letters follow subject language, not UI', () {
     // Bangla UI is the default in tests (language bn).
+    // English MCQ option Roman i ii iii iv (sub-number a b c-র সঙ্গে
+    // মিল এড়াতে, akter 2026-12-26); অন্য English-letter বিষয়ে a b c d।
     expect(optionLettersForSubject('English 1st Paper'),
-        <String>['a', 'b', 'c', 'd', 'e']);
-    expect(optionLettersForSubject('English'), <String>['a', 'b', 'c', 'd', 'e']);
+        <String>['i', 'ii', 'iii', 'iv', 'v']);
+    expect(optionLettersForSubject('English 2nd Paper'),
+        <String>['i', 'ii', 'iii', 'iv', 'v']);
+    expect(optionLettersForSubject('English'),
+        <String>['i', 'ii', 'iii', 'iv', 'v']);
     expect(optionLettersForSubject('ইংরেজি ১ম পত্র'),
-        <String>['a', 'b', 'c', 'd', 'e']);
+        <String>['i', 'ii', 'iii', 'iv', 'v']);
     expect(optionLettersForSubject('বাংলা ১ম পত্র'),
         <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ']);
     expect(optionLettersForSubject('গণিত'), <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ']);
@@ -49,7 +54,9 @@ void main() {
             sampleText: 'নিচের কোনটি সঠিক উত্তর বেছে নাও'),
         <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ']);
     // Stored single-letter answer shown in subject letters.
-    expect(displayOptionAnswer('গ', 'English 1st Paper'), 'c');
+    expect(displayOptionAnswer('গ', 'English 1st Paper'), 'iii.');
+    expect(displayOptionAnswer('b', 'English 1st Paper'), 'ii.');
+    expect(displayOptionAnswer('ii', 'English 2nd Paper'), 'ii.');
     expect(displayOptionAnswer('b', 'বাংলা ১ম পত্র'), 'খ');
     expect(displayOptionAnswer('Sylhet', 'English 1st Paper'), 'Sylhet');
   });

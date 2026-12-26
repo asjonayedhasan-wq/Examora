@@ -66,6 +66,7 @@ const Map<String, String> _typeEn = <String, String>{
   'mcq': 'MCQ',
   'cq': 'Creative (CQ)',
   'short': 'Short',
+  'textbook': 'Textbook Question',
 };
 
 /// প্রশ্নের ধরনের দেখানোর নাম।
@@ -173,16 +174,45 @@ bool subjectUsesEnglishOptionLetters(String? subject,
   return false;
 }
 
+/// English বিষয় নিজে (English 1st/2nd Paper, ইংরেজি) কিনা।
+/// English Version-এর অন্য বিষয় (Chemistry…) এতে পড়ে না।
+bool isEnglishSubjectName(String? subject) {
+  final String s = canonicalSubject((subject ?? '').trim());
+  final String low = s.toLowerCase();
+  return low == 'english' ||
+      low.startsWith('english ') ||
+      s == 'ইংরেজি' ||
+      s.startsWith('ইংরেজি ');
+}
+
+/// English MCQ option Roman (akter, 2026-12-26): sub-number
+/// (a)(b)(c) থাকায় option (a)(b)(c)(d) মিলে যায়, তাই board-এর
+/// মতো i. ii. iii. iv. — dot সহ, bracket/circle নয় (render-এ)।
+/// বাকি English-letter বিষয়ে a b c d, বাংলায় ক খ গ ঘ আগের মতোই।
+const List<String> romanOptionLetters = <String>['i', 'ii', 'iii', 'iv', 'v'];
+
+bool isRomanOptionLetter(String letter) =>
+    romanOptionLetters.contains(letter.trim().toLowerCase());
+
 List<String> optionLettersForSubject(String? subject,
-        {String sampleText = ''}) =>
-    subjectUsesEnglishOptionLetters(subject, sampleText: sampleText)
-        ? const <String>['a', 'b', 'c', 'd', 'e']
-        : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+    {String sampleText = ''}) {
+  if (isEnglishSubjectName(subject)) return romanOptionLetters;
+  return subjectUsesEnglishOptionLetters(subject, sampleText: sampleText)
+      ? const <String>['a', 'b', 'c', 'd', 'e']
+      : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+}
 
 /// উত্তর শুধু একটা অপশন-অক্ষর হলে (ক / b / গ. জাতীয়)
 /// বিষয়ের ভাষার অক্ষরে দেখায়; পুরো লেখা উত্তর অক্ষত থাকে।
 String displayOptionAnswer(String answer, String? subject) {
   final String a = answer.trim();
+  // Roman উত্তরও (i / ii. / iii) — English-এ dot সহ ফেরত।
+  final RegExpMatch? rm =
+      RegExp(r'^\(?\s*(i{1,3}|iv|v)\s*[.)]?$', caseSensitive: false)
+          .firstMatch(a);
+  if (rm != null && isEnglishSubjectName(subject)) {
+    return '${rm.group(1)!.toLowerCase()}.';
+  }
   final RegExpMatch? m =
       RegExp(r'^([কখগঘঙa-eA-E])([.)]?)$').firstMatch(a);
   if (m == null) return answer;
@@ -191,6 +221,9 @@ String displayOptionAnswer(String answer, String? subject) {
       ? 'কখগঘঙ'.indexOf(letter)
       : 'abcde'.indexOf(letter.toLowerCase());
   if (idx < 0) return answer;
+  if (isEnglishSubjectName(subject)) {
+    return '${romanOptionLetters[idx]}.';
+  }
   return '${optionLettersForSubject(subject)[idx]}${m.group(2)}';
 }
 

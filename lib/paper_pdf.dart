@@ -22,6 +22,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dart:convert';
 
+import 'data.dart';
 import 'i18n.dart';
 import 'math_text.dart';
 import 'store.dart';
@@ -250,11 +251,11 @@ double paperPreviewScale({
   double zoom = 1,
 }) {
   if (viewportWidth <= 0 || viewportHeight <= 0) return zoom;
-  final double fit = math.min(
-    (viewportWidth - 24) / format.previewWidth,
-    (viewportHeight - 24) / format.previewHeight,
-  );
-  return fit.clamp(0.05, 2.0) * zoom;
+  // Default পুরো প্রস্থ জুড়ে (akter, build 173: height-fit-এ
+  // A4 ছোট হয়ে মাঝখানে পড়ে থাকত, লেখা পড়া যেত না)।
+  // লম্বায় scroll হবে; zoom বাটনে আরো বড়।
+  final double fit = (viewportWidth - 24) / format.previewWidth;
+  return fit.clamp(0.05, 1.6) * zoom;
 }
 
 /// কাগজের মাঝখানে Examelia watermark: print-এর পরেও
@@ -383,10 +384,27 @@ double paperOptionCircleSize(PaperFormat f) => f.fontSize + 4;
 Widget paperOptionWidget(String letter, String text, PaperFormat f,
     {double? width}) {
   final double d = paperOptionCircleSize(f);
+  // English Roman option: i. ii. iii. iv. — circle/bracket নয়।
+  final bool roman = isRomanOptionLetter(letter);
+  final double labelW = roman ? 30 : d;
   return Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: <Widget>[
-      Container(
+      if (roman)
+        SizedBox(
+          width: labelW,
+          child: Text('${letter.toLowerCase()}.',
+              style: TextStyle(
+                fontSize: f.fontSize - 1,
+                height: f.lineHeight,
+                color: Colors.black,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'LiberationSerif',
+                fontFamilyFallback: const <String>['SolaimanLipi'],
+              )),
+        )
+      else
+        Container(
         width: d,
         height: d,
         alignment: Alignment.center,
@@ -394,16 +412,16 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f,
           shape: BoxShape.circle,
           border: Border.all(color: Colors.black, width: 1.1),
         ),
-        child: Text(letter,
-            style: TextStyle(
-              fontSize: f.fontSize - 3.5,
-              height: 1,
-              color: Colors.black,
-              fontWeight: FontWeight.w600,
-              fontFamily: 'LiberationSerif',
-              fontFamilyFallback: const <String>['SolaimanLipi'],
-            )),
-      ),
+          child: Text(letter,
+              style: TextStyle(
+                fontSize: f.fontSize - 3.5,
+                height: 1,
+                color: Colors.black,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'LiberationSerif',
+                fontFamilyFallback: const <String>['SolaimanLipi'],
+              )),
+        ),
       const SizedBox(width: 6),
       Expanded(
         child: MathText(text,
@@ -411,7 +429,7 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f,
             textAlign: TextAlign.justify,
             exactStyle: true,
             mathMaxWidth:
-                (width ?? paperOptionWidth(f)) - paperOptionCircleSize(f) - 6),
+                (width ?? paperOptionWidth(f)) - labelW - 6),
       ),
     ],
   );
@@ -772,7 +790,7 @@ int paperOptionsPerRowFor(List<String> options, PaperFormat f) {
     final double textW = optW - paperOptionCircleSize(f) - 6;
     bool squeezed = false;
     for (final String opt in options) {
-      if (paperTextHeight(opt, style, textW) > lineH * 2 + 1) {
+      if (paperTextHeight(opt, style, textW) > lineH + 1) {
         squeezed = true;
         break;
       }
@@ -868,7 +886,7 @@ double paperQuestionHeight(Question q, PaperFormat f,
     tp.dispose();
   }
   final (String clean, List<String> figs) =
-      splitFigures(cleanPaperStem(q.stem, classNo: q.classNo));
+      splitFigures(cleanPaperStem(normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter), classNo: q.classNo));
   final (String stimulus, List<(String, String, String)> cqParts) =
       q.type == 'cq' && !answerOnly
           ? paperCqParts(splitFigures(paperStemKeepMarks(q)).$1)
@@ -1164,7 +1182,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
               tag.isNotEmpty && tp.width <= paperColumnInnerWidth(f) * 0.30;
           final String mainText = cqParts.isNotEmpty
               ? stimulus
-              : cleanPaperStem(q.stem, classNo: q.classNo);
+              : cleanPaperStem(normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter), classNo: q.classNo);
           final Widget row = Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -1174,7 +1192,8 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
               if (q.type == 'short' && !answerOnly)
                 SizedBox(
                   width: 28,
-                  child: Text(numStr(2),
+                  child: Text(
+                      paperSlotFor(q)?.perItemMarksText ?? numStr(2),
                       textAlign: TextAlign.right, style: marksStyle),
                 ),
               if (tagFits) ...<Widget>[
@@ -1402,7 +1421,15 @@ List<(int, int)> paperColumnRanges(List<double> heights, int cols) {
 /// Standard question chapter: 'Q7 · Paragraph [10]'।
 /// Slot marks শুধু প্রথম প্রশ্নের chapter-এ থাকে; বাকি
 /// sub-item-এ bracket নেই, তাই পূর্ণমান দ্বিগুণ হয় না।
+EnglishPatternSlot? paperSlotFor(Question q) => englishPatternSlotFor(
+    classNo: q.classNo, subject: q.subject, chapter: q.chapter, stem: q.stem);
+
 (String, String, String)? paperStandardSlot(Question q) {
+  final EnglishPatternSlot? slot = paperSlotFor(q);
+  if (slot != null) {
+    return (slot.q, slot.instruction.isEmpty ? slot.label : slot.instruction,
+        slot.marksText);
+  }
   final RegExpMatch? m =
       RegExp(r'^(Q\d+)\s*·\s*(.*?)(?:\s*\[(\d+(?:\.\d+)?)\])?$')
           .firstMatch(q.chapter.trim());
@@ -1410,11 +1437,55 @@ List<(int, int)> paperColumnRanges(List<double> heights, int cols) {
   return (m.group(1)!, m.group(2)!.trim(), m.group(3) ?? '');
 }
 
+/// English pattern paper-এ প্রশ্ন sample order-এ সাজানো
+/// (akter, build 173: Substitution ১৮ নম্বরে চলে যেত)।
+/// শুধু সব প্রশ্ন একই English pattern-এর হলেই sort হয়;
+/// mixed set-এর ক্রম বদলায় না। Passage block তার প্রথম
+/// প্রশ্নের ঠিক আগে থাকে।
+List<Question> paperOrderedQuestions(List<Question> questions) {
+  final List<Question> real =
+      questions.where((Question q) => q.type != 'passage').toList();
+  if (real.length < 2) return questions;
+  final Map<String, int> slotIndex = <String, int>{};
+  final List<EnglishPatternSlot> slots =
+      englishPatternSlots(real.first.classNo, real.first.subject);
+  for (int i = 0; i < slots.length; i++) {
+    slotIndex[slots[i].key] = i;
+  }
+  if (slots.isEmpty) return questions;
+  final Map<String, double> keyOf = <String, double>{};
+  for (final Question q in real) {
+    if (q.classNo != real.first.classNo || q.subject != real.first.subject) {
+      return questions;
+    }
+    final EnglishPatternSlot? slot = paperSlotFor(q);
+    if (slot == null) return questions;
+    keyOf[q.id] = slotIndex[slot.key]!.toDouble();
+  }
+  for (final Question q in questions.where((Question q) => q.type == 'passage')) {
+    final List<double> linked = <double>[
+      for (final Question r in real)
+        if (r.passageId == q.id) keyOf[r.id]!,
+    ];
+    keyOf[q.id] = linked.isEmpty
+        ? -1
+        : linked.reduce((double a, double b) => a < b ? a : b) - 0.5;
+  }
+  final List<int> order = List<int>.generate(questions.length, (int i) => i)
+    ..sort((int a, int b) {
+      final int c =
+          (keyOf[questions[a].id] ?? 0).compareTo(keyOf[questions[b].id] ?? 0);
+      return c != 0 ? c : a.compareTo(b);
+    });
+  return <Question>[for (final int i in order) questions[i]];
+}
+
 List<Question> paperDedupePassages(List<Question> questions) {
   // Passage block (type='passage') তার প্রশ্নগুলোর ঠিক আগে
   // বসবে, যেখানেই select করা হোক। Passage select না থাকলে
   // কোনো block-ই নেই — শুধু প্রশ্ন যাবে (akter, 2026-12-26)।
-  final List<Question> ordered = List<Question>.of(questions);
+  final List<Question> ordered =
+      List<Question>.of(paperOrderedQuestions(questions));
   for (final Question block
       in questions.where((Question q) => q.type == 'passage')) {
     final int at = ordered.indexWhere(
@@ -1681,8 +1752,15 @@ List<PaperBlock> paperQuestionBlocks(
         marks: headingMarks,
         groupKey: groupKey));
   }
+  String stemNorm = normalizeEnglishStem(q.stem,
+      subject: q.subject, chapter: q.chapter);
+  // Slot heading-এ instruction থাকলে stem-এ আবার নয়।
+  if (headingText.startsWith('Q')) {
+    final QuestionInstruction? split = splitQuestionInstruction(stemNorm);
+    if (split != null) stemNorm = split.body;
+  }
   final (String clean, List<String> _) =
-      splitFigures(cleanPaperStem(q.stem, classNo: q.classNo));
+      splitFigures(cleanPaperStem(stemNorm, classNo: q.classNo));
   final (String stimulus, List<(String, String, String)> cqParts) =
       q.type == 'cq' && !answerOnly
           ? paperCqParts(splitFigures(paperStemKeepMarks(q)).$1)
@@ -1849,13 +1927,20 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   final List<PaperBlock> blocks = <PaperBlock>[];
   String prevType = '';
   String prevSlot = '';
+  String prevSection = '';
   final Map<String, int> slotCounts = <String, int>{};
   for (final Question q in questions) {
-    final (String, String, String)? slot = paperStandardSlot(q);
-    if (slot != null) slotCounts[slot.$1] = (slotCounts[slot.$1] ?? 0) + 1;
+    final EnglishPatternSlot? slot = paperSlotFor(q);
+    if (slot != null) slotCounts[slot.key] = (slotCounts[slot.key] ?? 0) + 1;
+  }
+  int qi = 0;
+  void addSectionHeading(Question q, String section) {
+    if (section.isEmpty || section == prevSection) return;
+    prevSection = section;
+    blocks.add(PaperBlock(
+        qIndex: qi, serial: qi + 1, kind: 'heading', q: q, text: section));
   }
   final Map<String, int> slotSeen = <String, int>{};
-  int qi = 0;
   for (final Object item in items) {
     if (item is StimulusMcqGroup) {
       final String gk = 'stim-${item.questions.first.id}';
@@ -1888,34 +1973,45 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       // Passage block: নম্বর/marks নেই, শুধু নির্দেশনা + passage।
       // উত্তরমালায় (answerOnly) passage আবার ছাপা নয়।
       if (!answerOnly) {
+        // Passage-এর আগেই Reading Test heading (sample মতো)।
+        for (final Question r in questions) {
+          if (r.passageId == item.id) {
+            final EnglishPatternSlot? slot = paperSlotFor(r);
+            if (slot != null) addSectionHeading(item, slot.section);
+            break;
+          }
+        }
         blocks.add(PaperBlock(
           qIndex: qi,
           serial: qi + 1,
           kind: 'stimulus',
           q: item,
-          text:
-              'Read the following passage and answer the questions.\n\n${item.stem}',
+          text: item.stem,
         ));
       }
     } else {
       final Question q = item as Question;
-      final (String, String, String)? slot = paperStandardSlot(q);
+      final EnglishPatternSlot? slot = paperSlotFor(q);
       String serialLabel = '';
-      bool heading = mixedTypes && q.type != prevType;
+      bool heading = mixedTypes && q.type != prevType && slot == null;
       String headingText = '';
       String headingMarks = '';
       if (slot != null) {
-        final int seen = slotSeen[slot.$1] ?? 0;
-        slotSeen[slot.$1] = seen + 1;
-        serialLabel = (slotCounts[slot.$1] ?? 1) > 1
+        addSectionHeading(q, slot.section);
+        final int seen = slotSeen[slot.key] ?? 0;
+        slotSeen[slot.key] = seen + 1;
+        // Main number heading-এ, sub-item (a)(b)(c)…;
+        // পুরো টেবিল/একটাই প্রশ্ন হলে sub-number নয়।
+        serialLabel = slot.count > 1
             ? '(${String.fromCharCode(97 + seen)})'
-            : '${slot.$1}.';
-        if (slot.$1 != prevSlot) {
+            : '';
+        if (slot.key != prevSlot) {
           heading = true;
-          headingText = '${slot.$1}. ${slot.$2}';
-          headingMarks = slot.$3;
+          headingText =
+              '${slot.q}. ${slot.instruction.isEmpty ? slot.label : slot.instruction}';
+          headingMarks = slot.marksText;
         }
-        prevSlot = slot.$1;
+        prevSlot = slot.key;
       }
       blocks.addAll(paperQuestionBlocks(q, qi, format,
           showAnswer: withAnswers,
@@ -2061,7 +2157,9 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
                 ],
               )
             : Text(
-                paperSectionHeading(b.text),
+                paperSectionHeading(b.text).isEmpty
+                    ? b.text
+                    : paperSectionHeading(b.text),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: f.fontSize + 1,
@@ -2244,18 +2342,24 @@ Map<String, String> paperHeaderDefaults(List<Question> questions) {
   final bool sameSubject =
       questions.every((Question e) => e.subject == q.subject);
   double marksValue = 0;
-  final bool standard =
-      questions.any((Question e) => paperStandardSlot(e) != null);
+  final Map<String, int> slotSeenCount = <String, int>{};
   for (final Question e in questions) {
-    final (String, String, String)? slot = paperStandardSlot(e);
+    if (e.type == 'passage') continue;
+    final EnglishPatternSlot? slot = paperSlotFor(e);
     if (slot != null) {
-      marksValue += double.tryParse(slot.$3) ?? 0;
-    } else if (!standard) {
+      final int seen = slotSeenCount[slot.key] ?? 0;
+      slotSeenCount[slot.key] = seen + 1;
+      // Poem/story 7টা থেকে any 5: ৫টার বেশি marks নয়।
+      final int cap = slot.count == 7 ? 5 : slot.count;
+      if (seen < cap) marksValue += slot.perItemMarks;
+    } else {
       marksValue += e.type == 'cq'
           ? 10
           : e.type == 'short'
               ? 2
-              : 1;
+              : e.type == 'textbook'
+                  ? 2
+                  : 1;
     }
   }
   final String marks = marksValue == marksValue.roundToDouble()

@@ -4154,7 +4154,27 @@ class AuthController extends ChangeNotifier {
   /// দেয় — session না থাকলে query error নয়, চুপচাপ 0 row
   /// ফেরত আসে, আর সেটাই 'download হলো কিন্তু ভেতরে ফাঁকা'
   /// loop বানাত। তাই আগে recover/refresh, না হলে failure।
-  Future<bool> _ensurePackSession({bool forceRefresh = false}) async {
+  Future<bool>? _packSessionInFlight;
+
+  /// Single-flight (akter, build 173 Matching total 0):
+  /// shelf taxonomy আর list একসঙ্গে refresh চাইলে একই
+  /// refresh token নিয়ে দুটো refresh চলত, token rotation-এ
+  /// session বাতিল হয়ে 'login session problem' আসত।
+  /// এখন একটাই in-flight Future সবাই share করে।
+  Future<bool> _ensurePackSession({bool forceRefresh = false}) {
+    final Future<bool>? running = _packSessionInFlight;
+    if (running != null) return running;
+    final Future<bool> future =
+        _ensurePackSessionInner(forceRefresh: forceRefresh);
+    _packSessionInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_packSessionInFlight, future)) {
+        _packSessionInFlight = null;
+      }
+    });
+  }
+
+  Future<bool> _ensurePackSessionInner({bool forceRefresh = false}) async {
     if (!supabaseConfigured) return false;
     try {
       Session? session = _db.auth.currentSession;

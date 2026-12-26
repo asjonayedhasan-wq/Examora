@@ -6145,6 +6145,22 @@ String questionSourceTag(Question q) {
 /// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন (তালিকা/Practice/Self Test):
 /// গোল বৃত্তের ভেতরে ক/খ/গ/ঘ বা A/B/C/D, "ক." স্টাইল নয়।
 Widget optionCircleLetter(String letter, {bool filled = false}) {
+  // English Roman option: i. ii. iii. iv. — circle/bracket নয়।
+  if (isRomanOptionLetter(letter)) {
+    return SizedBox(
+      width: 30,
+      height: 24,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text('${letter.toLowerCase()}.',
+            style: TextStyle(
+                fontSize: 13.5,
+                height: 1,
+                fontWeight: FontWeight.w700,
+                color: filled ? kPrimary : kInk)),
+      ),
+    );
+  }
   return Container(
     width: 24,
     height: 24,
@@ -6181,7 +6197,7 @@ int mcqOptionColumns(List<String> options, double availableWidth,
         .replaceAll(RegExp(r'[*_$\\{}]'), '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-    if (text.length > charsPerLine * 2) return 1;
+    if (text.length > charsPerLine) return 1;
     // একটানা লম্বা শব্দও অর্ধেক বক্সে ভাঙবে — পুরো প্রস্থে যাক।
     for (final String word in text.split(' ')) {
       if (word.length > charsPerLine) return 1;
@@ -6451,6 +6467,33 @@ class _QuestionCardState extends State<QuestionCard> {
                     ),
                   ),
                   const Spacer(),
+                  // আসল marks ডানদিকে (akter, build 173: সব
+                  // short-এ 2 দেখাত) — English pattern slot
+                  // থেকে, নাহলে ধরন অনুযায়ী।
+                  Builder(builder: (BuildContext context) {
+                    final EnglishPatternSlot? slot = englishPatternSlotFor(
+                        classNo: q.classNo,
+                        subject: q.subject,
+                        chapter: q.chapter,
+                        stem: q.stem);
+                    final String marks = slot?.perItemMarksText ??
+                        (q.type == 'cq'
+                            ? '10'
+                            : q.type == 'short' || q.type == 'textbook'
+                                ? '2'
+                                : q.type == 'mcq'
+                                    ? '1'
+                                    : '');
+                    if (marks.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text(marks,
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w900,
+                              color: kPrimary)),
+                    );
+                  }),
                   if (sourceTag.isNotEmpty)
                     Flexible(
                       child: Text(
@@ -6608,11 +6651,18 @@ class _QuestionCardState extends State<QuestionCard> {
                 child: MathText(
                   widget.hideInstruction
                       ? (splitQuestionInstruction(stripEmbeddedBoardTag(
-                                  stripCqMarks(q.stem), q.classNo))
+                                  stripCqMarks(normalizeEnglishStem(q.stem,
+                                      subject: q.subject, chapter: q.chapter)),
+                                  q.classNo))
                               ?.body ??
                           stripRearrangeInstruction(stripEmbeddedBoardTag(
-                              stripCqMarks(q.stem), q.classNo)))
-                      : stripEmbeddedBoardTag(stripCqMarks(q.stem), q.classNo),
+                              stripCqMarks(normalizeEnglishStem(q.stem,
+                                  subject: q.subject, chapter: q.chapter)),
+                              q.classNo)))
+                      : stripEmbeddedBoardTag(
+                          stripCqMarks(normalizeEnglishStem(q.stem,
+                              subject: q.subject, chapter: q.chapter)),
+                          q.classNo),
                   style: TextStyle(
                     fontSize: 16.5,
                     fontWeight: FontWeight.w600,
@@ -7323,6 +7373,7 @@ class _SortScreenState extends State<SortScreen> {
     'mcq': 1,
     'cq': 10,
     'short': 2,
+    'textbook': 2,
   };
 
   int get _totalMarks => _list.fold(
@@ -8090,7 +8141,7 @@ class _SortScreenState extends State<SortScreen> {
                   label: Text(tr('পূর্ণমান ${numStr(_totalMarks)}',
                       'Full marks $_totalMarks')),
                 ),
-                for (final String t in <String>['mcq', 'cq', 'short'])
+                for (final String t in <String>['mcq', 'cq', 'short', 'textbook'])
                   Chip(
                     label: Text(
                         '${typeLabel(t)} ${numStr(_list.where((Question q) => q.type == t).length)} × ${numStr(_marks[t]!)}'),
@@ -8371,7 +8422,7 @@ class _SavedTabState extends State<SavedTab> {
                 itemCount: sets.length,
                 itemBuilder: (BuildContext context, int i) {
                   final QuestionSet set = sets[i];
-                  final int count = Store.instance.questionCountOfSet(set);
+                  final int count = set.questionIds.length;
                   return Card(
                     child: ListTile(
                       leading: CircleAvatar(
@@ -8894,7 +8945,7 @@ class PracticeTab extends StatelessWidget {
                       ),
                     ),
                   ...sets.map((QuestionSet set) {
-                    final int count = Store.instance.questionCountOfSet(set);
+                    final int count = set.questionIds.length;
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
@@ -10425,9 +10476,16 @@ class AnswerKeyScreen extends StatefulWidget {
 }
 
 class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
+  bool _paperBoardTag = true;
+
   @override
   void initState() {
     super.initState();
+    PaperFormat.load().then((PaperFormat f) {
+      if (mounted && f.boardTag != _paperBoardTag) {
+        setState(() => _paperBoardTag = f.boardTag);
+      }
+    });
     // CQ উত্তর file storage pack থেকে (database-এ ফাঁকা থাকলে)।
     fillCqAnswersFromPack(widget.questions).then((int n) {
       if (mounted && n > 0) setState(() {});
@@ -10489,7 +10547,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                                 color: kInk, fontSize: 16.5, height: 1.45),
                             // Settings → Exam Settings toggle:
                             // উত্তরমালায় বোর্ডের নাম দেখাবে কিনা।
-                            showSourceTag: Store.instance.answerKeyBoardName),
+                            showSourceTag: Store.instance.answerKeyBoardName && _paperBoardTag),
                         const SizedBox(height: 6),
                         MathText(
                             q.answer.isEmpty
@@ -12115,6 +12173,8 @@ typedef StandardEnglishSlot = ({
   String passageKind,
   String passageSection,
   String instruction,
+  String section,
+  bool wholeTable,
 });
 
 @visibleForTesting
@@ -12125,118 +12185,32 @@ bool isStandardEnglishAuto(int classNo, String subject) {
           isEnglishSecondPaperName(c, subject));
 }
 
-int _topicMarks(String marks) {
-  final List<RegExpMatch> all = RegExp(r'\d+').allMatches(marks).toList();
-  return all.isEmpty ? 0 : int.tryParse(all.last.group(0)!) ?? 0;
-}
-
+/// Root slot model (data.dart englishPatternSlots) থেকেই —
+/// আলাদা তালিকা নয়, তাই count/marks/section drift হয় না।
+/// Poem/Story count 7 (any 5), Information Transfer whole
+/// table count 1, বাকি পুরো প্রশ্ন count 1।
 @visibleForTesting
 List<StandardEnglishSlot> standardEnglishSlots(int classNo, String subject) {
-  final int c = normalizeClassNo(classNo);
-  if (!isStandardEnglishAuto(c, subject)) {
+  if (!isStandardEnglishAuto(classNo, subject)) {
     return const <StandardEnglishSlot>[];
   }
-  StandardEnglishSlot slot(String q, String label, int marks,
-          {String chapter = '',
-          List<String> keywords = const <String>[],
-          int count = 1,
-          String passageKind = '',
-          String passageSection = '',
-          String instruction = ''}) =>
+  return <StandardEnglishSlot>[
+    for (final EnglishPatternSlot s
+        in englishPatternSlots(classNo, subject))
       (
-        q: q,
-        label: label,
-        marks: marks,
-        chapter: chapter.isEmpty ? label : chapter,
-        keywords: keywords,
-        count: count,
-        passageKind: passageKind,
-        passageSection: passageSection,
-        instruction: instruction,
-      );
-  final List<StandardEnglishSlot> out = <StandardEnglishSlot>[];
-  if (isEnglishFirstPaperName(c, subject) && c == 9) {
-    out.addAll(<StandardEnglishSlot>[
-      slot('Q1', 'Seen Passage · MCQ (1×7)', 7,
-          count: 7,
-          passageKind: 'seen',
-          passageSection: 'Q1',
-          instruction:
-              'Read the following passage and choose the correct answer from the alternatives.'),
-      slot('Q2', 'Seen Passage · Answering Questions (2×5)', 10,
-          count: 5,
-          passageKind: 'seen',
-          passageSection: 'Q2',
-          instruction:
-              'Read the following passage and answer the following questions.'),
-      slot('Q3', 'Seen Passage · Gap Filling (1×5)', 5,
-          chapter: 'Seen Passage Gap Filling',
-          keywords: const <String>['gap filling', 'fill in the gaps'],
-          instruction:
-              'Fill in the gaps in the following text with suitable words.'),
-      slot('Q4', 'Unseen Passage · Information Transfer (1×5)', 5,
-          passageKind: 'unseen',
-          passageSection: 'Q4',
-          instruction:
-              'Read the following passage and complete the table with information from the passage.'),
-      slot('Q5', 'Unseen Passage · Summary', 10,
-          passageKind: 'unseen',
-          passageSection: 'Q5',
-          instruction: 'Read the following passage and write a summary of it.'),
-    ]);
-  } else if (isEnglishFirstPaperName(c, subject) && c == 11) {
-    out.addAll(<StandardEnglishSlot>[
-      slot('Q1', 'Seen Passage · MCQ (1×5)', 5,
-          count: 5,
-          passageKind: 'seen',
-          passageSection: 'Q1A',
-          instruction:
-              'Read the following passage and choose the correct answer from the alternatives.'),
-      slot('Q1', 'Seen Passage · Answering Questions (2×5)', 10,
-          count: 5,
-          passageKind: 'seen',
-          passageSection: 'Q1B',
-          instruction:
-              'Read the following passage and answer the following questions.'),
-      slot('Q2', 'Flow Chart (2×5)', 10,
-          chapter: 'Q2: Flow Chart',
-          keywords: const <String>['flow chart'],
-          passageKind: 'seen',
-          passageSection: 'Q2',
-          instruction:
-              'Make a flow chart showing the information in the passage.'),
-      slot('Q3', 'Summary', 10,
-          chapter: 'Q3: Summary Writing',
-          keywords: const <String>['summary'],
-          passageKind: 'seen',
-          passageSection: 'Q3',
-          instruction: 'Write the summary of the following passage.'),
-    ]);
-  }
-  // বাকি slot englishSectionsFor-এর new-pattern তালিকা
-  // থেকেই — Practice/filter/sample একই order, আলাদা
-  // তালিকা বানিয়ে drift নয়। HSC Q2/Q3 passage থেকে
-  // আগেই এসেছে বলে section তালিকার ওই দুটো বাদ।
-  for (final EnglishSection section in englishSectionsFor(c, subject)) {
-    for (final EnglishTopic topic in section.topics) {
-      final String marks = topic.marks;
-      final RegExpMatch? qm = RegExp(r'Q(\d+)').firstMatch(marks);
-      final String q = qm == null
-          ? (RegExp(r'^Q\d+').firstMatch(topic.title)?.group(0) ?? '')
-          : 'Q${qm.group(1)}';
-      if (q.isEmpty) continue;
-      if (c == 11 &&
-          isEnglishFirstPaperName(c, subject) &&
-          (q == 'Q2' || q == 'Q3')) {
-        continue;
-      }
-      out.add(slot(q, topic.title, _topicMarks(marks),
-          chapter: topic.chapterFilter,
-          keywords: topic.keywords,
-          instruction: canonicalChapterInstruction(topic.chapterFilter)));
-    }
-  }
-  return out;
+        q: s.q,
+        label: s.label,
+        marks: s.marks.round(),
+        chapter: s.chapter,
+        keywords: s.keywords,
+        count: s.count,
+        passageKind: s.passageKind,
+        passageSection: s.passageSection,
+        instruction: s.instruction,
+        section: s.section,
+        wholeTable: s.wholeTable,
+      ),
+  ];
 }
 
 /// Auto প্রশ্ন — ধরন অনুযায়ী সংখ্যা দিলে এলোমেলো প্রশ্নে সেট বানায়।
@@ -12282,21 +12256,27 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   bool _standard = false;
   List<String> _standardMissing = <String>[];
   int _standardMarks = 0;
+  String _standardProgress = '';
 
   Question _slotQuestion(Question q, StandardEnglishSlot slot,
       {required bool first, String stem = ''}) {
-    String body = stem.isEmpty ? q.stem : stem;
-    if (slot.instruction.isNotEmpty &&
-        splitQuestionInstruction(body) == null &&
-        !body.contains(slot.instruction)) {
-      body = '${slot.instruction}\n\n$body';
+    // Stem-এ instruction/passage নয়: heading root slot থেকে,
+    // passage আলাদা block একবার (akter, build 173)।
+    String body = normalizeEnglishStem(stem.isEmpty ? q.stem : stem,
+        subject: q.subject, chapter: slot.chapter);
+    final QuestionInstruction? split = splitQuestionInstruction(body);
+    if (split != null &&
+        (slot.instruction.isEmpty ||
+            split.instruction.toLowerCase().contains(
+                slot.instruction.split(' ').take(3).join(' ').toLowerCase()))) {
+      body = split.body;
     }
     return Question(
       id: q.id,
       classNo: q.classNo,
       division: q.division,
       subject: q.subject,
-      chapter: '${slot.q} · ${slot.label}${first ? ' [${slot.marks}]' : ''}',
+      chapter: '${slot.q} · ${slot.label}',
       source: q.source,
       type: q.type,
       stem: body,
@@ -12308,6 +12288,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       explanation: q.explanation,
       sourceLabel: q.sourceLabel,
       subChapter: q.subChapter,
+      passageId: q.passageId,
     );
   }
 
@@ -12404,7 +12385,27 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       final String text =
           _pStr(passage, <String>['passage', 'text', 'content']);
       final List<Map<dynamic, dynamic>> all = passageQuestionsOf(passage);
+      // Passage একবার, block হিসেবে — প্রতি প্রশ্নে নয়।
+      out.add(_passageBlockQuestion(passage, classNo, subject));
       for (final StandardEnglishSlot s in kindSlots) {
+        if (s.wholeTable) {
+          final List<Map<dynamic, dynamic>> rows = all
+              .where((Map<dynamic, dynamic> q) =>
+                  _pStr(q, <String>['section', 'questionNo'])
+                      .toUpperCase()
+                      .replaceAll(' ', '') ==
+                  s.passageSection)
+              .toList();
+          if (rows.isEmpty) {
+            missing.add('${s.q} ${s.label} (0/1)');
+          } else {
+            out.add(_slotQuestion(
+                informationTransferWholeQuestion(passage, classNo, subject),
+                s,
+                first: true));
+          }
+          continue;
+        }
         final List<Map<dynamic, dynamic>> qs = all
             .where((Map<dynamic, dynamic> q) =>
                 _pStr(q, <String>['section', 'questionNo'])
@@ -12447,9 +12448,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
             answer: _pStr(q, <String>['answer']),
             explanation: _pStr(q, <String>['explanation']),
             sourceLabel: _pStr(q, <String>['sourceLabel', 'source_label']),
+            passageId: passageBlockIdFor(passage, classNo),
           );
-          out.add(_slotQuestion(base, s,
-              first: i == 0, stem: '$text\n\n${s.instruction}\n\n$stem'));
+          out.add(_slotQuestion(base, s, first: i == 0));
         }
       }
     });
@@ -12468,7 +12469,18 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         questionMatchesSubject(q, classNo, subject) &&
         autoSourcesMatch(sources, q.source) &&
         (classNo <= 8 ||
-            subjectVisibleInDivision(classNo, q.subject, q.division, division));
+            subjectVisibleInDivision(
+                classNo, q.subject, q.division, division)) &&
+        (englishPatternSlotFor(
+                    classNo: classNo,
+                    subject: subject,
+                    chapter: q.chapter,
+                    stem: q.stem)
+                ?.key ==
+            '${slot.q}|${slot.label}' ||
+            chapterMatches(q.chapter, slot.chapter) ||
+            slot.keywords
+                .any((String k) => q.chapter.toLowerCase().contains(k)));
     final Map<String, Question> byId = <String, Question>{};
     void addAll(Iterable<Question> qs) {
       for (final Question q in qs) {
@@ -12513,6 +12525,32 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         final int pg = 1 + rnd.nextInt(pages);
         if (pg != 1) addAll((await page(pg)).questions);
       }
+      if (byId.isEmpty) {
+        // Chapter নামের variant ধরে আবার (Matching /
+        // Matching (Q.6) / Rearranging Sentences…)।
+        for (final String variant in <String>{
+          slot.chapter,
+          slot.label,
+          ...slot.keywords,
+        }) {
+          if (variant.isEmpty || variant == resolved) continue;
+          final QuestionPageResult r =
+              await AuthController.instance.fetchQuestionPage(
+            classNo: classNo,
+            division: division,
+            subject: subject,
+            chapter: variant,
+            sources: serverSources,
+            type: '',
+            boards: const <String>{},
+            year: '',
+            search: '',
+            page: 1,
+          );
+          addAll(r.questions);
+          if (byId.isNotEmpty) break;
+        }
+      }
       if (byId.isEmpty && slot.keywords.isNotEmpty) {
         addAll((await page(1, search: slot.keywords.first)).questions);
       }
@@ -12544,6 +12582,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       _generating = true;
       _standardMissing = <String>[];
       _standardMarks = 0;
+      _standardProgress = tr('Passage বাছাই হচ্ছে…', 'Choosing passages…');
     });
     try {
       final Random rnd = Random();
@@ -12573,6 +12612,19 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
               .where(
                   (Question q) => q.chapter.startsWith('${s.q} · ${s.label}'))
               .toList();
+        }
+        // Passage block-গুলো প্রথম passage slot-এর আগে যাবে।
+        final List<Question> blocks =
+            pq.where((Question q) => q.type == 'passage').toList();
+        if (blocks.isNotEmpty && passageSlots.isNotEmpty) {
+          bySlot[passageSlots.first] = <Question>[
+            ...blocks,
+            ...?bySlot[passageSlots.first],
+          ];
+        }
+        if (mounted && token == _genToken) {
+          setState(() => _standardProgress =
+              tr('বাকি Q-slot বাছাই হচ্ছে…', 'Choosing the other Q-slots…'));
         }
         // HSC Q2/Q3 passage-এ না থাকলে database slot দিয়ে
         // পূরণের চেষ্টা (missing তালিকা থেকে তখন বাদ)।
@@ -12625,7 +12677,12 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       int marks = 0;
       for (final StandardEnglishSlot s in slots) {
         final List<Question> qs = bySlot[s] ?? const <Question>[];
-        if (qs.isNotEmpty) marks += s.marks;
+        final int real =
+            qs.where((Question q) => q.type != 'passage').length;
+        if (real > 0) {
+          final int cap = s.count == 7 ? 5 : s.count;
+          marks += (s.marks * (real < cap ? real : cap) / cap).round();
+        }
         for (final Question q in qs) {
           if (usedIds.add(q.id)) {
             out.add(q);
@@ -12655,8 +12712,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       setState(() {
         _generated = out;
         _lastPool = out;
-        _showCount = 15;
+        _showCount = 80;
         _standardMissing = missing;
+        _standardProgress = '';
         _standardMarks = marks;
       });
       if (missing.isNotEmpty && mounted) {
@@ -13345,6 +13403,14 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                     'Make full standard question')
                                 : tr('প্রশ্ন বানাও', 'Make questions')),
                       ),
+                      if (_generating && _standardProgress.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 10),
+                        const LinearProgressIndicator(),
+                        const SizedBox(height: 6),
+                        Text(_standardProgress,
+                            style: TextStyle(
+                                color: kMuted, fontWeight: FontWeight.w700)),
+                      ],
                       if (_generating)
                         TextButton.icon(
                           onPressed: _cancelGenerate,
@@ -13388,6 +13454,13 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
+                        if (_standard &&
+                            _generated[i].type != 'passage' &&
+                            (i == 0 ||
+                                _generated[i - 1].chapter !=
+                                    _generated[i].chapter))
+                          SectionTitle(
+                              '${_generated[i].chapter} · ${englishPatternSlotFor(classNo: _generated[i].classNo, subject: _generated[i].subject, chapter: _generated[i].chapter)?.marksText ?? ''}'),
                         QuestionCard(
                             question: _generated[i],
                             number: i + 1,
@@ -17488,10 +17561,72 @@ List<Map<dynamic, dynamic>> _parsePassages(String json) {
           out.add(e);
         }
       }
-      return out;
+      return dedupePassageEntries(out);
     }
   } catch (_) {}
   return const <Map<dynamic, dynamic>>[];
+}
+
+/// একই lesson-এর একই passage board/college variant হিসেবে
+/// বারবার এলে (HSC Lesson 4 ×8, build 173) এক entry-তে
+/// merge: প্রশ্ন সব থাকে, row একটা। Core text = শেষের
+/// source লাইন বাদে normalized passage।
+List<Map<dynamic, dynamic>> dedupePassageEntries(
+    List<Map<dynamic, dynamic>> entries) {
+  String coreOf(Map<dynamic, dynamic> p) {
+    String text = _pStr(p, <String>['passage', 'text', 'content'])
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    // শেষে [Board 2024] / — College জাতীয় source লাইন বাদ।
+    text = text.replaceAll(
+        RegExp(r'[\[(—-][^\])]{0,80}(board|college|school|test)[^\])]{0,40}[\])]?$'),
+        '');
+    return text.trim();
+  }
+
+  final Map<String, Map<dynamic, dynamic>> byKey =
+      <String, Map<dynamic, dynamic>>{};
+  final List<Map<dynamic, dynamic>> out = <Map<dynamic, dynamic>>[];
+  for (final Map<dynamic, dynamic> p in entries) {
+    final String core = coreOf(p);
+    if (core.length < 80) {
+      out.add(p);
+      continue;
+    }
+    final String key =
+        '${_pStr(p, <String>['kind'])}|${_pStr(p, <String>['lesson', 'title'])}|$core';
+    final Map<dynamic, dynamic>? kept = byKey[key];
+    if (kept == null) {
+      final Map<dynamic, dynamic> copy = Map<dynamic, dynamic>.of(p);
+      byKey[key] = copy;
+      out.add(copy);
+      continue;
+    }
+    final List<dynamic> keptQs =
+        kept['questions'] is List ? kept['questions'] as List<dynamic> : <dynamic>[];
+    final Set<String> seen = keptQs
+        .whereType<Map<dynamic, dynamic>>()
+        .map((Map<dynamic, dynamic> q) =>
+            '${_pStr(q, <String>['section', 'questionNo'])}|${_pStr(q, <String>['stem', 'question']).trim().toLowerCase()}')
+        .toSet();
+    final dynamic incoming = p['questions'];
+    if (incoming is List) {
+      for (final dynamic q in incoming) {
+        if (q is Map &&
+            seen.add(
+                '${_pStr(q, <String>['section', 'questionNo'])}|${_pStr(q, <String>['stem', 'question']).trim().toLowerCase()}')) {
+          keptQs.add(q);
+        }
+      }
+    }
+    kept['questions'] = keptQs;
+    if (_pStr(kept, <String>['meaning', 'banglaMeaning']).isEmpty &&
+        _pStr(p, <String>['meaning', 'banglaMeaning']).isNotEmpty) {
+      kept['meaning'] = p['meaning'] ?? p['banglaMeaning'];
+    }
+  }
+  return out;
 }
 
 /// বড় passage pack (SSC ~2MB) UI thread-এ parse নয় —
@@ -18694,8 +18829,8 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                           : Icon(Icons.article_outlined, color: kPrimary),
                       subtitle: widget.makeMode
                           ? Text(tr(
-                              'Passage select করলে প্রশ্নপত্রে যাবে · ${numStr(passageSelectedCount(unseen[i], widget.classNo, Store.instance.selectedIds))}/${numStr(passageQuestionsOf(unseen[i]).length)}টি প্রশ্ন select করা',
-                              'Select the passage to include it in the paper · ${passageSelectedCount(unseen[i], widget.classNo, Store.instance.selectedIds)}/${passageQuestionsOf(unseen[i]).length} questions selected'))
+                              'Passage select করলে প্রশ্নপত্রে যাবে · ${numStr(passageSelectedCount(unseen[i], widget.classNo, Store.instance.selectedIds))}/${numStr(passageEffectiveTotal(unseen[i], widget.classNo))}টি প্রশ্ন select করা',
+                              'Select the passage to include it in the paper · ${passageSelectedCount(unseen[i], widget.classNo, Store.instance.selectedIds)}/${passageEffectiveTotal(unseen[i], widget.classNo)} questions selected'))
                           : null,
                       title: Text(() {
                         final String title =
@@ -18817,8 +18952,8 @@ class PassageLessonScreen extends StatelessWidget {
                             : Icon(Icons.article_outlined, color: kPrimary),
                         subtitle: makeMode
                             ? Text(tr(
-                                'Passage select করলে প্রশ্নপত্রে যাবে · ${numStr(passageSelectedCount(p, classNo, Store.instance.selectedIds))}/${numStr(passageQuestionsOf(p).length)}টি প্রশ্ন select করা',
-                                'Select the passage to include it in the paper · ${passageSelectedCount(p, classNo, Store.instance.selectedIds)}/${passageQuestionsOf(p).length} questions selected'))
+                                'Passage select করলে প্রশ্নপত্রে যাবে · ${numStr(passageSelectedCount(p, classNo, Store.instance.selectedIds))}/${numStr(passageEffectiveTotal(p, classNo))}টি প্রশ্ন select করা',
+                                'Select the passage to include it in the paper · ${passageSelectedCount(p, classNo, Store.instance.selectedIds)}/${passageEffectiveTotal(p, classNo)} questions selected'))
                             : null,
                         title: Text(
                             head.isEmpty
@@ -18878,17 +19013,116 @@ String passageQuestionIdFor(
   return id.isEmpty ? _stablePassageId(classNo, passageText, index) : id;
 }
 
+/// Information Transfer row কিনা (akter, build 173):
+/// পুরো টেবিল একটাই select item, প্রতি শূন্যস্থান নয়।
+bool isInformationTransferRow(
+    int classNo, Map<dynamic, dynamic> passage, Map<dynamic, dynamic> q) {
+  final String? slot =
+      passageQuestionSlot(classNo, _passageIsUnseen(passage), q);
+  return slot != null && slot.contains('Information Transfer');
+}
+
+List<Map<dynamic, dynamic>> informationTransferRows(
+        int classNo, Map<dynamic, dynamic> passage) =>
+    <Map<dynamic, dynamic>>[
+      for (final Map<dynamic, dynamic> q in passageQuestionsOf(passage))
+        if (isInformationTransferRow(classNo, passage, q)) q,
+    ];
+
+String informationTransferWholeId(
+        Map<dynamic, dynamic> passage, int classNo) =>
+    '${passageBlockIdFor(passage, classNo)}-information-transfer';
+
+/// Effective item সংখ্যা: Information Transfer-এর সব row
+/// মিলে ১টা item।
+int passageEffectiveTotal(Map<dynamic, dynamic> passage, int classNo) {
+  final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
+  final int rows = informationTransferRows(classNo, passage).length;
+  return qs.length - rows + (rows > 0 ? 1 : 0);
+}
+
 int passageSelectedCount(
     Map<dynamic, dynamic> passage, int classNo, Set<String> selectedIds) {
   final String text = _pStr(passage, <String>['passage', 'text', 'content']);
   final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
   int n = 0;
   for (int i = 0; i < qs.length; i++) {
+    if (isInformationTransferRow(classNo, passage, qs[i])) continue;
     if (selectedIds.contains(passageQuestionIdFor(qs[i], classNo, text, i))) {
       n++;
     }
   }
+  if (informationTransferRows(classNo, passage).isNotEmpty &&
+      selectedIds.contains(informationTransferWholeId(passage, classNo))) {
+    n++;
+  }
   return n;
+}
+
+/// পুরো Information Transfer টেবিল এক Question হিসেবে:
+/// pipe table stem, উত্তর row ধরে। Paper/PDF/Sample একই।
+Question informationTransferWholeQuestion(
+    Map<dynamic, dynamic> passage, int classNo, String subject) {
+  final List<Map<dynamic, dynamic>> rows =
+      informationTransferRows(classNo, passage);
+  const List<String> roman = <String>[
+    '(i)', '(ii)', '(iii)', '(iv)', '(v)', '(vi)', '(vii)', '(viii)'
+  ];
+  String cleanRow(String stem) => stem
+      .replaceFirst(RegExp(r'^\s*\((?:i{1,3}|iv|v|vi{1,3})\)\s*[—–-]?\s*'), '')
+      // ভেতরের '(ii) —' blank চিহ্নটা '____' হবে, নম্বর নয়।
+      .replaceAll(RegExp(r'\((?:i{1,3}|iv|v|vi{1,3})\)\s*[—–-]'), '____')
+      .trim();
+  final StringBuffer stem = StringBuffer('| No. | Information |\n|---|---|');
+  final List<String> answers = <String>[];
+  for (int i = 0; i < rows.length; i++) {
+    final String label = i < roman.length ? roman[i] : '(${i + 1})';
+    final String body = cleanRow(_pStr(rows[i], <String>['stem', 'question']))
+        .replaceAll('|', '/');
+    stem.write('\n| $label | $body |');
+    final String ans = _pStr(rows[i], <String>['answer']);
+    if (ans.isNotEmpty) answers.add('$label $ans');
+  }
+  final String slotLabel =
+      passageQuestionSlot(classNo, _passageIsUnseen(passage), rows.first) ??
+          'Q4 · Information Transfer';
+  return Question(
+    id: informationTransferWholeId(passage, classNo),
+    classNo: classNo,
+    division: '',
+    subject: subject,
+    chapter: slotLabel,
+    source: 'textbook',
+    type: 'short',
+    stem: stem.toString(),
+    options: const <String>[],
+    board: _pStr(passage, <String>['board']),
+    year: _pStr(passage, <String>['year']),
+    answer: answers.join('\n'),
+    passageId: passageBlockIdFor(passage, classNo),
+  );
+}
+
+void toggleInformationTransferWhole({
+  required int classNo,
+  required String subject,
+  required Map<dynamic, dynamic> passage,
+}) {
+  final String id = informationTransferWholeId(passage, classNo);
+  final bool was = Store.instance.selectedIds.contains(id);
+  if (!was) {
+    Store.instance.addQuestionsBatch(<Question>[
+      informationTransferWholeQuestion(passage, classNo, subject)
+    ]);
+  }
+  Store.instance.setSelectedBatch(<String>[id],
+      selected: !was, classNo: classNo, subject: subject);
+  if (was &&
+      Store.instance.isLocalQuestion(id) &&
+      !Store.instance.sets
+          .any((QuestionSet set) => set.questionIds.contains(id))) {
+    Store.instance.deleteQuestionsBatch(<String>[id]);
+  }
 }
 
 /// Passage block-এর id: passage নিজে আলাদা select item।
@@ -18943,9 +19177,12 @@ Question _passageQuestion(
     classNo: classNo,
     division: '',
     subject: subject,
-    chapter: <String>[_passageChapter(passage), _passageLesson(passage)]
-        .where((String e) => e.isNotEmpty)
-        .join(': '),
+    // Chapter-এ pattern slot (Q1 · MCQ…): paper/marks root
+    // থেকে automatic, lesson নামে sequential নম্বর নয়।
+    chapter: passageQuestionSlot(classNo, _passageIsUnseen(passage), q) ??
+        <String>[_passageChapter(passage), _passageLesson(passage)]
+            .where((String e) => e.isNotEmpty)
+            .join(': '),
     source: _pStr(q, <String>['source']).isEmpty
         ? 'textbook'
         : _pStr(q, <String>['source']),
@@ -19010,15 +19247,21 @@ void togglePassageAllQuestions({
   if (qs.isEmpty) return;
   final bool allSelected =
       passageSelectedCount(passage, classNo, Store.instance.selectedIds) ==
-          qs.length;
+          passageEffectiveTotal(passage, classNo);
+  final bool hasInfo = informationTransferRows(classNo, passage).isNotEmpty;
   final List<String> ids = <String>[
     for (int i = 0; i < qs.length; i++)
-      passageQuestionIdFor(qs[i], classNo, text, i),
+      if (!isInformationTransferRow(classNo, passage, qs[i]))
+        passageQuestionIdFor(qs[i], classNo, text, i),
+    if (hasInfo) informationTransferWholeId(passage, classNo),
   ];
   if (!allSelected) {
     Store.instance.addQuestionsBatch(<Question>[
       for (int i = 0; i < qs.length; i++)
-        _passageQuestion(qs[i], passage, classNo, subject, text, i),
+        if (!isInformationTransferRow(classNo, passage, qs[i]))
+          _passageQuestion(qs[i], passage, classNo, subject, text, i),
+      if (hasInfo)
+        informationTransferWholeQuestion(passage, classNo, subject),
     ]);
     Store.instance.setSelectedBatch(ids,
         selected: true, classNo: classNo, subject: subject);
@@ -19065,7 +19308,7 @@ Widget passageAllQuestionsCheckbox({
   required Map<dynamic, dynamic> passage,
   required VoidCallback onChanged,
 }) {
-  final int total = passageQuestionsOf(passage).length;
+  final int total = passageEffectiveTotal(passage, classNo);
   final int picked =
       passageSelectedCount(passage, classNo, Store.instance.selectedIds);
   return Checkbox(
@@ -19613,14 +19856,35 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                  tr('নিচের টেবিলটি passage-এর তথ্য দিয়ে পূরণ করো।',
-                      'Complete the table below with information from the passage.'),
-                  style: TextStyle(
-                      color: kInk,
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w800,
-                      height: 1.45)),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (widget.makeMode)
+                    Checkbox(
+                      value: Store.instance.selectedIds.contains(
+                          informationTransferWholeId(
+                              widget.passage, widget.classNo)),
+                      activeColor: kAmber,
+                      onChanged: (_) {
+                        toggleInformationTransferWhole(
+                            classNo: widget.classNo,
+                            subject: widget.subject,
+                            passage: widget.passage);
+                        setTable(() {});
+                      },
+                    ),
+                  Expanded(
+                    child: Text(
+                        tr('নিচের টেবিলটি passage-এর তথ্য দিয়ে পূরণ করো। (পুরো টেবিল একসঙ্গে select হবে)',
+                            'Complete the table below with information from the passage. (The whole table is selected together)'),
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            height: 1.45)),
+                  ),
+                ],
+              ),
               const SizedBox(height: 10),
               Table(
                 border: TableBorder.all(color: kBorder, width: 1.1),
@@ -19652,27 +19916,15 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     TableRow(children: <Widget>[
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: widget.makeMode
-                            ? Checkbox(
-                                value: Store.instance.selectedIds.contains(
-                                    passageQuestionIdFor(
-                                        questions[indexes[r]],
-                                        widget.classNo,
-                                        passageText,
-                                        indexes[r])),
-                                activeColor: kAmber,
-                                onChanged: (_) async {
-                                  await _toggleSelect(questions[indexes[r]],
-                                      indexes[r], passageText,
-                                      refreshScreen: false);
-                                  setTable(() {});
-                                },
-                              )
-                            : Text(passageItemLabel(r),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    color: kPrimary,
-                                    fontWeight: FontWeight.w900)),
+                        child: Text(
+                            const <String>[
+                              '(i)', '(ii)', '(iii)', '(iv)', '(v)',
+                              '(vi)', '(vii)', '(viii)'
+                            ][r.clamp(0, 7)],
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: kPrimary,
+                                fontWeight: FontWeight.w900)),
                       ),
                       Padding(
                         padding: const EdgeInsets.all(8),

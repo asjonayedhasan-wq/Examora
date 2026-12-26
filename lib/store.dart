@@ -225,6 +225,12 @@ class Question {
     if (figure.isNotEmpty && !stemText.contains('[figure:')) {
       stemText = '$stemText\n[figure:$figure]';
     }
+    // Root পরিষ্কার (akter, build 173): Paragraph-এর নিচের
+    // প্রশ্ন বাদ, Rearranging (a)–(i) প্রতিটা লাইনে — import,
+    // cache, server সব পথেই একই stem, সব screen-এ automatic।
+    stemText = normalizeEnglishStem(stemText,
+        subject: (j['subject'] ?? '').toString(),
+        chapter: (j['chapter'] ?? '').toString());
     return Question(
       id: remapQuestionId((j['id'] ?? '').toString().trim()),
       classNo: normalizeClassNo(parseClass(j['classNo'] ?? j['class_no'])),
@@ -2272,12 +2278,20 @@ class Store extends ChangeNotifier {
         }());
       }
     } catch (_) {}
+    // মুছে ফেলা set-এর id startup-এই load — নাহলে sync-এ
+    // মুছে ফেলা set ফিরে আসত।
+    try {
+      final List<String>? deleted =
+          prefs.getStringList('examelia_deleted_sets_v1');
+      if (deleted != null) deletedSetIds.addAll(deleted);
+    } catch (_) {}
     final String? sRaw = prefs.getString(_setsKey);
     if (sRaw != null && sRaw.isNotEmpty) {
       try {
         final List<dynamic> list = jsonDecode(sRaw) as List<dynamic>;
         sets = list
             .map((dynamic e) => QuestionSet.fromJson(e as Map<String, dynamic>))
+            .where((QuestionSet e) => !deletedSetIds.contains(e.id))
             .toList();
       } catch (_) {
         sets = <QuestionSet>[];
@@ -2601,9 +2615,9 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
-    // Set memory-তে আছে + account-এ sync হবে (Store listener);
-    // local লেখা ধীর/quota হলেও user-কে মিথ্যা fail নয়।
-    return true;
+    // সত্যি ফল: disk-এ না লিখলে UI fail দেখাবে, মিথ্যা
+    // success নয় (background retry চলতে থাকে)।
+    return ok;
   }
 
   /// আগের সেটে নতুন প্রশ্ন যোগ / দুই সেট মার্জ
@@ -2645,7 +2659,7 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
-    return (true, added);
+    return (ok, added);
   }
 
   /// সেভ করা সেট থেকে প্রশ্ন বাদ (akter ২০২৬-১২-২৪, held round):
@@ -2679,7 +2693,7 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
-    return (true, removed);
+    return (ok, removed);
   }
 
   /// id ধরে live সেট (add/remove-এর পর পুরনো copy নয়)।

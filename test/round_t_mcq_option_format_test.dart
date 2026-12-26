@@ -27,7 +27,7 @@ void main() {
     // mini/split window সরু হলেও ১ কলাম।
     expect(mcqOptionColumns(short, 260), 1);
     // বড় screen-এ লম্বা option-ও পাশাপাশি ধরলে ২ কলাম ঠিক আছে।
-    expect(mcqOptionColumns(long, 900), 2);
+    expect(mcqOptionColumns(long, 900), 1); // এক লাইনে না ধরলে ১টা করে লাইনে
   });
 
   test('paper: long options reduce per-row, short keep format choice', () {
@@ -53,7 +53,7 @@ void main() {
       for (final EnglishSection sec in sections) ...sec.topics,
     ];
     final EnglishTopic rearrange =
-        topics.firstWhere((EnglishTopic t) => t.title == 'Rearrangement');
+        topics.firstWhere((EnglishTopic t) => t.title == 'Rearranging');
     expect(rearrange.chapterFilter, 'Rearranging');
     // taxonomy না থাকলেও section নামটাই filter option হবে।
     expect(resolveEnglishTopicChapter(rearrange, const <String>[]),

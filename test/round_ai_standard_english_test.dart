@@ -49,7 +49,7 @@ void main() {
       q('2', 'Q1 · Seen Passage MCQ'),
       q('3', 'Q10 · Completing Story [15]'),
     ]);
-    expect(h['marks'], contains('২২'));
+    expect(h['marks'], contains('১৭')); // 2 MCQ×1 + story 15 (real marks)
     expect(paperStandardSlot(q('x', 'Q7 · Paragraph [10]'))?.$3, '10');
   });
 }
