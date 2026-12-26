@@ -713,6 +713,7 @@ jobs:
             <meta charset="UTF-8">
             <meta content="IE=Edge" http-equiv="X-UA-Compatible">
             <meta name="description" content="Examelia">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
             <meta name="mobile-web-app-capable" content="yes">
             <meta name="apple-mobile-web-app-status-bar-style" content="black">
             <meta name="apple-mobile-web-app-title" content="Examelia">
@@ -933,6 +934,7 @@ jobs:
               text = idx.read_text(encoding='utf-8')
               if 'examelia-zoom' not in text:
                   import re as _re
+                  text = _re.sub(r'<!--\s*<meta name="viewport"[^>]*>\s*-->', '', text)
                   text = _re.sub(r'<meta name="viewport"[^>]*>',
                       '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">',
                       text)
@@ -964,6 +966,9 @@ jobs:
                       "})();</script>")
                   text = text.replace('</body>', zoom_js + '</body>', 1)
                   idx.write_text(text, encoding='utf-8')
+          _final = idx.read_text(encoding='utf-8') if idx.exists() else ''
+          import re as _re2
+          assert _re2.search(r'(?<!<!-- )<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no', _final), 'viewport meta nai!'
           print('web build stamp', build)
           PYEOF
 
