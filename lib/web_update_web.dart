@@ -57,6 +57,8 @@ void reloadPage() => _location.reload();
 
 int _latestBuild = 0;
 Timer? _pollTimer;
+bool _visibilityListenerAdded = false;
+void Function()? _pendingUpdateCallback;
 
 /// নতুন web version আছে কিনা: update.json (প্রতি build-এ workflow
 /// লেখে, build = run_number) no-store fetch করে নিজের build-এর
@@ -66,10 +68,11 @@ Timer? _pollTimer;
 void watchWebUpdate(int build, void Function() onUpdate) {
   if (build <= 0) return;
   bool shown = false;
+  _pendingUpdateCallback = onUpdate;
   void show() {
     if (shown) return;
     shown = true;
-    onUpdate();
+    (_pendingUpdateCallback ?? onUpdate)();
   }
 
   Future<void> check() async {
@@ -104,10 +107,13 @@ void watchWebUpdate(int build, void Function() onUpdate) {
   _pollTimer?.cancel();
   _pollTimer =
       Timer.periodic(const Duration(minutes: 2), (_) => unawaited(check()));
-  try {
-    _document.addEventListener(
-        'visibilitychange', (() => unawaited(check())).toJS);
-  } catch (_) {}
+  if (!_visibilityListenerAdded) {
+    _visibilityListenerAdded = true;
+    try {
+      _document.addEventListener(
+          'visibilitychange', (() => unawaited(check())).toJS);
+    } catch (_) {}
+  }
 }
 
 /// Manual "Check for update" (akter, 2026-12-25): update.json
@@ -257,8 +263,7 @@ void lockBrowserPinchZoom() {
     const String content =
         'width=device-width, initial-scale=1.0, maximum-scale=1.0, '
         'user-scalable=no, viewport-fit=cover';
-    _MetaElement? meta =
-        _zoomDocument.querySelector('meta[name="viewport"]');
+    _MetaElement? meta = _zoomDocument.querySelector('meta[name="viewport"]');
     if (meta == null) {
       meta = _zoomDocument.createElement('meta')
         ..setAttribute('name', 'viewport');

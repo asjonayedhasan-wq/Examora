@@ -789,6 +789,7 @@ Future<void> downloadPaper(
   bool omr = false,
   String setLabel = '',
   Map<String, String>? headerOverride,
+  PaperFormat? formatOverride,
 }) async {
   if (_paperDownloadBusy) return;
   _paperDownloadBusy = true;
@@ -801,7 +802,8 @@ Future<void> downloadPaper(
         printMode: printMode,
         omr: omr,
         setLabel: setLabel,
-        headerOverride: headerOverride);
+        headerOverride: headerOverride,
+        formatOverride: formatOverride);
   } finally {
     _paperDownloadBusy = false;
   }
@@ -820,6 +822,7 @@ Future<void> _downloadPaperInner(
   bool omr = false,
   String setLabel = '',
   Map<String, String>? headerOverride,
+  PaperFormat? formatOverride,
 }) async {
   if (questions.isEmpty) {
     if (context.mounted) {
@@ -864,6 +867,7 @@ Future<void> _downloadPaperInner(
       omr: omr,
       setLabel: setLabel,
       headerOverride: headerOverride,
+      formatOverride: formatOverride,
     );
   } catch (e) {
     if (context.mounted) {
@@ -3495,14 +3499,13 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.start,
                                               children: <Widget>[
-                                                optionCircleLetter(
-                                                    j <
-                                                            optionLettersForSubject(
-                                                                    q.subject)
-                                                                .length
-                                                        ? optionLettersForSubject(
-                                                            q.subject)[j]
-                                                        : numStr(j + 1)),
+                                                optionCircleLetter(j <
+                                                        optionLettersForSubject(
+                                                                q.subject)
+                                                            .length
+                                                    ? optionLettersForSubject(
+                                                        q.subject)[j]
+                                                    : numStr(j + 1)),
                                                 const SizedBox(width: 8),
                                                 Expanded(
                                                   child: MathText(q.options[j],
@@ -3639,6 +3642,9 @@ class GrammarRulesCard extends StatefulWidget {
 class _GrammarRulesCardState extends State<GrammarRulesCard> {
   Map<dynamic, dynamic>? _topic;
   bool _show = true;
+  // একই pack প্রতি chapter entry-তে আবার decode নয়।
+  static String _decodedKey = '';
+  static List<dynamic> _decodedTopics = const <dynamic>[];
 
   @override
   void initState() {
@@ -3649,10 +3655,15 @@ class _GrammarRulesCardState extends State<GrammarRulesCard> {
   bool _apply(String? json) {
     if (json == null || json.isEmpty || !mounted) return false;
     try {
-      final dynamic decoded = jsonDecode(json);
-      final List<dynamic> topics = decoded is Map && decoded['topics'] is List
-          ? decoded['topics'] as List<dynamic>
-          : <dynamic>[];
+      final String key = '${json.length}:${json.hashCode}';
+      if (key != _decodedKey) {
+        final dynamic decoded = jsonDecode(json);
+        _decodedTopics = decoded is Map && decoded['topics'] is List
+            ? decoded['topics'] as List<dynamic>
+            : <dynamic>[];
+        _decodedKey = key;
+      }
+      final List<dynamic> topics = _decodedTopics;
       final Map<dynamic, dynamic>? topic =
           matchGrammarTopic(topics, widget.chapter);
       if (topic != null && mounted) {
@@ -4082,18 +4093,27 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   /// পরের পেজ পেছনে prefetch (idle): Next চাপলেই সঙ্গে
   /// সঙ্গে cache থেকে আসবে। একবারই, একই filter-এ।
+  Timer? _prefetchTimer;
+
   void _prefetchNextPage(String sig, int page, int total) {
     final int pages = questionPageCount(total);
     if (page >= pages) return;
     final String key = '$sig|${page + 1}';
     if (_pageCache.containsKey(key)) return;
-    unawaited(() async {
-      try {
-        final QuestionPageResult r = await _fetchPageFromServer(page + 1);
-        if (!mounted || sig != _filterSig) return;
-        _rememberServerPage(key, sig, r);
-      } catch (_) {}
-    }());
+    // সঙ্গে সঙ্গে নয়: বর্তমান পেজ পড়া/scroll স্থির হওয়ার পর,
+    // আর cache-এ রাখলেও bank merge/notify নয় (দেখানোর সময়
+    // _rememberServerPage merge করবে) — scroll-এর মাঝে
+    // rebuild-ই আটকাত।
+    _prefetchTimer?.cancel();
+    _prefetchTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(() async {
+        try {
+          final QuestionPageResult r = await _fetchPageFromServer(page + 1);
+          if (!mounted || sig != _filterSig) return;
+          _pageCache[key] = r;
+        } catch (_) {}
+      }());
+    });
   }
 
   int get _displayTotal {
@@ -4233,6 +4253,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final String cacheKey = '$sig|$page';
     if (!force && _pageCache.containsKey(cacheKey)) {
       final QuestionPageResult hit = _pageCache[cacheKey]!;
+      _rememberServerPage(cacheKey, sig, hit);
       if (mounted) {
         setState(() {
           _page = hit.page;
@@ -4271,29 +4292,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
       });
     }
     try {
-      // প্রথম chunk (৫টা) দ্রুত এনে সঙ্গে সঙ্গে দেখাও; বাকি
-      // ২০টা পেছনে এসে নিচে যোগ হবে। পুরনো তালিকা ততক্ষণ
-      // দেখা যেতেই থাকে (filter/page বদলেও ফাঁকা নয়)।
-      if (questionPageFetcherOverride == null) {
-        try {
-          final QuestionPageResult chunk =
-              await _fetchPageFromServer(page, limit: 5);
-          if (!mounted || token != _loadToken) return;
-          if (chunk.questions.isNotEmpty) {
-            setState(() {
-              _page = chunk.page;
-              _pageQuestions = chunk.questions;
-              _total = chunk.total;
-              _loadedSig = sig;
-              _pageError = '';
-              _localDisplay = false;
-              _revealCount = kQuestionsPerPage;
-            });
-          }
-        } catch (_) {
-          // Chunk fail হলে পুরো পেজের চেষ্টাই চলবে।
-        }
-      }
+      // একবারই পুরো পেজ fetch; প্রথম ৫টা _startReveal দিয়ে
+      // সঙ্গে সঙ্গে দেখায়, বাকি frame ধরে যোগ হয়। আগে chunk
+      // ৫ + পুরো ২৫ + prefetch ২৫ = ৩ fetch হতো।
       final QuestionPageResult result = await _fetchPageFromServer(page);
       if (!mounted || token != _loadToken) return;
       _rememberServerPage(cacheKey, sig, result);
@@ -7081,7 +7082,8 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
               TextField(
                 controller: _options[i],
                 decoration: InputDecoration(
-                  labelText: '${tr('অপশন', 'Option')} ${optionLettersForSubject(_subject)[i]}',
+                  labelText:
+                      '${tr('অপশন', 'Option')} ${optionLettersForSubject(_subject)[i]}',
                 ),
               ),
               const SizedBox(height: 10),
@@ -9249,6 +9251,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   final Map<String, TextEditingController> _headerCtrls =
       <String, TextEditingController>{};
   PaperFormat _fmt = PaperFormat();
+  bool _fmtLoaded = false;
   // Tap-spacing (প্রশ্ন ধরে আগের/পরের ফাঁক) — একবার load হয়,
   // বদলালে debounce করে সেভ হয়, pagination cache-ই ব্যবহার হয়
   // বলে প্রশ্ন বানানো slow হয় না।
@@ -9285,7 +9288,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     _fmtSaveTimer?.cancel();
     // শেষ বদলটা যেন হারিয়ে না যায়।
     savePaperSpacing(_spacing);
-    _fmt.save();
+    // Load শেষ হওয়ার আগেই screen বন্ধ হলে default (boardTag=true)
+    // সেভ হয়ে user-এর বন্ধ করা বাছাই মুছে যেত — তাই guard।
+    if (_fmtLoaded) _fmt.save();
     super.dispose();
   }
 
@@ -9299,7 +9304,12 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
       if (mounted && n > 0) setState(() {});
     });
     PaperFormat.load().then((PaperFormat f) {
-      if (mounted) setState(() => _fmt = f);
+      if (mounted) {
+        setState(() {
+          _fmt = f;
+          _fmtLoaded = true;
+        });
+      }
     });
     loadPaperSpacing().then((Map<String, List<double>> m) {
       if (!mounted || m.isEmpty) return;
@@ -9735,10 +9745,11 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
                                 activeThumbColor: kPrimary,
-                                title: Text(tr('বোর্ড দেখাও', 'Show board')),
+                                title: Text(tr(
+                                    'বোর্ড/সোর্স দেখাও', 'Show board/source')),
                                 subtitle: Text(tr(
-                                    'বন্ধ করলে প্রশ্নের পাশে বোর্ড ও সালের label আসবে না',
-                                    'Off hides the board & year label beside questions')),
+                                    'বন্ধ করলে preview ও PDF-তে প্রশ্নের পাশে বোর্ড/সোর্স ও সালের label আসবে না',
+                                    'Off hides the board/source & year label beside questions in preview and PDF')),
                                 value: _fmt.boardTag,
                                 onChanged: (bool v) =>
                                     change(() => _fmt.boardTag = v),
@@ -9990,6 +10001,12 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
       bool answerKeyOnly = false}) async {
     if (_editingHeader) await _toggleHeaderEdit();
     if (!mounted) return;
+    // Preview-তে যা দেখা যাচ্ছে PDF-তেও হুবহু তাই: toggle-এর
+    // বাছাই সরাসরি পাঠানো হয়, prefs save/load-এর race-এ
+    // বন্ধ করা বোর্ড/সোর্স PDF-তে ফিরে আসবে না।
+    _fmtSaveTimer?.cancel();
+    if (_fmtLoaded) await _fmt.save();
+    if (!mounted) return;
     await downloadPaper(context,
         title: widget.title,
         questions: widget.questions,
@@ -10002,7 +10019,8 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
         headerOverride: <String, String>{
           for (final String k in _header.keys)
             k: (_showLine[k] ?? true) ? _header[k]! : '',
-        });
+        },
+        formatOverride: _fmt.copy());
   }
 
   @override
@@ -10959,8 +10977,8 @@ List<Widget> _examSettings(BuildContext context, Store store) {
           child: Icon(Icons.fact_check_outlined, color: kPrimary),
         ),
         title: Text(
-            tr('উত্তরমালায় বোর্ডের নাম দেখাও',
-                'Show board name in answer key'),
+            tr('উত্তরমালায় বোর্ড/সোর্স দেখাও',
+                'Show board/source in answer key'),
             style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
         subtitle: Text(tr(
             'উত্তরমালায় (screen + PDF) প্রশ্নের পাশে বোর্ডের নাম ও সাল (default চালু)। বন্ধ করলে উত্তরমালায় বোর্ডের নাম আসবে না; প্রশ্নপত্র আগের মতোই থাকবে।',
@@ -12918,27 +12936,11 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     if (_starting) return;
     setState(() => _starting = true);
     try {
-      // বাছা অধ্যায় download করা না থাকলে আগে ওই অধ্যায়টাই
-      // download (percent বাটনের নিচে দেখাবে), তারপর পরীক্ষা।
-      // শুধু আগে load করা প্রশ্ন দিয়ে ফাঁকা পরীক্ষা নয়।
-      if (_chapter.isNotEmpty &&
-          !Store.instance.isChapterDownloaded(_classNo, _subject, _chapter)) {
-        setState(() => _downloadingChapter = true);
-        try {
-          await AuthController.instance.downloadChapter(
-            _classNo,
-            _subject,
-            _chapter,
-            division: _division,
-          );
-        } catch (_) {
-          // Download fail হলেও database থেকে সরাসরি load
-          // করে পরীক্ষা চলবে (fetchAutoPool নিচে)।
-        } finally {
-          if (mounted) setState(() => _downloadingChapter = false);
-        }
-        if (!mounted) return;
-      }
+      // আগে সীমিত server pool: যথেষ্ট প্রশ্ন এলে পুরো অধ্যায়
+      // download-এর অপেক্ষা নয়। Pool কম পড়লেই শুধু অধ্যায়
+      // download (percentসহ) fallback হবে নিচে।
+      final bool chapterNeedsDownload = _chapter.isNotEmpty &&
+          !Store.instance.isChapterDownloaded(_classNo, _subject, _chapter);
       // পুরো বিষয় download নয়: database থেকে সীমিত পেজ pool
       // (parallel + timeout, cache-এ merge নয় — merge-ই
       // hang/crash করত, akter ২০২৬-১২-২২)।
@@ -12992,6 +12994,33 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         }
         pool.shuffle(rnd);
         if (pool.length > _count) pool.removeRange(_count, pool.length);
+      }
+      if (pool.length < _count && chapterNeedsDownload) {
+        if (mounted) setState(() => _downloadingChapter = true);
+        try {
+          await AuthController.instance.downloadChapter(
+            _classNo,
+            _subject,
+            _chapter,
+            division: _division,
+          );
+          if (!mounted) return;
+          final Set<String> have = pool.map((Question q) => q.id).toSet();
+          for (final Question q
+              in Store.instance.questionsForSubject(_classNo, _subject)) {
+            if (pool.length >= _count) break;
+            if (have.contains(q.id) || !_matches(q, localSubject: true)) {
+              continue;
+            }
+            have.add(q.id);
+            pool.add(q);
+          }
+        } catch (_) {
+          // Download fail হলেও pool-এর প্রশ্ন দিয়েই পরীক্ষা চলবে।
+        } finally {
+          if (mounted) setState(() => _downloadingChapter = false);
+        }
+        if (!mounted) return;
       }
       if (pool.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -14323,7 +14352,8 @@ Future<void> _liveRemovePhotos(List<dynamic> paths,
 /// লেখা flash হবে না।
 Future<void> _liveCleanupExpired() async {
   try {
-    final dynamic res = await _liveRpc('examelia_live_cleanup_expired');
+    final dynamic res = await _liveRpc(
+        'examelia_live_cleanup_expired', null, const Duration(seconds: 4));
     if (res is Map && res['photo_paths'] is List) {
       await _liveRemovePhotos(res['photo_paths'] as List<dynamic>);
     }
@@ -14357,14 +14387,16 @@ Future<void> _liveDeleteExam(String code) async {
 
 class _LiveSetupException implements Exception {}
 
-Future<dynamic> _liveRpc(String name, [Map<String, dynamic>? params]) async {
+Future<dynamic> _liveRpc(String name,
+    [Map<String, dynamic>? params,
+    Duration timeout = const Duration(seconds: 20)]) async {
   if (!supabaseConfigured || AuthController.instance.user == null) {
     throw _LiveSetupException();
   }
   try {
     return await Supabase.instance.client
         .rpc<dynamic>(name, params: params)
-        .timeout(const Duration(seconds: 20));
+        .timeout(timeout);
   } catch (e) {
     final String msg = e.toString();
     if (msg.contains('examelia_live') &&
@@ -14487,7 +14519,8 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
     }
     final Map<String, dynamic>? session = await _loadLiveSession();
     if (mounted && gen == _loadGen) setState(() => _session = session);
-    await _liveCleanupExpired();
+    // Cleanup তালিকার পথে বাধা নয়: parallel চলে, সর্বোচ্চ ৪s।
+    unawaited(_liveCleanupExpired());
     // দুটো তালিকা আলাদা: একটা fail হলে অন্যটা তবু আসবে,
     // লাল setup লেখা শুধু দুটোই fail + তালিকা খালি হলে।
     List<dynamic>? exams;
@@ -17762,7 +17795,7 @@ Widget wordMeaningTables(
     Widget cell(String text, {bool header = false, bool bold = false}) =>
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-          child: SelectableText(text,
+          child: Text(text,
               style: TextStyle(
                   color: ink,
                   fontSize: header ? fontSize - 1 : fontSize,
@@ -17813,11 +17846,16 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
   final Map<int, int> _picked = <int, int>{};
   bool _showPassage = true; // passage default দেখা যাবে
   bool _showMeaning = false; // বাংলা অর্থ default লুকানো
-  bool _showWords = true; // Word Meaning-ও passage-এর মতো dropdown
+  bool _showWords = false; // default বন্ধ: বড় table scroll আটকাত, tap-এ খোলে
   // Q1/Q2-এর Extra প্রশ্ন ভাঁজ করা; tap-এ খোলে (akter)।
   final Set<String> _expandedPassageGroups = <String>{};
 
+  List<(String, String)>? _wordsCache;
+  List<Map<dynamic, dynamic>>? _questionsCache;
+
   List<(String, String)> get _words {
+    final List<(String, String)>? hit = _wordsCache;
+    if (hit != null) return hit;
     final dynamic raw = widget.passage['wordMeanings'] ??
         widget.passage['word_meanings'] ??
         widget.passage['words'] ??
@@ -17839,17 +17877,22 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
         }
       });
     }
-    return out;
+    return _wordsCache = out;
   }
 
   List<Map<dynamic, dynamic>> get _questions {
+    final List<Map<dynamic, dynamic>>? hit = _questionsCache;
+    if (hit != null) return hit;
     final dynamic raw = widget.passage['questions'];
-    if (raw is! List) return const <Map<dynamic, dynamic>>[];
-    return raw.whereType<Map<dynamic, dynamic>>().toList();
+    if (raw is! List) {
+      return _questionsCache = const <Map<dynamic, dynamic>>[];
+    }
+    return _questionsCache = raw.whereType<Map<dynamic, dynamic>>().toList();
   }
 
   Future<void> _toggleSelect(
-      Map<dynamic, dynamic> q, int index, String passageText) async {
+      Map<dynamic, dynamic> q, int index, String passageText,
+      {bool refreshScreen = true}) async {
     final String id = _pStr(q, <String>['id']).isEmpty
         ? _stablePassageId(widget.classNo, passageText, index)
         : _pStr(q, <String>['id']);
@@ -17896,7 +17939,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
       // Deselect করা passage প্রশ্ন local bank-এ পড়ে থাকবে না।
       await Store.instance.deleteQuestion(id);
     }
-    if (mounted) setState(() {});
+    if (refreshScreen && mounted) setState(() {});
   }
 
   @override
@@ -17947,7 +17990,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
               ),
               if (shown) ...<Widget>[
                 const SizedBox(height: 8),
-                SelectableText(body,
+                Text(body,
                     // English passage Word-এর মতো justified;
                     // বাংলা অর্থ আগের মতোই বাঁয়ে।
                     textAlign: TextAlign.justify,
@@ -18122,8 +18165,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 secCount[sec] = (secCount[sec] ?? 0) + 1;
               }
               final String section = secCount.entries
-                  .reduce((MapEntry<String, int> a,
-                          MapEntry<String, int> b) =>
+                  .reduce((MapEntry<String, int> a, MapEntry<String, int> b) =>
                       b.value > a.value ? b : a)
                   .key;
               final int sample =
@@ -18151,8 +18193,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 addRange(0, idx.length);
               } else {
                 addRange(0, sample);
-                final bool expanded =
-                    _expandedPassageGroups.contains(group);
+                final bool expanded = _expandedPassageGroups.contains(group);
                 items.add(Card(
                   margin: const EdgeInsets.only(bottom: 10),
                   child: InkWell(
@@ -18182,10 +18223,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                                 fontWeight: FontWeight.w800),
                           ),
                         ),
-                        Icon(
-                            expanded
-                                ? Icons.expand_less
-                                : Icons.expand_more,
+                        Icon(expanded ? Icons.expand_less : Icons.expand_more,
                             color: kPrimary),
                       ]),
                     ),
@@ -18206,14 +18244,22 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
             }
             return ListView.builder(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+              cacheExtent: 900,
               itemCount: items.length,
               itemBuilder: (BuildContext context, int i) {
                 final Object item = items[i];
                 if (item is Widget) return item;
                 final (int index, String? label) = item as (int, String?);
+                // Tap-এ শুধু এই card rebuild: পুরো passage/table/
+                // সব প্রশ্ন আবার build/layout নয়।
                 return RepaintBoundary(
-                    child: _questionCard(questions[index], index, passageText,
-                        label: label));
+                  child: StatefulBuilder(
+                    builder: (BuildContext context, StateSetter setCard) {
+                      return _questionCard(questions[index], index, passageText,
+                          label: label, refreshCard: () => setCard(() {}));
+                    },
+                  ),
+                );
               },
             );
           }),
@@ -18223,7 +18269,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
   }
 
   Widget _questionCard(Map<dynamic, dynamic> q, int index, String passageText,
-      {String? label}) {
+      {String? label, VoidCallback? refreshCard}) {
     final String stem = _pStr(q, <String>['stem', 'question']);
     final dynamic rawOptions = q['options'];
     final List<String> options = rawOptions is List
@@ -18259,7 +18305,11 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   Checkbox(
                     value: selected,
                     activeColor: kAmber,
-                    onChanged: (_) => _toggleSelect(q, index, passageText),
+                    onChanged: (_) async {
+                      await _toggleSelect(q, index, passageText,
+                          refreshScreen: false);
+                      refreshCard?.call();
+                    },
                   ),
                 Expanded(
                   child: Text(
@@ -18287,8 +18337,19 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 InkWell(
                   borderRadius: BorderRadius.circular(10),
                   onTap: widget.makeMode
-                      ? () => _toggleSelect(q, index, passageText)
-                      : () => setState(() => _picked[index] = i),
+                      ? () async {
+                          await _toggleSelect(q, index, passageText,
+                              refreshScreen: false);
+                          refreshCard?.call();
+                        }
+                      : () {
+                          _picked[index] = i;
+                          if (refreshCard != null) {
+                            refreshCard();
+                          } else {
+                            setState(() {});
+                          }
+                        },
                   child: Container(
                     width: double.infinity,
                     margin: const EdgeInsets.only(bottom: 6),
@@ -18364,7 +18425,7 @@ class _PassageFullscreenReadingScreenState
   // আগেরবার বাছা মাপ Store থেকে — প্রতি entry-তে 19 নয়।
   double _fontSize = Store.instance.readingFontSize;
   bool _showMeaning = false;
-  bool _showWords = true;
+  bool _showWords = false;
 
   void _setFontSize(double size) {
     final double next = size.clamp(15, 28);
@@ -18417,111 +18478,113 @@ class _PassageFullscreenReadingScreenState
       // বাছা মাপটাই আসল মাপ: global fontScale (Very Small–
       // Extra large) দিয়ে আবার গুণ হবে না।
       body: MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.noScaling),
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
         child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(28, 32, 28, 36),
-              decoration: BoxDecoration(
-                color: paper,
-                borderRadius: BorderRadius.circular(4),
-                boxShadow: const <BoxShadow>[
-                  BoxShadow(
-                      color: Colors.black45,
-                      blurRadius: 18,
-                      offset: Offset(0, 6)),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(widget.title,
-                      textAlign: TextAlign.center,
-                      style: passageStyle.copyWith(
-                          fontSize: _fontSize + 3,
-                          fontWeight: FontWeight.w800)),
-                  if (widget.labels.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    Center(
-                      child: Text(widget.labels.join(' · '),
-                          textAlign: TextAlign.center,
-                          style: passageStyle.copyWith(
-                              fontSize: 13,
-                              color: const Color(0xFF555555),
-                              fontWeight: FontWeight.w700)),
-                    ),
+          padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(28, 32, 28, 36),
+                decoration: BoxDecoration(
+                  color: paper,
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: const <BoxShadow>[
+                    BoxShadow(
+                        color: Colors.black45,
+                        blurRadius: 18,
+                        offset: Offset(0, 6)),
                   ],
-                  const SizedBox(height: 10),
-                  const Divider(color: ink, thickness: 1.2),
-                  const SizedBox(height: 14),
-                  SelectableText(widget.passage,
-                      textAlign: TextAlign.justify, style: passageStyle),
-                  const SizedBox(height: 20),
-                  InkWell(
-                    onTap: () => setState(() => _showMeaning = !_showMeaning),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                              _showMeaning
-                                  ? tr('বাংলা অর্থ', 'Bangla Meaning')
-                                  : tr('বাংলা অর্থ দেখুন',
-                                      'Show Bangla meaning'),
-                              style: passageStyle.copyWith(
-                                  fontSize: 16, fontWeight: FontWeight.w800)),
-                        ),
-                        Icon(
-                            _showMeaning
-                                ? Icons.expand_less
-                                : Icons.expand_more,
-                            color: ink),
-                      ],
-                    ),
-                  ),
-                  if (_showMeaning) ...<Widget>[
-                    const SizedBox(height: 8),
-                    SelectableText(
-                        widget.meaning.isEmpty
-                            ? tr('অর্থ এখনো যোগ হয়নি।',
-                                'Meaning not added yet.')
-                            : widget.meaning,
-                        textAlign: TextAlign.justify,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(widget.title,
+                        textAlign: TextAlign.center,
                         style: passageStyle.copyWith(
-                            fontSize: _fontSize - 1, height: 1.6)),
-                  ],
-                  if (widget.words.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 22),
-                    InkWell(
-                      onTap: () => setState(() => _showWords = !_showWords),
-                      child: Row(children: <Widget>[
-                        Expanded(
-                          child: Text(tr('Word Meaning', 'Word Meaning'),
-                              style: passageStyle.copyWith(
-                                  fontSize: 16, fontWeight: FontWeight.w800)),
-                        ),
-                        Icon(_showWords ? Icons.expand_less : Icons.expand_more,
-                            color: ink),
-                      ]),
-                    ),
-                    if (_showWords) ...<Widget>[
+                            fontSize: _fontSize + 3,
+                            fontWeight: FontWeight.w800)),
+                    if (widget.labels.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 8),
-                      wordMeaningTables(widget.words,
-                          ink: ink,
-                          border: const Color(0xFF9A9A9A),
-                          headerBg: const Color(0xFFF0F0F0),
-                          fontSize: _fontSize - 3),
+                      Center(
+                        child: Text(widget.labels.join(' · '),
+                            textAlign: TextAlign.center,
+                            style: passageStyle.copyWith(
+                                fontSize: 13,
+                                color: const Color(0xFF555555),
+                                fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    const Divider(color: ink, thickness: 1.2),
+                    const SizedBox(height: 14),
+                    SelectableText(widget.passage,
+                        textAlign: TextAlign.justify, style: passageStyle),
+                    const SizedBox(height: 20),
+                    InkWell(
+                      onTap: () => setState(() => _showMeaning = !_showMeaning),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                                _showMeaning
+                                    ? tr('বাংলা অর্থ', 'Bangla Meaning')
+                                    : tr('বাংলা অর্থ দেখুন',
+                                        'Show Bangla meaning'),
+                                style: passageStyle.copyWith(
+                                    fontSize: 16, fontWeight: FontWeight.w800)),
+                          ),
+                          Icon(
+                              _showMeaning
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                              color: ink),
+                        ],
+                      ),
+                    ),
+                    if (_showMeaning) ...<Widget>[
+                      const SizedBox(height: 8),
+                      SelectableText(
+                          widget.meaning.isEmpty
+                              ? tr('অর্থ এখনো যোগ হয়নি।',
+                                  'Meaning not added yet.')
+                              : widget.meaning,
+                          textAlign: TextAlign.justify,
+                          style: passageStyle.copyWith(
+                              fontSize: _fontSize - 1, height: 1.6)),
+                    ],
+                    if (widget.words.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 22),
+                      InkWell(
+                        onTap: () => setState(() => _showWords = !_showWords),
+                        child: Row(children: <Widget>[
+                          Expanded(
+                            child: Text(tr('Word Meaning', 'Word Meaning'),
+                                style: passageStyle.copyWith(
+                                    fontSize: 16, fontWeight: FontWeight.w800)),
+                          ),
+                          Icon(
+                              _showWords
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                              color: ink),
+                        ]),
+                      ),
+                      if (_showWords) ...<Widget>[
+                        const SizedBox(height: 8),
+                        wordMeaningTables(widget.words,
+                            ink: ink,
+                            border: const Color(0xFF9A9A9A),
+                            headerBg: const Color(0xFFF0F0F0),
+                            fontSize: _fontSize - 3),
+                      ],
                     ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
-        ),
         ),
       ),
     );

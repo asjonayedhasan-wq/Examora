@@ -278,38 +278,40 @@ Future<List<int>> buildPeriodicTablePdfBytes(
     build: (pw.Context ctx) => pw.Stack(children: <pw.Widget>[
       pw.Positioned.fill(child: pw.Center(child: exameliaPdfWatermark())),
       pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: <pw.Widget>[
-        pw.Text('Periodic Table',
-            style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold)),
-        pw.SizedBox(height: 6),
-        pw.Wrap(spacing: 5, runSpacing: 4, children: <pw.Widget>[
-          for (final String cat in _catColors.keys)
-            pw.Container(
-              padding:
-                  const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: pw.BoxDecoration(
-                color: pdfColor(_catColors[cat]!),
-                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(8)),
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: <pw.Widget>[
+          pw.Text('Periodic Table',
+              style:
+                  pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 6),
+          pw.Wrap(spacing: 5, runSpacing: 4, children: <pw.Widget>[
+            for (final String cat in _catColors.keys)
+              pw.Container(
+                padding:
+                    const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: pw.BoxDecoration(
+                  color: pdfColor(_catColors[cat]!),
+                  borderRadius:
+                      const pw.BorderRadius.all(pw.Radius.circular(8)),
+                ),
+                child: pw.Text(_catNames(cat).$1,
+                    style: pw.TextStyle(
+                        fontSize: 8, fontWeight: pw.FontWeight.bold)),
               ),
-              child: pw.Text(_catNames(cat).$1,
-                  style: pw.TextStyle(
-                      fontSize: 8, fontWeight: pw.FontWeight.bold)),
-            ),
-        ]),
-        pw.SizedBox(height: 8),
-        for (final int row in <int>[1, 2, 3, 4, 5, 6, 7, 9, 10])
-          pw.Row(children: <pw.Widget>[
-            for (int g = 1; g <= 18; g++)
-              cellWidget(
-                  byPos['$row-$g'],
-                  (row == 6 && g == 3)
-                      ? '57-71'
-                      : (row == 7 && g == 3)
-                          ? '89-103'
-                          : ''),
           ]),
-      ],
+          pw.SizedBox(height: 8),
+          for (final int row in <int>[1, 2, 3, 4, 5, 6, 7, 9, 10])
+            pw.Row(children: <pw.Widget>[
+              for (int g = 1; g <= 18; g++)
+                cellWidget(
+                    byPos['$row-$g'],
+                    (row == 6 && g == 3)
+                        ? '57-71'
+                        : (row == 7 && g == 3)
+                            ? '89-103'
+                            : ''),
+            ]),
+        ],
       ),
     ]),
   ));
@@ -555,6 +557,7 @@ class PeriodicTableScreen extends StatefulWidget {
 
 class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   String _q = '';
+  Timer? _searchTimer;
   String? _cat;
   // null = পুরো সারণী screen-এ fit (সব মৌল একসঙ্গে দেখা
   // যায়); zoom বাটনে manual আকার (akter, ২০২৬-১২-২৪)।
@@ -737,6 +740,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
 
   @override
   void dispose() {
+    _searchTimer?.cancel();
     _legendScroll.dispose();
     _viewCtl.dispose();
     _webVScroll.dispose();
@@ -1224,6 +1228,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       appBar: AppBar(
         title: Text(tr('পর্যায় সারণী', 'Periodic Table')),
         actions: <Widget>[
+          fontSizeTopButton(),
           IconButton(
               tooltip: tr('সারণী PDF download করো', 'Download table PDF'),
               icon: const Icon(Icons.download_outlined),
@@ -1276,7 +1281,12 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
               child: TextField(
-                onChanged: (String v) => setState(() => _q = v.trim()),
+                onChanged: (String v) {
+                  _searchTimer?.cancel();
+                  _searchTimer = Timer(const Duration(milliseconds: 180), () {
+                    if (mounted) setState(() => _q = v.trim());
+                  });
+                },
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.search),
                   hintText: tr(

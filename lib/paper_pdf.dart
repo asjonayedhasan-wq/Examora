@@ -200,7 +200,9 @@ PaperFormat paperAnswerKeyFormat(PaperFormat f) {
   }
   // উত্তরমালায় বোর্ডের নাম+সাল: Settings → Exam Settings-এর
   // toggle (default চালু)। Paper-এর board tag বাছাই বদলায় না।
-  out.boardTag = Store.instance.answerKeyBoardName;
+  // যেকোনো একটা বন্ধ থাকলেই উত্তরমালা PDF-তে বোর্ড/সোর্স নয়:
+  // paper-এর 'বোর্ড/সোর্স দেখাও' অথবা Settings-এর উত্তরমালা toggle।
+  out.boardTag = f.boardTag && Store.instance.answerKeyBoardName;
   return out;
 }
 
@@ -843,7 +845,9 @@ double paperQuestionHeight(Question q, PaperFormat f,
   if (showAnswer && q.answer.isNotEmpty) {
     h += 6 +
         paperAnswerTextHeight(
-            '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}', f, colW - 34);
+            '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
+            f,
+            colW - 34);
   }
   // নিচের ফাঁক (widget-এ bottom padding 10) + সামান্য safety।
   // Math widget এখন আসল মাপে মাপা হয় বলে আগের ৯% বাড়তি
@@ -1612,7 +1616,8 @@ List<PaperBlock> paperQuestionBlocks(
         q: q,
         text: q.answer.isEmpty
             ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
-            : formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}'),
+            : formatAnswerSteps(
+                '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}'),
         groupKey: groupKey));
   }
   if (out.isNotEmpty) {
@@ -2786,8 +2791,6 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
         if (!mounted) return;
         setState(() => _page = pi);
         await WidgetsBinding.instance.endOfFrame;
-        await Future<void>.delayed(const Duration(milliseconds: 60));
-        await WidgetsBinding.instance.endOfFrame;
         final RenderRepaintBoundary boundary = _pageKey.currentContext!
             .findRenderObject()! as RenderRepaintBoundary;
         Uint8List? png;
@@ -3100,6 +3103,7 @@ Future<void> downloadPaperPdf(
   bool omr = false,
   String setLabel = '',
   Map<String, String>? headerOverride,
+  PaperFormat? formatOverride,
   OmrOptions? omrOptions,
 }) async {
   if (omr) {
@@ -3116,7 +3120,7 @@ Future<void> downloadPaperPdf(
   }
   final Map<String, String> header =
       headerOverride ?? await _loadHeader(questions);
-  final PaperFormat loaded = await PaperFormat.load();
+  final PaperFormat loaded = formatOverride ?? await PaperFormat.load();
   // উত্তরমালায় margin সবদিকে কমপক্ষে 0.5 inch (default-ও
   // তাই) — paper-এর ছোট বাছাই উত্তরমালায় কাটবে না।
   final PaperFormat format =
@@ -3370,8 +3374,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         final bool hasNetFigure = _flowPages[pi]
             .expand((List<PaperBlock> c) => c)
             .any((PaperBlock b) => b.q.stem.contains('[figure:http'));
-        await Future<void>.delayed(
-            Duration(milliseconds: hasNetFigure ? 900 : 60));
+        if (hasNetFigure) {
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+        }
         await WidgetsBinding.instance.endOfFrame;
         final RenderRepaintBoundary boundary = _pageKey.currentContext!
             .findRenderObject()! as RenderRepaintBoundary;

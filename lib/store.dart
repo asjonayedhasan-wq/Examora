@@ -1366,8 +1366,7 @@ class Store extends ChangeNotifier {
       if (theme != null && theme.isNotEmpty) themeName = theme;
       final double? font = prefs.getDouble('examelia_font_v1');
       if (font != null) fontScale = font.clamp(0.90, 1.65);
-      final double? readingFont =
-          prefs.getDouble('examelia_reading_font_v1');
+      final double? readingFont = prefs.getDouble('examelia_reading_font_v1');
       if (readingFont != null) {
         readingFontSize = readingFont.clamp(15, 28);
       }
@@ -1711,6 +1710,18 @@ class Store extends ChangeNotifier {
       _marksSaveTimer?.cancel();
       await _saveMarks();
     }
+    if (_selectionSaveTimer?.isActive ?? false) {
+      _selectionSaveTimer?.cancel();
+      await _writeSelectionNow();
+    }
+    if (_settingsSaveTimer?.isActive ?? false) {
+      _settingsSaveTimer?.cancel();
+      await _saveSettings();
+    }
+    if (_localSaveTimer?.isActive ?? false) {
+      _localSaveTimer?.cancel();
+      await _saveQuestions();
+    }
     // Load শেষ হওয়ার আগে pause হলে ফাঁকা তালিকা দিয়ে ভালো
     // cache overwrite করা যাবে না।
     if (!cacheLoaded) return;
@@ -1749,26 +1760,28 @@ class Store extends ChangeNotifier {
           ? rest.sublist(rest.length - kMaxCachedQuestions)
           : rest;
       final List<String> tombs = _tombstoneIds.toList();
-      String encoded = await compute(
-        _encodeRemoteCache,
-        <String, dynamic>{
-          'questions': toCache.map((Question q) => q.toJson()).toList(),
+      Future<String> encodeChunked(List<Question> qs) async {
+        final List<Map<String, dynamic>> maps = <Map<String, dynamic>>[];
+        for (int i = 0; i < qs.length; i++) {
+          maps.add(qs[i].toJson());
+          if (i > 0 && i % 500 == 0) {
+            await Future<void>.delayed(Duration.zero);
+          }
+        }
+        return compute(_encodeRemoteCache, <String, dynamic>{
+          'questions': maps,
           'tombstones': tombs,
-        },
-      );
+        });
+      }
+
+      String encoded = await encodeChunked(toCache);
       // SharedPreferences-এর পুরো file একবারে memory-তে ওঠে:
       // cache string বড় হলে পরের startup-এই OOM/'প্রশ্ন আসেনি'।
       // তাই encoded আকার ৮ MB-এর মধ্যে রাখা হয় (শেষের প্রশ্নগুলোই
       // থাকে, বাকি বিষয় খুললে pack আবার আসে)।
       while (encoded.length > 2 * 1024 * 1024 && toCache.length > 100) {
         toCache = toCache.sublist(toCache.length ~/ 2);
-        encoded = await compute(
-          _encodeRemoteCache,
-          <String, dynamic>{
-            'questions': toCache.map((Question q) => q.toJson()).toList(),
-            'tombstones': tombs,
-          },
-        );
+        encoded = await encodeChunked(toCache);
       }
       // এর মধ্যে নতুন persist শুরু হলে পুরনো encode লিখবে না।
       if (gen != _cachePersistGen) return;
@@ -1806,32 +1819,33 @@ class Store extends ChangeNotifier {
       bool packComplete = false}) async {
     // Background sync-এ একই প্রশ্ন আবার এলে পুরো তালিকা rebuild +
     // screen refilter হবে না — tap/keyboard আটকাবে না।
-    bool changed = tombstones.length != _tombstoneIds.length ||
+    final bool tombChanged = tombstones.length != _tombstoneIds.length ||
         !tombstones.containsAll(_tombstoneIds);
-    if (!changed) {
-      for (final Question q in pack) {
-        final Question? old = _byId[q.id];
-        if (old == null ||
-            old.stem != q.stem ||
-            old.answer != q.answer ||
-            old.explanation != q.explanation ||
-            old.chapter != q.chapter ||
-            old.subChapter != q.subChapter ||
-            old.subject != q.subject ||
-            old.classNo != q.classNo ||
-            old.division != q.division ||
-            old.source != q.source ||
-            old.type != q.type ||
-            old.board != q.board ||
-            old.year != q.year ||
-            old.institution != q.institution ||
-            old.sourceLabel != q.sourceLabel ||
-            old.options.join('\u0001') != q.options.join('\u0001')) {
-          changed = true;
-          break;
-        }
+    // শুধু সত্যিই বদলানো/নতুন প্রশ্ন merge হবে: sync-এ ৬০০০
+    // row এলেও ৫টা বদলালে ৫টাই index-এ বসবে, পুরো bank নয়।
+    final List<Question> effectivePack = <Question>[];
+    for (final Question q in pack) {
+      final Question? old = _byId[q.id];
+      if (old == null ||
+          old.stem != q.stem ||
+          old.answer != q.answer ||
+          old.explanation != q.explanation ||
+          old.chapter != q.chapter ||
+          old.subChapter != q.subChapter ||
+          old.subject != q.subject ||
+          old.classNo != q.classNo ||
+          old.division != q.division ||
+          old.source != q.source ||
+          old.type != q.type ||
+          old.board != q.board ||
+          old.year != q.year ||
+          old.institution != q.institution ||
+          old.sourceLabel != q.sourceLabel ||
+          old.options.join('\u0001') != q.options.join('\u0001')) {
+        effectivePack.add(q);
       }
     }
+    final bool changed = tombChanged || effectivePack.isNotEmpty;
     if (!changed) {
       // প্রশ্ন একই থাকলেও download করা বিষয় pack cache-এ
       // নিশ্চিতভাবে লিখে রাখো (আগেরবার cap-এ বাদ পড়ে থাকতে পারে)।
@@ -1842,18 +1856,18 @@ class Store extends ChangeNotifier {
     }
     // ছোট pack + নতুন tombstone নেই: পুরো cache rebuild নয়,
     // শুধু এই প্রশ্নগুলোই index-এ বসবে (পেজ বদল/search)।
-    final bool canIncremental = pack.length <= 400 &&
+    final bool canIncremental = effectivePack.length <= 2000 &&
         _tombstoneIds.containsAll(tombstones) &&
-        !pack.any((Question q) => _tombstoneIds.contains(q.id));
+        !effectivePack.any((Question q) => _tombstoneIds.contains(q.id));
     if (canIncremental) {
-      _mergeIncremental(pack);
+      _mergeIncremental(effectivePack);
       notifyListeners();
       if (persist) _scheduleCachePersist();
     } else {
       final Map<String, Question> byId = <String, Question>{
         for (final Question q in _remoteQuestions) q.id: q,
       };
-      for (final Question q in pack) {
+      for (final Question q in effectivePack) {
         byId[q.id] = q;
       }
       await applyRemoteQuestions(
@@ -2342,11 +2356,49 @@ class Store extends ChangeNotifier {
 
   String newId() => DateTime.now().microsecondsSinceEpoch.toString();
 
+  Timer? _localSaveTimer;
+
+  void _scheduleSaveQuestions() {
+    _localSaveTimer?.cancel();
+    _localSaveTimer = Timer(const Duration(milliseconds: 400), () {
+      unawaited(_saveQuestions());
+    });
+  }
+
+  // একটা local প্রশ্নের জন্য পুরো bank rebuild নয়: শুধু ওই
+  // প্রশ্নটাই index/count-এ বসে (passage select tap-এর পথ)।
+  void _upsertVisibleLocal(Question q) {
+    if (_remotePos.containsKey(q.id) || _tombstoneIds.contains(q.id)) {
+      return; // remote/tombstone-ই জেতে, আগের নিয়মই
+    }
+    final Question? old = _byId[q.id];
+    if (old != null) {
+      _indexDelta(old, -1);
+      final int? at = _questionPos[q.id];
+      if (at != null) {
+        questions[at] = q;
+      } else {
+        _questionPos[q.id] = questions.length;
+        questions.add(q);
+      }
+    } else {
+      _questionPos[q.id] = questions.length;
+      questions.add(q);
+    }
+    _byId[q.id] = q;
+    _indexDelta(q, 1);
+    subjectCount = _subjectRefCount.length;
+    chapterCount = _chapterRefCount.length;
+    _subjectsCache.clear();
+    _chaptersCache.clear();
+    dataVersion.value++;
+  }
+
   Future<void> addQuestion(Question q) async {
     _localQuestions.add(q);
-    _rebuildQuestions();
-    await _saveQuestions();
+    _upsertVisibleLocal(q);
     notifyListeners();
+    _scheduleSaveQuestions();
   }
 
   Future<void> updateQuestion(Question q) async {
@@ -2356,9 +2408,9 @@ class Store extends ChangeNotifier {
     } else {
       _localQuestions.add(q);
     }
-    _rebuildQuestions();
-    await _saveQuestions();
+    _upsertVisibleLocal(q);
     notifyListeners();
+    _scheduleSaveQuestions();
   }
 
   /// নিজের যোগ করা (local) প্রশ্ন কিনা — bank-এর প্রশ্ন সাধারণ
@@ -2389,10 +2441,29 @@ class Store extends ChangeNotifier {
         optionOrder: Map<String, List<int>>.of(set.optionOrder)..remove(id),
       );
     }).toList();
-    _rebuildQuestions();
-    await _saveQuestions();
+    if (_remotePos.containsKey(id)) {
+      _rebuildQuestions();
+    } else {
+      final Question? old = _byId.remove(id);
+      if (old != null) {
+        _indexDelta(old, -1);
+        final int? at = _questionPos.remove(id);
+        if (at != null && at < questions.length) {
+          questions.removeAt(at);
+          for (int i = at; i < questions.length; i++) {
+            _questionPos[questions[i].id] = i;
+          }
+        }
+        subjectCount = _subjectRefCount.length;
+        chapterCount = _chapterRefCount.length;
+        _subjectsCache.clear();
+        _chaptersCache.clear();
+        dataVersion.value++;
+      }
+    }
     if (setsChanged) _persistSetsInBackground();
     notifyListeners();
+    _scheduleSaveQuestions();
   }
 
   Question? questionById(String id) => _byId[remapQuestionId(id)];
@@ -2555,26 +2626,35 @@ class Store extends ChangeNotifier {
     await _saveDeletedSetIds();
   }
 
+  Timer? _selectionSaveTimer;
+
   void _persistSelection() {
-    unawaited(() async {
-      try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setStringList(
-            'examelia_selected_ids_v1', selectedIds.toList());
-        await prefs.setString(
-            'examelia_selected_scopes_v1',
-            jsonEncode(<String, String>{
-              for (final String id in selectedIds)
-                if (_scopeOf(id) != null) id: _scopeOf(id)!,
-            }));
-        final String? last = _lastSelectionScope;
-        if (last == null) {
-          await prefs.remove('examelia_selected_scope_last_v1');
-        } else {
-          await prefs.setString('examelia_selected_scope_last_v1', last);
-        }
-      } catch (_) {}
-    }());
+    // প্রতি tap-এ ৩টা prefs write নয়: শেষ tap-এর ৪০০ms পরে
+    // একবার। Background-এ গেলে flushRemoteCache লিখে দেয়।
+    _selectionSaveTimer?.cancel();
+    _selectionSaveTimer = Timer(const Duration(milliseconds: 400), () {
+      unawaited(_writeSelectionNow());
+    });
+  }
+
+  Future<void> _writeSelectionNow() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+          'examelia_selected_ids_v1', selectedIds.toList());
+      await prefs.setString(
+          'examelia_selected_scopes_v1',
+          jsonEncode(<String, String>{
+            for (final String id in selectedIds)
+              if (_scopeOf(id) != null) id: _scopeOf(id)!,
+          }));
+      final String? last = _lastSelectionScope;
+      if (last == null) {
+        await prefs.remove('examelia_selected_scope_last_v1');
+      } else {
+        await prefs.setString('examelia_selected_scope_last_v1', last);
+      }
+    } catch (_) {}
   }
 
   void _recordScope(String id, int? classNo, String? subject) {
@@ -2800,17 +2880,31 @@ class Store extends ChangeNotifier {
     await prefs.setString(_selfTestKey, jsonEncode(selfTestHistory));
   }
 
+  Timer? _settingsSaveTimer;
+
+  void _scheduleSaveSettings() {
+    _settingsSaveTimer?.cancel();
+    _settingsSaveTimer = Timer(const Duration(milliseconds: 500), () {
+      unawaited(_saveSettings());
+    });
+  }
+
   Future<void> setFontScale(double scale) async {
-    fontScale = scale.clamp(0.90, 1.65);
+    final double next = scale.clamp(0.90, 1.65);
+    if ((next - fontScale).abs() < 0.001) return;
+    fontScale = next;
     _appearanceChanged();
     notifyListeners();
-    await _saveSettings();
+    // Slider drag-এ প্রতি step-এ secure+prefs ১০টা write নয়।
+    _scheduleSaveSettings();
   }
 
   Future<void> setReadingFontSize(double size) async {
-    readingFontSize = size.clamp(15, 28);
+    final double next = size.clamp(15, 28);
+    if ((next - readingFontSize).abs() < 0.01) return;
+    readingFontSize = next;
     notifyListeners();
-    await _saveSettings();
+    _scheduleSaveSettings();
   }
 
   Future<void> _saveMarks() async {

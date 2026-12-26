@@ -125,8 +125,21 @@ const double matchingTableCellHPadding = 6;
 const double matchingTableCellVPadding = 4;
 const double matchingTableVerticalMargin = 6;
 
+final Map<int, MatchingColumns?> _matchingCache = <int, MatchingColumns?>{};
+
 MatchingColumns? parseMatchingColumns(String text) {
   if (!text.contains('Column A')) return null;
+  final int cacheKey = Object.hash(text.length, text.hashCode);
+  if (_matchingCache.containsKey(cacheKey)) {
+    return _matchingCache[cacheKey];
+  }
+  final MatchingColumns? parsed = _parseMatchingColumnsUncached(text);
+  if (_matchingCache.length > 32) _matchingCache.clear();
+  _matchingCache[cacheKey] = parsed;
+  return parsed;
+}
+
+MatchingColumns? _parseMatchingColumnsUncached(String text) {
   final List<String> lines = text.split('\n');
   final RegExp headingRe =
       RegExp(r"^\s*Column\s+([ABC])\s*:?\s*$", caseSensitive: false);

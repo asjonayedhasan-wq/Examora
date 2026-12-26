@@ -24,8 +24,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'pack_file_stub.dart'
-    if (dart.library.io) 'pack_file_io.dart';
+import 'pack_file_stub.dart' if (dart.library.io) 'pack_file_io.dart';
 
 enum DownloadJobState {
   queued,
@@ -117,8 +116,7 @@ class DownloadUnit {
   String warning;
 
   bool get isDone =>
-      state == DownloadUnitState.done ||
-      state == DownloadUnitState.skipped;
+      state == DownloadUnitState.done || state == DownloadUnitState.skipped;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
@@ -215,8 +213,9 @@ class DownloadJob {
       (int a, DownloadUnit u) =>
           a + (u.isDone ? u.bytes : u.partBytes.clamp(0, u.bytes)));
   int get doneUnits => units.where((DownloadUnit u) => u.isDone).length;
-  int get failedUnits =>
-      units.where((DownloadUnit u) => u.state == DownloadUnitState.failed).length;
+  int get failedUnits => units
+      .where((DownloadUnit u) => u.state == DownloadUnitState.failed)
+      .length;
 
   bool get isRunning =>
       state == DownloadJobState.active ||
@@ -390,8 +389,7 @@ DownloadUpdatePlan planDownloadUpdate({
   // পুরো re-download-ই পরিষ্কার পথ।
   final bool full =
       manifestUnits.isNotEmpty && changed.length * 2 > manifestUnits.length;
-  return DownloadUpdatePlan(
-      full ? 'full' : 'delta', changed, newQuestions);
+  return DownloadUpdatePlan(full ? 'full' : 'delta', changed, newQuestions);
 }
 
 class DownloadEngine extends ChangeNotifier {
@@ -566,10 +564,22 @@ class DownloadEngine extends ChangeNotifier {
     if (c != null && !c.isCompleted) c.complete(job);
   }
 
+  DateTime _lastProgressNotify = DateTime.fromMillisecondsSinceEpoch(0);
+  int _lastProgressPct = -1;
+
   void _onProgress(DownloadJob job) {
     final int pct = job.percent;
     if (pct > job.highWaterPercent) job.highWaterPercent = pct;
-    notifyListeners();
+    // প্রতি HTTP chunk-এ পুরো Download Centre rebuild নয়:
+    // percent বদলালে বা ২৫০ms পেরোলেই notify।
+    final DateTime nowNotify = DateTime.now();
+    if (pct != _lastProgressPct ||
+        nowNotify.difference(_lastProgressNotify) >=
+            const Duration(milliseconds: 250)) {
+      _lastProgressPct = pct;
+      _lastProgressNotify = nowNotify;
+      notifyListeners();
+    }
     // Percent persistence: প্রতি ~২ সেকেন্ডে একবার disk-এ —
     // kill হলেও percent প্রায় হুবহু ফিরবে, disk thrash নয়।
     final DateTime now = DateTime.now();
@@ -668,8 +678,7 @@ class DownloadEngine extends ChangeNotifier {
         await _persistNow();
         notifyListeners();
         try {
-          await executor!(
-              job, unit, DownloadProgressSink(this, job, unit));
+          await executor!(job, unit, DownloadProgressSink(this, job, unit));
           unit.state = DownloadUnitState.done;
           unit.doneQuestions = unit.count;
           unit.lastError = '';
@@ -688,8 +697,7 @@ class DownloadEngine extends ChangeNotifier {
         } catch (e) {
           unit.state = DownloadUnitState.failed;
           final String full = e is StateError ? e.message : e.toString();
-          unit.lastError =
-              full.length > 180 ? full.substring(0, 180) : full;
+          unit.lastError = full.length > 180 ? full.substring(0, 180) : full;
         }
         final int pct = job.percent;
         if (pct > job.highWaterPercent) job.highWaterPercent = pct;
@@ -711,9 +719,8 @@ class DownloadEngine extends ChangeNotifier {
       job.state = DownloadJobState.waitingNetwork;
       _scheduleProbe();
     } else {
-      job.state = job.failedUnits > 0
-          ? DownloadJobState.failed
-          : DownloadJobState.done;
+      job.state =
+          job.failedUnits > 0 ? DownloadJobState.failed : DownloadJobState.done;
       if (job.state == DownloadJobState.done) {
         job.highWaterPercent = 100;
       }
@@ -728,11 +735,11 @@ class DownloadEngine extends ChangeNotifier {
   void _scheduleProbe() {
     _probeTimer?.cancel();
     if (probe == null) return;
-    final Duration delay = probeDelays[
-        _probeStep.clamp(0, probeDelays.length - 1)];
+    final Duration delay =
+        probeDelays[_probeStep.clamp(0, probeDelays.length - 1)];
     _probeTimer = Timer(delay, () async {
-      final bool anyWaiting = jobs.any(
-          (DownloadJob j) => j.state == DownloadJobState.waitingNetwork);
+      final bool anyWaiting = jobs
+          .any((DownloadJob j) => j.state == DownloadJobState.waitingNetwork);
       if (!anyWaiting) {
         _probeStep = 0;
         return;
