@@ -23,6 +23,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Web zoom guard (build 171): web/index.html-এ আসল
+      # viewport meta না পৌঁছালে build এখানেই লাল হবে —
+      # চুপচাপ ছোট/drift করা web আর যাবে না।
+      - name: Verify web viewport meta landed
+        run: |
+          test -f web/index.html
+          grep -q 'name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no' web/index.html
+          echo "viewport meta landed OK"
+
+
       # Round-এর file সত্যিই repo-তে পৌঁছেছে কিনা build-এর
       # আগেই যাচাই (akter, 2026-12-25: file না পৌঁছানোয়
       # পুরনো build-ই update হিসেবে গিয়েছিল)। না থাকলে

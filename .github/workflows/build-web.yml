@@ -18,6 +18,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Web zoom guard (build 171): web/index.html-এ আসল
+      # viewport meta না পৌঁছালে build এখানেই লাল হবে —
+      # চুপচাপ ছোট/drift করা web আর যাবে না।
+      - name: Verify web viewport meta landed
+        run: |
+          test -f web/index.html
+          grep -q 'name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no' web/index.html
+          echo "viewport meta landed OK"
+
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
