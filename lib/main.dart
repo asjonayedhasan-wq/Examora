@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
@@ -338,6 +339,92 @@ double webPinchScale({
   return (startScale * currentDistance / startDistance).clamp(0.5, 3.0);
 }
 
+/// Zoom-এ pan-এর সীমা: content-এর ধার viewport-এর ধারের
+/// ভেতরে ঢুকতে পারবে না — তাই zoom করে টানলেও content
+/// কোণায় সরে গিয়ে ফাঁকা জায়গা দেখায় না (drift নয়),
+/// scale 1-এ offset সবসময় 0 (হুবহু মাঝখানে)।
+Offset webPinchPanClamp({
+  required Offset offset,
+  required double scale,
+  required Size viewport,
+}) {
+  if (scale <= 1) return Offset.zero;
+  final double maxX = (scale - 1) * viewport.width / 2;
+  final double maxY = (scale - 1) * viewport.height / 2;
+  return Offset(
+    offset.dx.clamp(-maxX, maxX),
+    offset.dy.clamp(-maxY, maxY),
+  );
+}
+
+/// শুধু দুই আঙুলের pinch ধরার recognizer: এক আঙুলে কখনো
+/// accept করে না (list scroll/tap আগের মতোই), দুই আঙুল
+/// হলেই arena জিতে নেয় — ফলে pinch-এর সময় নিচের list
+/// scroll হয়ে content যেকোনো দিকে সরে না (akter,
+/// ২০২৬-১২-২৬: zoom-এর পরেও drift হচ্ছিল)।
+class _TwoPointerPinchRecognizer extends OneSequenceGestureRecognizer {
+  _TwoPointerPinchRecognizer({
+    required this.onPinchStart,
+    required this.onPinchMove,
+    required this.onPinchEnd,
+  });
+  final void Function(double distance, Offset midpoint) onPinchStart;
+  final void Function(double distance, Offset midpoint) onPinchMove;
+  final void Function() onPinchEnd;
+  final Map<int, Offset> _pts = <int, Offset>{};
+  bool _accepted = false;
+
+  double get _distance {
+    final List<Offset> v = _pts.values.toList();
+    return v.length < 2 ? 0 : (v[0] - v[1]).distance;
+  }
+
+  Offset get _midpoint {
+    final List<Offset> v = _pts.values.toList();
+    return v.length < 2 ? Offset.zero : (v[0] + v[1]) / 2;
+  }
+
+  @override
+  void addPointer(PointerDownEvent event) {
+    if (_pts.length >= 2) return;
+    _pts[event.pointer] = event.position;
+    startTrackingPointer(event.pointer);
+    if (_pts.length == 2 && !_accepted) {
+      _accepted = true;
+      resolve(GestureDisposition.accepted);
+      onPinchStart(_distance, _midpoint);
+    }
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (!_pts.containsKey(event.pointer)) return;
+    if (event is PointerMoveEvent) {
+      _pts[event.pointer] = event.position;
+      if (_accepted && _pts.length == 2) {
+        onPinchMove(_distance, _midpoint);
+      }
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _pts.remove(event.pointer);
+      stopTrackingPointer(event.pointer);
+      if (_accepted && _pts.length < 2) onPinchEnd();
+      if (_pts.isEmpty) {
+        if (!_accepted) resolve(GestureDisposition.rejected);
+        _accepted = false;
+      }
+    }
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _pts.clear();
+    _accepted = false;
+  }
+
+  @override
+  String get debugDescription => 'two-pointer pinch (web zoom)';
+}
+
 class WebZoomCentre extends StatefulWidget {
   const WebZoomCentre({
     super.key,
@@ -364,50 +451,56 @@ class WebZoomCentreState extends State<WebZoomCentre> {
   // ValueNotifier-এ: pinch-এর প্রতি move-এ পুরো app rebuild
   // নয়, শুধু Transform বদলায় — hang হবে না।
   final ValueNotifier<double> _pinchScale = ValueNotifier<double>(1);
-  final Map<int, Offset> _pointers = <int, Offset>{};
+  final ValueNotifier<Offset> _pinchOffset =
+      ValueNotifier<Offset>(Offset.zero);
   double _pinchStartDistance = 0;
   double _pinchStartScale = 1;
+  Offset _pinchStartOffset = Offset.zero;
+  Offset _pinchStartMidpoint = Offset.zero;
+  Size _viewport = Size.zero;
 
   @override
   void dispose() {
     _pinchScale.dispose();
+    _pinchOffset.dispose();
     super.dispose();
   }
 
-  double get _pointerDistance {
-    final List<Offset> pts = _pointers.values.toList();
-    if (pts.length < 2) return 0;
-    return (pts[0] - pts[1]).distance;
+  void _onPinchStart(double distance, Offset midpoint) {
+    _pinchStartDistance = distance;
+    _pinchStartScale = _pinchScale.value;
+    _pinchStartOffset = _pinchOffset.value;
+    _pinchStartMidpoint = midpoint;
   }
 
-  void _onPointerDown(PointerDownEvent e) {
-    _pointers[e.pointer] = e.position;
-    if (_pointers.length == 2) {
-      _pinchStartDistance = _pointerDistance;
-      _pinchStartScale = _pinchScale.value;
-    }
-  }
-
-  void _onPointerMove(PointerMoveEvent e) {
-    if (!_pointers.containsKey(e.pointer)) return;
-    _pointers[e.pointer] = e.position;
-    if (_pointers.length != 2 || _pinchStartDistance <= 0) return;
+  void _onPinchMove(double distance, Offset midpoint) {
+    if (_pinchStartDistance <= 0) return;
     final double next = webPinchScale(
       startScale: _pinchStartScale,
       startDistance: _pinchStartDistance,
-      currentDistance: _pointerDistance,
+      currentDistance: distance,
     );
     if ((next - _pinchScale.value).abs() > 0.001) {
       _pinchScale.value = next;
     }
+    // দুই আঙুলের মাঝবিন্দু যতটা সরল, content ততটাই — কিন্তু
+    // ধারের সীমার ভেতরে আটকানো, কোণায় drift নয়।
+    final Offset nextOffset = webPinchPanClamp(
+      offset: _pinchStartOffset + (midpoint - _pinchStartMidpoint),
+      scale: next,
+      viewport: _viewport,
+    );
+    if (nextOffset != _pinchOffset.value) {
+      _pinchOffset.value = nextOffset;
+    }
   }
 
-  void _onPointerEnd(PointerEvent e) {
-    _pointers.remove(e.pointer);
-    if (_pointers.length < 2) _pinchStartDistance = 0;
-    // প্রায় 1-এ ফিরলে হুবহু 1 — সামান্য বড়/ছোট আটকে নয়।
-    if (_pointers.isEmpty && (_pinchScale.value - 1).abs() < 0.02) {
+  void _onPinchEnd() {
+    _pinchStartDistance = 0;
+    // প্রায় 1-এ ফিরলে হুবহু 1 আর offset 0 — মাঝখানেই।
+    if ((_pinchScale.value - 1).abs() < 0.02) {
       _pinchScale.value = 1;
+      _pinchOffset.value = Offset.zero;
     }
   }
 
@@ -428,6 +521,7 @@ class WebZoomCentreState extends State<WebZoomCentre> {
       _baseSize = mq.size;
       _baseRatio = ratio;
     }
+    _viewport = mq.size;
     final Size content =
         webZoomContentSize(base: _baseSize!, viewport: mq.size);
     final Widget centred = Center(
@@ -443,22 +537,38 @@ class WebZoomCentreState extends State<WebZoomCentre> {
     return ColoredBox(
       color: widget.background,
       child: ClipRect(
-        child: Listener(
+        child: RawGestureDetector(
           behavior: HitTestBehavior.translucent,
-          onPointerDown: _onPointerDown,
-          onPointerMove: _onPointerMove,
-          onPointerUp: _onPointerEnd,
-          onPointerCancel: _onPointerEnd,
+          gestures: <Type, GestureRecognizerFactory>{
+            _TwoPointerPinchRecognizer:
+                GestureRecognizerFactoryWithHandlers<
+                    _TwoPointerPinchRecognizer>(
+              () => _TwoPointerPinchRecognizer(
+                onPinchStart: _onPinchStart,
+                onPinchMove: _onPinchMove,
+                onPinchEnd: _onPinchEnd,
+              ),
+              (_TwoPointerPinchRecognizer r) {},
+            ),
+          },
           child: ValueListenableBuilder<double>(
             valueListenable: _pinchScale,
             // child subtree একবারই তৈরি; pinch-এ শুধু
-            // Transform.scale (centre anchor, translation 0)।
+            // Transform বদলায় — পুরো app rebuild নয়।
             child: centred,
             builder: (BuildContext context, double scale, Widget? child) =>
-                Transform.scale(
-              scale: scale,
-              alignment: Alignment.center,
+                ValueListenableBuilder<Offset>(
+              valueListenable: _pinchOffset,
               child: child,
+              builder: (BuildContext context, Offset offset, Widget? child) =>
+                  Transform.translate(
+                offset: offset,
+                child: Transform.scale(
+                  scale: scale,
+                  alignment: Alignment.center,
+                  child: child,
+                ),
+              ),
             ),
           ),
         ),

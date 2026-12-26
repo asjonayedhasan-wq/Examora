@@ -21,6 +21,7 @@ void main() {
     final p = File('lib/paper_pdf.dart').readAsStringSync();
     expect(s, contains('বোর্ড/সোর্স দেখাও'));
     expect(s, contains('formatOverride: _fmt.copy()'));
-    expect(p, contains('formatOverride ?? await PaperFormat.load()'));
+    expect(p, contains('formatOverride ??'));
+    expect(p, contains('PaperFormat.load()'));
   });
 }

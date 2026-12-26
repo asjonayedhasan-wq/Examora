@@ -214,7 +214,8 @@ const String paperSpacingPrefsKey = 'examelia_question_spacing_v1';
 
 Future<Map<String, List<double>>> loadPaperSpacing() async {
   try {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs = await SharedPreferences.getInstance()
+        .timeout(const Duration(seconds: 2));
     final String? raw = prefs.getString(paperSpacingPrefsKey);
     if (raw == null || raw.isEmpty) return <String, List<double>>{};
     final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
@@ -3118,9 +3119,18 @@ Future<void> downloadPaperPdf(
     );
     return;
   }
-  final Map<String, String> header =
-      headerOverride ?? await _loadHeader(questions);
-  final PaperFormat loaded = formatOverride ?? await PaperFormat.load();
+  // Prefs আটকে গেলে PDF download চিরকাল ঝুলে থাকবে না
+  // (akter, ২০২৬-১২-২৬: PDF download হচ্ছে না + slow):
+  // ৩ সেকেন্ডে না এলে default header/format দিয়েই এগোবে।
+  final Map<String, String> header = headerOverride ??
+      await _loadHeader(questions)
+          .timeout(const Duration(seconds: 3),
+              onTimeout: () => paperHeaderDefaults(questions))
+          .catchError((Object _) => paperHeaderDefaults(questions));
+  final PaperFormat loaded = formatOverride ??
+      await PaperFormat.load()
+          .timeout(const Duration(seconds: 3), onTimeout: PaperFormat.new)
+          .catchError((Object _) => PaperFormat());
   // উত্তরমালায় margin সবদিকে কমপক্ষে 0.5 inch (default-ও
   // তাই) — paper-এর ছোট বাছাই উত্তরমালায় কাটবে না।
   final PaperFormat format =
@@ -3181,6 +3191,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
   /// পৃষ্ঠাই PDF-এ save হতো।
   int _capturePage = 0;
   bool _working = true;
+  bool _cancelled = false;
   // OMR (akter, ২০২৬-১২-২৪): Generate চাপলে সরাসরি
   // download নয় — আগে app-এর ভিতরে পুরো OMR preview,
   // ভিতরের Download icon/button চাপলেই download হবে।
@@ -3354,6 +3365,18 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     }
   }
 
+  /// Frame-এর জন্য অপেক্ষা, কিন্তু চিরকাল নয়: কোনো কারণে
+  /// frame না এলে (route transition/overlay) endOfFrame
+  /// ঝুলে থেকে পুরো PDF download আটকে দিত, spinner ঘুরতেই
+  /// থাকত। ১.৫ সেকেন্ড পর এগিয়ে যাওয়া হয়।
+  Future<void> _waitFrame() async {
+    WidgetsBinding.instance.scheduleFrame();
+    try {
+      await WidgetsBinding.instance.endOfFrame
+          .timeout(const Duration(milliseconds: 1500));
+    } catch (_) {}
+  }
+
   Future<void> _capturePaperPdf() async {
     // OMR কখনোই capture পথে যাবে না — কোনো entry (Home,
     // paper, saved set) বা print থেকেই আসুক, vector-ই শেষ কথা।
@@ -3365,10 +3388,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       final pw.Document doc = pw.Document(title: widget.title);
       final int totalPages = _pageCount;
       for (int pi = 0; pi < totalPages; pi++) {
-        if (!mounted) return;
+        if (!mounted || _cancelled) return;
         setState(() => _capturePage = pi);
         // এই পৃষ্ঠা paint হওয়া পর্যন্ত অপেক্ষা করো।
-        await WidgetsBinding.instance.endOfFrame;
+        await _waitFrame();
         // Network figure থাকলে load হওয়ার সময় দাও (offline-এ
         // errorBuilder ফাঁকা রাখবে, PDF আটকাবে না)।
         final bool hasNetFigure = _flowPages[pi]
@@ -3377,7 +3400,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         if (hasNetFigure) {
           await Future<void>.delayed(const Duration(milliseconds: 900));
         }
-        await WidgetsBinding.instance.endOfFrame;
+        await _waitFrame();
+        if (!mounted || _cancelled) return;
         final RenderRepaintBoundary boundary = _pageKey.currentContext!
             .findRenderObject()! as RenderRepaintBoundary;
         // পুরনো ফোনে 2.6x capture-এ memory শেষ হয়ে PDF fail হতো
@@ -3388,13 +3412,16 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         Object? lastError;
         // Mobile-এ 2.0x capture-এ memory চাপ বেশি (OMR-এর অনেক
         // bubble) — 1.6x থেকে শুরু, fail হলে কমে।
+        // Capture ratio কম = PNG encode + PDF save অনেক
+        // হালকা (আগে web 2.0x-এ প্রতি পৃষ্ঠা ভারী হয়ে
+        // download slow/আটকে যেত)। 1.5x-এও print পরিষ্কার।
         final List<double> ratios = totalPages > 12
-            ? <double>[1.3, 1.0]
+            ? <double>[1.2, 1.0]
             : totalPages > 6
-                ? <double>[1.6, 1.2, 1.0]
+                ? <double>[1.4, 1.1, 1.0]
                 : kIsWeb
-                    ? <double>[2.0, 1.5, 1.0]
-                    : <double>[1.6, 1.2, 1.0];
+                    ? <double>[1.5, 1.2, 1.0]
+                    : <double>[1.5, 1.2, 1.0];
         for (final double ratio in ratios) {
           try {
             final ui.Image image = await boundary
@@ -3429,11 +3456,17 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
             ),
           ),
         );
+        // প্রতি পৃষ্ঠার পর UI-কে এক frame শ্বাস নিতে দাও —
+        // নাহলে spinner-সহ পুরো screen জমে slow মনে হয়।
+        await Future<void>.delayed(const Duration(milliseconds: 16));
       }
-      final Uint8List bytes = await doc.save();
+      if (!mounted || _cancelled) return;
+      final Uint8List bytes =
+          await doc.save().timeout(const Duration(seconds: 60));
       final String filename = _fileName(widget.title, widget.answerKeyOnly);
       if (widget.printMode) {
-        await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
+        await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)
+            .timeout(const Duration(seconds: 30));
         if (mounted) Navigator.of(context).pop();
         return;
       }
@@ -3468,10 +3501,12 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         // Save না হলে share sheet, সেটাও fail হলে print preview
         // (সেখান থেকে Save as PDF) — কোনোভাবেই আটকে থাকবে না।
         try {
-          await Printing.sharePdf(bytes: bytes, filename: filename);
+          await Printing.sharePdf(bytes: bytes, filename: filename)
+              .timeout(const Duration(seconds: 30));
         } catch (_) {
           await Printing.layoutPdf(
-              onLayout: (_) async => bytes, name: filename);
+                  onLayout: (_) async => bytes, name: filename)
+              .timeout(const Duration(seconds: 30));
         }
         if (mounted) Navigator.of(context).pop();
         return;
@@ -3507,8 +3542,9 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       if (mounted) {
         setState(() {
           _working = false;
-          _error = tr('PDF বানানো যায়নি — আবার চেষ্টা করো',
-              'Could not make the PDF — please try again');
+          _error = tr(
+              'PDF বানানো যায়নি — আবার চেষ্টা করো (PDF-${e.runtimeType})',
+              'Could not make the PDF — please try again (PDF-${e.runtimeType})');
         });
       }
     }
@@ -4032,6 +4068,14 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                           Text(tr(
                               'PDF তৈরি হচ্ছে… পৃষ্ঠা ${numStr(_capturePage + 1)}/${numStr(_pageCount)}',
                               'Making the PDF… page ${_capturePage + 1}/$_pageCount')),
+                          const SizedBox(height: 10),
+                          TextButton(
+                            onPressed: () {
+                              _cancelled = true;
+                              Navigator.of(context).pop();
+                            },
+                            child: Text(tr('বাতিল করো', 'Cancel')),
+                          ),
                         ] else ...<Widget>[
                           Text(_error!),
                           const SizedBox(height: 12),

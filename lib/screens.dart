@@ -791,8 +791,16 @@ Future<void> downloadPaper(
   Map<String, String>? headerOverride,
   PaperFormat? formatOverride,
 }) async {
-  if (_paperDownloadBusy) return;
+  // আগের download কোনো কারণে ঝুলে গেলে এই guard চিরকাল
+  // true থেকে সব PDF tap চুপচাপ গিলে ফেলত (akter,
+  // ২০২৬-১২-২৬)। ৯০ সেকেন্ডের বেশি পুরনো হলে guard ছেড়ে
+  // নতুন download শুরু হবে।
+  if (_paperDownloadBusy &&
+      DateTime.now().difference(_paperDownloadStarted).inSeconds < 90) {
+    return;
+  }
   _paperDownloadBusy = true;
+  _paperDownloadStarted = DateTime.now();
   try {
     await _downloadPaperInner(context,
         title: title,
@@ -810,6 +818,7 @@ Future<void> downloadPaper(
 }
 
 bool _paperDownloadBusy = false;
+DateTime _paperDownloadStarted = DateTime.fromMillisecondsSinceEpoch(0);
 bool _duplicateBusy = false;
 
 Future<void> _downloadPaperInner(
@@ -835,7 +844,13 @@ Future<void> _downloadPaperInner(
   // থেকে বসিয়ে নাও — preview খোলার আগেই download চাপলেও
   // উত্তর ফাঁকা থাকবে না।
   if (answerKeyOnly || includeAnswers) {
-    await fillCqAnswersFromPack(questions);
+    try {
+      await fillCqAnswersFromPack(questions)
+          .timeout(const Duration(seconds: 30));
+    } catch (_) {
+      // উত্তর pack ধীর/আটকে গেলে PDF আটকাবে না — যা উত্তর
+      // আছে তা দিয়েই এগোবে।
+    }
   }
   if (answerKeyOnly && questions.every((Question q) => q.answer.isEmpty)) {
     if (context.mounted) {
@@ -10005,7 +10020,11 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     // বাছাই সরাসরি পাঠানো হয়, prefs save/load-এর race-এ
     // বন্ধ করা বোর্ড/সোর্স PDF-তে ফিরে আসবে না।
     _fmtSaveTimer?.cancel();
-    if (_fmtLoaded) await _fmt.save();
+    if (_fmtLoaded) {
+      try {
+        await _fmt.save().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
     if (!mounted) return;
     await downloadPaper(context,
         title: widget.title,
