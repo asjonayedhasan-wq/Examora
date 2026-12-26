@@ -7691,30 +7691,60 @@ Future<String?> downloadGrammarRulesPack(
 final Map<String, Map<String, String>> _cqAnswerCache =
     <String, Map<String, String>>{};
 
-Future<Map<String, String>> loadCqAnswers(int classNo, String subject) async {
+final Map<String, Future<Map<String, String>>> _cqAnswerInFlight =
+    <String, Future<Map<String, String>>>{};
+
+Map<String, String> _parseCqAnswerJson(String json) =>
+    parseCqAnswerPack(jsonDecode(json));
+
+Future<Map<String, String>> loadCqAnswers(int classNo, String subject) {
   final String path = cqAnswerPackPath(classNo, subject);
   final Map<String, String>? hit = _cqAnswerCache[path];
-  if (hit != null) return hit;
-  Map<String, String> answers = <String, String>{};
+  if (hit != null) return Future<Map<String, String>>.value(hit);
+  final Future<Map<String, String>>? flying = _cqAnswerInFlight[path];
+  if (flying != null) return flying;
+  final Future<Map<String, String>> future = _loadCqAnswersInner(path);
+  _cqAnswerInFlight[path] = future;
+  return future.whenComplete(() => _cqAnswerInFlight.remove(path));
+}
+
+Future<Map<String, String>> _loadCqAnswersInner(String path) async {
+  // Cache-first (akter, 2026-12-26: উত্তর load slow): আগে
+  // network থেকে পুরো pack নামিয়ে তারপর cache দেখা হতো —
+  // cache থাকলেও প্রতি প্রথম tap-এ অপেক্ষা। এখন ফোনের
+  // cache সঙ্গে সঙ্গে, নতুন pack পেছনে refresh হয়।
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? cached = prefs.getString('cq_answers_$path');
+    if (cached != null && cached.isNotEmpty) {
+      final Map<String, String> answers =
+          await compute(_parseCqAnswerJson, cached);
+      if (answers.isNotEmpty) {
+        _cqAnswerCache[path] = answers;
+        unawaited(_refreshCqAnswers(path));
+        return answers;
+      }
+    }
+  } catch (_) {}
+  return _refreshCqAnswers(path);
+}
+
+Future<Map<String, String>> _refreshCqAnswers(String path) async {
   try {
     final String? json =
         await _downloadPackStreaming(path).timeout(const Duration(seconds: 25));
     if (json != null && json.isNotEmpty) {
-      answers = parseCqAnswerPack(jsonDecode(json));
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setString('cq_answers_$path', json);
-    }
-  } catch (_) {
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final String? cached = prefs.getString('cq_answers_$path');
-      if (cached != null && cached.isNotEmpty) {
-        answers = parseCqAnswerPack(jsonDecode(cached));
+      final Map<String, String> answers =
+          await compute(_parseCqAnswerJson, json);
+      if (answers.isNotEmpty) {
+        _cqAnswerCache[path] = answers;
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString('cq_answers_$path', json);
+        return answers;
       }
-    } catch (_) {}
-  }
-  _cqAnswerCache[path] = answers;
-  return answers;
+    }
+  } catch (_) {}
+  return _cqAnswerCache[path] ?? <String, String>{};
 }
 
 /// যেসব CQ/short-এর উত্তর database-এ নেই, file storage pack

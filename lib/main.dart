@@ -5,7 +5,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
@@ -299,50 +298,35 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   }
 }
 
-/// Web zoom-এ interface মাঝখানে, একই অনুপাতে (akter,
-/// ২০২৬-১২-২৫, সংশোধন ২০২৬-১২-২৬): আগের ব্যবস্থায় শুধু
-/// প্রস্থ আটকানো ছিল, উচ্চতা viewport-এর সঙ্গে বদলাত বলে
-/// ratio বদলে যেত, আর zoom in-এ horizontal scroll থাকায়
-/// content ডানে-বামে টেনে সরানো যেত (pan drift)। এখন
-/// ঢোকার সময়ের পুরো মাপটাই (প্রস্থ + উচ্চতা) default
-/// canvas: zoom out-এ canvas ওই মাপেই মাঝখানে ছোট হয়ে
-/// থাকে, zoom in-এ canvas viewport ভরে মাঝখানেই বড় হয়
-/// — দুই দিকেই ratio একই, কোনো scroll/pan নেই, কোণায়
-/// সরে না। Window resize (zoom নয়, devicePixelRatio একই)
-/// হলে আগের মতোই responsive — নতুন মাপই default হয়।
-/// Mobile app-এ কোনো বদল নেই।
-
-/// Zoom-এ content-এর মাপ: default মাপ আর viewport-এর
-/// ছোটটা, দুই অক্ষেই — তাই zoom out-এ default মাপ
-/// (মাঝখানে ছোট), zoom in-এ viewport মাপ (মাঝখানে বড়),
-/// ratio দুই ক্ষেত্রেই default-এর সমান।
-Size webZoomContentSize({required Size base, required Size viewport}) {
-  // একটাই scale দুই অক্ষে — viewport-এর অনুপাত বদলালেও
-  // content-এর ratio কখনো বদলায় না, Center-এ মাঝখানেই থাকে।
-  double scale = viewport.width / base.width;
-  final double hScale = viewport.height / base.height;
-  if (hScale < scale) scale = hScale;
-  if (scale > 1) scale = 1;
-  return Size(base.width * scale, base.height * scale);
-}
+/// Web zoom (akter, ২০২৬-১২-২৬, build 170-এও drift + default
+/// ছোট): আসল কারণ ছিল live index.html-এ viewport meta-ই
+/// ছিল না — Flutter scaffold-এ meta comment-এর ভেতরে থাকে,
+/// workflow-এর regex comment-এর ভেতরেই replace করত, তাই
+/// browser default 980px layout-এ page ছোট দেখাত আর browser
+/// pinch zoom-এ যেকোনো দিকে টেনে সরত। এখন web/index.html-এ
+/// শুরুতেই আসল viewport lock (maximum-scale=1,
+/// user-scalable=no) + touch-action:none, browser zoom বন্ধ।
+/// Zoom app-এর নিজের pinch-এ: content সবসময় পুরো viewport
+/// ভরে (default কখনো ছোট নয়), scale 1-এর নিচে নামে না
+/// (pinch out-এ হুবহু full fit, মাঝখানে), pan শুধু ধারের
+/// সীমার ভেতরে — কোণায় drift/ফাঁকা জায়গা নয়। আগের
+/// base-size/DPR হিসাব বাদ: ওটা ভুল মুহূর্তে মাপ ধরে
+/// content ছোট করে রাখত। Mobile app-এ কোনো বদল নেই।
 
 /// Pinch zoom-এর scale: শুরুর scale × দূরত্বের অনুপাত,
-/// 0.5–3.0-এ আটকানো। Translation কখনোই নয় — content
-/// সবসময় মাঝখানে, ratio একই (akter, ২০২৬-১২-২৬:
-/// zoom চলবে, কিন্তু টেনে কোণায় সরানো যাবে না)।
+/// 1.0–3.0-এ আটকানো — full fit-এর চেয়ে ছোট কখনো নয়।
 double webPinchScale({
   required double startScale,
   required double startDistance,
   required double currentDistance,
 }) {
   if (startDistance <= 0 || currentDistance <= 0) return startScale;
-  return (startScale * currentDistance / startDistance).clamp(0.5, 3.0);
+  return (startScale * currentDistance / startDistance).clamp(1.0, 3.0);
 }
 
 /// Zoom-এ pan-এর সীমা: content-এর ধার viewport-এর ধারের
-/// ভেতরে ঢুকতে পারবে না — তাই zoom করে টানলেও content
-/// কোণায় সরে গিয়ে ফাঁকা জায়গা দেখায় না (drift নয়),
-/// scale 1-এ offset সবসময় 0 (হুবহু মাঝখানে)।
+/// ভেতরে ঢুকতে পারবে না — zoom করে টানলেও কোণায় সরে
+/// ফাঁকা জায়গা দেখায় না, scale 1-এ offset সবসময় 0।
 Offset webPinchPanClamp({
   required Offset offset,
   required double scale,
@@ -355,74 +339,6 @@ Offset webPinchPanClamp({
     offset.dx.clamp(-maxX, maxX),
     offset.dy.clamp(-maxY, maxY),
   );
-}
-
-/// শুধু দুই আঙুলের pinch ধরার recognizer: এক আঙুলে কখনো
-/// accept করে না (list scroll/tap আগের মতোই), দুই আঙুল
-/// হলেই arena জিতে নেয় — ফলে pinch-এর সময় নিচের list
-/// scroll হয়ে content যেকোনো দিকে সরে না (akter,
-/// ২০২৬-১২-২৬: zoom-এর পরেও drift হচ্ছিল)।
-class _TwoPointerPinchRecognizer extends OneSequenceGestureRecognizer {
-  _TwoPointerPinchRecognizer({
-    required this.onPinchStart,
-    required this.onPinchMove,
-    required this.onPinchEnd,
-  });
-  final void Function(double distance, Offset midpoint) onPinchStart;
-  final void Function(double distance, Offset midpoint) onPinchMove;
-  final void Function() onPinchEnd;
-  final Map<int, Offset> _pts = <int, Offset>{};
-  bool _accepted = false;
-
-  double get _distance {
-    final List<Offset> v = _pts.values.toList();
-    return v.length < 2 ? 0 : (v[0] - v[1]).distance;
-  }
-
-  Offset get _midpoint {
-    final List<Offset> v = _pts.values.toList();
-    return v.length < 2 ? Offset.zero : (v[0] + v[1]) / 2;
-  }
-
-  @override
-  void addPointer(PointerDownEvent event) {
-    if (_pts.length >= 2) return;
-    _pts[event.pointer] = event.position;
-    startTrackingPointer(event.pointer);
-    if (_pts.length == 2 && !_accepted) {
-      _accepted = true;
-      resolve(GestureDisposition.accepted);
-      onPinchStart(_distance, _midpoint);
-    }
-  }
-
-  @override
-  void handleEvent(PointerEvent event) {
-    if (!_pts.containsKey(event.pointer)) return;
-    if (event is PointerMoveEvent) {
-      _pts[event.pointer] = event.position;
-      if (_accepted && _pts.length == 2) {
-        onPinchMove(_distance, _midpoint);
-      }
-    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
-      _pts.remove(event.pointer);
-      stopTrackingPointer(event.pointer);
-      if (_accepted && _pts.length < 2) onPinchEnd();
-      if (_pts.isEmpty) {
-        if (!_accepted) resolve(GestureDisposition.rejected);
-        _accepted = false;
-      }
-    }
-  }
-
-  @override
-  void didStopTrackingLastPointer(int pointer) {
-    _pts.clear();
-    _accepted = false;
-  }
-
-  @override
-  String get debugDescription => 'two-pointer pinch (web zoom)';
 }
 
 class WebZoomCentre extends StatefulWidget {
@@ -440,53 +356,66 @@ class WebZoomCentre extends StatefulWidget {
 }
 
 class WebZoomCentreState extends State<WebZoomCentre> {
-  Size? _baseSize;
-  double? _baseRatio;
-
-  // Pinch zoom (web): দুই আঙুলের দূরত্বেই শুধু scale বদলায়,
-  // centre anchor — pan/translation একদম নেই, এক আঙুলের
-  // drag-এ zoom সরে না (list scroll আগের মতোই)। Browser-এর
-  // নিজের pinch zoom বন্ধ (lockBrowserPinchZoom), তাই zoom
-  // হলেও content মাঝখান ছেড়ে কোথাও যায় না। Scale
-  // ValueNotifier-এ: pinch-এর প্রতি move-এ পুরো app rebuild
-  // নয়, শুধু Transform বদলায় — hang হবে না।
+  // Raw pointer tracking (gesture arena নয়): দুই আঙুল এলেই
+  // pinch শুরু, তখন child IgnorePointer — নিচের list scroll
+  // হয়ে content সরে না। এক আঙুলে scroll/tap আগের মতোই।
+  // Scale/offset ValueNotifier-এ: pinch move-এ পুরো app
+  // rebuild নয়, শুধু Transform বদলায়।
   final ValueNotifier<double> _pinchScale = ValueNotifier<double>(1);
   final ValueNotifier<Offset> _pinchOffset =
       ValueNotifier<Offset>(Offset.zero);
-  double _pinchStartDistance = 0;
-  double _pinchStartScale = 1;
-  Offset _pinchStartOffset = Offset.zero;
-  Offset _pinchStartMidpoint = Offset.zero;
+  final ValueNotifier<bool> _pinching = ValueNotifier<bool>(false);
+  final Map<int, Offset> _pts = <int, Offset>{};
+  double _startDistance = 0;
+  double _startScale = 1;
+  Offset _startOffset = Offset.zero;
+  Offset _startMidpoint = Offset.zero;
   Size _viewport = Size.zero;
+
+  double get _distance {
+    final List<Offset> v = _pts.values.toList();
+    return v.length < 2 ? 0 : (v[0] - v[1]).distance;
+  }
+
+  Offset get _midpoint {
+    final List<Offset> v = _pts.values.toList();
+    return v.length < 2 ? Offset.zero : (v[0] + v[1]) / 2;
+  }
 
   @override
   void dispose() {
     _pinchScale.dispose();
     _pinchOffset.dispose();
+    _pinching.dispose();
     super.dispose();
   }
 
-  void _onPinchStart(double distance, Offset midpoint) {
-    _pinchStartDistance = distance;
-    _pinchStartScale = _pinchScale.value;
-    _pinchStartOffset = _pinchOffset.value;
-    _pinchStartMidpoint = midpoint;
+  void _down(PointerDownEvent e) {
+    if (_pts.length >= 2) return;
+    _pts[e.pointer] = e.position;
+    if (_pts.length == 2) {
+      _startDistance = _distance;
+      _startScale = _pinchScale.value;
+      _startOffset = _pinchOffset.value;
+      _startMidpoint = _midpoint;
+      _pinching.value = true;
+    }
   }
 
-  void _onPinchMove(double distance, Offset midpoint) {
-    if (_pinchStartDistance <= 0) return;
+  void _move(PointerMoveEvent e) {
+    if (!_pts.containsKey(e.pointer)) return;
+    _pts[e.pointer] = e.position;
+    if (_pts.length != 2 || _startDistance <= 0) return;
     final double next = webPinchScale(
-      startScale: _pinchStartScale,
-      startDistance: _pinchStartDistance,
-      currentDistance: distance,
+      startScale: _startScale,
+      startDistance: _startDistance,
+      currentDistance: _distance,
     );
     if ((next - _pinchScale.value).abs() > 0.001) {
       _pinchScale.value = next;
     }
-    // দুই আঙুলের মাঝবিন্দু যতটা সরল, content ততটাই — কিন্তু
-    // ধারের সীমার ভেতরে আটকানো, কোণায় drift নয়।
     final Offset nextOffset = webPinchPanClamp(
-      offset: _pinchStartOffset + (midpoint - _pinchStartMidpoint),
+      offset: _startOffset + (_midpoint - _startMidpoint),
       scale: next,
       viewport: _viewport,
     );
@@ -495,67 +424,40 @@ class WebZoomCentreState extends State<WebZoomCentre> {
     }
   }
 
-  void _onPinchEnd() {
-    _pinchStartDistance = 0;
-    // প্রায় 1-এ ফিরলে হুবহু 1 আর offset 0 — মাঝখানেই।
-    if ((_pinchScale.value - 1).abs() < 0.02) {
-      _pinchScale.value = 1;
-      _pinchOffset.value = Offset.zero;
+  void _up(PointerEvent e) {
+    _pts.remove(e.pointer);
+    if (_pts.length < 2) {
+      _pinching.value = false;
+      _startDistance = 0;
+      // প্রায় 1-এ ফিরলে হুবহু 1 আর offset 0 — full fit মাঝখানে।
+      if ((_pinchScale.value - 1).abs() < 0.02) {
+        _pinchScale.value = 1;
+        _pinchOffset.value = Offset.zero;
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return widget.child;
-    final MediaQueryData mq = MediaQuery.of(context);
-    final double ratio = mq.devicePixelRatio;
-    if (mq.size.width <= 0 || mq.size.height <= 0 || ratio <= 0) {
-      return widget.child;
-    }
-    _baseSize ??= mq.size;
-    _baseRatio ??= ratio;
-    final double zoom = ratio / _baseRatio!;
-    if ((zoom - 1).abs() < 0.01) {
-      // Zoom নেই: window resize/rotate-এ responsive আগের মতো,
-      // নতুন মাপই default canvas হয়।
-      _baseSize = mq.size;
-      _baseRatio = ratio;
-    }
-    _viewport = mq.size;
-    final Size content =
-        webZoomContentSize(base: _baseSize!, viewport: mq.size);
-    final Widget centred = Center(
-      child: MediaQuery(
-        data: mq.copyWith(size: content),
-        child: SizedBox(
-          width: content.width,
-          height: content.height,
-          child: widget.child,
-        ),
-      ),
-    );
+    _viewport = MediaQuery.sizeOf(context);
     return ColoredBox(
       color: widget.background,
       child: ClipRect(
-        child: RawGestureDetector(
+        child: Listener(
           behavior: HitTestBehavior.translucent,
-          gestures: <Type, GestureRecognizerFactory>{
-            _TwoPointerPinchRecognizer:
-                GestureRecognizerFactoryWithHandlers<
-                    _TwoPointerPinchRecognizer>(
-              () => _TwoPointerPinchRecognizer(
-                onPinchStart: _onPinchStart,
-                onPinchMove: _onPinchMove,
-                onPinchEnd: _onPinchEnd,
-              ),
-              (_TwoPointerPinchRecognizer r) {},
-            ),
-          },
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: _up,
+          onPointerCancel: _up,
           child: ValueListenableBuilder<double>(
             valueListenable: _pinchScale,
-            // child subtree একবারই তৈরি; pinch-এ শুধু
-            // Transform বদলায় — পুরো app rebuild নয়।
-            child: centred,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _pinching,
+              child: widget.child,
+              builder: (BuildContext context, bool pinching, Widget? child) =>
+                  IgnorePointer(ignoring: pinching, child: child),
+            ),
             builder: (BuildContext context, double scale, Widget? child) =>
                 ValueListenableBuilder<Offset>(
               valueListenable: _pinchOffset,

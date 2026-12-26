@@ -100,6 +100,7 @@ class Question {
     this.explanation = '',
     this.sourceLabel = '',
     this.subChapter = '',
+    this.passageId = '',
   });
 
   final String id;
@@ -121,6 +122,12 @@ class Question {
   // উপ-অধ্যায় tag (canonical '8.1'; ফাঁকা = সাধারণ/untagged)।
   // শুধু গণিত + উচ্চতর গণিত scope-এ ব্যবহৃত (data.dart)।
   String subChapter;
+  // English passage প্রশ্ন কোন passage-এর (passage block-এর id)।
+  // Passage নিজে type='passage' আলাদা item: select করলেই কেবল
+  // প্রশ্নপত্রে যাবে, প্রশ্ন select করলেই passage যাবে না
+  // (akter, 2026-12-26)। প্রশ্নের stem-এ passage আর ঢোকে না —
+  // প্রতি প্রশ্নে পুরো passage copy থাকায় save/select স্লো হতো।
+  String passageId;
 
   /// Copy — সব field অক্ষত থাকে (subChapterসহ), শুধু দেওয়া
   /// field বদলায়। Option shuffle/passage dedupe/set copy-তে
@@ -130,6 +137,7 @@ class Question {
     List<String>? options,
     String? answer,
     String? subChapter,
+    String? passageId,
   }) {
     return Question(
       id: id,
@@ -148,6 +156,7 @@ class Question {
       explanation: explanation,
       sourceLabel: sourceLabel,
       subChapter: subChapter ?? this.subChapter,
+      passageId: passageId ?? this.passageId,
     );
   }
 
@@ -170,6 +179,7 @@ class Question {
       'sourceLabel': sourceLabel,
       // Tag থাকলেই cache/pack-এ যায় (ফাঁকা হলে আকার বাড়ে না)।
       if (subChapter.isNotEmpty) 'subChapter': subChapter,
+      if (passageId.isNotEmpty) 'passageId': passageId,
     };
   }
 
@@ -236,6 +246,7 @@ class Question {
       // '৮.১'/'অনুশীলনী 8.1'/'8B' canonical '8.1' হয়ে ঢোকে।
       subChapter:
           normalizeSubChapter(j['subChapter'] ?? j['sub_chapter'] ?? ''),
+      passageId: (j['passageId'] ?? j['passage_id'] ?? '').toString(),
     );
   }
 }
@@ -2413,6 +2424,64 @@ class Store extends ChangeNotifier {
     _scheduleSaveQuestions();
   }
 
+  /// অনেক প্রশ্ন একসঙ্গে local bank-এ: প্রতি প্রশ্নে notify/save
+  /// নয়, শেষে একবারই। Passage-এর সব প্রশ্ন select-এ আগে প্রতি
+  /// tap-এ ১০-১২ বার পুরো app rebuild + bank encode হতো —
+  /// Unseen select স্লো হওয়ার মূল কারণ (akter, 2026-12-26)।
+  void addQuestionsBatch(List<Question> batch) {
+    if (batch.isEmpty) return;
+    for (final Question q in batch) {
+      final int i = _localQuestions.indexWhere((Question e) => e.id == q.id);
+      if (i >= 0) {
+        _localQuestions[i] = q;
+      } else {
+        _localQuestions.add(q);
+      }
+      _upsertVisibleLocal(q);
+    }
+    notifyListeners();
+    _scheduleSaveQuestions();
+  }
+
+  /// অনেক id একসঙ্গে select/deselect: selectionVersion একবারই
+  /// বাড়ে, persist একবারই schedule হয়।
+  void setSelectedBatch(List<String> ids,
+      {required bool selected, int? classNo, String? subject}) {
+    if (ids.isEmpty) return;
+    for (final String id in ids) {
+      if (selected) {
+        selectedIds.add(id);
+        _recordScope(id, classNo, subject);
+      } else {
+        selectedIds.remove(id);
+        _selectionScopes.remove(id);
+      }
+      _syncSelectionNotifier(id);
+    }
+    _bumpSelection();
+    _persistSelection();
+  }
+
+  /// Select করা item-কে অন্য select করা itemগুলোর আগে বসাও
+  /// (passage পরে select করলেও প্রশ্নপত্রে তার প্রশ্নের আগেই
+  /// passage থাকবে)।
+  void moveSelectedBefore(String id, List<String> beforeIds) {
+    if (!selectedIds.contains(id)) return;
+    final List<String> rest = selectedIds.where((String e) => e != id).toList();
+    int at = rest.length;
+    for (int i = 0; i < rest.length; i++) {
+      if (beforeIds.contains(rest[i])) {
+        at = i;
+        break;
+      }
+    }
+    rest.insert(at, id);
+    selectedIds
+      ..clear()
+      ..addAll(rest);
+    _persistSelection();
+  }
+
   /// নিজের যোগ করা (local) প্রশ্ন কিনা — bank-এর প্রশ্ন সাধারণ
   /// user edit/delete করতে পারবে না (আগে menu দেখাত, কিন্তু
   /// remote প্রশ্ন মুছত না — মিথ্যা প্রতিশ্রুতি ছিল)।
@@ -2420,32 +2489,48 @@ class Store extends ChangeNotifier {
       _localQuestions.any((Question e) => e.id == id) &&
       !_remoteQuestions.any((Question e) => e.id == id);
 
-  Future<void> deleteQuestion(String id) async {
-    _localQuestions.removeWhere((Question e) => e.id == id);
-    if (selectedIds.remove(id)) {
-      _selectionScopes.remove(id);
-      _syncSelectionNotifier(id);
+  Future<void> deleteQuestion(String id) => deleteQuestionsBatch(<String>[id]);
+
+  /// অনেক local প্রশ্ন একসঙ্গে মোছা: set scan/notify/save একবারই।
+  Future<void> deleteQuestionsBatch(List<String> ids) async {
+    if (ids.isEmpty) return;
+    final Set<String> idSet = ids.toSet();
+    _localQuestions.removeWhere((Question e) => idSet.contains(e.id));
+    bool selectionChanged = false;
+    for (final String id in ids) {
+      if (selectedIds.remove(id)) {
+        _selectionScopes.remove(id);
+        _syncSelectionNotifier(id);
+        selectionChanged = true;
+      }
+    }
+    if (selectionChanged) {
       _bumpSelection();
       _persistSelection();
     }
     // সেভ করা সেট থেকেও সত্যিই বাদ যাবে (dialog-এর কথা মতো)।
     bool setsChanged = false;
     sets = sets.map((QuestionSet set) {
-      if (!set.questionIds.contains(id)) return set;
+      if (!set.questionIds.any(idSet.contains)) return set;
       setsChanged = true;
       return QuestionSet(
         id: set.id,
         name: set.name,
-        questionIds: set.questionIds.where((String e) => e != id).toList(),
+        questionIds:
+            set.questionIds.where((String e) => !idSet.contains(e)).toList(),
         createdAt: set.createdAt,
-        optionOrder: Map<String, List<int>>.of(set.optionOrder)..remove(id),
+        optionOrder: Map<String, List<int>>.of(set.optionOrder)
+          ..removeWhere((String k, List<int> v) => idSet.contains(k)),
       );
     }).toList();
-    if (_remotePos.containsKey(id)) {
+    if (ids.any(_remotePos.containsKey)) {
       _rebuildQuestions();
     } else {
-      final Question? old = _byId.remove(id);
-      if (old != null) {
+      bool removedAny = false;
+      for (final String id in ids) {
+        final Question? old = _byId.remove(id);
+        if (old == null) continue;
+        removedAny = true;
         _indexDelta(old, -1);
         final int? at = _questionPos.remove(id);
         if (at != null && at < questions.length) {
@@ -2454,6 +2539,8 @@ class Store extends ChangeNotifier {
             _questionPos[questions[i].id] = i;
           }
         }
+      }
+      if (removedAny) {
         subjectCount = _subjectRefCount.length;
         chapterCount = _chapterRefCount.length;
         _subjectsCache.clear();

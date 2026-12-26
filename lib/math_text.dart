@@ -147,6 +147,33 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       r'^\s*(\((?:[a-e]|i{1,3}|iv|v)\)|(?:[a-e]|i{1,3}|iv|v)[.)])\s*(.*)$');
   final List<List<String>> columns = <List<String>>[];
   final List<String> intro = <String>[];
+  // Sample/board রূপ: Column A / Column B / Column C পরপর,
+  // তারপর row ধরে (a)… (i)… (i)… — row-major।
+  final List<String> rawLines = lines
+      .map((String e) => e.trim())
+      .where((String e) => e.isNotEmpty)
+      .toList();
+  final int firstHeading =
+      rawLines.indexWhere((String e) => headingRe.hasMatch(e));
+  if (firstHeading >= 0) {
+    int hCount = 0;
+    while (firstHeading + hCount < rawLines.length &&
+        headingRe.hasMatch(rawLines[firstHeading + hCount])) {
+      hCount++;
+    }
+    if (hCount >= 2) {
+      final List<String> cells = rawLines.sublist(firstHeading + hCount);
+      if (cells.length >= hCount * 3 && cells.length % hCount == 0) {
+        final List<List<String>> cols =
+            List<List<String>>.generate(hCount, (_) => <String>[]);
+        for (int i = 0; i < cells.length; i++) {
+          cols[i % hCount].add(cells[i]);
+        }
+        return MatchingColumns(
+            rawLines.sublist(0, firstHeading).join('\n').trim(), cols);
+      }
+    }
+  }
   List<String>? current;
   for (final String raw in lines) {
     final RegExpMatch? h = headingRe.firstMatch(raw);
@@ -176,6 +203,197 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     return null;
   }
   return MatchingColumns(intro.join('\n').trim(), columns);
+}
+
+
+
+/// Substitution Table / Matching / Information Transfer-এর
+/// pipe টেবিল (akter, 2026-12-26): stem-এ
+/// "| I | play | ... |" সারি, অথবা এক লাইনে
+/// "| a / b / c | d / e / f | g / h / i |" (প্রতি cell-এ
+/// কলামের itemগুলো / দিয়ে) — দুটোই আসল কলাম টেবিলে।
+/// আগে এগুলো একটানা লাইনে ভেঙে যেত। Paper height মাপও
+/// এই parser ব্যবহার করে।
+class PipeTable {
+  const PipeTable(this.before, this.rows, this.after,
+      {this.header = false});
+  final String before;
+  final List<List<String>> rows;
+  final String after;
+  final bool header;
+}
+
+bool _isPipeRow(String line) {
+  final String t = line.trim();
+  if (t.startsWith('[') || t.startsWith('<!--')) return false;
+  return t.contains('|') &&
+      (t.startsWith('|') || t.endsWith('|') || '|'.allMatches(t).length >= 2);
+}
+
+List<String> _pipeCells(String line) {
+  String t = line.trim();
+  if (t.startsWith('|')) t = t.substring(1);
+  if (t.endsWith('|')) t = t.substring(0, t.length - 1);
+  return t.split('|').map((String e) => e.trim()).toList();
+}
+
+bool _isPipeSeparator(List<String> cells) =>
+    cells.isNotEmpty &&
+    cells.every((String c) => RegExp(r'^:?-+:?$').hasMatch(c));
+
+PipeTable? parsePipeTable(String text) {
+  if (!text.contains('|')) return null;
+  final List<String> lines = text.split('\n');
+  int start = -1;
+  for (int i = 0; i < lines.length; i++) {
+    if (_isPipeRow(lines[i])) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  int end = start;
+  while (end + 1 < lines.length && _isPipeRow(lines[end + 1])) {
+    end++;
+  }
+  final List<List<String>> raw = <List<String>>[
+    for (int i = start; i <= end; i++) _pipeCells(lines[i]),
+  ];
+  final bool hadSeparator = raw.any(_isPipeSeparator);
+  List<List<String>> rows =
+      raw.where((List<String> r) => !_isPipeSeparator(r)).toList();
+  if (rows.isEmpty) return null;
+  final int cols = rows.first.length;
+  if (cols < 2 || cols > 5) return null;
+  if (rows.any((List<String> r) => r.length != cols)) return null;
+  // এক লাইনে প্রতি cell-এ / দিয়ে কলামের সব item
+  // (Substitution Table-এর database রূপ)।
+  if (rows.length == 1 &&
+      rows.first.every((String c) => c.contains(' / '))) {
+    final List<List<String>> columns = <List<String>>[
+      for (final String c in rows.first)
+        c
+            .split(' / ')
+            .map((String e) => e.trim())
+            .where((String e) => e.isNotEmpty)
+            .toList(),
+    ];
+    final int n = columns.first.length;
+    if (n < 2 || columns.any((List<String> c) => c.length != n)) {
+      return null;
+    }
+    rows = <List<String>>[
+      for (int r = 0; r < n; r++)
+        <String>[for (int c = 0; c < cols; c++) columns[c][r]],
+    ];
+  } else if (rows.length < 2) {
+    return null;
+  }
+  final bool header = hadSeparator ||
+      rows.first.every((String c) =>
+          RegExp(r'^(column|part)[\s\-–—]*[abc]?$', caseSensitive: false)
+                  .hasMatch(c) ||
+              c.toLowerCase().contains('information') ||
+              c.toLowerCase() == 'topic');
+  return PipeTable(
+    lines.sublist(0, start).join('\n').trim(),
+    rows,
+    lines.sublist(end + 1).join('\n').trim(),
+    header: header,
+  );
+}
+
+/// Cloze with Clues-এর word box (akter, 2026-12-26): box-এর
+/// শব্দগুলো একটানা লাইনে ভেঙে যেত — এখন আসল টেবিলে,
+/// প্রতি শব্দ নিজের cell-এ মাঝখানে। Stem-এর তিন রূপই ধরা
+/// হয়: [word | word | ...], Box: word, word. Text: ...,
+/// আর [word, word, ...]। Paper height মাপও এই parser +
+/// clozeTableColumns ব্যবহার করে, preview/PDF-এ কাটে না।
+class ClozeBox {
+  const ClozeBox(this.before, this.words, this.after);
+  final String before;
+  final List<String> words;
+  final String after;
+}
+
+const double clozeTableCellHPadding = 6;
+const double clozeTableCellVPadding = 5;
+const double clozeTableVerticalMargin = 6;
+
+int clozeTableColumns(double width) =>
+    width >= 700 ? 6 : width >= 480 ? 4 : 3;
+
+final Map<int, ClozeBox?> _clozeCache = <int, ClozeBox?>{};
+
+ClozeBox? parseClozeBox(String text) {
+  if (!text.contains('[') && !text.toLowerCase().contains('box:')) {
+    return null;
+  }
+  final int key = Object.hash(text.length, text.hashCode);
+  if (_clozeCache.containsKey(key)) return _clozeCache[key];
+  final ClozeBox? parsed = _parseClozeBoxUncached(text);
+  if (_clozeCache.length > 32) _clozeCache.clear();
+  _clozeCache[key] = parsed;
+  return parsed;
+}
+
+bool _clozeWordsOk(List<String> words) =>
+    words.length >= 5 &&
+    words.length <= 24 &&
+    words.every((String w) =>
+        w.isNotEmpty && w.length <= 32 && !w.contains('—') && !w.contains('('));
+
+ClozeBox? _parseClozeBoxUncached(String text) {
+  // [word | word | ...] রূপ।
+  final RegExpMatch? pipe =
+      RegExp(r'\[([^\[\]]*\|[^\[\]]*)\]').firstMatch(text);
+  if (pipe != null) {
+    final List<String> words = pipe
+        .group(1)!
+        .split('|')
+        .map((String w) => w.trim())
+        .where((String w) => w.isNotEmpty)
+        .toList();
+    if (_clozeWordsOk(words)) {
+      return ClozeBox(text.substring(0, pipe.start).trim(), words,
+          text.substring(pipe.end).trim());
+    }
+  }
+  // Box: word, word, ... . Text: ... রূপ।
+  final RegExpMatch? box = RegExp(
+          r"Box\s*:\s*([A-Za-z][A-Za-z'\- ]*(?:\s*,\s*[A-Za-z][A-Za-z'\- ]*)+)\.\s*(?:Text\s*:\s*)?",
+          caseSensitive: false)
+      .firstMatch(text);
+  if (box != null) {
+    final List<String> words = box
+        .group(1)!
+        .split(',')
+        .map((String w) => w.trim())
+        .where((String w) => w.isNotEmpty)
+        .toList();
+    if (_clozeWordsOk(words)) {
+      return ClozeBox(text.substring(0, box.start).trim(), words,
+          text.substring(box.end).trim());
+    }
+  }
+  // [word, word, ...] রূপ (box-এর কথা stem-এ থাকলেই)।
+  if (text.toLowerCase().contains('box')) {
+    final RegExpMatch? comma =
+        RegExp(r'\[([A-Za-z][^\[\]]*)\]').firstMatch(text);
+    if (comma != null && comma.group(1)!.contains(',')) {
+      final List<String> words = comma
+          .group(1)!
+          .split(',')
+          .map((String w) => w.trim())
+          .where((String w) => w.isNotEmpty)
+          .toList();
+      if (_clozeWordsOk(words)) {
+        return ClozeBox(text.substring(0, comma.start).trim(), words,
+            text.substring(comma.end).trim());
+      }
+    }
+  }
+  return null;
 }
 
 class MathText extends StatelessWidget {
@@ -298,6 +516,133 @@ class MathText extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: children,
       );
+    }
+
+
+    // Substitution/Matching pipe টেবিল: আসল কলামে।
+    if (maxLines == null && !answerSteps) {
+      final PipeTable? pipeTable = parsePipeTable(displayText);
+      if (pipeTable != null) {
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        final TextStyle cellStyle = mathTextEffectiveStyle(context,
+            style: style, exactStyle: exactStyle);
+        final int cols = pipeTable.rows.first.length;
+        // লম্বা লেখার কলাম বেশি জায়গা পাবে।
+        final Map<int, TableColumnWidth> widths =
+            <int, TableColumnWidth>{};
+        for (int c = 0; c < cols; c++) {
+          int longest = 4;
+          for (final List<String> r in pipeTable.rows) {
+            if (r[c].length > longest) longest = r[c].length;
+          }
+          widths[c] = FlexColumnWidth(1 + longest / 18);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (pipeTable.before.isNotEmpty)
+              MathText(pipeTable.before,
+                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.symmetric(
+                  vertical: matchingTableVerticalMargin),
+              child: Table(
+                columnWidths: widths,
+                border: TableBorder.all(color: scheme.outline, width: 1.1),
+                defaultVerticalAlignment: TableCellVerticalAlignment.top,
+                children: <TableRow>[
+                  for (int r = 0; r < pipeTable.rows.length; r++)
+                    TableRow(
+                      decoration: pipeTable.header && r == 0
+                          ? BoxDecoration(
+                              color: scheme.surfaceContainerHighest)
+                          : null,
+                      children: <Widget>[
+                        for (int c = 0; c < cols; c++)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: matchingTableCellHPadding,
+                                vertical: matchingTableCellVPadding),
+                            child: pipeTable.header && r == 0
+                                ? Text(pipeTable.rows[r][c],
+                                    textAlign: TextAlign.center,
+                                    style: cellStyle.copyWith(
+                                        fontWeight: FontWeight.w700))
+                                : MathText(pipeTable.rows[r][c],
+                                    style: style,
+                                    textAlign: TextAlign.start,
+                                    exactStyle: exactStyle),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+            if (pipeTable.after.isNotEmpty)
+              MathText(pipeTable.after,
+                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+          ],
+        );
+      }
+    }
+    // Cloze word box: আসল টেবিলে (akter, 2026-12-26)।
+    if (maxLines == null && !answerSteps) {
+      final ClozeBox? cloze = parseClozeBox(displayText);
+      if (cloze != null) {
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        final TextStyle cellStyle = mathTextEffectiveStyle(context,
+            style: style, exactStyle: exactStyle);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (cloze.before.isNotEmpty)
+              MathText(cloze.before,
+                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+            LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints box) {
+                final int cols = clozeTableColumns(box.maxWidth);
+                final int rows = (cloze.words.length + cols - 1) ~/ cols;
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.symmetric(
+                      vertical: clozeTableVerticalMargin),
+                  child: Table(
+                    border: TableBorder.all(
+                        color: scheme.outline, width: 1.1),
+                    defaultVerticalAlignment:
+                        TableCellVerticalAlignment.middle,
+                    children: <TableRow>[
+                      for (int r = 0; r < rows; r++)
+                        TableRow(children: <Widget>[
+                          for (int c = 0; c < cols; c++)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: clozeTableCellHPadding,
+                                  vertical: clozeTableCellVPadding),
+                              child: Text(
+                                r * cols + c < cloze.words.length
+                                    ? cloze.words[r * cols + c]
+                                    : '',
+                                textAlign: TextAlign.center,
+                                style: cellStyle.copyWith(
+                                    fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                        ]),
+                    ],
+                  ),
+                );
+              },
+            ),
+            if (cloze.after.isNotEmpty)
+              MathText(cloze.after,
+                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+          ],
+        );
+      }
     }
     // Matching: Column A/B/C আসল টেবিলে (SSC তিন কলাম)।
     if (maxLines == null && !answerSteps) {
@@ -594,6 +939,94 @@ String stripRearrangeInstruction(String stem) {
 bool isRearrangeChapter(String chapter) {
   final String c = chapter.toLowerCase();
   return c.contains('rearrang') || c.contains('re-arrang');
+}
+
+/// প্রশ্নের ওপরের instruction (akter, 2026-12-26): Practice-এ
+/// instruction section-এর ওপরে একবারই bold, প্রতি প্রশ্নে নয়
+/// (Rearrange-এর মতোই সব English section-এ); প্রশ্ন বানানো/
+/// paper-এ প্রতি প্রশ্নের সঙ্গেই instruction যাবে। এই split
+/// stem-এর শুরুর instruction বাক্যগুলো আলাদা করে; চেনা না
+/// গেলে null — stem হুবহু থাকে, কিছু বাদ যায় না।
+class QuestionInstruction {
+  const QuestionInstruction(this.instruction, this.body);
+  final String instruction;
+  final String body;
+}
+
+final RegExp _instructionStartRe = RegExp(
+    r'^(read the following|fill in the (blanks|gaps)|fill in each blank|rearrange|re-arrange|complete the|answer the following|choose the correct|rewrite|change the following|make sentences|use the following|write (a|an|the) following|match the|join the following|transform the|punctuate|add (a )?(suffix|prefix)|use (a )?(suffix|prefix)|put the right form|use the right form|correct the following|identify the|underline the|translate the|write the summary|make a flow|questions? \d+\s*[-–]\s*\d+ (are|is) based)',
+    caseSensitive: false);
+
+final RegExp _instructionContinueRe = RegExp(
+    r'^(there are more words|make any grammatical|use only one word|you may need|you need to|answer the following questions|choose the correct answer|write your answer|give a suitable title|use appropriate|change the form|one word for each|more words than)',
+    caseSensitive: false);
+
+QuestionInstruction? splitQuestionInstruction(String stem) {
+  String t = stem.trim();
+  // শুরুর নম্বর/চিহ্ন থাকলে বাদ দিয়ে দেখা।
+  t = t.replaceFirst(RegExp(r'^\s*\d+\s*[.)]\s*'), '');
+  if (!_instructionStartRe.hasMatch(t)) return null;
+  // Cloze box-এর আগে instruction শেষ: [word | ...] / Box:
+  final int bracket = t.indexOf('[');
+  final RegExpMatch? boxM =
+      RegExp(r'\bBox\s*:', caseSensitive: false).firstMatch(t);
+  int cut = -1;
+  if (bracket > 0 && t.substring(bracket).contains('|')) cut = bracket;
+  if (boxM != null && boxM.start > 0 && (cut < 0 || boxM.start < cut)) {
+    cut = boxM.start;
+  }
+  if (cut > 0) {
+    final String ins = t.substring(0, cut).trim();
+    final String body = t.substring(cut).trim();
+    if (ins.length <= 340 && body.length > 10) {
+      return QuestionInstruction(ins, body);
+    }
+  }
+  // বাক্য ধরে: প্রথম বাক্য instruction, পরেরগুলো continuation
+  // হলেই সঙ্গে যাবে; আসল প্রশ্ন/passage body-তে থাকে।
+  final List<RegExpMatch> ends =
+      RegExp(r'[.:]\s+').allMatches(t).toList();
+  int instrEnd = -1;
+  for (int i = 0; i < ends.length; i++) {
+    final int end = ends[i].start + 1;
+    if (end > 340) break;
+    instrEnd = end;
+    final String rest = t.substring(ends[i].end);
+    if (!_instructionContinueRe.hasMatch(rest)) break;
+  }
+  if (instrEnd <= 0) return null;
+  final String ins = t.substring(0, instrEnd).trim();
+  final String body = t.substring(instrEnd).trim();
+  if (body.length < 15) return null;
+  return QuestionInstruction(ins, body);
+}
+
+/// Chapter জানা থাকলে তার canonical instruction — stem-এ
+/// instruction না থাকলেও Practice-এর ওপরে একবার bold দেখাবে।
+String canonicalChapterInstruction(String chapter) {
+  final String c = chapter.toLowerCase();
+  if (c.contains('rearrang')) {
+    return 'Rearrange the following sentences in a coherent order.';
+  }
+  if (c.contains('cloze') && c.contains('without')) {
+    return 'Fill in the blanks with suitable words. Use only one word for each gap.';
+  }
+  if (c.contains('cloze')) {
+    return 'Read the following text and fill in the blanks with suitable words from the box. There are more words than necessary. Make any grammatical change if necessary.';
+  }
+  if (c.contains('seen passage') || c.contains('unseen passage')) {
+    return 'Read the following passage and answer the questions.';
+  }
+  if (c.contains('matching')) {
+    return 'Match the following.';
+  }
+  if (c.contains('flow chart') || c.contains('flowchart')) {
+    return 'Make a flow chart showing the following.';
+  }
+  if (c.contains('summary')) {
+    return 'Write the summary of the following passage.';
+  }
+  return '';
 }
 
 String _formatCqStemInner(String text) {

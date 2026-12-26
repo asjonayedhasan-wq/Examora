@@ -26,13 +26,13 @@ void main() {
         const Offset(50, 60));
   });
 
-  test('pinch scale clamped 0.5-3', () {
+  test('pinch scale clamped 1-3, never below full fit', () {
     expect(
         webPinchScale(startScale: 1, startDistance: 100, currentDistance: 1000),
         3.0);
     expect(
         webPinchScale(startScale: 1, startDistance: 100, currentDistance: 1),
-        0.5);
+        1.0);
   });
 
   test('workflow locks browser zoom, never unlocks it', () {

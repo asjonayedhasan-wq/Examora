@@ -16,6 +16,7 @@ import 'package:http/http.dart' as http;
 import 'auth_service.dart' show kSupabaseAnonKey, kSupabaseUrl;
 import 'data.dart' show normalizeClassNo;
 import 'i18n.dart';
+import 'paper_pdf.dart' show NotePdfItem, pushNotePdf;
 import 'theme.dart';
 
 /// কোন paper: '1st' / '2nd' / 'admission'। Subject নাম
@@ -438,31 +439,400 @@ class EnglishSampleEntryCard extends StatelessWidget {
         : paper == 'admission'
             ? 'Admission English'
             : 'English ${paper == '1st' ? '1st' : '2nd'} Paper';
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        dense: true,
-        leading: Icon(Icons.assignment_outlined, color: kPrimary),
-        title: Text(
-          kind == 'bangla'
-              ? tr('নম্বর বণ্টন + নমুনা প্রশ্ন',
-                  'Marks Distribution + Sample Question')
-              : 'Marks Distribution + Sample Question',
-          style:
-              TextStyle(fontWeight: FontWeight.w900, color: kInk, fontSize: 15),
-        ),
-        subtitle:
-            Text(paperLabel, style: TextStyle(color: kMuted, fontSize: 12.5)),
-        trailing: Icon(Icons.chevron_right, color: kMuted, size: 20),
+    // Marks Distribution + Sample চোখে পড়া gradient card
+    // (akter, 2026-12-26) — আগের সাদা ছোট card চোখে পড়ত না।
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => EnglishSampleScreen(
                 classNo: classNo, subject: subject, paper: paper, kind: kind),
           ),
         ),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: <Color>[kPrimary2, kPrimary],
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: kPrimary.withValues(alpha: 0.35),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: kOnPrimary.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(Icons.assignment_turned_in,
+                    color: kOnPrimary, size: 32),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      kind == 'bangla'
+                          ? tr('নম্বর বণ্টন + নমুনা প্রশ্ন',
+                              'Marks Distribution + Sample Question')
+                          : 'Marks Distribution + Sample Question',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          color: kOnPrimary,
+                          fontSize: 17.5,
+                          height: 1.25),
+                    ),
+                    const SizedBox(height: 4),
+                    Text('$paperLabel · ${sampleMarksFor(kind, classNo, paper).fold<int>(0, (int a, SampleMarkRow r) => a + r.marks)} Marks',
+                        style: TextStyle(
+                            color: kOnPrimary.withValues(alpha: 0.9),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: kOnPrimary, size: 30),
+            ],
+          ),
+        ),
       ),
     );
   }
+}
+
+/// Sample/Board প্রশ্নের সাজানো রূপ (akter, 2026-12-26):
+/// instruction bold, নম্বর প্রশ্নের সঙ্গে লেগে না থেকে
+/// একদম ডানে, Substitution/Matching/word-box আসল
+/// কলাম টেবিলে, আর পুরো sample PDF download যোগ্য।
+class SampleBlock {
+  const SampleBlock(this.text,
+      {this.marks = '',
+      this.bold = false,
+      this.center = false,
+      this.rows});
+  final String text;
+  final String marks;
+  final bool bold;
+  final bool center;
+  final List<List<String>>? rows;
+}
+
+final RegExp _sampleMarksRe = RegExp(
+    r'[\s\t]*\(?\s*(?:marks?\s*:?\s*)?(\d*\.?\d+|[০-৯]*\.?[০-৯]+)\s*[x×]\s*(\d+|[০-৯]+)\s*(?:=\s*(\d+|[০-৯]+))?\s*\)?\s*$',
+    caseSensitive: false);
+final RegExp _sampleMarksOnlyRe = RegExp(
+    r'^\$?\s*\(?\s*(?:marks?\s*:?\s*)?(\d*\.?\d+)\s*[x×]\s*(\d+)\s*(?:=\s*(\d+))?\s*\)?\s*\$?$',
+    caseSensitive: false);
+
+String _marksLabel(RegExpMatch m) {
+  final String total = m.group(3) ?? '';
+  return total.isEmpty
+      ? '${m.group(1)}×${m.group(2)}'
+      : '${m.group(1)}×${m.group(2)}=$total';
+}
+
+bool _isSampleInstruction(String line) {
+  final String t = line.trim();
+  final String lower = t.toLowerCase();
+  if (RegExp(r'^(section|part)[\s\-–—:]*[abc]?\b', caseSensitive: false)
+      .hasMatch(t)) {
+    return true;
+  }
+  if (lower.startsWith('read the following') ||
+      lower.startsWith('read the text') ||
+      lower.startsWith('read the passage')) {
+    return true;
+  }
+  // নম্বরসহ প্রশ্নের instruction: "1. Choose…", "02. Read…",
+  // "A. Choose…", বাংলা "১। (ক) …"।
+  final RegExpMatch? numbered = RegExp(
+          r'^(?:\d{1,2}|[০-৯]{1,2}|[AB])\s*[.)।]\s*(.*)$')
+      .firstMatch(t);
+  final String rest = (numbered?.group(1) ?? t).toLowerCase();
+  const List<String> verbs = <String>[
+    'choose', 'answer', 'read', 'fill', 'complete', 'make', 'write',
+    'match', 'put', 'rearrange', 'change', 'use', 'identify',
+    're-write', 'rewrite', 'replace', 'summarize', 'summarise',
+    'describe', 'explain', 'discuss', 'translate', 'correct',
+    'give', 'list', 'find', 'underline', 'circle', 'tick',
+    'উদাহরণসহ', 'নির্দেশ', 'নিচের', 'শুদ্ধ', 'ব্যাখ্যা', 'আলোচনা',
+  ];
+  if (numbered != null && verbs.any(rest.startsWith)) return true;
+  if (numbered == null && verbs.any(lower.startsWith) && t.length < 220) {
+    return true;
+  }
+  return false;
+}
+
+List<SampleBlock> parseSampleBlocks(String raw) {
+  final List<SampleBlock> out = <SampleBlock>[];
+  final List<String> lines = raw.split('\n');
+  int i = 0;
+  void addText(String text, {String marks = '', bool bold = false}) {
+    final String t = text.trim();
+    if (t.isEmpty && marks.isEmpty) return;
+    out.add(SampleBlock(t, marks: marks, bold: bold));
+  }
+
+  while (i < lines.length) {
+    String line = lines[i].trim();
+    i++;
+    if (line.isEmpty || line.startsWith('<!--')) continue;
+    // Markdown চিহ্ন সরানো; **bold** থাকলে bold।
+    bool bold = line.contains('**');
+    line = line.replaceAll('**', '').replaceAll(RegExp(r'^#+\s*'), '');
+    if (line.isEmpty) continue;
+
+    // শুধু নম্বরের লাইন ($.5x10=05$): আগের প্রশ্নের ডানে যাবে।
+    final RegExpMatch? only = _sampleMarksOnlyRe.firstMatch(line);
+    if (only != null && out.isNotEmpty && out.last.marks.isEmpty) {
+      final SampleBlock last = out.removeLast();
+      out.add(SampleBlock(last.text,
+          marks: _marksLabel(only),
+          bold: last.bold,
+          center: last.center,
+          rows: last.rows));
+      continue;
+    }
+
+    // Column A / Column B / Column C পরপর (Matching /
+    // Substitution): পরের লাইনগুলো row ধরে কলামে।
+    if (RegExp(r'^column[\s\-–—]*a$', caseSensitive: false).hasMatch(line)) {
+      final List<String> heads = <String>[line];
+      while (i < lines.length &&
+          RegExp(r'^column[\s\-–—]*[bc]$', caseSensitive: false)
+              .hasMatch(lines[i].trim())) {
+        heads.add(lines[i].trim());
+        i++;
+      }
+      if (heads.length >= 2) {
+        final List<String> cells = <String>[];
+        while (i < lines.length) {
+          final String next = lines[i].trim();
+          if (next.isEmpty) {
+            i++;
+            continue;
+          }
+          // পরের নম্বরওয়ালা instruction এলে টেবিল শেষ।
+          if (cells.length >= heads.length &&
+              RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S')
+                      .hasMatch(next) &&
+              _isSampleInstruction(next)) {
+            break;
+          }
+          cells.add(next.replaceAll('**', ''));
+          i++;
+          if (cells.length >= 30) break;
+        }
+        if (cells.length >= heads.length) {
+          final List<List<String>> rows = <List<String>>[heads];
+          for (int r = 0; r < cells.length; r += heads.length) {
+            rows.add(<String>[
+              for (int c = 0; c < heads.length; c++)
+                r + c < cells.length ? cells[r + c] : '',
+            ]);
+          }
+          out.add(SampleBlock('', rows: rows, bold: true));
+          continue;
+        }
+      }
+    }
+
+    // Pipe টেবিল (Substitution/Matching/Information/word box)।
+    if (line.contains('|') && !line.startsWith('[')) {
+      final List<List<String>> rawRows = <List<String>>[];
+      String cur = line;
+      while (true) {
+        String t = cur.trim();
+        if (t.startsWith('|')) t = t.substring(1);
+        if (t.endsWith('|')) t = t.substring(0, t.length - 1);
+        final List<String> cells =
+            t.split('|').map((String e) => e.trim()).toList();
+        if (!cells.every(
+            (String c) => RegExp(r'^:?-+:?$').hasMatch(c))) {
+          rawRows.add(cells);
+        }
+        if (i < lines.length &&
+            lines[i].contains('|') &&
+            !lines[i].trim().startsWith('<!--')) {
+          cur = lines[i];
+          i++;
+        } else {
+          break;
+        }
+      }
+      if (rawRows.isNotEmpty) {
+        final int cols = rawRows.first.length;
+        if (rawRows.length == 1 && cols > 5) {
+          // Word box: ৫ কলামে ভাগ করে টেবিল।
+          final List<String> words = rawRows.first;
+          final List<List<String>> rows = <List<String>>[];
+          for (int r = 0; r < words.length; r += 5) {
+            rows.add(<String>[
+              for (int c = 0; c < 5; c++)
+                r + c < words.length ? words[r + c] : '',
+            ]);
+          }
+          out.add(SampleBlock('', rows: rows));
+        } else if (cols >= 2 &&
+            rawRows.every((List<String> r) => r.length == cols)) {
+          out.add(SampleBlock('', rows: rawRows, bold: true));
+        } else {
+          for (final List<String> r in rawRows) {
+            addText(r.join('  '));
+          }
+        }
+        continue;
+      }
+    }
+
+    // [word | word] word box (HSC Cloze)।
+    if (line.startsWith('[') && line.contains('|')) {
+      final List<String> words = line
+          .replaceAll('[', ' ')
+          .replaceAll(']', ' ')
+          .split('|')
+          .map((String e) => e.trim())
+          .where((String e) => e.isNotEmpty)
+          .toList();
+      if (words.length >= 5) {
+        final List<List<String>> rows = <List<String>>[];
+        for (int r = 0; r < words.length; r += 3) {
+          rows.add(<String>[
+            for (int c = 0; c < 3; c++)
+              r + c < words.length ? words[r + c] : '',
+          ]);
+        }
+        out.add(SampleBlock('', rows: rows));
+        continue;
+      }
+    }
+
+    // শেষের নম্বর আলাদা করে ডানে।
+    String marks = '';
+    final RegExpMatch? mm = _sampleMarksRe.firstMatch(line);
+    if (mm != null && mm.start > 8) {
+      marks = _marksLabel(mm);
+      line = line.substring(0, mm.start).trim();
+      line = line.replaceAll(RegExp(r'[:：]\s*$'), ':');
+    }
+    if (marks.isEmpty) {
+      // "(10)" / "(Marks: 10)" / শেষে বাংলা নম্বর "৫" — ডানে যাবে।
+      final RegExpMatch? pm = RegExp(
+              r'[\s\t]*\(\s*(?:marks?\s*[-:]?\s*)?(\d+|[০-৯]+)\s*\)\s*$',
+              caseSensitive: false)
+          .firstMatch(line);
+      if (pm != null && pm.start > 8) {
+        marks = pm.group(1)!;
+        line = line.substring(0, pm.start).trim();
+      } else {
+        final RegExpMatch? bm =
+            RegExp(r'\s([০-৯]{1,2})\s*$').firstMatch(line);
+        if (bm != null &&
+            RegExp(r'^(?:[০-৯]{1,2})\s*[।.)]').hasMatch(line)) {
+          marks = bm.group(1)!;
+          line = line.substring(0, bm.start).trim();
+        }
+      }
+    }
+    final bool heading = RegExp(
+            r'^(section|part|time|subject|class|grade|full marks|সময়|বিষয়|বোর্ড প্রশ্ন|sample question|english|বাংলা|set \d)',
+            caseSensitive: false)
+        .hasMatch(line);
+    bold = bold || heading || _isSampleInstruction(line);
+    out.add(SampleBlock(line, marks: marks, bold: bold, center: heading));
+  }
+  return out;
+}
+
+Widget sampleBlockWidget(SampleBlock b,
+    {required Color ink, required Color border, double fontSize = 16}) {
+  final TextStyle style = TextStyle(
+    color: ink,
+    fontSize: fontSize,
+    height: 1.55,
+    fontWeight: b.bold ? FontWeight.w800 : FontWeight.w400,
+  );
+  Widget main;
+  if (b.rows != null) {
+    final List<List<String>> rows = b.rows!;
+    final int cols = rows.first.length;
+    final Map<int, TableColumnWidth> widths = <int, TableColumnWidth>{};
+    for (int c = 0; c < cols; c++) {
+      int longest = 4;
+      for (final List<String> r in rows) {
+        if (r[c].length > longest) longest = r[c].length;
+      }
+      widths[c] = FlexColumnWidth(1 + longest / 18);
+    }
+    main = Table(
+      columnWidths: widths,
+      border: TableBorder.all(color: border, width: 1.1),
+      defaultVerticalAlignment: TableCellVerticalAlignment.top,
+      children: <TableRow>[
+        for (int r = 0; r < rows.length; r++)
+          TableRow(children: <Widget>[
+            for (int c = 0; c < cols; c++)
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                child: Text(rows[r][c],
+                    textAlign: b.bold && r == 0
+                        ? TextAlign.center
+                        : TextAlign.start,
+                    style: style.copyWith(
+                        fontWeight: b.bold && r == 0
+                            ? FontWeight.w800
+                            : FontWeight.w500)),
+              ),
+          ]),
+      ],
+    );
+  } else {
+    main = SelectableText(
+      b.text,
+      textAlign: b.center ? TextAlign.center : TextAlign.justify,
+      style: style,
+    );
+  }
+  // প্রশ্নে প্রশ্নে ফাঁক: instruction-এর ওপরে বেশি জায়গা।
+  final double top = b.bold && b.rows == null ? 16 : 0;
+  if (b.marks.isEmpty) {
+    return Padding(
+        padding: EdgeInsets.only(top: top, bottom: 12), child: main);
+  }
+  // নম্বর একদম ডানে (right margin), প্রশ্নের গায়ে নয়।
+  return Padding(
+    padding: EdgeInsets.only(top: b.bold ? 16 : 0, bottom: 12),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(child: main),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 84,
+          child: Text(b.marks,
+              textAlign: TextAlign.right,
+              style: style.copyWith(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    ),
+  );
 }
 
 Object? _decodeSamplePack(Uint8List bytes) => jsonDecode(utf8.decode(bytes));
@@ -531,6 +901,30 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
           'Sample question is not uploaded yet — coming soon.');
     }
     if (mounted) setState(() => _loading = false);
+  }
+
+  void _downloadSample(String paperLabel) {
+    final List<SampleBlock> blocks = parseSampleBlocks(_sampleText);
+    final List<NotePdfItem> items = <NotePdfItem>[
+      for (final SampleBlock b in blocks)
+        NotePdfItem(
+          b.rows != null
+              ? b.rows!.length * 34.0 + 14
+              : (b.text.length / 62).ceil() * 24.0 + (b.bold ? 34 : 18),
+          () => sampleBlockWidget(b,
+              ink: Colors.black,
+              border: Colors.black54,
+              fontSize: 15),
+        ),
+    ];
+    pushNotePdf(
+      context,
+      title: '$paperLabel · Sample Question',
+      subtitle: _sampleTitle,
+      filename:
+          'examelia-${widget.kind}-class${widget.classNo}-${widget.paper}-sample.pdf',
+      items: items,
+    );
   }
 
   @override
@@ -620,14 +1014,28 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                 ),
               ),
               const SizedBox(height: 18),
-              Text(
-                bangla
-                    ? tr('বোর্ড প্রশ্ন', 'Board Question')
-                    : (widget.classNo == 9 || widget.classNo == 11)
-                        ? 'Board Question 2026'
-                        : 'Sample Question',
-                style: TextStyle(
-                    color: kPrimary, fontSize: 18, fontWeight: FontWeight.w900),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      bangla
+                          ? tr('বোর্ড প্রশ্ন', 'Board Question')
+                          : (widget.classNo == 9 || widget.classNo == 11)
+                              ? 'Board Question 2026'
+                              : 'Sample Question',
+                      style: TextStyle(
+                          color: kPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  if (_sampleText.isNotEmpty)
+                    ElevatedButton.icon(
+                      onPressed: () => _downloadSample(paperLabel),
+                      icon: const Icon(Icons.download_outlined, size: 18),
+                      label: Text(tr('PDF Download', 'PDF Download')),
+                    ),
+                ],
               ),
               if (_sampleTitle.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 4),
@@ -643,12 +1051,14 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                       : _sampleText.isEmpty
                           ? Text(_error,
                               style: TextStyle(color: kMuted, height: 1.5))
-                          : SelectableText(
-                              _sampleText,
-                              // English sample Word-এর মতো justified।
-                              textAlign: TextAlign.justify,
-                              style: TextStyle(
-                                  color: kInk, fontSize: 16, height: 1.55),
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                for (final SampleBlock b
+                                    in parseSampleBlocks(_sampleText))
+                                  sampleBlockWidget(b,
+                                      ink: kInk, border: kBorder),
+                              ],
                             ),
                 ),
               ),

@@ -585,6 +585,72 @@ double paperTextHeight(String text, TextStyle style, double width) {
       continue;
     }
     if (part.trim().isEmpty) continue;
+
+    // Substitution/Matching pipe টেবিলের height (widget হুবহু)।
+    final PipeTable? pipeTable = parsePipeTable(part.trim());
+    if (pipeTable != null) {
+      if (pipeTable.before.isNotEmpty) {
+        h += paperTextHeight(pipeTable.before, style, width);
+      }
+      final int cols = pipeTable.rows.first.length;
+      final List<double> flex = <double>[
+        for (int c = 0; c < cols; c++)
+          1 +
+              pipeTable.rows
+                      .map((List<String> r) => r[c].length)
+                      .reduce((int a, int b) => a > b ? a : b)
+                      .clamp(4, 10000) /
+                  18,
+      ];
+      final double flexTotal = flex.reduce((double a, double b) => a + b);
+      h += matchingTableVerticalMargin * 2;
+      for (int r = 0; r < pipeTable.rows.length; r++) {
+        double rowH = 0;
+        for (int c = 0; c < cols; c++) {
+          final double cellW =
+              width * flex[c] / flexTotal - matchingTableCellHPadding * 2 - 1;
+          final double ch = paperTextHeight(
+              pipeTable.rows[r][c],
+              pipeTable.header && r == 0
+                  ? style.copyWith(fontWeight: FontWeight.w700)
+                  : style,
+              cellW);
+          if (ch > rowH) rowH = ch;
+        }
+        h += rowH + matchingTableCellVPadding * 2 + 1;
+      }
+      if (pipeTable.after.isNotEmpty) {
+        h += paperTextHeight(pipeTable.after, style, width);
+      }
+      continue;
+    }
+    // Cloze word box টেবিলের height: before + rows + after
+    // (widget-এর padding/border/columns হুবহু)।
+    final ClozeBox? cloze = parseClozeBox(part.trim());
+    if (cloze != null) {
+      if (cloze.before.isNotEmpty) {
+        h += paperTextHeight(cloze.before, style, width);
+      }
+      final int cols = clozeTableColumns(width);
+      final double cellW = width / cols - clozeTableCellHPadding * 2 - 1;
+      h += clozeTableVerticalMargin * 2;
+      final int rows = (cloze.words.length + cols - 1) ~/ cols;
+      for (int r = 0; r < rows; r++) {
+        double rowH = 0;
+        for (int c = 0; c < cols; c++) {
+          final int idx = r * cols + c;
+          if (idx >= cloze.words.length) break;
+          final double ch = paperTextHeight(cloze.words[idx],
+              style.copyWith(fontWeight: FontWeight.w600), cellW);
+          if (ch > rowH) rowH = ch;
+        }
+        h += rowH + clozeTableCellVPadding * 2 + 1;
+      }
+      if (cloze.after.isNotEmpty) {
+        h += paperTextHeight(cloze.after, style, width);
+      }
+      continue;
+    }
     // Matching টেবিলের height: intro + header + প্রতি row-তে
     // সবচেয়ে উঁচু cell (widget-এর padding/border হুবহু)।
     final MatchingColumns? matching = parseMatchingColumns(part.trim());
@@ -1333,9 +1399,36 @@ List<(int, int)> paperColumnRanges(List<double> heights, int cols) {
 /// (আগে অক্ষর-গোনা cost-এ অর্ধেক পেজ ফাঁকা রেখে পেজ বদলে যেত।)
 /// একই passage-এর একাধিক প্রশ্নে passage বারবার ছাপা নয়:
 /// প্রথমটায় পুরো passage, পরেরগুলোতে শুধু নির্দেশনা।
+/// Standard question chapter: 'Q7 · Paragraph [10]'।
+/// Slot marks শুধু প্রথম প্রশ্নের chapter-এ থাকে; বাকি
+/// sub-item-এ bracket নেই, তাই পূর্ণমান দ্বিগুণ হয় না।
+(String, String, String)? paperStandardSlot(Question q) {
+  final RegExpMatch? m =
+      RegExp(r'^(Q\d+)\s*·\s*(.*?)(?:\s*\[(\d+(?:\.\d+)?)\])?$')
+          .firstMatch(q.chapter.trim());
+  if (m == null) return null;
+  return (m.group(1)!, m.group(2)!.trim(), m.group(3) ?? '');
+}
+
 List<Question> paperDedupePassages(List<Question> questions) {
+  // Passage block (type='passage') তার প্রশ্নগুলোর ঠিক আগে
+  // বসবে, যেখানেই select করা হোক। Passage select না থাকলে
+  // কোনো block-ই নেই — শুধু প্রশ্ন যাবে (akter, 2026-12-26)।
+  final List<Question> ordered = List<Question>.of(questions);
+  for (final Question block
+      in questions.where((Question q) => q.type == 'passage')) {
+    final int at = ordered.indexWhere(
+        (Question q) => q.type != 'passage' && q.passageId == block.id);
+    if (at < 0) continue;
+    ordered.remove(block);
+    ordered.insert(
+        ordered.indexWhere(
+            (Question q) => q.type != 'passage' && q.passageId == block.id),
+        block);
+  }
   final Set<String> seen = <String>{};
-  return questions.map((Question q) {
+  return ordered.map((Question q) {
+    if (q.type == 'passage') return q;
     final int cut = q.stem.indexOf('\n\n');
     if (cut < 150) return q;
     final String passage = q.stem.substring(0, cut).trim();
@@ -1381,8 +1474,12 @@ List<List<Question>> paperPaginate(
     return true;
   }
 
-  final bool mixedTypes =
-      questions.map((Question q) => q.type).toSet().length > 1;
+  final bool mixedTypes = questions
+          .where((Question q) => q.type != 'passage')
+          .map((Question q) => q.type)
+          .toSet()
+          .length >
+      1;
   String prevType = '';
   for (final Question q in questions) {
     final double h = paperQuestionHeight(q, format,
@@ -1424,6 +1521,7 @@ class PaperBlock {
     this.spaceBefore = 0,
     this.spaceAfter = 0,
     this.groupKey = '',
+    this.serialLabel = '',
   });
   final int qIndex;
   final int serial;
@@ -1445,6 +1543,9 @@ class PaperBlock {
   // উদ্দীপক group-এর block গুলো একই key — pagination-এ
   // পুরো group এক column-এ রাখা হয় (ধরলে)।
   final String groupKey;
+  // Standard English paper-এ Q-slot-এর ভেতরের (a)/(b)…;
+  // ফাঁকা হলে আগের serial নম্বরই।
+  final String serialLabel;
 
   PaperBlock copyWith(
           {String? text,
@@ -1469,6 +1570,7 @@ class PaperBlock {
         spaceBefore: spaceBefore ?? this.spaceBefore,
         spaceAfter: spaceAfter ?? this.spaceAfter,
         groupKey: groupKey,
+        serialLabel: serialLabel,
       );
 }
 
@@ -1563,6 +1665,9 @@ List<PaperBlock> paperQuestionBlocks(
   bool heading = false,
   List<double>? spacing,
   String groupKey = '',
+  String serialLabel = '',
+  String headingText = '',
+  String headingMarks = '',
 }) {
   final List<PaperBlock> out = <PaperBlock>[];
   final int serial = qIndex + 1;
@@ -1572,7 +1677,8 @@ List<PaperBlock> paperQuestionBlocks(
         serial: serial,
         kind: 'heading',
         q: q,
-        text: q.type,
+        text: headingText.isEmpty ? q.type : headingText,
+        marks: headingMarks,
         groupKey: groupKey));
   }
   final (String clean, List<String> _) =
@@ -1587,7 +1693,8 @@ List<PaperBlock> paperQuestionBlocks(
       kind: 'main',
       q: q,
       text: cqParts.isNotEmpty ? stimulus : clean,
-      groupKey: groupKey));
+      groupKey: groupKey,
+      serialLabel: serialLabel));
   for (final (String letter, String body, String marks) in cqParts) {
     out.add(PaperBlock(
         qIndex: qIndex,
@@ -1597,7 +1704,8 @@ List<PaperBlock> paperQuestionBlocks(
         text: body,
         letter: letter,
         marks: marks,
-        groupKey: groupKey));
+        groupKey: groupKey,
+        serialLabel: serialLabel));
   }
   if (!answerOnly && q.options.isNotEmpty) {
     out.add(PaperBlock(
@@ -1607,7 +1715,8 @@ List<PaperBlock> paperQuestionBlocks(
         q: q,
         optionStart: 0,
         optionCount: q.options.length,
-        groupKey: groupKey));
+        groupKey: groupKey,
+        serialLabel: serialLabel));
   }
   if (showAnswer && (q.answer.isNotEmpty || answerOnly)) {
     out.add(PaperBlock(
@@ -1731,10 +1840,21 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       if (item is StimulusMcqGroup) ...item.questions else item as Question,
   ];
   final int cols = format.columns.clamp(1, 4);
-  final bool mixedTypes =
-      questions.map((Question q) => q.type).toSet().length > 1;
+  final bool mixedTypes = questions
+          .where((Question q) => q.type != 'passage')
+          .map((Question q) => q.type)
+          .toSet()
+          .length >
+      1;
   final List<PaperBlock> blocks = <PaperBlock>[];
   String prevType = '';
+  String prevSlot = '';
+  final Map<String, int> slotCounts = <String, int>{};
+  for (final Question q in questions) {
+    final (String, String, String)? slot = paperStandardSlot(q);
+    if (slot != null) slotCounts[slot.$1] = (slotCounts[slot.$1] ?? 0) + 1;
+  }
+  final Map<String, int> slotSeen = <String, int>{};
   int qi = 0;
   for (final Object item in items) {
     if (item is StimulusMcqGroup) {
@@ -1764,12 +1884,46 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
         prevType = gq.type;
         qi++;
       }
+    } else if ((item as Question).type == 'passage') {
+      // Passage block: নম্বর/marks নেই, শুধু নির্দেশনা + passage।
+      // উত্তরমালায় (answerOnly) passage আবার ছাপা নয়।
+      if (!answerOnly) {
+        blocks.add(PaperBlock(
+          qIndex: qi,
+          serial: qi + 1,
+          kind: 'stimulus',
+          q: item,
+          text:
+              'Read the following passage and answer the questions.\n\n${item.stem}',
+        ));
+      }
     } else {
       final Question q = item as Question;
+      final (String, String, String)? slot = paperStandardSlot(q);
+      String serialLabel = '';
+      bool heading = mixedTypes && q.type != prevType;
+      String headingText = '';
+      String headingMarks = '';
+      if (slot != null) {
+        final int seen = slotSeen[slot.$1] ?? 0;
+        slotSeen[slot.$1] = seen + 1;
+        serialLabel = (slotCounts[slot.$1] ?? 1) > 1
+            ? '(${String.fromCharCode(97 + seen)})'
+            : '${slot.$1}.';
+        if (slot.$1 != prevSlot) {
+          heading = true;
+          headingText = '${slot.$1}. ${slot.$2}';
+          headingMarks = slot.$3;
+        }
+        prevSlot = slot.$1;
+      }
       blocks.addAll(paperQuestionBlocks(q, qi, format,
           showAnswer: withAnswers,
           answerOnly: answerOnly,
-          heading: mixedTypes && q.type != prevType,
+          heading: heading,
+          headingText: headingText,
+          headingMarks: headingMarks,
+          serialLabel: serialLabel,
           spacing: spacing[q.id]));
       prevType = q.type;
       qi++;
@@ -1886,18 +2040,37 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
       mathMaxWidth: paperColumnInnerWidth(f) - 62);
   final Widget inner = switch (b.kind) {
     'heading' => Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 8),
-        child: Text(
-          paperSectionHeading(b.text),
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: f.fontSize + 1,
-            fontWeight: FontWeight.w800,
-            color: Colors.black,
-            fontFamily: 'LiberationSerif',
-            fontFamilyFallback: const <String>['SolaimanLipi'],
-          ),
-        ),
+        padding: const EdgeInsets.only(top: 10, bottom: 6),
+        child: b.text.startsWith('Q')
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(
+                    child: Text(b.text,
+                        style: TextStyle(
+                          fontSize: f.fontSize,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.black,
+                          fontFamily: 'LiberationSerif',
+                          fontFamilyFallback: const <String>['SolaimanLipi'],
+                        )),
+                  ),
+                  if (b.marks.isNotEmpty)
+                    Text(b.marks,
+                        textAlign: TextAlign.right, style: marksStyle),
+                ],
+              )
+            : Text(
+                paperSectionHeading(b.text),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: f.fontSize + 1,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.black,
+                  fontFamily: 'LiberationSerif',
+                  fontFamilyFallback: const <String>['SolaimanLipi'],
+                ),
+              ),
       ),
     'cq' => Padding(
         padding: const EdgeInsets.only(left: serialW, top: 3),
@@ -1971,7 +2144,10 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
               width: serialW,
               child: b.continuation
                   ? null
-                  : Text('${numStr(b.serial)}.',
+                  : Text(
+                      b.serialLabel.isEmpty
+                          ? '${numStr(b.serial)}.'
+                          : b.serialLabel,
                       style: TextStyle(
                         fontSize: f.fontSize,
                         color: Colors.black,
@@ -1982,7 +2158,10 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
                       )),
             ),
             Expanded(child: justified(b.text)),
-            if (b.q.type == 'short' && !answerOnly && !b.continuation)
+            if (b.q.type == 'short' &&
+                paperStandardSlot(b.q) == null &&
+                !answerOnly &&
+                !b.continuation)
               SizedBox(
                 width: 28,
                 child: Text(numStr(2),
@@ -2064,14 +2243,24 @@ Map<String, String> paperHeaderDefaults(List<Question> questions) {
   final Question q = questions.first;
   final bool sameSubject =
       questions.every((Question e) => e.subject == q.subject);
-  int marks = 0;
+  double marksValue = 0;
+  final bool standard =
+      questions.any((Question e) => paperStandardSlot(e) != null);
   for (final Question e in questions) {
-    marks += e.type == 'cq'
-        ? 10
-        : e.type == 'short'
-            ? 2
-            : 1;
+    final (String, String, String)? slot = paperStandardSlot(e);
+    if (slot != null) {
+      marksValue += double.tryParse(slot.$3) ?? 0;
+    } else if (!standard) {
+      marksValue += e.type == 'cq'
+          ? 10
+          : e.type == 'short'
+              ? 2
+              : 1;
+    }
   }
+  final String marks = marksValue == marksValue.roundToDouble()
+      ? numStr(marksValue.toInt())
+      : '$marksValue';
   final bool sameClass =
       questions.every((Question e) => e.classNo == q.classNo);
   return <String, String>{
@@ -2081,7 +2270,7 @@ Map<String, String> paperHeaderDefaults(List<Question> questions) {
     'classLine': sameClass
         ? '${tr('শ্রেণি', 'Class')}: ${classLabel(q.classNo)}'
         : tr('শ্রেণি: একাধিক শ্রেণি', 'Class: Multiple classes'),
-    'marks': '${tr('পূর্ণমান', 'Full marks')}: ${numStr(marks)}',
+    'marks': '${tr('পূর্ণমান', 'Full marks')}: $marks',
   };
 }
 
@@ -3504,8 +3693,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           await Printing.sharePdf(bytes: bytes, filename: filename)
               .timeout(const Duration(seconds: 30));
         } catch (_) {
-          await Printing.layoutPdf(
-                  onLayout: (_) async => bytes, name: filename)
+          await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)
               .timeout(const Duration(seconds: 30));
         }
         if (mounted) Navigator.of(context).pop();

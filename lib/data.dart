@@ -1102,23 +1102,19 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
       ];
     }
     if (c == 9) {
+      // New pattern only (akter, 2026-12-26): Seen/Unseen
+      // box-এ Q1–Q5, নিচে শুধু Q6–Q11। Old-pattern item
+      // (Cloze/Letter/Paragraph/Graph) screen-এ নেই —
+      // data database-এই থাকে, মুছে ফেলা হয়নি। পুরোনো
+      // board প্রশ্ন নতুন Q-slot-এই আসে।
       return const <EnglishSection>[
-        // SSC pattern order (marks table): Q6 Matching,
-        // Q7 Re-arranging, Q8 Poems, Q9 Stories, তারপর
-        // Written Q10 Completing Story, Q11 Dialogue।
-        EnglishSection('Cloze Test & Rearranging', <EnglishTopic>[
+        EnglishSection('Reading — Q6–Q9', <EnglishTopic>[
           EnglishTopic('Matching',
               marks: 'Q6 · 5', keywords: <String>['matching']),
-          EnglishTopic('Rearrangement',
+          EnglishTopic('Rearranging',
               marks: 'Q7 · 8',
               chapter: 'Rearranging',
               keywords: <String>['rearrang', 're-arrang']),
-          EnglishTopic('Fill in the Blanks with Clues',
-              chapter: 'Cloze Test with Clues',
-              keywords: <String>['cloze', 'with clues']),
-          EnglishTopic('Fill in the Blanks without Clues',
-              chapter: 'Cloze Test without Clues',
-              keywords: <String>['cloze', 'without clues']),
           EnglishTopic('Answering Questions from Poems',
               marks: 'Q8 · 10',
               chapter: 'Poems',
@@ -1126,61 +1122,64 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
           EnglishTopic('Answering Questions from Stories',
               marks: 'Q9 · 10',
               chapter: 'Stories',
-              keywords: <String>['stories', 'story']),
+              keywords: <String>['stories']),
         ]),
-        EnglishSection('Written', <EnglishTopic>[
+        EnglishSection('Written — Q10–Q11', <EnglishTopic>[
           EnglishTopic('Completing Story',
               marks: 'Q10 · 15',
               keywords: <String>['completing story', 'complete the story']),
           EnglishTopic('Dialogue',
               marks: 'Q11 · 15', keywords: <String>['dialogue']),
-          EnglishTopic('Letter / E-mail',
-              chapter: 'Letter',
-              keywords: <String>['letter', 'e-mail', 'email']),
-          EnglishTopic('Paragraph', keywords: <String>['paragraph']),
-          EnglishTopic('Graph / Chart',
-              chapter: 'Graph', keywords: <String>['graph', 'chart']),
         ], peach: true),
       ];
     }
     if (c == 11) {
+      // New pattern only (akter, 2026-12-26): Seen Q1 box-এর
+      // নিচে Q2 Flow Chart → Q3 Summary → Q4/Q5 Cloze →
+      // Q6 Rearranging → Writing Q7–Q11। Report/Letter/
+      // Informal/Appreciating screen-এ নেই; data থাকে।
       return const <EnglishSection>[
-        EnglishSection('Cloze Test & Rearranging', <EnglishTopic>[
-          EnglishTopic('Rearrangement',
-              chapter: 'Part B: Rearranging Sentences',
-              keywords: <String>['rearrang']),
+        EnglishSection('Reading — Q2–Q6', <EnglishTopic>[
+          EnglishTopic('Flow Chart',
+              marks: 'Q2 · 10',
+              chapter: 'Q2: Flow Chart',
+              keywords: <String>['flow chart']),
+          EnglishTopic('Summary Writing',
+              marks: 'Q3 · 10',
+              chapter: 'Q3: Summary Writing',
+              keywords: <String>['summary', 'summar']),
           EnglishTopic('Fill in the Blanks with Clues',
+              marks: 'Q4 · 5',
               chapter: 'Part B: Cloze Test with Clues',
               keywords: <String>['cloze test with clues']),
           EnglishTopic('Fill in the Blanks without Clues',
+              marks: 'Q5 · 10',
               chapter: 'Part B: Cloze Test without Clues',
               keywords: <String>['cloze test without clues']),
+          EnglishTopic('Rearranging',
+              marks: 'Q6 · 10',
+              chapter: 'Part B: Rearranging Sentences',
+              keywords: <String>['rearrang']),
         ]),
-        EnglishSection('Writing Part', <EnglishTopic>[
+        EnglishSection('Writing — Q7–Q11', <EnglishTopic>[
           EnglishTopic('Paragraph',
+              marks: 'Q7 · 10',
               chapter: 'Writing Paragraph',
               keywords: <String>['paragraph']),
           EnglishTopic('Completing Story',
+              marks: 'Q8 · 7',
               keywords: <String>['completing story', 'complete the story']),
           EnglishTopic('E-mail',
+              marks: 'Q9 · 5',
               keywords: <String>['e-mail', 'email']),
-          EnglishTopic('Report', keywords: <String>['report']),
-          EnglishTopic('Theme Writing',
-              chapter: 'Theme', keywords: <String>['theme']),
-          EnglishTopic('Summarize',
-              chapter: 'Summary', keywords: <String>['summar']),
-          EnglishTopic('Letter',
-              chapter: 'Writing Formal Letter',
-              keywords: <String>['formal letter', 'letter']),
-          EnglishTopic('Informal Letter',
-              chapter: 'Writing Informal Letter (Part C)',
-              keywords: <String>['informal letter']),
           EnglishTopic('Graph / Chart',
+              marks: 'Q10 · 10',
               chapter: 'Analysing Graph/Chart/Map (Part C)',
               keywords: <String>['graph', 'chart']),
-          EnglishTopic('Appreciating Short Story / Poem',
-              chapter: 'Appreciating Short Story/Poem (Part C)',
-              keywords: <String>['appreciating', 'short story', 'poem']),
+          EnglishTopic('Theme of Poem',
+              marks: 'Q11 · 8',
+              chapter: 'Theme',
+              keywords: <String>['theme']),
         ], peach: true),
       ];
     }
@@ -1209,60 +1208,71 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
       ]);
     }
     if (c == 9) {
+      // New pattern only (akter, 2026-12-26): Grammar Q1–Q9
+      // হুবহু pattern order (Substitution Table Q2-তে),
+      // Written Q10–Q12। Narration/Matching/Completing
+      // Sentence/Dialogue/Story screen-এ নেই; data থাকে।
+      // পুরোনো Cloze-with-Clues প্রশ্ন Q1 slot-এই আসে।
       return const <EnglishSection>[
-        EnglishSection('Grammar (SSC Syllabus)', <EnglishTopic>[
-          EnglishTopic('Preposition', keywords: <String>['preposition']),
-          EnglishTopic('Sentences',
-              chapter: 'Sentences', keywords: <String>['sentence']),
-          EnglishTopic('Fill in the Blanks',
-              keywords: <String>['fill in the blank', 'gap filling']),
+        EnglishSection('Grammar — Q1–Q9', <EnglishTopic>[
+          EnglishTopic('Fill in the Blanks with Box',
+              marks: 'Q1 · 10',
+              chapter: 'Cloze Test with Clues',
+              keywords: <String>[
+                'cloze test with clues',
+                'fill in the blanks with clues',
+                'with clues'
+              ]),
+          EnglishTopic('Substitution Table',
+              marks: 'Q2 · 5', keywords: <String>['substitution table']),
           EnglishTopic('Right Form of Verbs',
-              keywords: <String>['right form of verb']),
-          EnglishTopic('Narration',
-              keywords: <String>['narration', 'narrative', 'speech']),
-          EnglishTopic('Changing Sentence',
-              chapter: 'Changing Sentences',
+              marks: 'Q3 · 10', keywords: <String>['right form of verb']),
+          EnglishTopic('Changing Sentences',
+              marks: 'Q4 · 10',
               keywords: <String>[
                 'changing sentence',
                 'transformation of sentence'
               ]),
-          EnglishTopic('Suffix and Prefix',
-              chapter: 'Suffix & Prefix',
+          EnglishTopic('Tag Questions',
+              marks: 'Q5 · 5', keywords: <String>['tag question']),
+          EnglishTopic('Suffix & Prefix',
+              marks: 'Q6 · 5',
+              chapter: 'Suffixes and Prefixes',
               keywords: <String>['suffix', 'prefix']),
-          EnglishTopic('Tag Question',
-              chapter: 'Tag Questions', keywords: <String>['tag question']),
-          EnglishTopic('Use of Connectors',
-              chapter: 'Connectors', keywords: <String>['connector']),
+          EnglishTopic('Prepositions',
+              marks: 'Q7 · 5',
+              chapter: 'Preposition',
+              keywords: <String>['preposition']),
+          EnglishTopic('Connectors',
+              marks: 'Q8 · 5', keywords: <String>['connector']),
           EnglishTopic('Capitalization & Punctuation',
+              marks: 'Q9 · 5',
+              chapter: 'Punctuation and Capitalization',
               keywords: <String>[
+                'punctuation',
                 'capitalization',
-                'capitalisation',
-                'punctuation'
+                'capitalisation'
               ]),
-          EnglishTopic('Completing Sentence',
-              keywords: <String>['completing sentence']),
-          EnglishTopic('Matching', keywords: <String>['matching']),
         ]),
-        EnglishSection('Written / Composition', <EnglishTopic>[
+        EnglishSection('Written — Q10–Q12', <EnglishTopic>[
           EnglishTopic('Paragraph Writing',
-              chapter: 'Paragraph', keywords: <String>['paragraph']),
-          EnglishTopic('Formal Letter / Email',
+              marks: 'Q10 · 10',
+              chapter: 'Paragraph',
+              keywords: <String>['paragraph']),
+          EnglishTopic('Application / Formal Letter',
+              marks: 'Q11 · 10',
               chapter: 'Formal Letter',
-              keywords: <String>['formal letter', 'letter', 'email']),
-          EnglishTopic('Dialogue Writing',
-              chapter: 'Dialogue', keywords: <String>['dialogue']),
-          EnglishTopic('Completing Story',
-              keywords: <String>['completing story', 'complete the story']),
-          EnglishTopic('Composition', keywords: <String>['composition']),
+              keywords: <String>['formal letter', 'application']),
+          EnglishTopic('Composition',
+              marks: 'Q12 · 20', keywords: <String>['composition']),
         ], peach: true),
       ];
     }
     if (c == 11) {
+      // New pattern only (akter, 2026-12-26): HSC 2nd-এ
+      // শুধু board Q1–Q16। Admission Grammar/Vocabulary
+      // Admission (class 13)-এই থাকে, এখানে নয়।
       return const <EnglishSection>[
-        EnglishSection('Admission Grammar — MCQ', _admissionGrammarTopics),
-        EnglishSection(
-            'Admission Vocabulary — MCQ', _admissionVocabularyTopics,
-            peach: true),
         EnglishSection(
             'Board Exam Grammar — Part A · 60 marks', <EnglishTopic>[
           EnglishTopic('Q1 Articles',
@@ -1363,6 +1373,29 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
 /// prefix মেলায় — 'Preposition' দিয়ে 'Question No 2: …
 /// Prepositions' আসে না), না থাকলে topic-এর নিজের নাম।
 /// শুধু জানা তালিকা scan হয়, প্রশ্ন load হয় না।
+/// SSC/HSC English-এ Practice/প্রশ্ন বানানোর chapter
+/// filter-এ শুধু new-pattern Q-slot-গুলো, pattern order-এ
+/// (akter, 2026-12-26: old pattern নয়)। অন্য class/subject-এ
+/// ফাঁকা — আগের পুরো chapter তালিকাই চলবে। পরিচালনা/edit
+/// এই helper ব্যবহার করে না, সেখানে সব chapter থাকে।
+List<String> englishPatternChapters(
+    int classNo, String subject, List<String> availableChapters) {
+  final int c = normalizeClassNo(classNo);
+  if (c != 9 && c != 11) return const <String>[];
+  if (!isEnglishFirstPaperName(c, subject) &&
+      !isEnglishSecondPaperName(c, subject)) {
+    return const <String>[];
+  }
+  final List<String> out = <String>[];
+  for (final EnglishSection section in englishSectionsFor(c, subject)) {
+    for (final EnglishTopic topic in section.topics) {
+      final String ch = resolveEnglishTopicChapter(topic, availableChapters);
+      if (!out.contains(ch)) out.add(ch);
+    }
+  }
+  return out;
+}
+
 String resolveEnglishTopicChapter(
     EnglishTopic topic, List<String> availableChapters) {
   final String want = topic.chapterFilter.trim();
