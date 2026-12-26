@@ -3179,7 +3179,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
 
     final List<_ShelfItem> items = <_ShelfItem>[
       const _ShelfWidget(_CacheSaveWarning()),
-      if (englishSamplePaper(classNo, subject) != null)
+      if (samplePaperFor(classNo, subject) != null)
         _ShelfWidget(
             EnglishSampleEntryCard(classNo: classNo, subject: subject)),
       if (showPassage)
@@ -3496,8 +3496,12 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                                   CrossAxisAlignment.start,
                                               children: <Widget>[
                                                 optionCircleLetter(
-                                                    j < optionLetters().length
-                                                        ? optionLetters()[j]
+                                                    j <
+                                                            optionLettersForSubject(
+                                                                    q.subject)
+                                                                .length
+                                                        ? optionLettersForSubject(
+                                                            q.subject)[j]
                                                         : numStr(j + 1)),
                                                 const SizedBox(width: 8),
                                                 Expanded(
@@ -3516,7 +3520,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                     const SizedBox(height: 8),
                                     if (open)
                                       MathText(
-                                          '${tr('উত্তর', 'Answer')}: ${q.answer}',
+                                          '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
                                           answerSteps: true,
                                           style: TextStyle(
                                               color: kPrimary,
@@ -6244,7 +6248,7 @@ class _QuestionCardState extends State<QuestionCard> {
     final Question q = widget.question;
     final bool selectable = widget.selectable;
     final int number = widget.number;
-    final List<String> letters = optionLetters();
+    final List<String> letters = optionLettersForSubject(q.subject);
     // এক build-এ একবারই হিসাব (আগে option-প্রতি আবার হতো)।
     final String sourceTag = questionSourceTag(q);
     final int? correctIndex = correctOptionIndex(q);
@@ -7077,7 +7081,7 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
               TextField(
                 controller: _options[i],
                 decoration: InputDecoration(
-                  labelText: '${tr('অপশন', 'Option')} ${optionLetters()[i]}',
+                  labelText: '${tr('অপশন', 'Option')} ${optionLettersForSubject(_subject)[i]}',
                 ),
               ),
               const SizedBox(height: 10),
@@ -8876,7 +8880,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> letters = optionLetters();
     return Scaffold(
       appBar: AppBar(
         leading: exameliaBackButton(context),
@@ -8947,6 +8950,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                         ], group.stimulus);
                       }
                       final Question q = qOrNull!;
+                      final List<String> letters =
+                          optionLettersForSubject(q.subject);
                       return Card(
                         child: Padding(
                           padding: const EdgeInsets.all(13),
@@ -9189,7 +9194,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
               constraints: const BoxConstraints(maxHeight: 340),
               child: SingleChildScrollView(
                 child: MathText(
-                    '${tr('উত্তর', 'Answer')}: ${_answer.isEmpty ? tr('এই প্রশ্নের উত্তর এখনো যোগ হয়নি।', 'Answer not added yet.') : _answer}'
+                    '${tr('উত্তর', 'Answer')}: ${_answer.isEmpty ? tr('এই প্রশ্নের উত্তর এখনো যোগ হয়নি।', 'Answer not added yet.') : displayOptionAnswer(_answer, widget.question?.subject)}'
                     '${widget.explanation.isEmpty ? '' : '\n${tr('ব্যাখ্যা', 'Explanation')}: ${widget.explanation}'}',
                     answerSteps: true,
                     style: TextStyle(color: kInk, height: 1.45)),
@@ -10334,7 +10339,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                         MathText(
                             q.answer.isEmpty
                                 ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
-                                : '${tr('উত্তর', 'Answer')}: ${q.answer}',
+                                : '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
                             answerSteps: true,
                             style: TextStyle(
                                 color: kInk,
@@ -13823,7 +13828,6 @@ class _SelfTestScreenState extends State<SelfTestScreen>
 
   @override
   Widget build(BuildContext context) {
-    final List<String> letters = optionLetters();
     final (int right, int wrong, int known) = _score;
     return Scaffold(
       appBar: AppBar(
@@ -13905,6 +13909,8 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                       ], group.stimulus);
                     }
                     final Question q = qOrNull!;
+                    final List<String> letters =
+                        optionLettersForSubject(q.subject);
                     final int? correct = _correct[q.id];
                     return RepaintBoundary(
                       key: ValueKey<String>('selftest-${q.id}'),
@@ -14047,7 +14053,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                   const SizedBox(height: 10),
                                   if (q.answer.isNotEmpty)
                                     MathText(
-                                        '${tr('সঠিক উত্তর', 'Correct answer')}: ${q.answer}',
+                                        '${tr('সঠিক উত্তর', 'Correct answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
                                         answerSteps: true,
                                         style: TextStyle(
                                             color: kInk,
@@ -14100,7 +14106,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: MathText(
-                                      '${tr('উত্তর', 'Answer')}: ${q.answer}',
+                                      '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
                                       answerSteps: true,
                                       style: TextStyle(
                                           color: kInk,
@@ -15930,7 +15936,10 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                                               child: Row(
                                                 children: <Widget>[
                                                   optionCircleLetter(
-                                                      optionLetters()[j],
+                                                      optionLettersForSubject(
+                                                          '${q['subject'] ?? widget.data['subject'] ?? ''}',
+                                                          sampleText:
+                                                              '${q['stem'] ?? ''} ${options.join(' ')}')[j],
                                                       filled: chosen == j),
                                                   const SizedBox(width: 10),
                                                   Expanded(
@@ -16272,7 +16281,11 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Row(
                       children: <Widget>[
-                        optionCircleLetter(optionLetters()[j],
+                        optionCircleLetter(
+                            optionLettersForSubject(
+                                '${q['subject'] ?? widget.data['subject'] ?? ''}',
+                                sampleText:
+                                    '${q['stem'] ?? ''} ${options.join(' ')}')[j],
                             filled: given is num && given.toInt() == j),
                         const SizedBox(width: 10),
                         Expanded(
@@ -18297,8 +18310,8 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     ),
                     child: Row(children: <Widget>[
                       optionCircleLetter(
-                          i < optionLetters().length
-                              ? optionLetters()[i]
+                          i < optionLettersForSubject(widget.subject).length
+                              ? optionLettersForSubject(widget.subject)[i]
                               : numStr(i + 1),
                           filled: picked == i),
                       const SizedBox(width: 8),
@@ -18348,9 +18361,17 @@ class PassageFullscreenReadingScreen extends StatefulWidget {
 
 class _PassageFullscreenReadingScreenState
     extends State<PassageFullscreenReadingScreen> {
-  double _fontSize = 19;
+  // আগেরবার বাছা মাপ Store থেকে — প্রতি entry-তে 19 নয়।
+  double _fontSize = Store.instance.readingFontSize;
   bool _showMeaning = false;
   bool _showWords = true;
+
+  void _setFontSize(double size) {
+    final double next = size.clamp(15, 28);
+    setState(() => _fontSize = next);
+    // সেভ পেছনে; tap সঙ্গে সঙ্গে কাজ করবে।
+    unawaited(Store.instance.setReadingFontSize(next));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -18361,7 +18382,13 @@ class _PassageFullscreenReadingScreenState
       fontSize: _fontSize,
       height: 1.5,
       fontFamily: 'LiberationSerif',
-      fontFamilyFallback: const <String>['SolaimanLipi', 'serif'],
+      // Passage screen-এর theme fallback-এর হুবহু একই —
+      // বাংলা অর্থ/শব্দার্থে Hind Siliguri-ও পাবে।
+      fontFamilyFallback: const <String>[
+        'SolaimanLipi',
+        'HindSiliguri',
+        'serif'
+      ],
     );
     return Scaffold(
       backgroundColor: const Color(0xFF3A3F44),
@@ -18376,20 +18403,23 @@ class _PassageFullscreenReadingScreenState
           IconButton(
             tooltip: tr('লেখা ছোট', 'Smaller text'),
             icon: const Icon(Icons.text_decrease),
-            onPressed: () =>
-                setState(() => _fontSize = (_fontSize - 1).clamp(15, 28)),
+            onPressed: () => _setFontSize(_fontSize - 1),
           ),
           IconButton(
             tooltip: tr('লেখা বড়', 'Larger text'),
             icon: const Icon(Icons.text_increase),
-            onPressed: () =>
-                setState(() => _fontSize = (_fontSize + 1).clamp(15, 28)),
+            onPressed: () => _setFontSize(_fontSize + 1),
           ),
         ],
       ),
       // Web mouse wheel = up/down scroll, not zoom (akter);
       // text zoom stays on the +/- buttons above.
-      body: SingleChildScrollView(
+      // বাছা মাপটাই আসল মাপ: global fontScale (Very Small–
+      // Extra large) দিয়ে আবার গুণ হবে না।
+      body: MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.noScaling),
+        child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
         child: Center(
           child: ConstrainedBox(
@@ -18491,6 +18521,7 @@ class _PassageFullscreenReadingScreenState
               ),
             ),
           ),
+        ),
         ),
       ),
     );

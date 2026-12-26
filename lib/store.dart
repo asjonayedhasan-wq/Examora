@@ -1275,6 +1275,10 @@ class Store extends ChangeNotifier {
   /// ভাষা 'bn' (বাংলা) / 'en' (English)।
   String themeName = 'white';
   double fontScale = 1.15; // default Small; বড় scale আগের মতোই আছে
+  // Passage fullscreen reading-এর নিজের font মাপ (15–28):
+  // global fontScale দিয়ে গুণ হয় না, বাছা মাপটাই থাকে আর
+  // app বন্ধ/খুললেও সেভ থাকে (akter, ২০২৬-১২-২৬)।
+  double readingFontSize = 19;
   String language = 'bn'; // নতুন user/first open: বাংলা default
   bool _settingsDirty = false;
   bool _settingsLoaded = false;
@@ -1300,6 +1304,9 @@ class Store extends ChangeNotifier {
     themeName = (j['theme'] ?? themeName).toString();
     fontScale =
         ((j['fontScale'] as num?)?.toDouble() ?? fontScale).clamp(0.90, 1.65);
+    readingFontSize =
+        ((j['readingFontSize'] as num?)?.toDouble() ?? readingFontSize)
+            .clamp(15, 28);
     language = (j['language'] ?? language).toString() == 'en' ? 'en' : 'bn';
     watermarkEnabled = j['watermark'] != false;
     answerKeyBoardName = j['answerKeyBoardName'] != false;
@@ -1344,6 +1351,9 @@ class Store extends ChangeNotifier {
         themeName = (j['theme'] ?? themeName).toString();
         fontScale = ((j['fontScale'] as num?)?.toDouble() ?? fontScale)
             .clamp(0.90, 1.65);
+        readingFontSize =
+            ((j['readingFontSize'] as num?)?.toDouble() ?? readingFontSize)
+                .clamp(15, 28);
         language = (j['language'] ?? language).toString() == 'en' ? 'en' : 'bn';
         watermarkEnabled = j['watermark'] != false;
         answerKeyBoardName = j['answerKeyBoardName'] != false;
@@ -1356,6 +1366,11 @@ class Store extends ChangeNotifier {
       if (theme != null && theme.isNotEmpty) themeName = theme;
       final double? font = prefs.getDouble('examelia_font_v1');
       if (font != null) fontScale = font.clamp(0.90, 1.65);
+      final double? readingFont =
+          prefs.getDouble('examelia_reading_font_v1');
+      if (readingFont != null) {
+        readingFontSize = readingFont.clamp(15, 28);
+      }
       final bool? wm = prefs.getBool('examelia_watermark_v1');
       if (wm != null) watermarkEnabled = wm;
       final bool? akb = prefs.getBool('examelia_answer_key_board_v1');
@@ -1389,6 +1404,7 @@ class Store extends ChangeNotifier {
           'theme': themeName,
           'fontScale': fontScale,
           'fontScaleVersion': 4,
+          'readingFontSize': readingFontSize,
           'language': language,
           'watermark': watermarkEnabled,
           'answerKeyBoardName': answerKeyBoardName,
@@ -2098,6 +2114,9 @@ class Store extends ChangeNotifier {
         }
         fontMigrated = fontVersion < 4;
         if (!_settingsDirty && !_settingsLoaded) {
+          readingFontSize =
+              ((j['readingFontSize'] as num?)?.toDouble() ?? readingFontSize)
+                  .clamp(15, 28);
           language = (j['language'] ?? 'bn').toString() == 'en' ? 'en' : 'bn';
           watermarkEnabled = j['watermark'] != false;
           answerKeyBoardName = j['answerKeyBoardName'] != false;
@@ -2703,6 +2722,7 @@ class Store extends ChangeNotifier {
         await prefs.setString('examelia_language_v1', language);
         await prefs.setString('examelia_theme_v1', themeName);
         await prefs.setDouble('examelia_font_v1', fontScale);
+        await prefs.setDouble('examelia_reading_font_v1', readingFontSize);
         await prefs.setBool('examelia_watermark_v1', watermarkEnabled);
         await prefs.setBool('examelia_answer_key_board_v1', answerKeyBoardName);
         await prefs.setBool('examelia_omr_in_paper_v1', omrInPaper);
@@ -2713,6 +2733,7 @@ class Store extends ChangeNotifier {
             'theme': themeName,
             'fontScale': fontScale,
             'fontScaleVersion': 4,
+            'readingFontSize': readingFontSize,
             'language': language,
             'watermark': watermarkEnabled,
             'answerKeyBoardName': answerKeyBoardName,
@@ -2782,6 +2803,12 @@ class Store extends ChangeNotifier {
   Future<void> setFontScale(double scale) async {
     fontScale = scale.clamp(0.90, 1.65);
     _appearanceChanged();
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setReadingFontSize(double size) async {
+    readingFontSize = size.clamp(15, 28);
     notifyListeners();
     await _saveSettings();
   }

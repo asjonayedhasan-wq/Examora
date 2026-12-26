@@ -213,3 +213,78 @@ bool downloadBytesWeb(List<int> bytes, String filename) {
     return false;
   }
 }
+
+extension type _MetaElement(JSObject _) implements JSObject {
+  external void setAttribute(String name, String value);
+}
+
+extension type _HeadElement(JSObject _) implements JSObject {
+  external void appendChild(_MetaElement el);
+}
+
+extension type _ZoomDocument(JSObject _) implements JSObject {
+  external _MetaElement? querySelector(String selector);
+  external _MetaElement createElement(String tag);
+  external _HeadElement get head;
+  @JS('addEventListener')
+  external void addEventListenerWithOptions(
+      String type, JSFunction cb, JSObject options);
+}
+
+@JS('document')
+external _ZoomDocument get _zoomDocument;
+
+extension type _TouchList(JSObject _) implements JSObject {
+  external int get length;
+}
+
+extension type _TouchEvent(JSObject _) implements JSObject {
+  external _TouchList get touches;
+  external void preventDefault();
+}
+
+bool _pinchLockListenersAdded = false;
+
+/// Browser-এর নিজের pinch zoom বন্ধ (akter, ২০২৬-১২-২৬):
+/// browser zoom হলে পুরো page টেনে যেকোনো দিকে সরানো
+/// যেত (pan drift)। Zoom বন্ধ নয় — app-এর নিজের
+/// centre-anchored pinch zoom চলবে,
+/// content মাঝখানেই থাকে, ratio একই। Desktop Ctrl+/-
+/// browser zoom আগের মতোই, centre zoom সেটাকে
+/// মাঝখানে রাখে।
+void lockBrowserPinchZoom() {
+  try {
+    const String content =
+        'width=device-width, initial-scale=1.0, maximum-scale=1.0, '
+        'user-scalable=no, viewport-fit=cover';
+    _MetaElement? meta =
+        _zoomDocument.querySelector('meta[name="viewport"]');
+    if (meta == null) {
+      meta = _zoomDocument.createElement('meta')
+        ..setAttribute('name', 'viewport');
+      _zoomDocument.head.appendChild(meta);
+    }
+    meta.setAttribute('content', content);
+    if (_pinchLockListenersAdded) return;
+    _pinchLockListenersAdded = true;
+    final JSObject nonPassive =
+        <String, bool>{'passive': false}.jsify()! as JSObject;
+    // Android Chrome: দুই আঙুলের touchmove-এ browser pinch
+    // zoom শুরু হয় — সেটা থামালে Flutter pointer event দিয়ে
+    // app-এর pinch zoom ঠিকই চলবে।
+    _zoomDocument.addEventListenerWithOptions(
+      'touchmove',
+      ((JSObject e) {
+        final _TouchEvent event = _TouchEvent(e);
+        if (event.touches.length > 1) event.preventDefault();
+      }).toJS,
+      nonPassive,
+    );
+    // iOS Safari pinch: gesturestart থামানো।
+    _zoomDocument.addEventListenerWithOptions(
+      'gesturestart',
+      ((JSObject e) => _TouchEvent(e).preventDefault()).toJS,
+      nonPassive,
+    );
+  } catch (_) {}
+}

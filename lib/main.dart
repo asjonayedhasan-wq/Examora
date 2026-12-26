@@ -49,6 +49,14 @@ Future<void> main() async {
       } catch (_) {}
     }(),
   ]);
+  if (kIsWeb) {
+    // Browser pinch zoom বন্ধ, app-এর centre-anchored pinch
+    // zoom চালু (WebZoomCentre) — zoom হবে, pan drift নয়।
+    lockBrowserPinchZoom();
+    // Workflow-এর viewport-unlock observer 15s থাকে; তার
+    // পরে আরেকবার lock, যাতে ওটা ফিরিয়ে না দেয়।
+    Timer(const Duration(seconds: 16), lockBrowserPinchZoom);
+  }
   runApp(const ExameliaApp());
   unawaited(_boot());
   // Download queue: মাঝপথে থামা download নিজে resume
@@ -244,7 +252,7 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               data: mq.copyWith(
                 textScaler: TextScaler.linear(Store.instance.fontScale),
               ),
-              child: _WebZoomCentre(
+              child: WebZoomCentre(
                 background: pal.bg,
                 child: child ?? const SizedBox.shrink(),
               ),
@@ -317,21 +325,95 @@ Size webZoomContentSize({required Size base, required Size viewport}) {
   return Size(base.width * scale, base.height * scale);
 }
 
-class _WebZoomCentre extends StatefulWidget {
-  const _WebZoomCentre({required this.background, required this.child});
-  final Color background;
-  final Widget child;
-  @override
-  State<_WebZoomCentre> createState() => _WebZoomCentreState();
+/// Pinch zoom-এর scale: শুরুর scale × দূরত্বের অনুপাত,
+/// 0.5–3.0-এ আটকানো। Translation কখনোই নয় — content
+/// সবসময় মাঝখানে, ratio একই (akter, ২০২৬-১২-২৬:
+/// zoom চলবে, কিন্তু টেনে কোণায় সরানো যাবে না)।
+double webPinchScale({
+  required double startScale,
+  required double startDistance,
+  required double currentDistance,
+}) {
+  if (startDistance <= 0 || currentDistance <= 0) return startScale;
+  return (startScale * currentDistance / startDistance).clamp(0.5, 3.0);
 }
 
-class _WebZoomCentreState extends State<_WebZoomCentre> {
+class WebZoomCentre extends StatefulWidget {
+  const WebZoomCentre({
+    super.key,
+    required this.background,
+    required this.child,
+    this.enabled = kIsWeb,
+  });
+  final Color background;
+  final Widget child;
+  final bool enabled;
+  @override
+  State<WebZoomCentre> createState() => WebZoomCentreState();
+}
+
+class WebZoomCentreState extends State<WebZoomCentre> {
   Size? _baseSize;
   double? _baseRatio;
 
+  // Pinch zoom (web): দুই আঙুলের দূরত্বেই শুধু scale বদলায়,
+  // centre anchor — pan/translation একদম নেই, এক আঙুলের
+  // drag-এ zoom সরে না (list scroll আগের মতোই)। Browser-এর
+  // নিজের pinch zoom বন্ধ (lockBrowserPinchZoom), তাই zoom
+  // হলেও content মাঝখান ছেড়ে কোথাও যায় না। Scale
+  // ValueNotifier-এ: pinch-এর প্রতি move-এ পুরো app rebuild
+  // নয়, শুধু Transform বদলায় — hang হবে না।
+  final ValueNotifier<double> _pinchScale = ValueNotifier<double>(1);
+  final Map<int, Offset> _pointers = <int, Offset>{};
+  double _pinchStartDistance = 0;
+  double _pinchStartScale = 1;
+
+  @override
+  void dispose() {
+    _pinchScale.dispose();
+    super.dispose();
+  }
+
+  double get _pointerDistance {
+    final List<Offset> pts = _pointers.values.toList();
+    if (pts.length < 2) return 0;
+    return (pts[0] - pts[1]).distance;
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    _pointers[e.pointer] = e.position;
+    if (_pointers.length == 2) {
+      _pinchStartDistance = _pointerDistance;
+      _pinchStartScale = _pinchScale.value;
+    }
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (!_pointers.containsKey(e.pointer)) return;
+    _pointers[e.pointer] = e.position;
+    if (_pointers.length != 2 || _pinchStartDistance <= 0) return;
+    final double next = webPinchScale(
+      startScale: _pinchStartScale,
+      startDistance: _pinchStartDistance,
+      currentDistance: _pointerDistance,
+    );
+    if ((next - _pinchScale.value).abs() > 0.001) {
+      _pinchScale.value = next;
+    }
+  }
+
+  void _onPointerEnd(PointerEvent e) {
+    _pointers.remove(e.pointer);
+    if (_pointers.length < 2) _pinchStartDistance = 0;
+    // প্রায় 1-এ ফিরলে হুবহু 1 — সামান্য বড়/ছোট আটকে নয়।
+    if (_pointers.isEmpty && (_pinchScale.value - 1).abs() < 0.02) {
+      _pinchScale.value = 1;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!kIsWeb) return widget.child;
+    if (!widget.enabled) return widget.child;
     final MediaQueryData mq = MediaQuery.of(context);
     final double ratio = mq.devicePixelRatio;
     if (mq.size.width <= 0 || mq.size.height <= 0 || ratio <= 0) {
@@ -348,15 +430,36 @@ class _WebZoomCentreState extends State<_WebZoomCentre> {
     }
     final Size content =
         webZoomContentSize(base: _baseSize!, viewport: mq.size);
+    final Widget centred = Center(
+      child: MediaQuery(
+        data: mq.copyWith(size: content),
+        child: SizedBox(
+          width: content.width,
+          height: content.height,
+          child: widget.child,
+        ),
+      ),
+    );
     return ColoredBox(
       color: widget.background,
-      child: Center(
-        child: MediaQuery(
-          data: mq.copyWith(size: content),
-          child: SizedBox(
-            width: content.width,
-            height: content.height,
-            child: widget.child,
+      child: ClipRect(
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerEnd,
+          onPointerCancel: _onPointerEnd,
+          child: ValueListenableBuilder<double>(
+            valueListenable: _pinchScale,
+            // child subtree একবারই তৈরি; pinch-এ শুধু
+            // Transform.scale (centre anchor, translation 0)।
+            child: centred,
+            builder: (BuildContext context, double scale, Widget? child) =>
+                Transform.scale(
+              scale: scale,
+              alignment: Alignment.center,
+              child: child,
+            ),
           ),
         ),
       ),

@@ -843,7 +843,7 @@ double paperQuestionHeight(Question q, PaperFormat f,
   if (showAnswer && q.answer.isNotEmpty) {
     h += 6 +
         paperAnswerTextHeight(
-            '${tr('উত্তর', 'Answer')}: ${q.answer}', f, colW - 34);
+            '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}', f, colW - 34);
   }
   // নিচের ফাঁক (widget-এ bottom padding 10) + সামান্য safety।
   // Math widget এখন আসল মাপে মাপা হয় বলে আগের ৯% বাড়তি
@@ -1024,7 +1024,8 @@ String paperStemKeepMarks(Question q) {
 
 Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
-  final List<String> letters = optionLetters();
+  // Paper-এও অপশনের অক্ষর বিষয়ের ভাষায়, UI ভাষায় নয়।
+  final List<String> letters = optionLettersForSubject(q.subject);
   final double optW = paperOptionWidthFor(q.options, f);
   final TextStyle stemStyle = paperStemStyle(f);
   final TextStyle marksStyle = TextStyle(
@@ -1166,7 +1167,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
             child: MathText(
                 q.answer.isEmpty
                     ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
-                    : '${tr('উত্তর', 'Answer')}: ${q.answer}',
+                    : '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
                 style: paperAnswerStyleFor(q.answer, f),
                 textAlign: TextAlign.justify,
                 exactStyle: true,
@@ -1611,7 +1612,7 @@ List<PaperBlock> paperQuestionBlocks(
         q: q,
         text: q.answer.isEmpty
             ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
-            : formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${q.answer}'),
+            : formatAnswerSteps('${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}'),
         groupKey: groupKey));
   }
   if (out.isNotEmpty) {
@@ -1917,7 +1918,7 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
           runSpacing: 4,
           children: List<Widget>.generate(b.optionCount, (int j) {
             final int idx = b.optionStart + j;
-            final List<String> letters = optionLetters();
+            final List<String> letters = optionLettersForSubject(b.q.subject);
             return SizedBox(
               width: paperOptionWidthFor(b.q.options, f),
               child: paperOptionWidget(

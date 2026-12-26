@@ -26,6 +26,9 @@ String? englishSamplePaper(int classNo, String subject) {
         : null;
   }
   if (!const <int>[6, 7, 8, 9, 11].contains(c)) return null;
+  // শুধু English বিষয়েই — বাংলা ১ম পত্রে '১ম' দেখে English
+  // card আসবে না (বাংলার নিজের card আছে)।
+  if (!s.contains('english') && !subject.contains('ইংরেজি')) return null;
   if (s.contains('1st') || s.contains('first') || subject.contains('১ম')) {
     return '1st';
   }
@@ -37,6 +40,33 @@ String? englishSamplePaper(int classNo, String subject) {
 
 String englishSamplePackPath(int classNo, String paper) =>
     'samples/${normalizeClassNo(classNo)}/english-$paper-paper.json';
+
+/// HSC বাংলা ১ম/২য় পত্রেরও একই Marks + Sample screen
+/// (akter, ২০২৬-১২-২৬): ১ম-এরটা ১ম-এ, ২য়-এরটা ২য়-এ।
+/// শুধু HSC — অন্য class-এ এই card আসবে না।
+String? banglaSamplePaper(int classNo, String subject) {
+  if (normalizeClassNo(classNo) != 11) return null;
+  final String s = subject.trim();
+  if (!s.startsWith('বাংলা')) return null;
+  if (s.contains('১ম') || s.toLowerCase().contains('1st')) return '1st';
+  if (s.contains('২য়') || s.toLowerCase().contains('2nd')) return '2nd';
+  return null;
+}
+
+/// কোন বিষয়ের sample: 'english' / 'bangla' / null।
+String? sampleKindFor(int classNo, String subject) =>
+    englishSamplePaper(classNo, subject) != null
+        ? 'english'
+        : banglaSamplePaper(classNo, subject) != null
+            ? 'bangla'
+            : null;
+
+String? samplePaperFor(int classNo, String subject) =>
+    englishSamplePaper(classNo, subject) ??
+    banglaSamplePaper(classNo, subject);
+
+String samplePackPath(String kind, int classNo, String paper) =>
+    'samples/${normalizeClassNo(classNo)}/$kind-$paper-paper.json';
 
 typedef SampleMarkRow = ({String q, String item, String section, int marks});
 
@@ -145,6 +175,46 @@ List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
   ];
 }
 
+/// HSC বাংলা মানবণ্টন (যাচাই করা: একাধিক প্রকাশিত
+/// মানবণ্টন মিলিয়ে, ২০২৬-১২-২৬): ১ম পত্র সৃজনশীল ৭০
+/// (১১টি থেকে ৭টি: গদ্য কমপক্ষে ২, পদ্য কমপক্ষে ২,
+/// উপন্যাস কমপক্ষে ১, নাটক কমপক্ষে ১, বাকি ১টি যেকোনো
+/// বিভাগ থেকে; প্রতিটি ১০ = ক১+খ২+গ৩+ঘ৪) + বহুনির্বাচনি
+/// ৩০ (গদ্য ১২, পদ্য ১২, উপন্যাস ৩, নাটক ৩)।
+/// ২য় পত্র ব্যাকরণ ৩০ (৬×৫) + নির্মিতি ৭০ (৫×১০ +
+/// প্রবন্ধ ২০), বহুনির্বাচনি নেই।
+List<SampleMarkRow> banglaSampleMarks(String paper) {
+  if (paper == '1st') {
+    return const <SampleMarkRow>[
+      (q: 'ক বিভাগ', item: 'গদ্য · সৃজনশীল ৪টি থেকে কমপক্ষে ২টি (২×১০)', section: 'সৃজনশীল', marks: 20),
+      (q: 'খ বিভাগ', item: 'পদ্য · সৃজনশীল ৩টি থেকে কমপক্ষে ২টি (২×১০)', section: 'সৃজনশীল', marks: 20),
+      (q: 'গ বিভাগ', item: 'উপন্যাস (লালসালু) · ২টি থেকে কমপক্ষে ১টি (১×১০)', section: 'সৃজনশীল', marks: 10),
+      (q: 'ঘ বিভাগ', item: 'নাটক (সিরাজউদ্দৌলা) · ২টি থেকে কমপক্ষে ১টি (১×১০)', section: 'সৃজনশীল', marks: 10),
+      (q: 'বাকি ১টি', item: 'সৃজনশীল যেকোনো বিভাগ থেকে (১×১০)', section: 'সৃজনশীল', marks: 10),
+      (q: 'বহুনির্বাচনি', item: 'MCQ ৩০টি · গদ্য ১২ + পদ্য ১২ + উপন্যাস ৩ + নাটক ৩ (৩০×১)', section: 'বহুনির্বাচনি', marks: 30),
+    ];
+  }
+  return const <SampleMarkRow>[
+    (q: '১', item: 'বাংলা উচ্চারণের নিয়ম / শুদ্ধ উচ্চারণ', section: 'ব্যাকরণ', marks: 5),
+    (q: '২', item: 'বাংলা বানানের নিয়ম / শুদ্ধ বানান', section: 'ব্যাকরণ', marks: 5),
+    (q: '৩', item: 'ব্যাকরণিক শব্দশ্রেণি', section: 'ব্যাকরণ', marks: 5),
+    (q: '৪', item: 'বাংলা শব্দগঠন (উপসর্গ, প্রত্যয়, সমাস)', section: 'ব্যাকরণ', marks: 5),
+    (q: '৫', item: 'বাক্যতত্ত্ব / বাক্য রূপান্তর', section: 'ব্যাকরণ', marks: 5),
+    (q: '৬', item: 'বাংলা ভাষার অপপ্রয়োগ ও শুদ্ধ প্রয়োগ', section: 'ব্যাকরণ', marks: 5),
+    (q: '৭', item: 'পারিভাষিক শব্দ / বঙ্গানুবাদ', section: 'নির্মিতি', marks: 10),
+    (q: '৮', item: 'দিনলিপি/অভিজ্ঞতা বর্ণনা অথবা ভাষণ/প্রতিবেদন', section: 'নির্মিতি', marks: 10),
+    (q: '৯', item: 'ই-মেইল/খুদেবার্তা অথবা পত্র/আবেদনপত্র', section: 'নির্মিতি', marks: 10),
+    (q: '১০', item: 'সারাংশ/সারমর্ম অথবা ভাবসম্প্রসারণ', section: 'নির্মিতি', marks: 10),
+    (q: '১১', item: 'সংলাপ অথবা খুদে গল্প', section: 'নির্মিতি', marks: 10),
+    (q: '১২', item: 'প্রবন্ধ রচনা', section: 'নির্মিতি', marks: 20),
+  ];
+}
+
+List<SampleMarkRow> sampleMarksFor(String kind, int classNo, String paper) =>
+    kind == 'bangla'
+        ? banglaSampleMarks(paper)
+        : englishSampleMarks(classNo, paper);
+
 /// Subject screen-এর ওপরে ছোট entry card। Tap ছাড়া
 /// কিছুই load হয় না।
 class EnglishSampleEntryCard extends StatelessWidget {
@@ -158,19 +228,24 @@ class EnglishSampleEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String? paper = englishSamplePaper(classNo, subject);
-    if (paper == null) return const SizedBox.shrink();
-    final String paperLabel = paper == 'admission'
-        ? 'Admission English'
-        : 'English ${paper == '1st' ? '1st' : '2nd'} Paper';
+    final String? kind = sampleKindFor(classNo, subject);
+    final String? paper = samplePaperFor(classNo, subject);
+    if (kind == null || paper == null) return const SizedBox.shrink();
+    final String paperLabel = kind == 'bangla'
+        ? 'বাংলা ${paper == '1st' ? '১ম' : '২য়'} পত্র'
+        : paper == 'admission'
+            ? 'Admission English'
+            : 'English ${paper == '1st' ? '1st' : '2nd'} Paper';
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
         dense: true,
         leading: Icon(Icons.assignment_outlined, color: kPrimary),
         title: Text(
-          tr('Marks Distribution + Sample Question',
-              'Marks Distribution + Sample Question'),
+          kind == 'bangla'
+              ? tr('নম্বর বণ্টন + নমুনা প্রশ্ন',
+                  'Marks Distribution + Sample Question')
+              : 'Marks Distribution + Sample Question',
           style: TextStyle(
               fontWeight: FontWeight.w900, color: kInk, fontSize: 15),
         ),
@@ -180,7 +255,10 @@ class EnglishSampleEntryCard extends StatelessWidget {
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => EnglishSampleScreen(
-                classNo: classNo, subject: subject, paper: paper),
+                classNo: classNo,
+                subject: subject,
+                paper: paper,
+                kind: kind),
           ),
         ),
       ),
@@ -194,10 +272,12 @@ class EnglishSampleScreen extends StatefulWidget {
     required this.classNo,
     required this.subject,
     required this.paper,
+    this.kind = 'english',
   });
   final int classNo;
   final String subject;
   final String paper;
+  final String kind; // 'english' / 'bangla'
   @override
   State<EnglishSampleScreen> createState() => _EnglishSampleScreenState();
 }
@@ -218,7 +298,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
     // শুধু এই screen খুললেই একটা ছোট pack download।
     try {
       final String path =
-          englishSamplePackPath(widget.classNo, widget.paper);
+          samplePackPath(widget.kind, widget.classNo, widget.paper);
       final http.Response r = await http.get(
         Uri.parse(
             '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path'),
@@ -243,12 +323,15 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool bangla = widget.kind == 'bangla';
     final List<SampleMarkRow> rows =
-        englishSampleMarks(widget.classNo, widget.paper);
+        sampleMarksFor(widget.kind, widget.classNo, widget.paper);
     final int total = rows.fold<int>(0, (int a, SampleMarkRow r) => a + r.marks);
-    final String paperLabel = widget.paper == 'admission'
-        ? 'Admission English'
-        : 'English ${widget.paper == '1st' ? '1st' : '2nd'} Paper';
+    final String paperLabel = bangla
+        ? 'বাংলা ${widget.paper == '1st' ? '১ম' : '২য়'} পত্র'
+        : widget.paper == 'admission'
+            ? 'Admission English'
+            : 'English ${widget.paper == '1st' ? '1st' : '2nd'} Paper';
     // শান্ত রঙিন section রঙ — section বদলালেই রঙ বদলায়।
     final List<Color> sectionColors = <Color>[
       kSoft,
@@ -273,7 +356,9 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
             children: <Widget>[
               Text(
-                tr('Marks Distribution', 'Marks Distribution'),
+                bangla
+                    ? tr('নম্বর বণ্টন', 'Marks Distribution')
+                    : 'Marks Distribution',
                 style: TextStyle(
                     color: kPrimary,
                     fontSize: 18,
@@ -293,9 +378,10 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                     TableRow(
                       decoration: BoxDecoration(color: kPrimary),
                       children: <Widget>[
-                        _cell('Question No', header: true),
-                        _cell('Item', header: true),
-                        _cell(tr('Marks', 'Marks'), header: true),
+                        _cell(bangla ? 'প্রশ্ন নং' : 'Question No',
+                            header: true),
+                        _cell(bangla ? 'বিষয়' : 'Item', header: true),
+                        _cell(bangla ? 'নম্বর' : 'Marks', header: true),
                       ],
                     ),
                     for (final SampleMarkRow r in rows)
@@ -304,7 +390,9 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                             BoxDecoration(color: colorOf[r.section]),
                         children: <Widget>[
                           _cell(r.q, bold: true, center: true),
-                          _cell('${r.section} · ${r.item}'),
+                          // বাংলা table-এ তিন কলামই মাঝখানে।
+                          _cell(bangla ? r.item : '${r.section} · ${r.item}',
+                              center: bangla),
                           _cell(r.marks == 0 ? '—' : '${r.marks}',
                               bold: true, center: true),
                         ],
@@ -314,7 +402,8 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                         decoration: BoxDecoration(color: kAmberSoft),
                         children: <Widget>[
                           _cell('', bold: true),
-                          _cell(tr('মোট', 'Total'), bold: true),
+                          _cell(tr('মোট', 'Total'),
+                              bold: true, center: bangla),
                           _cell('$total', bold: true, center: true),
                         ],
                       ),
@@ -323,7 +412,11 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
               ),
               const SizedBox(height: 18),
               Text(
-                (widget.classNo == 9 || widget.classNo == 11) ? 'Board Question 2026' : 'Sample Question',
+                bangla
+                    ? tr('বোর্ড প্রশ্ন', 'Board Question')
+                    : (widget.classNo == 9 || widget.classNo == 11)
+                        ? 'Board Question 2026'
+                        : 'Sample Question',
                 style: TextStyle(
                     color: kPrimary,
                     fontSize: 18,

@@ -139,6 +139,11 @@ String grammarRulesPackPath(int classNo, String subject) =>
 String englishSamplePackPathFor(int classNo, String paper) =>
     'samples/${normalizeClassNo(classNo)}/english-$paper-paper.json';
 
+/// Sample pack path বিষয় অনুযায়ী: english / bangla আলাদা
+/// ফাইল, একটা আরেকটাকে overwrite করবে না।
+String samplePackPathFor(String kind, int classNo, String paper) =>
+    'samples/${normalizeClassNo(classNo)}/$kind-$paper-paper.json';
+
 /// CQ উত্তর pack (akter, ২০২৬-১২-২২): শুধু সৃজনশীলের পূর্ণ
 /// উত্তর file storage-এ, সেখান থেকে load হবে — database-এ
 /// space কম। MCQ উত্তর database-এই থাকে। সূত্রের একই public
@@ -6750,12 +6755,19 @@ cq = cq.eq('chapter', chapter);
         ...cqLines,
       ];
     }
-    // ── English Sample pack (Marks + Sample Question):
-    // type english_samples, packs[] প্রতি class+paper আলাদা
-    // samples/ path-এ। Merge OFF = replace। ──
+    // ── Sample pack (Marks + Sample Question): type
+    // english_samples / bangla_samples, packs[] প্রতি
+    // class+paper আলাদা samples/ path-এ। Pack-এ
+    // subject: 'bangla' থাকলে বাংলা path-এ যাবে, না
+    // থাকলে আগের মতোই English (backward compatible)।
+    // Merge OFF = replace। Login-এর সঙ্গে সম্পর্ক নেই,
+    // শুধু এই file-storage routing। ──
     if (decoded is Map &&
-        '${decoded['type'] ?? ''}'.trim().toLowerCase() ==
-            'english_samples') {
+        const <String>['english_samples', 'bangla_samples']
+            .contains('${decoded['type'] ?? ''}'.trim().toLowerCase())) {
+      final bool banglaPack =
+          '${decoded['type'] ?? ''}'.trim().toLowerCase() ==
+              'bangla_samples';
       final List<dynamic> packs =
           decoded['packs'] is List ? decoded['packs'] as List<dynamic> : <dynamic>[decoded];
       final List<String> sampleLines = <String>[];
@@ -6766,18 +6778,25 @@ cq = cq.eq('chapter', chapter);
                 int.tryParse('${raw['classNo']}') ??
                 0);
         final String paper = '${raw['paper'] ?? ''}'.trim().toLowerCase();
+        final String rawSubject =
+            '${raw['subject'] ?? ''}'.trim().toLowerCase();
+        final String kind =
+            (banglaPack || rawSubject == 'bangla' || rawSubject == 'বাংলা')
+                ? 'bangla'
+                : 'english';
         final String sampleText = '${raw['sampleText'] ?? ''}'.trim();
         if (c == 0 ||
             !const <String>['1st', '2nd', 'admission'].contains(paper) ||
             sampleText.isEmpty) {
           continue;
         }
-        final String path = englishSamplePackPathFor(c, paper);
+        final String path = samplePackPathFor(kind, c, paper);
         await _db.storage.from(formulasBucket).uploadBinary(
               path,
               Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
-                'type': 'english_sample',
+                'type': '${kind}_sample',
                 'classNo': c,
+                'subject': kind,
                 'paper': paper,
                 'title': '${raw['title'] ?? ''}',
                 'source': '${raw['source'] ?? ''}',
@@ -6789,11 +6808,11 @@ cq = cq.eq('chapter', chapter);
         sampleLines.add('$path ✓');
       }
       if (sampleLines.isEmpty) {
-        throw StateError('English Sample pack চেনা গেল না '
+        throw StateError('Sample pack চেনা গেল না '
             '(packs[]-এ classNo + paper + sampleText লাগবে)।');
       }
       return <String>[
-        'English Sample ${sampleLines.length}টা pack file storage-এ উঠেছে ✓',
+        'Sample ${sampleLines.length}টা pack file storage-এ উঠেছে ✓',
         ...sampleLines,
       ];
     }

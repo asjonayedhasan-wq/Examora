@@ -139,9 +139,60 @@ String boardShortName(String board) {
 String boardTitle(String board) => boardShortName(board);
 
 /// MCQ অপশনের অক্ষর: ক খ গ ঘ ঙ / a b c d e।
-List<String> optionLetters() => isEn
-    ? const <String>['a', 'b', 'c', 'd', 'e']
-    : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+/// UI ভাষা দিয়ে নয় — বিষয়ের ভাষা দিয়ে (akter,
+/// ২০২৬-১২-২৬): English বিষয়ে বাংলা UI-তেও a b c d,
+/// বাংলা বিষয়ে English UI-তেও ক খ গ ঘ। English Version
+/// বিষয় (Chemistry 1st Paper জাতীয়) a b c d; ICT বাংলা
+/// মাধ্যমের বই বলে ক খ গ ঘ (English Version নামটা লম্বা
+/// রূপে এলে a b c d)। বিষয় জানা না থাকলে (Live Exam-এর
+/// পুরনো data) প্রশ্নের লেখার ভাষা দেখে ঠিক হয়।
+bool subjectUsesEnglishOptionLetters(String? subject,
+    {String sampleText = ''}) {
+  final String s = canonicalSubject((subject ?? '').trim());
+  final String low = s.toLowerCase();
+  if (low == 'english' ||
+      low.startsWith('english ') ||
+      s == 'ইংরেজি' ||
+      s.startsWith('ইংরেজি ')) {
+    return true;
+  }
+  if (s.startsWith('বাংলা')) return false;
+  if (isEnglishVersionSubject(s)) return true;
+  if (s.isNotEmpty) {
+    if (s == 'ICT') return false;
+    final bool banglaScript = RegExp(r'[\u0980-\u09FF]').hasMatch(s);
+    if (!banglaScript && RegExp(r'[A-Za-z]').hasMatch(s)) return true;
+    return false;
+  }
+  if (sampleText.isNotEmpty) {
+    final int latin = RegExp(r'[A-Za-z]').allMatches(sampleText).length;
+    final int bangla =
+        RegExp(r'[\u0980-\u09FF]').allMatches(sampleText).length;
+    return latin > bangla;
+  }
+  return false;
+}
+
+List<String> optionLettersForSubject(String? subject,
+        {String sampleText = ''}) =>
+    subjectUsesEnglishOptionLetters(subject, sampleText: sampleText)
+        ? const <String>['a', 'b', 'c', 'd', 'e']
+        : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+
+/// উত্তর শুধু একটা অপশন-অক্ষর হলে (ক / b / গ. জাতীয়)
+/// বিষয়ের ভাষার অক্ষরে দেখায়; পুরো লেখা উত্তর অক্ষত থাকে।
+String displayOptionAnswer(String answer, String? subject) {
+  final String a = answer.trim();
+  final RegExpMatch? m =
+      RegExp(r'^([কখগঘঙa-eA-E])([.)]?)$').firstMatch(a);
+  if (m == null) return answer;
+  final String letter = m.group(1)!;
+  final int idx = 'কখগঘঙ'.contains(letter)
+      ? 'কখগঘঙ'.indexOf(letter)
+      : 'abcde'.indexOf(letter.toLowerCase());
+  if (idx < 0) return answer;
+  return '${optionLettersForSubject(subject)[idx]}${m.group(2)}';
+}
 
 const Map<String, String> _subjectEn = <String, String>{
   'বাংলা': 'Bangla',

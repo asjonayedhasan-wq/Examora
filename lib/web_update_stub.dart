@@ -11,3 +11,6 @@ void openDownloadUrl(String url) {}
 
 /// Non-web: PDF download browser দিয়ে হয় না।
 bool downloadBytesWeb(List<int> bytes, String filename) => false;
+
+/// Non-web: browser pinch zoom নেই।
+void lockBrowserPinchZoom() {}
