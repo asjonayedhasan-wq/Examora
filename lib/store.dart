@@ -64,8 +64,18 @@ bool questionMatchesSubject(Question q, int wantClassNo, String wantSubject) {
 /// জোড়া থাকলেও app/PDF-এ শুধু order দেখাবে।
 String rearrangeOrderOnly(String chapter, String stem, String answer) {
   final String c = chapter.toLowerCase();
+  final String st = stem.toLowerCase();
+  // Chapter ভুল থাকলেও (যেমন 'Letter'-এ rearrange প্রশ্ন)
+  // stem দেখে ধরা হবে; 'rearranging words' grammar নয়।
+  final bool stemSaysRearrange =
+      (st.contains('rearrange the following') ||
+              st.contains('re-arrange the following') ||
+              st.contains('put the following parts') ||
+              st.contains('sentences are jumbled')) &&
+          !st.contains('following words');
   final bool isRearrange =
-      (c.contains('rearrang') || c.contains('re-arrang')) &&
+      ((c.contains('rearrang') || c.contains('re-arrang')) ||
+              stemSaysRearrange) &&
           !c.contains('words');
   if (!isRearrange || answer.trim().isEmpty) return answer;
   final RegExp re = RegExp(
@@ -3364,6 +3374,14 @@ class Store extends ChangeNotifier {
   Map<String, int> chapterTaxonomyCounts(int classNo, String subject) =>
       _taxonomyCounts['${normalizeClassNo(classNo)}|$subject'] ??
       const <String, int>{};
+
+  /// Server taxonomy থেকে বিষয়ের মোট প্রশ্ন (Build 175:
+  /// relogin-এর পর local cache-এ ১টা প্রশ্ন থাকায় subject
+  /// tile-এ '১টি' দেখাত — আসল মোট taxonomy-তেই আছে)।
+  int subjectTaxonomyTotal(int classNo, String subject) =>
+      chapterTaxonomyCounts(classNo, subject)
+          .values
+          .fold<int>(0, (int a, int n) => a + n);
 
   Future<void> loadChapterTaxonomyCache() async {
     if (_taxonomyLoaded) return;

@@ -1281,7 +1281,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         controller: _code,
         focusNode: _codeFocus,
         label: tr('Code', 'Code'),
-        hint: tr('৬ সংখ্যার code', '6-digit code'),
+        hint: tr('৮ সংখ্যার code', '8-digit code'),
         icon: Icons.key_outlined,
         keyboardType: TextInputType.number,
         autofillHints: const <String>[AutofillHints.oneTimeCode],
@@ -1415,7 +1415,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     final String subtitle = _success
         ? tr('স্বাগতম Examelia-তে', 'Welcome to Examelia')
         : (_step == 1
-            ? tr('৬ সংখ্যার code পাঠানো হয়েছে:\n${_email.text.trim()}',
+            ? tr('৮ সংখ্যার code পাঠানো হয়েছে:\n${_email.text.trim()}',
                 'We sent a code to:\n${_email.text.trim()}')
             : (_step == 2
                 ? _email.text.trim()
@@ -1698,7 +1698,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           controller: _code,
           focusNode: _codeFocus,
           label: tr('Code', 'Code'),
-          hint: tr('৬ সংখ্যার code', '6-digit code'),
+          hint: tr('৮ সংখ্যার code', '8-digit code'),
           icon: Icons.key_outlined,
           keyboardType: TextInputType.number,
           autofillHints: const <String>[AutofillHints.oneTimeCode],
@@ -2052,7 +2052,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final AuthController auth = AuthController.instance;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('আমার Profile', 'My Profile'))),
+      appBar: AppBar(title: Text(tr('আমার Profile', 'My Profile')), actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(18),
         children: <Widget>[
@@ -2157,7 +2157,7 @@ class ProgressScreen extends StatelessWidget {
 
     return Scaffold(
       appBar:
-          AppBar(title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress'))),
+          AppBar(title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress')), actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2212,7 +2212,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
     final List<String> chapters = Store.instance.downloadedChapterKeys.toList()
       ..sort();
     return Scaffold(
-      appBar: AppBar(title: const Text('Offline download')),
+      appBar: AppBar(title: const Text('Offline download'), actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[

@@ -1220,14 +1220,18 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
       ]);
     }
     if (c == 7 || c == 8) {
-      return _grammar68Sections(const <EnglishTopic>[
-        EnglishTopic('Letter / Application / E-mail',
+      // আসল stored Q7/Q8 chapter নামই filter (audit
+      // 2026-12-26): 'Letter writing' দিলে textbook Unit
+      // chapter আসত, 'Developing Composition' দিলে Class 8-এ
+      // textbook chapter এসে Short Composition (Q8) বাদ পড়ত।
+      return _grammar68Sections(<EnglishTopic>[
+        const EnglishTopic('Letter / Application / E-mail',
             marks: 'Q7 · 8',
-            chapter: 'Letter writing',
+            chapter: 'Letter/Application/Email (Q7)',
             keywords: <String>['letter', 'application', 'e-mail', 'email']),
         EnglishTopic('Composition',
             marks: 'Q8 · 12',
-            chapter: 'Developing Composition',
+            chapter: c == 8 ? 'Short Composition (Q8)' : 'Composition (Q8)',
             keywords: <String>['composition']),
       ]);
     }
@@ -1460,7 +1464,7 @@ String _englishSectionHeading(String sectionTitle) {
 String englishSlotInstruction(String label, String chapter) {
   final String c = '$label $chapter'.toLowerCase();
   if (c.contains('information transfer')) {
-    return 'Read the following passage and complete the table with information from the passage.';
+    return 'Complete the table below with information from the passage.';
   }
   if (c.contains('flow chart')) {
     return 'Make a flow chart showing the information in the passage.';
@@ -1506,6 +1510,78 @@ String englishSlotInstruction(String label, String chapter) {
   }
   if (c.contains('answering')) {
     return 'Read the following passage and answer the following questions.';
+  }
+  if (c.contains('narration') || c.contains('reported speech') ||
+      c.contains('narrative')) {
+    return 'Change the following sentences into indirect speech.';
+  }
+  if (c.contains('tag question')) {
+    return 'Make tag questions of the following sentences.';
+  }
+  if (c.contains('connector')) {
+    return 'Use appropriate sentence connectors in the blank spaces of the following passage.';
+  }
+  if (c.contains('completing sentence')) {
+    return 'Complete the sentences using suitable clauses/phrases.';
+  }
+  if (c.contains('right form of verb')) {
+    return 'Read the text and fill in the gaps with the correct form of verbs as per subject and context.';
+  }
+  if (c.contains('punctuation') || c.contains('capitalization') ||
+      c.contains('capitalisation')) {
+    return 'Rewrite the following text correcting the errors in capitalization and punctuation.';
+  }
+  if (c.contains('suffix') || c.contains('prefix')) {
+    return 'Complete the text adding suffixes, prefixes or both with the root words given in the parentheses.';
+  }
+  if (c.contains('preposition')) {
+    return 'Complete the text with suitable prepositions.';
+  }
+  if (c.contains('synonym') || c.contains('antonym') ||
+      c.contains('vocabulary')) {
+    return 'Write the synonym or antonym of the following words as directed.';
+  }
+  if (c.contains('changing sentence') || c.contains('transformation')) {
+    return 'Change the following sentences as directed.';
+  }
+  if (c.contains('article')) {
+    return 'Fill in the blanks with suitable articles.';
+  }
+  if (c.contains('modifier')) {
+    return 'Use the modifiers as directed in the following sentences.';
+  }
+  if (c.contains('pronoun reference')) {
+    return 'Rewrite the following passage correcting the unclear pronoun references.';
+  }
+  if (c.contains('special phrase')) {
+    return 'Fill in the blanks with suitable words/phrases from the box.';
+  }
+  if (c.contains('dialogue')) {
+    return 'Write a dialogue on the following topic.';
+  }
+  if (c.contains('completing story') || c.contains('complete the story')) {
+    return 'Complete the following story.';
+  }
+  if (c.contains('paragraph')) {
+    return 'Write a paragraph on the following topic.';
+  }
+  if (c.contains('e-mail') || c.contains('email')) {
+    return 'Write an e-mail on the following topic.';
+  }
+  if (c.contains('graph') || c.contains('chart')) {
+    return 'Describe the following graph/chart.';
+  }
+  if (c.contains('theme')) {
+    return 'Write the theme of the following poem.';
+  }
+  if (c.contains('report')) {
+    return 'Write a report on the following topic.';
+  }
+  if (c.contains('letter') || c.contains('application')) {
+    return 'Write a letter/application on the following topic.';
+  }
+  if (c.contains('composition')) {
+    return 'Write a composition on the following topic.';
   }
   return '';
 }
@@ -1678,6 +1754,12 @@ EnglishPatternSlot? englishPatternSlotFor({
       s.chapter,
       s.label,
       ...s.keywords,
+      // পুরোনো stored chapter নাম (data retag-এর আগের
+      // cache/DB row): 'Completing a Story (Part C)' →
+      // Completing Story slot, 'Appreciating Short
+      // Story/Poem (Part C)' → Theme of Poem slot।
+      if (norm(s.label).contains('completingstory')) 'completing a story',
+      if (norm(s.label).contains('theme')) 'appreciating',
     ];
     for (final String name in names) {
       final String n = norm(name);
@@ -1714,14 +1796,42 @@ String normalizeEnglishStem(String stem,
   if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;
   String s = stem.trim();
   final String ch = chapter.toLowerCase();
+  // OCR-এ ভাঙা marks token instruction-এর শেষে থাকলে বাদ
+  // ('1x85', 'TxSe5', '05x10-5', '0.510»') — আসল
+  // '1×5=5' রূপ থাকে।
+  final List<String> headLines = s.split('\n');
+  if (headLines.isNotEmpty && headLines.length > 1) {
+    headLines[0] = headLines[0].replaceAllMapped(
+        RegExp(r'\s*[:\-]?\s*(?:\S*[x×]\S*\d\S*|0\.5\d+»?)\s*$',
+            caseSensitive: false),
+        (Match m) => m.group(0)!.contains('=') ? m.group(0)! : '');
+    s = headLines.join('\n');
+  }
   final String low = s.toLowerCase();
   // Paragraph sub-questions বাদ।
   if (ch.contains('paragraph') || low.contains('write a paragraph')) {
-    final RegExpMatch? m = RegExp(
-            r'\s*(?:by\s+)?(?:answering|answer|include[^.]*answers?\s+of)\s+the\s+following\s+questions?[^:]*[:.]?|\s*you should include[^.]*following questions?[^.]*\.?',
+    // 'Answer the following questions to write a paragraph
+    // on X' / 'By answering …, write a paragraph on X' —
+    // শুধু main প্রশ্নটাই থাকবে, topic হুবহু।
+    final RegExpMatch? writeAfter = RegExp(
+            r'(?:answering|answers?)\b[^:\n]*?\bquestions?\b[^:\n]*?\bwrite\s+a\s+paragraph\s+(?:on|about)\s+([^:\n]+)',
             caseSensitive: false)
         .firstMatch(s);
-    if (m != null) {
+    if (writeAfter != null &&
+        !low.startsWith('write a paragraph')) {
+      final String topic = writeAfter
+          .group(1)!
+          .split(RegExp(r'\.\s+\(?[a-j]\)\s'))
+          .first
+          .trim()
+          .replaceAll(RegExp(r'[.\s]+$'), '');
+      if (topic.isNotEmpty) return 'Write a paragraph on $topic.';
+    }
+    final RegExpMatch? m = RegExp(
+            r'\s*(?:by\s+|based\s+on\s+|on\s+the\s+basis\s+of\s+|in\s+the\s+light\s+of\s+|with\s+the\s+help\s+of\s+)?(?:the\s+|your\s+)?(?:answers?\s+to|answering|answers|answer|include[^.]*?answers?\s+(?:of|to))\s+the\s+(?:following\s+)+questions?[^:]*[:.]?|\s*you should include[^.]*following questions?[^.]*\.?',
+            caseSensitive: false)
+        .firstMatch(s);
+    if (m != null && m.start > 0) {
       s = s.substring(0, m.start).trim();
       if (!s.endsWith('.') && !s.endsWith('?')) s = '$s.';
       return s;
@@ -1733,7 +1843,7 @@ String normalizeEnglishStem(String stem,
             .hasMatch(lines.first.trim())) {
       final bool restAreQuestions = lines.skip(1).every((String l) =>
           l.trim().isEmpty ||
-          RegExp(r'^\s*(?:\(?[a-e]\)|[a-e][.)])\s+').hasMatch(l) ||
+          RegExp(r'^\s*(?:\(?[a-j]\)|[a-j][.)])\s+').hasMatch(l) ||
           l.trim().endsWith('?'));
       if (restAreQuestions) return lines.first.trim();
     }
@@ -1742,14 +1852,56 @@ String normalizeEnglishStem(String stem,
   // Rearranging item প্রতিটা লাইনে।
   if (ch.contains('rearrang') ||
       low.contains('rearrange the following') ||
-      low.contains('re-arrange the following')) {
-    // Instruction আলাদা লাইনে, তারপর (a) থেকে।
+      low.contains('re-arrange the following') ||
+      low.contains('put the following parts') ||
+      low.contains('sentences are jumbled')) {
+    // Instruction আলাদা লাইনে, তারপর (a)/(i) থেকে — roman
+    // label (i)–(x)-ও প্রতিটা আলাদা লাইনে।
     s = s.replaceAllMapped(
-        RegExp(r'\s+(?=\([a-l]\)\s)'), (Match m) => '\n');
+        RegExp(r'\s+(?=\((?:[a-l]|x|ix|viii|vii|vi|iv|v|iii|ii|i)\)\s)'),
+        (Match m) => '\n');
     // 'a. … b. …' রূপ (লাইনের শুরুতে না থাকলে)।
     s = s.replaceAllMapped(
         RegExp(r'\s+(?=[b-l][.)]\s+[A-Z])'), (Match m) => '\n');
     return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+  }
+  // OCR item label মেরামত (Tag Question ইত্যাদি): লাইনের
+  // শুরুতে (a) (b) তারপর (6) (@) (©) এলে sequence ধরে
+  // (c) (d) (e) — শুধু অক্ষর নয় এমন label বদলায়, আসল
+  // অক্ষর label কখনো বদলায় না। Matching/Substitution
+  // column label-এ হাত নয়।
+  if (!ch.contains('matching') && !ch.contains('substitution')) {
+    final List<String> lines = s.split('\n');
+    final RegExp labelRe =
+        RegExp(r'^\s*[+{\[]?\s*\(([^)]{1,3})\)\s*[,;]?\s*_?\s*');
+    final List<int> labelLines = <int>[
+      for (int i = 0; i < lines.length; i++)
+        if (labelRe.hasMatch(lines[i])) i,
+    ];
+    if (labelLines.length >= 3) {
+      final String first =
+          labelRe.firstMatch(lines[labelLines.first])!.group(1)!;
+      if (first == 'a') {
+        int expected = 0;
+        for (final int i in labelLines) {
+          final RegExpMatch m = labelRe.firstMatch(lines[i])!;
+          final String token = m.group(1)!;
+          final String want = String.fromCharCode(97 + expected);
+          if (token == want) {
+            expected++;
+          } else if (!RegExp(r'^[a-z]$').hasMatch(token)) {
+            lines[i] = lines[i].replaceFirst(labelRe, '($want) ');
+            expected++;
+          } else {
+            // আসল অক্ষর কিন্তু sequence-এর বাইরে: ছোঁয়া নয়,
+            // পরের প্রত্যাশা ওই অক্ষরের পর থেকে।
+            expected = token.codeUnitAt(0) - 96;
+          }
+          if (expected > 25) break;
+        }
+        s = lines.join('\n');
+      }
+    }
   }
   return s;
 }
@@ -1801,6 +1953,12 @@ String resolveEnglishTopicChapter(
   // দেখানোর জন্য) — কিন্তু DB-তে আসল লম্বা নাম থাকলে
   // ('Rearranging Sentences', 'Poems (Q.8)') সেটাই আগে,
   // নাহলে synthetic exact নাম server filter-এ মিলবে না।
+  // Q-marker-ওয়ালা আসল stored নাম ('Letter/Application/
+  // Email (Q7)') exact থাকলে সেটাই — prefix-এর ছোট/লম্বা
+  // অন্য chapter exact-কে হারাবে না।
+  if (exact != null && RegExp(r'\(Q\d+\)$').hasMatch(want)) {
+    return exact;
+  }
   if (prefix != null &&
       prefix.trim().toLowerCase() != want.toLowerCase()) {
     return prefix;
@@ -1824,7 +1982,12 @@ String resolveEnglishTopicChapter(
     if (wantNorm.contains('cloze') && !wantNorm.contains('without'))
       ...<String>['clozewith', 'gapfillingwith', 'withclues'],
     if (wantNorm.contains('poem')) ...<String>['poems', 'q8'],
-    if (wantNorm.contains('stor')) ...<String>['stories', 'q9'],
+    // শুধু SSC 'Stories' topic-ই Q9 alias পাবে —
+    // 'Completing Story' (HSC Q8) যেন Q9 E-mail-এ না যায়
+    // (আগে 'stor' মিললেই stories/q9 alias চলত)।
+    if (wantNorm == 'stories') ...<String>['stories', 'q9'],
+    if (wantNorm.contains('completing') && wantNorm.contains('story'))
+      ...<String>['completingastory', 'completingstory'],
   ].where((String a) => a.length >= 2).toList();
   String? aliasHit;
   for (final String ch in availableChapters) {

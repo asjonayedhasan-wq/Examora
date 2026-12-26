@@ -681,7 +681,9 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         out.add(SampleBlock('', bold: true, rows: <List<String>>[
           <String>[
             for (int c = 0; c < matching.columns.length; c++)
-              'Column ${'ABC'[c]}'
+              c < matching.headers.length
+                  ? matching.headers[c]
+                  : 'Column ${'ABC'[c]}'
           ],
           for (int r = 0; r < matching.columns.first.length; r++)
             <String>[

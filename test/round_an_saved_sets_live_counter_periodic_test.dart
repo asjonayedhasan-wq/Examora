@@ -305,8 +305,8 @@ void main() {
     });
   });
 
-  test('marker -an', () {
+  test('marker -ao', () {
     expect(File('lib/theme.dart').readAsStringSync(),
-        contains('build 2026.12.26-an'));
+        contains('build 2026.12.26-ao'));
   });
 }

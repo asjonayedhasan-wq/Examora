@@ -116,9 +116,14 @@ TextAlign mathTextAlignFor(String text,
 /// একটানা paragraph-এ উল্টাপাল্টা নয়। Paper height মাপও
 /// এই parser-ই ব্যবহার করে, তাই preview/PDF-এ কাটে না।
 class MatchingColumns {
-  const MatchingColumns(this.intro, this.columns);
+  const MatchingColumns(this.intro, this.columns,
+      {this.headers = const <String>[]});
   final String intro;
   final List<List<String>> columns;
+
+  /// Header নাম: Matching-এ Column A/B/C, Substitution
+  /// Column 1/2/3 রূপে Column 1/2/3-ই।
+  final List<String> headers;
 }
 
 const double matchingTableCellHPadding = 6;
@@ -128,7 +133,7 @@ const double matchingTableVerticalMargin = 6;
 final Map<int, MatchingColumns?> _matchingCache = <int, MatchingColumns?>{};
 
 MatchingColumns? parseMatchingColumns(String text) {
-  if (!RegExp(r'column\s*[-–—:]?\s*[abc]\b', caseSensitive: false)
+  if (!RegExp(r'columns?\s*[-–—:]?\s*[abc123]\b', caseSensitive: false)
       .hasMatch(text)) {
     return null;
   }
@@ -143,42 +148,113 @@ MatchingColumns? parseMatchingColumns(String text) {
 }
 
 MatchingColumns? _parseMatchingColumnsUncached(String text) {
-  // Heading-এর নানা রূপ (akter, build 171-এ টেবিল আসেনি):
-  // "Column A:", "Column-A", "Column: A", "Columns A",
+  // Heading শুধু লাইনের শুরুতে (akter, Build 175 live bug):
+  // instruction-এর "given in columns A, B and C to write…"
+  // বাক্যের ভেতরের 'columns A' heading নয় — আগে global
+  // replace সেটাকেও Column A heading বানিয়ে ", B and C…"
+  // stray লাইন রেখে পুরো parser null করে দিত, তাই SSC
+  // Matching 21টার বেশিরভাগই plain text দেখাত।
+  // রূপ: "Column A:", "Column-A", "Column: A", "Columns A",
   // এক লাইনে "Column A Column B Column C", heading-এর
-  // পরেই একই লাইনে item — সবই ধরা হয়। আগের parser শুধু
-  // আলাদা লাইনে "Column A" চাইত, তাই বোর্ড/guide-এর
-  // বাকি রূপগুলো একটানা লেখা হয়ে থাকত।
+  // পরেই একই লাইনে item, আর Substitution-এর
+  // "Column 1: item; item; …" (semicolon ধরে item)।
   final RegExp headingRe = RegExp(
-      r'columns?\s*[-–—:]?\s*([abc])\b\s*:?',
+      r'^\s*(?:\d{1,2}[.)]\s*)?columns?\s*[-–—:]?\s*([abc123])\b\s*([:\-–—])?\s*(.*)$',
       caseSensitive: false);
   final RegExp itemRe = RegExp(
       r'^\s*(\((?:[a-e]|i{1,3}|iv|v)\)|(?:[a-e]|i{1,3}|iv|v)[.)])\s*(.*)$');
-  // Heading গুলোকে নিজের লাইনে বসিয়ে স্বাভাবিক রূপে আনা।
-  String normalized = text.replaceAllMapped(headingRe, (Match m) {
-    return '\nColumn ${m.group(1)!.toUpperCase()}:\n';
-  });
-  // এক লাইনে পাশাপাশি row: "(a) ... (i) ... (i) ..." —
-  // marker-এর আগে newline বসালে row-major ধরা যায়।
-  final List<String> lines = normalized.split('\n');
-  final List<String> intro = <String>[];
-  final List<String> rawLines = lines
-      .map((String e) => e.trim())
-      .where((String e) => e.isNotEmpty)
-      .toList();
+  final RegExp multiHeadingRe = RegExp(
+      r'^\s*columns?\s*[-–—:]?\s*[abc123]\b(?:\s*[:\-–—])?(?:\s+columns?\s*[-–—:]?\s*[abc123]\b(?:\s*[:\-–—])?)+\s*$',
+      caseSensitive: false);
+  // পরের প্রশ্নের instruction টেবিলের ভেতরে ঢুকবে না
+  // (item 5-এ Matching-এর ভেতরে rearranging story ছিল)।
+  final RegExp nextQuestionRe = RegExp(
+      r'^\s*(?:\d{1,2}[.)]\s*)?(rearrange|re-arrange|put the following|write a|write an|answer the following|complete the|fill in the|read the following|match the parts|make five sentences|change the following)\b',
+      caseSensitive: false);
+
+  int headingIndex(String token) {
+    final String t = token.toLowerCase();
+    if (t == 'a' || t == '1') return 0;
+    if (t == 'b' || t == '2') return 1;
+    return 2;
+  }
+
+  bool isHeadingLine(String line) {
+    if (multiHeadingRe.hasMatch(line)) return true;
+    final RegExpMatch? m = headingRe.firstMatch(line);
+    if (m == null) return false;
+    final String rest = m.group(3)!.trim();
+    // Colon/dash থাকলে, লাইন ফাঁকা থাকলে, item/semicolon
+    // item শুরু হলে heading; নইলে বাক্যের অংশ।
+    return m.group(2) != null ||
+        rest.isEmpty ||
+        itemRe.hasMatch(rest) ||
+        rest.contains(';');
+  }
+
+  // Heading লাইনগুলোকে canonical "Column A:" লাইনে ভাঙা;
+  // heading-এর পরের item একই লাইনে থাকলে পরের লাইনে।
+  final List<String> lines = <String>[];
+  final List<String> headers = <String>[];
+  for (final String raw in text.split('\n')) {
+    final String line = raw.trim();
+    if (line.isEmpty) continue;
+    if (multiHeadingRe.hasMatch(line)) {
+      for (final RegExpMatch m in RegExp(
+              r'columns?\s*[-–—:]?\s*([abc123])\b',
+              caseSensitive: false)
+          .allMatches(line)) {
+        final int idx = headingIndex(m.group(1)!);
+        lines.add('Column ${'ABC'[idx]}:');
+        if (!headers.contains('Column ${'ABC'[idx]}')) {
+          headers.add('Column ${'ABC'[idx]}');
+        }
+      }
+      continue;
+    }
+    if (isHeadingLine(line)) {
+      final RegExpMatch m = headingRe.firstMatch(line)!;
+      final int idx = headingIndex(m.group(1)!);
+      final bool numeric = '123'.contains(m.group(1)!);
+      final String header =
+          numeric ? 'Column ${idx + 1}' : 'Column ${'ABC'[idx]}';
+      lines.add('$header:');
+      if (!headers.contains(header)) headers.add(header);
+      final String rest = m.group(3)!.trim();
+      if (rest.isNotEmpty) {
+        if (rest.contains(';') && !itemRe.hasMatch(rest)) {
+          // Substitution Column 1: item; item; item…
+          for (final String part in rest.split(';')) {
+            final String item = part.trim();
+            // Sentinel: label-ছাড়া হলেও নিজে একটা item,
+            // আগের item-এর সঙ্গে জুড়বে না।
+            if (item.isNotEmpty) lines.add('\u0001$item');
+          }
+        } else {
+          lines.add(rest);
+        }
+      }
+      continue;
+    }
+    lines.add(line);
+  }
   final RegExp headLineRe =
-      RegExp(r'^Column\s+([ABC]):$', caseSensitive: false);
+      RegExp(r'^Column\s+([ABC123]):$', caseSensitive: false);
   final int firstHeading =
-      rawLines.indexWhere((String e) => headLineRe.hasMatch(e));
+      lines.indexWhere((String e) => headLineRe.hasMatch(e));
   if (firstHeading < 0) return null;
   int hCount = 0;
-  while (firstHeading + hCount < rawLines.length &&
-      headLineRe.hasMatch(rawLines[firstHeading + hCount])) {
+  while (firstHeading + hCount < lines.length &&
+      headLineRe.hasMatch(lines[firstHeading + hCount])) {
     hCount++;
   }
   if (hCount >= 2) {
     // Sample/board রূপ: heading পরপর, তারপর row ধরে cell।
-    List<String> cells = rawLines.sublist(firstHeading + hCount);
+    List<String> cells = lines.sublist(firstHeading + hCount);
+    // পরের প্রশ্ন শুরু হলে টেবিল সেখানেই শেষ।
+    final int tailAt = cells.indexWhere((String e) =>
+        nextQuestionRe.hasMatch(e) && !itemRe.hasMatch(e));
+    if (tailAt >= 0) cells = cells.sublist(0, tailAt);
     // পাশাপাশি row এক লাইনে থাকলে marker ধরে ভাঙা।
     if (cells.length < hCount * 3) {
       final List<String> split = <String>[];
@@ -210,7 +286,8 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
         cols[i % hCount].add(cells[i]);
       }
       return MatchingColumns(
-          rawLines.sublist(0, firstHeading).join('\n').trim(), cols);
+          lines.sublist(0, firstHeading).join('\n').trim(), cols,
+          headers: headers);
     }
   }
   // Column-major রূপ: Column A-এর নিচে তার item, তারপর
@@ -218,11 +295,12 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
   // (খালি cell দিয়ে পূরণ) — আগে সমান না হলে পুরো
   // টেবিলই বাদ যেত।
   final List<List<String>> columns = <List<String>>[];
+  final List<String> intro = <String>[];
   List<String>? current;
   for (final String raw in lines) {
     final RegExpMatch? h = headLineRe.firstMatch(raw.trim());
     if (h != null) {
-      final int idx = 'ABC'.indexOf(h.group(1)!.toUpperCase());
+      final int idx = headingIndex(h.group(1)!);
       if (idx != columns.length) return null;
       current = <String>[];
       columns.add(current);
@@ -232,13 +310,27 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       intro.add(raw);
       continue;
     }
+    // পরের প্রশ্নের instruction/গল্প টেবিলে নয়।
+    if (current.length >= 3 &&
+        nextQuestionRe.hasMatch(raw) &&
+        !itemRe.hasMatch(raw)) {
+      break;
+    }
+    // শুধু চিহ্ন/OCR আবর্জনা লাইন বাদ।
+    if (!RegExp(r'[A-Za-z\u0980-\u09FF0-9]').hasMatch(raw)) continue;
+    if (raw.startsWith('\u0001')) {
+      current.add(raw.substring(1).trim());
+      continue;
+    }
     final RegExpMatch? item = itemRe.firstMatch(raw);
     if (item != null) {
       current.add('${item.group(1)} ${item.group(2)!.trim()}'.trim());
     } else if (raw.trim().isNotEmpty && current.isNotEmpty) {
       current[current.length - 1] = '${current.last} ${raw.trim()}'.trim();
     } else if (raw.trim().isNotEmpty) {
-      return null;
+      // Heading-এর ঠিক পরে label-ছাড়া item (Substitution
+      // Column 1/2/3 semicolon রূপ) — নিজেই একটা item।
+      current.add(raw.trim());
     }
   }
   if (columns.length < 2 || columns.length > 3) return null;
@@ -252,9 +344,9 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       c.add('');
     }
   }
-  return MatchingColumns(intro.join('\n').trim(), columns);
+  return MatchingColumns(intro.join('\n').trim(), columns,
+      headers: headers);
 }
-
 
 
 /// Substitution Table / Matching / Information Transfer-এর
@@ -330,7 +422,7 @@ PipeTable? parsePipeTable(String text) {
     if (ok && semiRows.length >= 2) {
       final int cols = semiRows.first.length;
       if (cols >= 2 &&
-          cols <= 6 &&
+          cols <= 7 &&
           semiRows.every((List<String> r) => r.length == cols)) {
         return PipeTable(before, semiRows, '', header: true);
       }
@@ -357,7 +449,7 @@ PipeTable? parsePipeTable(String text) {
       raw.where((List<String> r) => !_isPipeSeparator(r)).toList();
   if (rows.isEmpty) return null;
   final int cols = rows.first.length;
-  if (cols < 2 || cols > 5) return null;
+  if (cols < 2 || cols > 7) return null;
   if (rows.any((List<String> r) => r.length != cols)) return null;
   // এক লাইনে প্রতি cell-এ / দিয়ে কলামের সব item
   // (Substitution Table-এর database রূপ)।
@@ -371,9 +463,19 @@ PipeTable? parsePipeTable(String text) {
             .where((String e) => e.isNotEmpty)
             .toList(),
     ];
-    final int n = columns.first.length;
-    if (n < 2 || columns.any((List<String> c) => c.length != n)) {
+    int n = 0;
+    for (final List<String> c in columns) {
+      if (c.length > n) n = c.length;
+    }
+    // এক কলামে একটা item কম থাকলেও (data-তে reuse item
+    // বাদ) টেবিল হবে, খালি cell দিয়ে — plain text নয়।
+    if (n < 2 || columns.any((List<String> c) => c.length < n - 2)) {
       return null;
+    }
+    for (final List<String> c in columns) {
+      while (c.length < n) {
+        c.add('');
+      }
     }
     rows = <List<String>>[
       for (int r = 0; r < n; r++)
@@ -777,7 +879,7 @@ class MathText extends StatelessWidget {
                           color: scheme.surfaceContainerHighest),
                       children: <Widget>[
                         for (int c = 0; c < matching.columns.length; c++)
-                          cell('Column ${'ABC'[c]}', header: true),
+                          cell(c < matching.headers.length ? matching.headers[c] : 'Column ${'ABC'[c]}', header: true),
                       ]),
                   for (int r = 0; r < matching.columns.first.length; r++)
                     TableRow(children: <Widget>[
@@ -1102,6 +1204,9 @@ QuestionInstruction? splitQuestionInstruction(String stem) {
 /// instruction না থাকলেও Practice-এর ওপরে একবার bold দেখাবে।
 String canonicalChapterInstruction(String chapter) {
   final String c = chapter.toLowerCase();
+  if (c.contains('information transfer')) {
+    return 'Complete the table below with information from the passage.';
+  }
   if (c.contains('rearrang')) {
     return 'Rearrange the following sentences in a coherent order.';
   }
