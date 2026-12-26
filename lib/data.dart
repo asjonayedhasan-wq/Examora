@@ -1040,27 +1040,36 @@ const List<EnglishTopic> _admissionVocabularyTopics = <EnglishTopic>[
 
 List<EnglishSection> _grammar68Sections(List<EnglishTopic> writing) =>
     <EnglishSection>[
-      const EnglishSection('Unit 1 — Grammar', <EnglishTopic>[
+      // Sample/marks অনুযায়ী Q1–Q8 (akter, build 171):
+      // Q1 Gap with box, Q2 Substitution, Q3 Right form,
+      // Q4 Reported speech, Q5 Changing, Q6 Punctuation,
+      // তারপর Writing Q7–Q8। Without-clues/Suffix-Prefix
+      // এই pattern-এ নেই — screen-এ নয়, data থাকে,
+      // পরিচালনায় সব chapter আছে।
+      const EnglishSection('Grammar — Q1–Q6', <EnglishTopic>[
         EnglishTopic('Fill in the Blanks with Clues',
+            marks: 'Q1 · 5',
             keywords: <String>['with clues', 'gap filling with clues']),
-        EnglishTopic('Fill in the Blanks without Clues',
-            keywords: <String>['without clues', 'gap filling without']),
         EnglishTopic('Substitution Table',
-            keywords: <String>['substitution table']),
+            marks: 'Q2 · 5', keywords: <String>['substitution table']),
         EnglishTopic('Right Form of Verbs',
-            keywords: <String>['right form of verb']),
+            marks: 'Q3 · 5', keywords: <String>['right form of verb']),
+        EnglishTopic('Changing / Reported Speech',
+            marks: 'Q4 · 5',
+            chapter: 'Narration',
+            keywords: <String>['narration', 'reported speech']),
         EnglishTopic('Changing Sentences',
+            marks: 'Q5 · 5',
             keywords: <String>['changing sentence', 'transformation']),
         EnglishTopic('Capitalization & Punctuation',
+            marks: 'Q6 · 5',
             keywords: <String>[
               'capitalization',
               'capitalisation',
               'punctuation'
             ]),
-        EnglishTopic('Suffix & Prefix',
-            keywords: <String>['suffix', 'prefix']),
       ]),
-      EnglishSection('Unit 2 — Writing', writing, peach: true),
+      EnglishSection('Writing — Q7–Q8', writing, peach: true),
     ];
 
 /// Preview অনুযায়ী section তালিকা। Class 1–5 (একটাই English,
@@ -1077,28 +1086,39 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
     ];
   }
   if (isEnglishFirstPaperName(c, subject)) {
-    if (c == 6) {
+    if (c >= 6 && c <= 8) {
+      // Sample/marks Q1–Q13 (akter, build 171): Seen
+      // Q1–Q4 + Unseen Q5–Q7 passage box-এ, নিচে
+      // Q8 Matching → Q9 Re-arranging → Q10 Poems →
+      // Writing Q11 Story → Q12 Paragraph → Q13 Dialogue।
+      // আগে Class 7–8-এ এই section-ই ছিল না, Class 6-এ
+      // Poems ছিল না আর Writing-এর ক্রম উল্টো ছিল।
       return const <EnglishSection>[
-        EnglishSection('Matching & Re-arrange', <EnglishTopic>[
-          EnglishTopic('Matching', keywords: <String>['matching']),
+        EnglishSection('Reading — Q8–Q10', <EnglishTopic>[
+          EnglishTopic('Matching',
+              marks: 'Q8 · 5', keywords: <String>['matching']),
           EnglishTopic('Re-arranging',
+              marks: 'Q9 · 8',
               chapter: 'Rearranging',
               keywords: <String>['re-arrang', 'rearrang']),
+          EnglishTopic('Questions from Poems',
+              marks: 'Q10 · 10',
+              chapter: 'Poems',
+              keywords: <String>['poem']),
         ]),
-        EnglishSection('Writing', <EnglishTopic>[
+        EnglishSection('Writing — Q11–Q13', <EnglishTopic>[
           EnglishTopic('Completing Story',
+              marks: 'Q11 · 10',
               keywords: <String>['completing story', 'complete the story']),
-          EnglishTopic('Dialogue Writing',
-              chapter: 'Dialogue', keywords: <String>['dialogue']),
           EnglishTopic('Writing Paragraph',
-              chapter: 'Paragraph', keywords: <String>['paragraph']),
+              marks: 'Q12 · 10',
+              chapter: 'Paragraph',
+              keywords: <String>['paragraph']),
+          EnglishTopic('Dialogue Writing',
+              marks: 'Q13 · 10',
+              chapter: 'Dialogue',
+              keywords: <String>['dialogue']),
         ], peach: true),
-        EnglishSection('Textbook Lessons', <EnglishTopic>[
-          EnglishTopic('Lesson 1 – 33',
-              subtitle: 'বইয়ের lesson অনুযায়ী passage + প্রশ্ন',
-              chapter: 'Lesson',
-              keywords: <String>['lesson']),
-        ]),
       ];
     }
     if (c == 9) {
@@ -1183,26 +1203,29 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
         ], peach: true),
       ];
     }
-    return const <EnglishSection>[]; // Class 7–8: textbook Unit তালিকা
+    return const <EnglishSection>[];
   }
   if (isEnglishSecondPaperName(c, subject)) {
     if (c == 6) {
       return _grammar68Sections(const <EnglishTopic>[
-        EnglishTopic('Letters and E-mails',
+        EnglishTopic('Letter / Application / E-mail',
+            marks: 'Q7 · 8',
             chapter: 'Letter',
-            keywords: <String>['letter', 'e-mail', 'email']),
+            keywords: <String>['letter', 'application', 'e-mail', 'email']),
         EnglishTopic('Writing Composition',
-            chapter: 'Composition', keywords: <String>['composition']),
+            marks: 'Q8 · 12',
+            chapter: 'Composition',
+            keywords: <String>['composition']),
       ]);
     }
     if (c == 7 || c == 8) {
       return _grammar68Sections(const <EnglishTopic>[
-        EnglishTopic('Letter',
-            chapter: 'Letter writing', keywords: <String>['letter']),
-        EnglishTopic('E-mail',
-            chapter: 'Writing email',
-            keywords: <String>['e-mail', 'email']),
+        EnglishTopic('Letter / Application / E-mail',
+            marks: 'Q7 · 8',
+            chapter: 'Letter writing',
+            keywords: <String>['letter', 'application', 'e-mail', 'email']),
         EnglishTopic('Composition',
+            marks: 'Q8 · 12',
             chapter: 'Developing Composition',
             keywords: <String>['composition']),
       ]);
@@ -1381,7 +1404,7 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
 List<String> englishPatternChapters(
     int classNo, String subject, List<String> availableChapters) {
   final int c = normalizeClassNo(classNo);
-  if (c != 9 && c != 11) return const <String>[];
+  if (!const <int>[6, 7, 8, 9, 11].contains(c)) return const <String>[];
   if (!isEnglishFirstPaperName(c, subject) &&
       !isEnglishSecondPaperName(c, subject)) {
     return const <String>[];

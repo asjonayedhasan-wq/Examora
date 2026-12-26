@@ -128,7 +128,10 @@ const double matchingTableVerticalMargin = 6;
 final Map<int, MatchingColumns?> _matchingCache = <int, MatchingColumns?>{};
 
 MatchingColumns? parseMatchingColumns(String text) {
-  if (!text.contains('Column A')) return null;
+  if (!RegExp(r'column\s*[-–—:]?\s*[abc]\b', caseSensitive: false)
+      .hasMatch(text)) {
+    return null;
+  }
   final int cacheKey = Object.hash(text.length, text.hashCode);
   if (_matchingCache.containsKey(cacheKey)) {
     return _matchingCache[cacheKey];
@@ -140,43 +143,84 @@ MatchingColumns? parseMatchingColumns(String text) {
 }
 
 MatchingColumns? _parseMatchingColumnsUncached(String text) {
-  final List<String> lines = text.split('\n');
-  final RegExp headingRe =
-      RegExp(r"^\s*Column\s+([ABC])\s*:?\s*$", caseSensitive: false);
+  // Heading-এর নানা রূপ (akter, build 171-এ টেবিল আসেনি):
+  // "Column A:", "Column-A", "Column: A", "Columns A",
+  // এক লাইনে "Column A Column B Column C", heading-এর
+  // পরেই একই লাইনে item — সবই ধরা হয়। আগের parser শুধু
+  // আলাদা লাইনে "Column A" চাইত, তাই বোর্ড/guide-এর
+  // বাকি রূপগুলো একটানা লেখা হয়ে থাকত।
+  final RegExp headingRe = RegExp(
+      r'columns?\s*[-–—:]?\s*([abc])\b\s*:?',
+      caseSensitive: false);
   final RegExp itemRe = RegExp(
       r'^\s*(\((?:[a-e]|i{1,3}|iv|v)\)|(?:[a-e]|i{1,3}|iv|v)[.)])\s*(.*)$');
-  final List<List<String>> columns = <List<String>>[];
+  // Heading গুলোকে নিজের লাইনে বসিয়ে স্বাভাবিক রূপে আনা।
+  String normalized = text.replaceAllMapped(headingRe, (Match m) {
+    return '\nColumn ${m.group(1)!.toUpperCase()}:\n';
+  });
+  // এক লাইনে পাশাপাশি row: "(a) ... (i) ... (i) ..." —
+  // marker-এর আগে newline বসালে row-major ধরা যায়।
+  final List<String> lines = normalized.split('\n');
   final List<String> intro = <String>[];
-  // Sample/board রূপ: Column A / Column B / Column C পরপর,
-  // তারপর row ধরে (a)… (i)… (i)… — row-major।
   final List<String> rawLines = lines
       .map((String e) => e.trim())
       .where((String e) => e.isNotEmpty)
       .toList();
+  final RegExp headLineRe =
+      RegExp(r'^Column\s+([ABC]):$', caseSensitive: false);
   final int firstHeading =
-      rawLines.indexWhere((String e) => headingRe.hasMatch(e));
-  if (firstHeading >= 0) {
-    int hCount = 0;
-    while (firstHeading + hCount < rawLines.length &&
-        headingRe.hasMatch(rawLines[firstHeading + hCount])) {
-      hCount++;
-    }
-    if (hCount >= 2) {
-      final List<String> cells = rawLines.sublist(firstHeading + hCount);
-      if (cells.length >= hCount * 3 && cells.length % hCount == 0) {
-        final List<List<String>> cols =
-            List<List<String>>.generate(hCount, (_) => <String>[]);
-        for (int i = 0; i < cells.length; i++) {
-          cols[i % hCount].add(cells[i]);
+      rawLines.indexWhere((String e) => headLineRe.hasMatch(e));
+  if (firstHeading < 0) return null;
+  int hCount = 0;
+  while (firstHeading + hCount < rawLines.length &&
+      headLineRe.hasMatch(rawLines[firstHeading + hCount])) {
+    hCount++;
+  }
+  if (hCount >= 2) {
+    // Sample/board রূপ: heading পরপর, তারপর row ধরে cell।
+    List<String> cells = rawLines.sublist(firstHeading + hCount);
+    // পাশাপাশি row এক লাইনে থাকলে marker ধরে ভাঙা।
+    if (cells.length < hCount * 3) {
+      final List<String> split = <String>[];
+      final RegExp markerRe =
+          RegExp(r'(\((?:[a-e]|i{1,3}|iv|v)\))\s*');
+      for (final String cell in cells) {
+        final List<RegExpMatch> ms = markerRe.allMatches(cell).toList();
+        if (ms.length < 2) {
+          split.add(cell);
+          continue;
         }
-        return MatchingColumns(
-            rawLines.sublist(0, firstHeading).join('\n').trim(), cols);
+        for (int k = 0; k < ms.length; k++) {
+          final int end = k + 1 < ms.length ? ms[k + 1].start : cell.length;
+          split.add(cell.substring(ms[k].start, end).trim());
+        }
       }
+      cells = split;
+    }
+    // শেষে instruction/উত্তর লাইন থাকলে টেবিলের বাইরে।
+    while (cells.isNotEmpty &&
+        !itemRe.hasMatch(cells.last) &&
+        cells.length % hCount != 0) {
+      cells.removeLast();
+    }
+    if (cells.length >= hCount * 3 && cells.length % hCount == 0) {
+      final List<List<String>> cols =
+          List<List<String>>.generate(hCount, (_) => <String>[]);
+      for (int i = 0; i < cells.length; i++) {
+        cols[i % hCount].add(cells[i]);
+      }
+      return MatchingColumns(
+          rawLines.sublist(0, firstHeading).join('\n').trim(), cols);
     }
   }
+  // Column-major রূপ: Column A-এর নিচে তার item, তারপর
+  // Column B… কলামে item সংখ্যা সমান না হলেও টেবিল হবে
+  // (খালি cell দিয়ে পূরণ) — আগে সমান না হলে পুরো
+  // টেবিলই বাদ যেত।
+  final List<List<String>> columns = <List<String>>[];
   List<String>? current;
   for (final String raw in lines) {
-    final RegExpMatch? h = headingRe.firstMatch(raw);
+    final RegExpMatch? h = headLineRe.firstMatch(raw.trim());
     if (h != null) {
       final int idx = 'ABC'.indexOf(h.group(1)!.toUpperCase());
       if (idx != columns.length) return null;
@@ -198,9 +242,15 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     }
   }
   if (columns.length < 2 || columns.length > 3) return null;
-  final int rows = columns.first.length;
-  if (rows < 3 || columns.any((List<String> c) => c.length != rows)) {
-    return null;
+  int rows = 0;
+  for (final List<String> c in columns) {
+    if (c.length > rows) rows = c.length;
+  }
+  if (rows < 3) return null;
+  for (final List<String> c in columns) {
+    while (c.length < rows) {
+      c.add('');
+    }
   }
   return MatchingColumns(intro.join('\n').trim(), columns);
 }
@@ -243,6 +293,49 @@ bool _isPipeSeparator(List<String> cells) =>
 
 PipeTable? parsePipeTable(String text) {
   if (!text.contains('|')) return null;
+  // Database রূপ (HSC Flow Chart / Information Transfer):
+  // "instruction. Who | Event | When; row | ... | ...; ..."
+  // — এক লাইনে semicolon দিয়ে row ভাগ। আগে এটা একটানা
+  // লেখা হয়ে থাকত, টেবিল হতো না (akter, build 171)।
+  if (!text.contains('\n') && text.contains(';')) {
+    final List<String> segments = text.split(';');
+    final List<List<String>> semiRows = <List<String>>[];
+    String before = '';
+    bool ok = segments.length >= 3;
+    for (int i = 0; ok && i < segments.length; i++) {
+      String seg = segments[i].trim();
+      if (seg.isEmpty) continue;
+      if (i == 0) {
+        final int pipe = seg.indexOf('|');
+        if (pipe < 0) {
+          ok = false;
+          break;
+        }
+        // Header-এর আগের instruction: শেষ বাক্য-শেষের পর
+        // থেকে header শুরু ধরা হয়।
+        final int dot = seg.lastIndexOf('. ', pipe);
+        if (dot >= 0) {
+          before = seg.substring(0, dot + 1).trim();
+          seg = seg.substring(dot + 2).trim();
+        }
+      }
+      final List<String> cells =
+          seg.split('|').map((String e) => e.trim()).toList();
+      if (cells.length < 2) {
+        ok = false;
+        break;
+      }
+      semiRows.add(cells);
+    }
+    if (ok && semiRows.length >= 2) {
+      final int cols = semiRows.first.length;
+      if (cols >= 2 &&
+          cols <= 6 &&
+          semiRows.every((List<String> r) => r.length == cols)) {
+        return PipeTable(before, semiRows, '', header: true);
+      }
+    }
+  }
   final List<String> lines = text.split('\n');
   int start = -1;
   for (int i = 0; i < lines.length; i++) {
@@ -672,16 +765,20 @@ class MathText extends StatelessWidget {
               MathText(matching.intro,
                   style: style, textAlign: textAlign, exactStyle: exactStyle),
             Container(
+              width: double.infinity,
               margin: const EdgeInsets.symmetric(
                   vertical: matchingTableVerticalMargin),
               child: Table(
-                border: TableBorder.all(color: scheme.outlineVariant),
+                border: TableBorder.all(color: scheme.outline, width: 1.1),
                 defaultVerticalAlignment: TableCellVerticalAlignment.top,
                 children: <TableRow>[
-                  TableRow(children: <Widget>[
-                    for (int c = 0; c < matching.columns.length; c++)
-                      cell('Column ${'ABC'[c]}', header: true),
-                  ]),
+                  TableRow(
+                      decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest),
+                      children: <Widget>[
+                        for (int c = 0; c < matching.columns.length; c++)
+                          cell('Column ${'ABC'[c]}', header: true),
+                      ]),
                   for (int r = 0; r < matching.columns.first.length; r++)
                     TableRow(children: <Widget>[
                       for (int c = 0; c < matching.columns.length; c++)

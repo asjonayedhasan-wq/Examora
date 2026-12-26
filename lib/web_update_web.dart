@@ -222,6 +222,12 @@ bool downloadBytesWeb(List<int> bytes, String filename) {
 
 extension type _MetaElement(JSObject _) implements JSObject {
   external void setAttribute(String name, String value);
+  external void remove();
+}
+
+extension type _MetaList(JSObject _) implements JSObject {
+  external int get length;
+  external _MetaElement item(int index);
 }
 
 extension type _HeadElement(JSObject _) implements JSObject {
@@ -230,6 +236,7 @@ extension type _HeadElement(JSObject _) implements JSObject {
 
 extension type _ZoomDocument(JSObject _) implements JSObject {
   external _MetaElement? querySelector(String selector);
+  external _MetaList querySelectorAll(String selector);
   external _MetaElement createElement(String tag);
   external _HeadElement get head;
   @JS('addEventListener')
@@ -263,7 +270,19 @@ void lockBrowserPinchZoom() {
     const String content =
         'width=device-width, initial-scale=1.0, maximum-scale=1.0, '
         'user-scalable=no, viewport-fit=cover';
-    _MetaElement? meta = _zoomDocument.querySelector('meta[name="viewport"]');
+    // Duplicate viewport meta থাকলে browser প্রথমটাই
+    // ধরে — বাড়তিগুলো সরিয়ে একটাই lock রাখা হয়।
+    final _MetaList all =
+        _zoomDocument.querySelectorAll('meta[name="viewport"]');
+    _MetaElement? meta;
+    for (int i = 0; i < all.length; i++) {
+      final _MetaElement el = all.item(i);
+      if (meta == null) {
+        meta = el;
+      } else {
+        el.remove();
+      }
+    }
     if (meta == null) {
       meta = _zoomDocument.createElement('meta')
         ..setAttribute('name', 'viewport');

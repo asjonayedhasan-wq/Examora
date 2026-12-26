@@ -53,9 +53,13 @@ Future<void> main() async {
     // Browser pinch zoom বন্ধ, app-এর centre-anchored pinch
     // zoom চালু (WebZoomCentre) — zoom হবে, pan drift নয়।
     lockBrowserPinchZoom();
-    // Workflow-এর viewport-unlock observer 15s থাকে; তার
-    // পরে আরেকবার lock, যাতে ওটা ফিরিয়ে না দেয়।
-    Timer(const Duration(seconds: 16), lockBrowserPinchZoom);
+    // পুরনো workflow-এর viewport-unlock observer 15s
+    // ধরে meta ফিরিয়ে দিত; .github/web file upload-এ
+    // বাদ পড়লেও app নিজেই বারবার lock করে (build 171:
+    // zoom তবু drift করত)। Observer শেষের পরেও একবার।
+    for (final int sec in <int>[1, 3, 6, 10, 14, 16, 20, 30]) {
+      Timer(Duration(seconds: sec), lockBrowserPinchZoom);
+    }
   }
   runApp(const ExameliaApp());
   unawaited(_boot());
@@ -404,7 +408,18 @@ class WebZoomCentreState extends State<WebZoomCentre> {
 
   void _move(PointerMoveEvent e) {
     if (!_pts.containsKey(e.pointer)) return;
+    final Offset prev = _pts[e.pointer]!;
     _pts[e.pointer] = e.position;
+    // Zoom করা অবস্থায় এক আঙুলে টানলে pan (সীমার ভেতরে),
+    // নিচের list scroll হয়ে content সরে যাবে না।
+    if (_pts.length == 1 && _pinchScale.value > 1.02) {
+      _pinchOffset.value = webPinchPanClamp(
+        offset: _pinchOffset.value + (e.position - prev),
+        scale: _pinchScale.value,
+        viewport: _viewport,
+      );
+      return;
+    }
     if (_pts.length != 2 || _startDistance <= 0) return;
     final double next = webPinchScale(
       startScale: _startScale,
@@ -456,7 +471,14 @@ class WebZoomCentreState extends State<WebZoomCentre> {
               valueListenable: _pinching,
               child: widget.child,
               builder: (BuildContext context, bool pinching, Widget? child) =>
-                  IgnorePointer(ignoring: pinching, child: child),
+                  ValueListenableBuilder<double>(
+                valueListenable: _pinchScale,
+                child: child,
+                builder: (BuildContext context, double scale,
+                        Widget? inner) =>
+                    IgnorePointer(
+                        ignoring: pinching || scale > 1.02, child: inner),
+              ),
             ),
             builder: (BuildContext context, double scale, Widget? child) =>
                 ValueListenableBuilder<Offset>(

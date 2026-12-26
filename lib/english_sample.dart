@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 
 import 'auth_service.dart' show kSupabaseAnonKey, kSupabaseUrl;
 import 'data.dart' show normalizeClassNo;
+import 'math_text.dart' show MathText, parseMatchingColumns, parsePipeTable;
 import 'i18n.dart';
 import 'paper_pdf.dart' show NotePdfItem, pushNotePdf;
 import 'theme.dart';
@@ -653,6 +654,56 @@ List<SampleBlock> parseSampleBlocks(String raw) {
       }
     }
 
+    // Matching-এর বাকি রূপ: "Column A Column B Column C"
+    // এক লাইনে, বা Column A-এর নিচে item তারপর Column B…
+    // (column-major)। আগের code শুধু পরপর আলাদা heading
+    // লাইন ধরত (akter, build 171)।
+    if (RegExp(r'columns?\s*[-–—:]?\s*a\b', caseSensitive: false)
+        .hasMatch(line)) {
+      final List<String> chunk = <String>[line];
+      int j = i;
+      while (j < lines.length && chunk.length < 22) {
+        final String next = lines[j].trim();
+        if (next.isNotEmpty &&
+            chunk.length > 3 &&
+            RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S')
+                .hasMatch(next) &&
+            _isSampleInstruction(next)) {
+          break;
+        }
+        chunk.add(lines[j]);
+        j++;
+      }
+      final matching = parseMatchingColumns(chunk.join('\n'));
+      if (matching != null) {
+        if (matching.intro.isNotEmpty) addText(matching.intro);
+        out.add(SampleBlock('', bold: true, rows: <List<String>>[
+          <String>[
+            for (int c = 0; c < matching.columns.length; c++)
+              'Column ${'ABC'[c]}'
+          ],
+          for (int r = 0; r < matching.columns.first.length; r++)
+            <String>[
+              for (int c = 0; c < matching.columns.length; c++)
+                matching.columns[c][r]
+            ],
+        ]));
+        i = j;
+        continue;
+      }
+    }
+
+    // Semicolon-row pipe টেবিল (Flow Chart / Information
+    // Transfer-এর database রূপ এক লাইনে)।
+    if (line.contains('|') && line.contains(';')) {
+      final pipe = parsePipeTable(line);
+      if (pipe != null) {
+        if (pipe.before.isNotEmpty) addText(pipe.before);
+        out.add(SampleBlock('', bold: true, rows: pipe.rows));
+        continue;
+      }
+    }
+
     // Pipe টেবিল (Substitution/Matching/Information/word box)।
     if (line.contains('|') && !line.startsWith('[')) {
       final List<List<String>> rawRows = <List<String>>[];
@@ -723,6 +774,200 @@ List<SampleBlock> parseSampleBlocks(String raw) {
       }
     }
 
+    // Flattened table (akter, build 171): sample-এ
+    // Information Transfer / Substitution / word box
+    // অনেক সময় pipe ছাড়া প্রতি cell আলাদা লাইনে থাকে —
+    // আগে একটানা লেখা হতো, টেবিল হতো না।
+    final String lowerLine = line.toLowerCase();
+    final bool tableInstruction =
+        lowerLine.contains('complete the table') ||
+            lowerLine.contains('substitution table') ||
+            lowerLine.contains('words from the box') ||
+            lowerLine.contains('words in the box') ||
+            lowerLine.contains('words given in the box');
+    if (tableInstruction) {
+      // Instruction নিজে bold + marks ডানে (নিচের সাধারণ
+      // পথে যাবে না বলে এখানেই বসানো)।
+      String ins = line;
+      String insMarks = '';
+      final RegExpMatch? mm0 = _sampleMarksRe.firstMatch(ins);
+      if (mm0 != null && mm0.start > 8) {
+        insMarks = _marksLabel(mm0);
+        ins = ins.substring(0, mm0.start).trim();
+      }
+      out.add(SampleBlock(ins, marks: insMarks, bold: true));
+      final List<String> chunk = <String>[];
+      int j = i;
+      while (j < lines.length && chunk.length < 40) {
+        final String next = lines[j].trim().replaceAll('**', '');
+        if (next.isEmpty) {
+          j++;
+          if (chunk.isNotEmpty) break;
+          continue;
+        }
+        if (chunk.isNotEmpty &&
+            RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S')
+                .hasMatch(next) &&
+            _isSampleInstruction(next)) {
+          break;
+        }
+        // লম্বা paragraph এলে table chunk শেষ।
+        if (next.length > 160 && !next.contains('|')) break;
+        // শুধু নম্বরের লাইন chunk নয় — instruction-এর
+        // marks হিসেবে নিচে বসবে।
+        if (_sampleMarksOnlyRe.hasMatch(next)) break;
+        // Word box-এর পরের gap-ওয়ালা লেখা chunk নয়।
+        if (chunk.isNotEmpty &&
+            chunk.first.contains('/') &&
+            RegExp(r'\([a-j]\)').hasMatch(next)) {
+          break;
+        }
+        chunk.add(next);
+        j++;
+      }
+      if (insMarks.isEmpty &&
+          j < lines.length &&
+          _sampleMarksOnlyRe.hasMatch(lines[j].trim())) {
+        final RegExpMatch mm1 =
+            _sampleMarksOnlyRe.firstMatch(lines[j].trim())!;
+        out[out.length - 1] = SampleBlock(ins,
+            marks: _marksLabel(mm1), bold: true);
+        j++;
+      }
+      bool handled = false;
+      if (chunk.isNotEmpty) {
+        // Pipe row থাকলে সরাসরি টেবিল।
+        if (chunk.every((String e) => e.contains('|'))) {
+          final List<List<String>> rows = <List<String>>[
+            for (final String e in chunk)
+              e
+                  .replaceAll(RegExp(r'^\||\|$'), '')
+                  .split('|')
+                  .map((String c) => c.trim())
+                  .toList(),
+          ].where((List<String> r) =>
+              !r.every((String c) => RegExp(r'^:?-+:?$').hasMatch(c))).toList();
+          final int cols = rows.isEmpty ? 0 : rows.first.length;
+          if (cols >= 2 &&
+              rows.every((List<String> r) => r.length == cols)) {
+            out.add(SampleBlock('', bold: true, rows: rows));
+            handled = true;
+          }
+        }
+        // Word box: "word / word / word" এক লাইনে।
+        if (!handled &&
+            chunk.length == 1 &&
+            chunk.first.split('/').length >= 5 &&
+            !chunk.first.contains(' ' * 3)) {
+          final List<String> words = chunk.first
+              .split('/')
+              .map((String e) => e.trim())
+              .where((String e) => e.isNotEmpty && e.length <= 32)
+              .toList();
+          if (words.length >= 5) {
+            out.add(SampleBlock('', rows: <List<String>>[
+              for (int r = 0; r < words.length; r += 5)
+                <String>[
+                  for (int c = 0; c < 5; c++)
+                    r + c < words.length ? words[r + c] : ''
+                ],
+            ]));
+            handled = true;
+          }
+        }
+        // Information Transfer flattened: header শব্দগুলো
+        // (Who/What, Event, Year/When…) আলাদা লাইনে,
+        // তার আগে জোড়া লাইন (Purpose / ...), পরে
+        // header-সংখ্যা ধরে row।
+        if (!handled) {
+          const List<String> headerWords = <String>[
+            'who/what', 'who', 'event', 'year/when', 'when/where',
+            'when', 'where', 'topic', 'information', 'purpose',
+          ];
+          int headerAt = -1;
+          int headerCount = 0;
+          for (int k = 0; k < chunk.length; k++) {
+            if (headerWords.contains(chunk[k].toLowerCase()) ||
+                chunk[k].toLowerCase().startsWith('where/')) {
+              headerAt = k;
+              while (k + headerCount < chunk.length &&
+                  (headerWords
+                          .contains(chunk[k + headerCount].toLowerCase()) ||
+                      chunk[k + headerCount]
+                          .toLowerCase()
+                          .startsWith('where/'))) {
+                headerCount++;
+              }
+              if (headerCount >= 2) break;
+              headerAt = -1;
+              headerCount = 0;
+            }
+          }
+          if (headerAt >= 0 && headerCount >= 2) {
+            final List<List<String>> rows = <List<String>>[];
+            // Header-এর আগের জোড়া লাইন: label | value।
+            for (int k = 0; k + 1 < headerAt; k += 2) {
+              rows.add(<String>[chunk[k], chunk[k + 1]]);
+            }
+            final List<String> rest =
+                chunk.sublist(headerAt + headerCount);
+            if (rest.isNotEmpty && rest.length % headerCount == 0) {
+              rows.add(chunk.sublist(headerAt, headerAt + headerCount));
+              for (int r = 0; r < rest.length; r += headerCount) {
+                rows.add(rest.sublist(r, r + headerCount));
+              }
+              out.add(SampleBlock('', bold: true, rows: rows));
+              handled = true;
+            }
+          }
+        }
+        // Substitution flattened: প্রতি cell আলাদা লাইন,
+        // ৩ কলাম ধরে row (সব লাইন ছোট হলেই)।
+        if (!handled &&
+            lowerLine.contains('substitution') &&
+            chunk.length >= 6 &&
+            chunk.length % 3 == 0 &&
+            chunk.every((String e) => e.length <= 70)) {
+          out.add(SampleBlock('', bold: true, rows: <List<String>>[
+            for (int r = 0; r < chunk.length; r += 3)
+              chunk.sublist(r, r + 3),
+          ]));
+          handled = true;
+        }
+      }
+      if (handled) {
+        i = j;
+        continue;
+      }
+      // টেবিল বোঝা না গেলে chunk লেখা হিসেবেই থাকবে —
+      // কিছু হারাবে না।
+      for (final String e in chunk) {
+        addText(e);
+      }
+      i = j;
+      continue;
+    }
+
+    // Flow Chart arrow লাইন: "text -> 2 -> 3 -> 4" —
+    // বাক্সের টেবিলে (প্রথমটা করা, বাকি ফাঁকা)।
+    if (line.contains('->') && line.split('->').length >= 3) {
+      final List<String> parts = line
+          .split('->')
+          .map((String e) => e.trim())
+          .where((String e) => e.isNotEmpty)
+          .toList();
+      if (parts.length >= 3) {
+        out.add(SampleBlock('', bold: true, rows: <List<String>>[
+          <String>[for (int k = 0; k < parts.length; k++) '${k + 1}'],
+          <String>[
+            parts.first,
+            for (int k = 1; k < parts.length; k++) '',
+          ],
+        ]));
+        continue;
+      }
+    }
+
     // শেষের নম্বর আলাদা করে ডানে।
     String marks = '';
     final RegExpMatch? mm = _sampleMarksRe.firstMatch(line);
@@ -755,9 +1000,41 @@ List<SampleBlock> parseSampleBlocks(String raw) {
             caseSensitive: false)
         .hasMatch(line);
     bold = bold || heading || _isSampleInstruction(line);
-    out.add(SampleBlock(line, marks: marks, bold: bold, center: heading));
+    out.add(SampleBlock(line,
+        marks: marks, bold: bold, center: heading && line.length < 90));
   }
-  return out;
+  // Passage/সাধারণ লেখা: পরপর plain লাইন এক paragraph-এ
+  // জোড়া — নাহলে প্রতি লাইন আলাদা block হয়ে justified
+  // alignment ভেঙে যেত, ডান ধার উল্টাপাল্টা দেখাত
+  // (akter, build 171)। প্রশ্ন বানানোর paper-এর মতোই
+  // পুরো paragraph justified, প্রশ্নে প্রশ্নে ফাঁক।
+  final List<SampleBlock> merged = <SampleBlock>[];
+  for (final SampleBlock b in out) {
+    final bool plain = !b.bold &&
+        !b.center &&
+        b.rows == null &&
+        b.marks.isEmpty &&
+        b.text.isNotEmpty;
+    if (plain && merged.isNotEmpty) {
+      final SampleBlock last = merged.last;
+      final bool lastPlain = !last.bold &&
+          !last.center &&
+          last.rows == null &&
+          last.marks.isEmpty &&
+          last.text.isNotEmpty;
+      // নতুন নম্বরওয়ালা item শুরু হলে জোড়া নয়।
+      final bool newItem =
+          RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s').hasMatch(b.text) ||
+              RegExp(r'^\([a-z]\)\s').hasMatch(b.text);
+      if (lastPlain && !newItem) {
+        merged[merged.length - 1] =
+            SampleBlock('${last.text} ${b.text}');
+        continue;
+      }
+    }
+    merged.add(b);
+  }
+  return merged;
 }
 
 Widget sampleBlockWidget(SampleBlock b,
@@ -794,7 +1071,9 @@ Widget sampleBlockWidget(SampleBlock b,
                 child: Text(rows[r][c],
                     textAlign: b.bold && r == 0
                         ? TextAlign.center
-                        : TextAlign.start,
+                        : (rows[r][c].length >= 40
+                            ? TextAlign.justify
+                            : TextAlign.start),
                     style: style.copyWith(
                         fontWeight: b.bold && r == 0
                             ? FontWeight.w800
@@ -804,7 +1083,10 @@ Widget sampleBlockWidget(SampleBlock b,
       ],
     );
   } else {
-    main = SelectableText(
+    // Shared rendering path: Practice/Make/paper-এর একই
+    // MathText — justified, ভেতরে table থাকলে আসল
+    // table, sample আলাদা পথে drift করবে না।
+    main = MathText(
       b.text,
       textAlign: b.center ? TextAlign.center : TextAlign.justify,
       style: style,
@@ -939,18 +1221,11 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
         : widget.paper == 'admission'
             ? 'Admission English'
             : 'English ${widget.paper == '1st' ? '1st' : '2nd'} Paper';
-    // শান্ত রঙিন section রঙ — section বদলালেই রঙ বদলায়।
-    final List<Color> sectionColors = <Color>[
-      kSoft,
-      kAmberSoft,
-      kGoodBg,
-      kSoft,
-    ];
-    final Map<String, Color> colorOf = <String, Color>{};
-    for (final SampleMarkRow r in rows) {
-      colorOf.putIfAbsent(r.section,
-          () => sectionColors[colorOf.length % sectionColors.length]);
-    }
+    // সব row একই শান্ত রঙ (akter, build 171): আগে
+    // section ধরে রঙ বদলাত বলে শেষের Writing row
+    // হলুদ/cream আর বাকি সাদা দেখাত — অসঙ্গত লাগত।
+    // এখন header teal, সব row surface, শুধু Total
+    // হালকা teal soft-এ আলাদা।
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -991,7 +1266,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                     ),
                     for (final SampleMarkRow r in rows)
                       TableRow(
-                        decoration: BoxDecoration(color: colorOf[r.section]),
+                        decoration: BoxDecoration(color: kSurface),
                         children: <Widget>[
                           _cell(r.q, bold: true, center: true),
                           // বাংলা table-এ তিন কলামই মাঝখানে।
@@ -1003,7 +1278,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                       ),
                     if (total > 0)
                       TableRow(
-                        decoration: BoxDecoration(color: kAmberSoft),
+                        decoration: BoxDecoration(color: kSoft),
                         children: <Widget>[
                           _cell('', bold: true),
                           _cell(tr('মোট', 'Total'), bold: true, center: bangla),
@@ -1023,6 +1298,8 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                           : (widget.classNo == 9 || widget.classNo == 11)
                               ? 'Board Question 2026'
                               : 'Sample Question',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                           color: kPrimary,
                           fontSize: 18,
@@ -1031,6 +1308,12 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                   ),
                   if (_sampleText.isNotEmpty)
                     ElevatedButton.icon(
+                      // Theme-এর minimumSize width infinite —
+                      // Row-তে বসালে পাশের heading চেপে এক
+                      // অক্ষর করে নিচে নামত (vertical লেখা,
+                      // akter build 171)। এখানে নিজের মাপ।
+                      style: ElevatedButton.styleFrom(
+                          minimumSize: const Size(0, 44)),
                       onPressed: () => _downloadSample(paperLabel),
                       icon: const Icon(Icons.download_outlined, size: 18),
                       label: Text(tr('PDF Download', 'PDF Download')),

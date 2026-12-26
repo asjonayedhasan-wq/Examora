@@ -57,9 +57,9 @@ void main() {
     expect(titles(13, 'English').join(' '), contains('Parts of Speech'));
   });
 
-  test('Class 6-8 English oporibortito', () {
+  test('Class 6-8 English sample pattern (build 171)', () {
     expect(titles(6, 'English 2nd Paper'), isNotEmpty);
     expect(englishPatternChapters(6, 'English 2nd Paper', <String>[]),
-        isEmpty);
+        isNotEmpty);
   });
 }

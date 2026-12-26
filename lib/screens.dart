@@ -17591,8 +17591,129 @@ List<String> _allPassageLabels(Map<dynamic, dynamic> p) {
   return out;
 }
 
-/// প্রশ্নের ধরন অনুযায়ী ভাগ: MCQ → Short → Summary →
-/// Fill in the gaps → অন্যান্য (akter-এর বলা ক্রমে)।
+/// Passage-এর ভেতরে শুধু sample/marks pattern-এর item,
+/// pattern order-এ (akter, build 171: Unseen-এর ভেতরে
+/// Summary-র নিচে gap filling আর অসংলগ্ন প্রশ্ন ঢুকে
+/// ছিল)। SSC Seen Q1–Q3, Unseen Q4–Q5; HSC Seen
+/// Q1+Q2+Q3; Class 6–8 Seen Q1–Q4, Unseen Q5–Q7।
+/// বাইরের section-এর প্রশ্ন এই screen-এ দেখাবে না —
+/// data মুছে না, নিজের Q-section/পরিচালনায় থাকে।
+@visibleForTesting
+List<String> passagePatternSlots(int classNo, bool unseen) {
+  final int c = normalizeClassNo(classNo);
+  if (c == 9) {
+    return unseen
+        ? const <String>[
+            'Q4 · Information Transfer',
+            'Q5 · Summary',
+          ]
+        : const <String>[
+            'Q1 · MCQ',
+            'Q2 · Answering Questions',
+            'Q3 · Gap Filling',
+          ];
+  }
+  if (c == 11) {
+    return const <String>[
+      'Q1 · MCQ',
+      'Q1 · Answering Questions',
+      'Q2 · Flow Chart',
+      'Q3 · Summary',
+    ];
+  }
+  if (c >= 6 && c <= 8) {
+    return unseen
+        ? const <String>[
+            'Q5 · Information Transfer',
+            'Q6 · True/False',
+            'Q7 · Summary',
+          ]
+        : const <String>[
+            'Q1 · MCQ',
+            'Q2 · Answering Questions',
+            'Q3 · Gap Filling',
+            'Q4 · Vocabulary',
+          ];
+  }
+  return const <String>[];
+}
+
+/// প্রশ্নটা কোন pattern slot-এ যাবে; pattern-এর বাইরে
+/// হলে null (passage screen-এ দেখাবে না)।
+@visibleForTesting
+String? passageQuestionSlot(
+    int classNo, bool unseen, Map<dynamic, dynamic> q) {
+  final int c = normalizeClassNo(classNo);
+  final List<String> slots = passagePatternSlots(c, unseen);
+  if (slots.isEmpty) return _passageQuestionGroup(q);
+  final String section = _pStr(q, <String>['section', 'questionNo'])
+      .toUpperCase()
+      .replaceAll(' ', '');
+  final String type = _pStr(q, <String>['type']).toLowerCase();
+  final String stem = _pStr(q, <String>['stem', 'question']).toLowerCase();
+  String? bySection(String sec) {
+    for (final String slot in slots) {
+      if (slot.startsWith('$sec ·')) return slot;
+    }
+    return null;
+  }
+
+  if (section.isNotEmpty) {
+    if (c == 11 && (section == 'Q1A' || section == 'Q1B')) {
+      return section == 'Q1A'
+          ? 'Q1 · MCQ'
+          : 'Q1 · Answering Questions';
+    }
+    // HSC Q2/Q3 কখনো Q2A জাতীয় নামে আসে।
+    final RegExpMatch? m = RegExp(r'^(Q\d+)').firstMatch(section);
+    return m == null ? null : bySection(m.group(1)!);
+  }
+  // Section না থাকলে ধরন দেখে pattern slot-এ বসানো।
+  final dynamic options = q['options'];
+  if (type == 'mcq' || (options is List && options.isNotEmpty)) {
+    return bySection('Q1');
+  }
+  if (stem.contains('summary') || type.contains('summary')) {
+    for (final String slot in slots) {
+      if (slot.contains('Summary')) return slot;
+    }
+    return null;
+  }
+  if (stem.contains('information transfer') ||
+      stem.contains('complete the table') ||
+      type == 'table') {
+    for (final String slot in slots) {
+      if (slot.contains('Information') || slot.contains('Flow Chart')) {
+        return slot;
+      }
+    }
+    return null;
+  }
+  if (stem.contains('fill in') || type.contains('gap')) {
+    for (final String slot in slots) {
+      if (slot.contains('Gap Filling')) return slot;
+    }
+    return null;
+  }
+  if (stem.contains('true') && stem.contains('false')) {
+    for (final String slot in slots) {
+      if (slot.contains('True/False')) return slot;
+    }
+    return null;
+  }
+  if (stem.contains('synonym') || stem.contains('antonym')) {
+    for (final String slot in slots) {
+      if (slot.contains('Vocabulary')) return slot;
+    }
+    return null;
+  }
+  // Answering slot থাকলেই সাধারণ short সেখানে যাবে।
+  for (final String slot in slots) {
+    if (slot.contains('Answering')) return slot;
+  }
+  return null;
+}
+
 String _passageQuestionGroup(Map<dynamic, dynamic> q) {
   final String type = _pStr(q, <String>['type']).toLowerCase();
   final String section = _pStr(q, <String>['section', 'questionNo'])
@@ -17605,49 +17726,34 @@ String _passageQuestionGroup(Map<dynamic, dynamic> q) {
       (options is List && options.isNotEmpty)) {
     return 'MCQ';
   }
-  if (type.contains('summary') || section == 'Q5' || stem.contains('summary')) {
+  if (type.contains('summary') || stem.contains('summary')) {
     return 'Summary';
   }
   if (type.contains('gap') ||
       type.contains('fill') ||
-      section == 'Q3' ||
       stem.contains('fill in the gap')) {
     return 'Fill in the gaps';
   }
   if (type.contains('vocab') ||
-      type.contains('synonym') ||
-      type.contains('antonym') ||
       stem.contains('synonym') ||
       stem.contains('antonym')) {
     return 'Vocabulary';
   }
-  if (type == 'short' || section == 'Q2') return 'Short Answer';
+  if (type == 'short') return 'Short Answer';
   return tr('অন্যান্য প্রশ্ন', 'Other Questions');
 }
 
 /// Passage প্রশ্নে পরীক্ষার sample count (akter, 2026-12-26):
-/// Q1 MCQ a, b, c… করে sample-এর সংখ্যা পর্যন্ত প্রথমে
-/// দেখা যাবে (Class 6–SSC ৭টা, HSC ৫টা), তার বেশি থাকলে
-/// Extra ভাঁজ করা থাকবে — tap করলেই খুলবে। Q2 Answering-ও
-/// একই: a–e ৫টা প্রথমে, বাকি Extra expandable। HSC-তে
-/// Answering-ও Q1-এর ভেতরে, সেখানেও ৫টা। Poem/Story
-/// Answering (Q8/Q9, any 5)-এও একই নিয়ম। 0 = ভাঁজ নয়
-/// (Class 1–5 unit প্রশ্ন আগের মতোই সব দেখা যাবে)।
+/// Q1 MCQ sample সংখ্যা পর্যন্ত প্রথমে, বাকি Extra ভাঁজে।
 @visibleForTesting
 int passageSampleCount(int classNo, String group, String section) {
   final int c = normalizeClassNo(classNo);
-  final String sec = section.toUpperCase().replaceAll(' ', '');
-  if (group == 'MCQ') {
+  if (group.contains('MCQ')) {
     if (c >= 6 && c <= 9) return 7;
     if (c == 11) return 5;
     return 0;
   }
-  if (group == 'Short Answer' &&
-      c >= 6 &&
-      c <= 11 &&
-      const <String>['Q1', 'Q2', 'Q8', 'Q9', ''].contains(sec)) {
-    return 5;
-  }
+  if (group.contains('Answering') && c >= 6 && c <= 11) return 5;
   return 0;
 }
 
@@ -17664,25 +17770,9 @@ String passageItemLabel(int position) {
   return '($out)';
 }
 
-/// Passage group-এর heading পরীক্ষার pattern অনুযায়ী:
-/// Q1 · MCQ, Q2 · Answering Questions (HSC-তে Q1)।
 @visibleForTesting
-String passageGroupHeading(int classNo, String group, String section) {
-  final int c = normalizeClassNo(classNo);
-  final String sec = section.toUpperCase().replaceAll(' ', '');
-  if (group == 'MCQ' && c >= 6 && c <= 11) return 'Q1 · MCQ';
-  if (group == 'Short Answer') {
-    if (sec == 'Q8') return 'Q8 · Answering Questions from Poems';
-    if (sec == 'Q9') return 'Q9 · Answering Questions from Stories';
-    if (c == 11 && (sec == 'Q1' || sec == '')) {
-      return 'Q1 · Answering Questions';
-    }
-    if (c >= 6 && c <= 9 && (sec == 'Q2' || sec == '')) {
-      return 'Q2 · Answering Questions';
-    }
-  }
-  return group;
-}
+String passageGroupHeading(int classNo, String group, String section) =>
+    group;
 
 /// English 1st Paper (Class 6–HSC)-এর ভেতরে Practice +
 /// প্রশ্ন বানানো দুই জায়গাতেই Passage entry। Pack সূত্রের মতো
@@ -18304,19 +18394,36 @@ String _seenChapterLabel(String chapter) {
 /// জাতীয় label একদম নয় (akter 2026-12-26) — শুধু
 /// board ছোট নাম + সাল label থাকবে।
 String cleanPassageHead(String raw) {
+  // "Salman Khan (Model Test 01 unseen passage)" — আগে
+  // 'model test' থাকলেই পুরো অংশ ফেলে দেওয়া হতো, তাই
+  // Unseen তালিকার row-তে লেখাই দেখাত না (akter,
+  // build 171-এর ছবি)। এখন শুধু বন্ধনীর model-test
+  // অংশটা বাদ, আসল title থাকে; কখনোই ফাঁকা নয়।
+  String stripModel(String part) {
+    String out = part.replaceAll(
+        RegExp(r'\s*\([^)]*(model test|model question)[^)]*\)',
+            caseSensitive: false),
+        '');
+    out = out.replaceAll(
+        RegExp(r'\s*[-–—:]?\s*(model test|model question)\s*\d*.*$',
+            caseSensitive: false),
+        '');
+    return out.trim();
+  }
+
   final List<String> keep = <String>[];
   for (final String part in raw.split('·')) {
-    final String s = part.trim();
-    final String low = s.toLowerCase();
-    if (s.isEmpty) continue;
-    if (low.contains('model test') ||
-        low.contains('model question') ||
-        RegExp(r'^q\.?\s*\d+$').hasMatch(low) ||
+    final String cleaned = stripModel(part.trim());
+    final String low = cleaned.toLowerCase();
+    if (cleaned.isEmpty) continue;
+    if (RegExp(r'^q\.?\s*\d+$').hasMatch(low) ||
         RegExp(r'^set\s*\d+$').hasMatch(low) ||
         RegExp(r'^question\s*\d+$').hasMatch(low)) continue;
-    keep.add(s);
+    keep.add(cleaned);
   }
-  return keep.join(' · ');
+  if (keep.isNotEmpty) return keep.join(' · ');
+  final String fallback = stripModel(raw.trim());
+  return fallback.isNotEmpty ? fallback : raw.trim();
 }
 
 List<String> passageBoardLabels(Map<dynamic, dynamic> p) {
@@ -18377,15 +18484,25 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
   // pack আবার scan হতো (SSC ১০৯ passage)।
   late final bool unitMode = normalizeClassNo(widget.classNo) <= 5;
   late final List<Map<dynamic, dynamic>> _all = widget.passages;
+  // Matching/Poem/Rearranging entry passage নয় — ওগুলো
+  // নিজের Q-section-এ (Q8/Q9/Q10) যাবে, Seen/Unseen
+  // তালিকায় ঢুকবে না (akter, build 171)। Data থাকে।
+  bool isPassageEntry(Map<dynamic, dynamic> p) {
+    final String kind =
+        _pStr(p, <String>['kind', 'passageType']).toLowerCase();
+    return !const <String>['matching', 'poem', 'rearranging', 'story']
+        .contains(kind);
+  }
+
   late final List<Map<dynamic, dynamic>> seen = <Map<dynamic, dynamic>>[
     for (final Map<dynamic, dynamic> p in _all)
-      if (unitMode || !_passageIsUnseen(p)) p,
+      if (isPassageEntry(p) && (unitMode || !_passageIsUnseen(p))) p,
   ];
   late final List<Map<dynamic, dynamic>> unseen = unitMode
       ? const <Map<dynamic, dynamic>>[]
       : <Map<dynamic, dynamic>>[
           for (final Map<dynamic, dynamic> p in _all)
-            if (_passageIsUnseen(p)) p,
+            if (isPassageEntry(p) && _passageIsUnseen(p)) p,
         ];
   late final Map<String, List<Map<dynamic, dynamic>>> byChapter =
       _groupByChapter();
@@ -18583,17 +18700,23 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                       title: Text(() {
                         final String title =
                             _pStr(unseen[i], <String>['title', 'name']);
-                        if (title.isNotEmpty) return cleanPassageHead(title);
+                        final String cleaned = cleanPassageHead(title);
+                        if (cleaned.isNotEmpty) return cleaned;
                         final String text = _pStr(
                             unseen[i], <String>['passage', 'text', 'content']);
                         final String first = text.split('\n').first.trim();
+                        if (first.isEmpty) {
+                          return tr('Passage ${numStr(i + 1)}',
+                              'Passage ${i + 1}');
+                        }
                         return first.length > 70
                             ? '${first.substring(0, 70)}…'
                             : first;
                       }(),
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800)),
+                          style: TextStyle(
+                              color: kInk, fontWeight: FontWeight.w800)),
                       trailing: Icon(Icons.chevron_right, color: kMuted),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -19116,7 +19239,17 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
     final String meaning =
         _pStr(p, <String>['meaning', 'banglaMeaning', 'translation', 'অর্থ']);
     final List<(String, String)> words = _words;
-    final List<Map<dynamic, dynamic>> questions = _questions;
+    final bool _unseenKind = _passageIsUnseen(p);
+    // Pattern-এর বাইরের প্রশ্ন এই screen-এ নয় (data থাকে)।
+    final List<Map<dynamic, dynamic>> questions =
+        passagePatternSlots(widget.classNo, _unseenKind).isEmpty
+            ? _questions
+            : <Map<dynamic, dynamic>>[
+                for (final Map<dynamic, dynamic> q in _questions)
+                  if (passageQuestionSlot(widget.classNo, _unseenKind, q) !=
+                      null)
+                    q,
+              ];
     Widget block(String heading, String body,
         {bool bangla = false,
         required bool shown,
@@ -19203,13 +19336,9 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
             // Lazy: passage/অর্থ/word table header item, প্রশ্ন
             // group অনুযায়ী একটা একটা করে build — সব প্রশ্নের
             // card একসঙ্গে নয় (akter ২০২৬-১২-২৫ audit)।
-            const List<String> groupOrder = <String>[
-              'MCQ',
-              'Short Answer',
-              'Vocabulary',
-              'Summary',
-              'Fill in the gaps',
-            ];
+            final bool unseenPassage = _passageIsUnseen(p);
+            final List<String> groupOrder =
+                passagePatternSlots(widget.classNo, unseenPassage);
             final List<Object> items = <Object>[
               if (labels.isNotEmpty)
                 Padding(
@@ -19347,12 +19476,15 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
             // Group একবার হিসাব: প্রতি প্রশ্নে বারবার group scan নয়।
             final Map<String, List<int>> byGroup = <String, List<int>>{};
             for (int i = 0; i < questions.length; i++) {
-              byGroup
-                  .putIfAbsent(
-                      _passageQuestionGroup(questions[i]), () => <int>[])
-                  .add(i);
+              final String? slot = passageQuestionSlot(
+                  widget.classNo, unseenPassage, questions[i]);
+              if (slot == null) continue;
+              byGroup.putIfAbsent(slot, () => <int>[]).add(i);
             }
-            for (final String group in groupOrder) {
+            final List<String> effectiveOrder = groupOrder.isNotEmpty
+                ? groupOrder
+                : byGroup.keys.toList();
+            for (final String group in effectiveOrder) {
               final List<int>? idx = byGroup[group];
               if (idx == null || idx.isEmpty) continue;
               // Group-এর আসল section (Q1/Q2/Q8…) — সবচেয়ে
@@ -19373,8 +19505,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   passageSampleCount(widget.classNo, group, section);
               final bool fold = sample > 0 && idx.length > sample;
               final int extra = fold ? idx.length - sample : 0;
-              final String heading =
-                  passageGroupHeading(widget.classNo, group, section);
+              final String heading = group;
               items.add(SectionTitle(fold
                   ? '$heading · ${tr('sample ${numStr(sample)}টা + Extra ${numStr(extra)}টা', 'sample $sample + Extra $extra')}'
                   : heading));
@@ -19390,7 +19521,16 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 }
               }
 
-              if (!fold) {
+              if (group.contains('Information Transfer') &&
+                  idx.length > 1) {
+                // Information Transfer আসল টেবিলে (akter):
+                // প্রতি row-তে statement + blank, select
+                // checkbox row-তেই, উত্তর row-র নিচে।
+                items.add(_informationTransferTable(
+                    <int>[for (final int i in idx) i],
+                    questions,
+                    passageText));
+              } else if (!fold) {
                 addRange(0, idx.length);
               } else {
                 addRange(0, sample);
@@ -19433,16 +19573,6 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 if (expanded) addRange(sample, idx.length);
               }
             }
-            final List<int> other = <int>[
-              for (final MapEntry<String, List<int>> e in byGroup.entries)
-                if (!groupOrder.contains(e.key)) ...e.value,
-            ];
-            if (other.isNotEmpty) {
-              items.add(SectionTitle(tr('অন্যান্য প্রশ্ন', 'Other Questions')));
-              for (final int i in other) {
-                items.add((i, null));
-              }
-            }
             return ListView.builder(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
               cacheExtent: 900,
@@ -19464,6 +19594,113 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
               },
             );
           }),
+        ),
+      ),
+    );
+  }
+
+  /// Information Transfer টেবিল (akter, build 171):
+  /// unseen passage থেকে তথ্য টেবিলে — প্রতি row-তে
+  /// statement, blank-এর জায়গা, Make mode-এ select
+  /// checkbox, Practice-এ উত্তর দেখার ব্যবস্থা।
+  Widget _informationTransferTable(List<int> indexes,
+      List<Map<dynamic, dynamic>> questions, String passageText) {
+    return StatefulBuilder(
+      builder: (BuildContext context, StateSetter setTable) => Card(
+        margin: const EdgeInsets.only(bottom: 12),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                  tr('নিচের টেবিলটি passage-এর তথ্য দিয়ে পূরণ করো।',
+                      'Complete the table below with information from the passage.'),
+                  style: TextStyle(
+                      color: kInk,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.45)),
+              const SizedBox(height: 10),
+              Table(
+                border: TableBorder.all(color: kBorder, width: 1.1),
+                columnWidths: const <int, TableColumnWidth>{
+                  0: FixedColumnWidth(46),
+                  1: FlexColumnWidth(1),
+                },
+                defaultVerticalAlignment: TableCellVerticalAlignment.top,
+                children: <TableRow>[
+                  TableRow(
+                    decoration: BoxDecoration(color: kSoft),
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text(tr('নং', 'No.'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: kInk, fontWeight: FontWeight.w900)),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text(tr('তথ্য', 'Information'),
+                            style: TextStyle(
+                                color: kInk, fontWeight: FontWeight.w900)),
+                      ),
+                    ],
+                  ),
+                  for (int r = 0; r < indexes.length; r++)
+                    TableRow(children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: widget.makeMode
+                            ? Checkbox(
+                                value: Store.instance.selectedIds.contains(
+                                    passageQuestionIdFor(
+                                        questions[indexes[r]],
+                                        widget.classNo,
+                                        passageText,
+                                        indexes[r])),
+                                activeColor: kAmber,
+                                onChanged: (_) async {
+                                  await _toggleSelect(questions[indexes[r]],
+                                      indexes[r], passageText,
+                                      refreshScreen: false);
+                                  setTable(() {});
+                                },
+                              )
+                            : Text(passageItemLabel(r),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    color: kPrimary,
+                                    fontWeight: FontWeight.w900)),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            MathText(
+                                _pStr(questions[indexes[r]],
+                                    <String>['stem', 'question']),
+                                style: TextStyle(
+                                    color: kInk,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.5)),
+                            if (_pStr(questions[indexes[r]],
+                                    <String>['answer'])
+                                .isNotEmpty)
+                              AnswerToggle(
+                                  answer: _pStr(questions[indexes[r]],
+                                      <String>['answer'])),
+                          ],
+                        ),
+                      ),
+                    ]),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -19516,13 +19753,26 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     ),
                   ),
                 Expanded(
-                  child: Text(
-                      '${label ?? '${numStr(index + 1)}.'} ${formatCqStem(stem)}',
-                      style: TextStyle(
-                          color: kInk,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          height: 1.62)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(label ?? '${numStr(index + 1)}.',
+                          style: TextStyle(
+                              color: kPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 2),
+                      // MathText: Matching/Information/Flow
+                      // Chart/Cloze টেবিল এখানেও আসল টেবিলে
+                      // (আগে plain Text-এ একটানা লেখা হতো)।
+                      MathText(stem,
+                          style: TextStyle(
+                              color: kInk,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              height: 1.55)),
+                    ],
+                  ),
                 ),
               ],
             ),
