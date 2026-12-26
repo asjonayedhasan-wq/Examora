@@ -925,18 +925,20 @@ jobs:
 
           # Web zoom (akter, 2026-12-25): Flutter viewport-এ
           # maximum-scale=1/user-scalable=no বসিয়ে browser
-          # zoom বন্ধ রাখে। Viewport unlock + Ctrl+wheel/pinch
-          # script — layout ভাঙে না, browser নিজে zoom করে।
+          # zoom বন্ধ রাখে। আগের unlock script-ই drift-এর কারণ
+          # ছিল (akter, 2026-12-26): browser pinch zoom চালু
+          # থাকায় zoom-এর পর page যেকোনো দিকে টেনে সরত। এখন
+          # শুরু থেকেই lock; zoom app-এর centre pinch-এ হয়।
           if idx.exists():
               text = idx.read_text(encoding='utf-8')
               if 'examelia-zoom' not in text:
                   import re as _re
                   text = _re.sub(r'<meta name="viewport"[^>]*>',
-                      '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">',
+                      '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">',
                       text)
                   if 'name="viewport"' not in text:
                       text = text.replace('</head>',
-                          '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes"></head>', 1)
+                          '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"></head>', 1)
                   # FIX -h: আগের unlock() প্রতিবার setAttribute করত,
                   # attributes observer আবার unlock ডাকত — infinite
                   # loop, web white page/unresponsive। এখন value
@@ -945,17 +947,19 @@ jobs:
                   # _WebZoomCentre (lib/main.dart) ঠিক করে:
                   # ঢোকার প্রস্থেই layout মাঝখানে থাকে, zoom
                   # out-এ অনুপাতে ছোট হয়ে centred। এখানে শুধু
-                  # viewport unlock + overscroll drift বন্ধ।
+                  # viewport lock + overscroll/pinch drift বন্ধ।
                   zoom_js = ("<script>// examelia-zoom\n"
-                      "(function(){var T='width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes';"
+                      "(function(){var T='width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';"
                       "var st=document.createElement('style');"
-                      "st.textContent='html,body{margin:0;padding:0;overscroll-behavior:none;}';"
+                      "st.textContent='html,body{margin:0;padding:0;overscroll-behavior:none;touch-action:none;}flt-glass-pane,canvas{touch-action:none;}';"
                       "document.head.appendChild(st);"
-                      "function unlock(){var m=document.querySelector('meta[name=viewport]');"
+                      "function lock(){var m=document.querySelector('meta[name=viewport]');"
                       "if(m&&m.getAttribute('content')!==T){m.setAttribute('content',T);}}"
-                      "unlock();var ob=new MutationObserver(unlock);"
+                      "lock();var ob=new MutationObserver(lock);"
                       "ob.observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});"
                       "setTimeout(function(){ob.disconnect();},15000);"
+                      "document.addEventListener('touchmove',function(e){if(e.touches.length>1){e.preventDefault();}},{capture:true,passive:false});"
+                      "document.addEventListener('gesturestart',function(e){e.preventDefault();},{capture:true,passive:false});"
                       "document.addEventListener('wheel',function(e){if(e.ctrlKey){e.stopPropagation();}},{capture:true,passive:true});"
                       "})();</script>")
                   text = text.replace('</body>', zoom_js + '</body>', 1)
