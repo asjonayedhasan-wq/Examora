@@ -48,6 +48,17 @@ Future<void> main() async {
             .timeout(const Duration(milliseconds: 1200));
       } catch (_) {}
     }(),
+    // সেভ করা সেটও প্রথম frame-এর আগেই ফোনের storage থেকে:
+    // Saved tab/Home count internet বা বড় cache load-এর
+    // জন্য অপেক্ষা করবে না (akter, ২০২৬-১২-২৬)। শুধু ছোট
+    // local পড়া, পাশাপাশি চলে বলে startup দেরি হয় না।
+    () async {
+      try {
+        await Store.instance
+            .loadSetsFast()
+            .timeout(const Duration(milliseconds: 1200));
+      } catch (_) {}
+    }(),
   ]);
   if (kIsWeb) {
     // Browser pinch zoom বন্ধ, app-এর centre-anchored pinch
@@ -366,8 +377,7 @@ class WebZoomCentreState extends State<WebZoomCentre> {
   // Scale/offset ValueNotifier-এ: pinch move-এ পুরো app
   // rebuild নয়, শুধু Transform বদলায়।
   final ValueNotifier<double> _pinchScale = ValueNotifier<double>(1);
-  final ValueNotifier<Offset> _pinchOffset =
-      ValueNotifier<Offset>(Offset.zero);
+  final ValueNotifier<Offset> _pinchOffset = ValueNotifier<Offset>(Offset.zero);
   final ValueNotifier<bool> _pinching = ValueNotifier<bool>(false);
   final Map<int, Offset> _pts = <int, Offset>{};
   double _startDistance = 0;
@@ -474,8 +484,7 @@ class WebZoomCentreState extends State<WebZoomCentre> {
                   ValueListenableBuilder<double>(
                 valueListenable: _pinchScale,
                 child: child,
-                builder: (BuildContext context, double scale,
-                        Widget? inner) =>
+                builder: (BuildContext context, double scale, Widget? inner) =>
                     IgnorePointer(
                         ignoring: pinching || scale > 1.02, child: inner),
               ),

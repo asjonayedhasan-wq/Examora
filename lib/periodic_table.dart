@@ -48,6 +48,87 @@ class _El {
 const double periodicMinScale = 0.3;
 const double periodicMaxScale = 6;
 
+/// Cell-এর দুই কোণার সংখ্যার (পারমাণবিক সংখ্যা ও ভর সংখ্যা)
+/// একই font size (akter, ২০২৬-১২-২৬): আগে দুটো আলাদা
+/// FittedBox-এ ছিল বলে লম্বা ভর (55.85, 101.07) নিজে
+/// বেশি ছোট হয়ে যেত, পারমাণবিক সংখ্যা বড় থেকে যেত —
+/// দুটো দুই মাপের দেখাত। এখন দুটোর মধ্যে যেটা লম্বা,
+/// তার হিসাবেই একটাই মাপ ঠিক হয়: দুটোই হুবহু এক size,
+/// cell-এর অর্ধেক জায়গায় দুটোই বসে, overflow হয় না।
+/// Pinch/zoom আগের মতোই (cell বড় হলে মাপও বড়)।
+final Map<String, double> _periodicCornerSizeCache = <String, double>{};
+
+double periodicCornerFontSize({
+  required double cell,
+  required double pad,
+  required String zLabel,
+  required String massLabel,
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
+  final double base = (cell * 0.16).clamp(6.0, 14.0);
+  // প্রতি কোণার জায়গা: cell-এর ভেতরের প্রস্থের অর্ধেক
+  // (মাঝের gap বাদে)।
+  final double avail = ((cell - 4) - pad * 3) / 2;
+  if (avail <= 0) return base;
+  final String key =
+      '${cell.toStringAsFixed(1)}|${pad.toStringAsFixed(1)}|$zLabel|$massLabel|${textScaler.scale(10).toStringAsFixed(2)}';
+  final double? cached = _periodicCornerSizeCache[key];
+  if (cached != null) return cached;
+  double widthOf(String t) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: t,
+        style:
+            TextStyle(fontSize: base, height: 1, fontWeight: FontWeight.w700),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    return painter.width;
+  }
+
+  final double widest = widthOf(zLabel) > widthOf(massLabel)
+      ? widthOf(zLabel)
+      : widthOf(massLabel);
+  // 0.98: মাপের সামান্য হেরফেরেও যেন গায়ে না লাগে।
+  final double size = widest <= avail ? base : base * (avail / widest) * 0.98;
+  if (_periodicCornerSizeCache.length > 600) {
+    _periodicCornerSizeCache.clear();
+  }
+  _periodicCornerSizeCache[key] = size;
+  return size;
+}
+
+/// PDF cell-এর (42pt) দুই কোণার সংখ্যার একই font size:
+/// app cell-এর একই নিয়ম — লম্বা ভর (55.85, 294.123)
+/// থাকলে দুটোই একসঙ্গে ছোট হয়, গায়ে লাগে/overflow হয়
+/// না। PDF font-এর আনুমানিক অক্ষর-প্রস্থ ধরে হিসাব
+/// (digit ≈ 0.60em, '.' ≈ 0.30em, bold-এ একটু বেশি ধরে
+/// 0.62/0.32)।
+double periodicPdfCornerFontSize({
+  required String zLabel,
+  required String massLabel,
+}) {
+  const double cell = 42;
+  const double base = 7;
+  // প্রতি কোণা: দুই পাশে 3pt করে ছেড়ে অর্ধেক, মাঝে gap।
+  const double avail = (cell - 6) / 2 - 2;
+  double units(String t) {
+    double u = 0;
+    for (final int c in t.codeUnits) {
+      u += c == 46 ? 0.32 : 0.62; // '.' বাদে digit/অন্য
+    }
+    return u;
+  }
+
+  final double widest =
+      units(zLabel) > units(massLabel) ? units(zLabel) : units(massLabel);
+  if (widest <= 0) return base;
+  final double size = avail / widest;
+  return size >= base ? base : size;
+}
+
 String periodicCellMassLabel(String sym, double mass, {bool edited = false}) {
   if (edited) {
     // Edit করা ভর cell-এ হুবহু দেখাবে — round করলে
@@ -236,8 +317,14 @@ Future<List<int>> buildPeriodicTablePdfBytes(
                     pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
       );
     }
-    final pw.TextStyle corner =
-        pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold);
+    // দুই কোণার সংখ্যা PDF-এও হুবহু এক font size (akter,
+    // ২০২৬-১২-২৬): লম্বা decimal ভরে দুটোই একসঙ্গে ছোট।
+    final String pdfMassLabel = periodicCellMassLabel(e.sym, e.mass,
+        edited: overrides.containsKey(e.z));
+    final pw.TextStyle corner = pw.TextStyle(
+        fontSize: periodicPdfCornerFontSize(
+            zLabel: '${e.z}', massLabel: pdfMassLabel),
+        fontWeight: pw.FontWeight.bold);
     return pw.Container(
       width: cell,
       height: cell,
@@ -249,12 +336,7 @@ Future<List<int>> buildPeriodicTablePdfBytes(
       child: pw.Stack(children: <pw.Widget>[
         pw.Positioned(top: 2, left: 3, child: pw.Text('${e.z}', style: corner)),
         pw.Positioned(
-            top: 2,
-            right: 3,
-            child: pw.Text(
-                periodicCellMassLabel(e.sym, e.mass,
-                    edited: overrides.containsKey(e.z)),
-                style: corner)),
+            top: 2, right: 3, child: pw.Text(pdfMassLabel, style: corner)),
         pw.Center(
             child: pw.Text(e.sym,
                 style: pw.TextStyle(
@@ -1063,8 +1145,20 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     // cell মাপে (zoom out-সহ) লেখা ছোঁয় না।
     final double dim = ok ? 1 : 0.18;
     final double pad = (_cell * 0.07).clamp(2.0, 6.0);
+    // দুই কোণার সংখ্যা হুবহু এক font size (akter,
+    // ২০২৬-১২-২৬): লম্বা ভর (55.85) থাকলে দুটোই একসঙ্গে
+    // ছোট হয়, একটা বড় একটা ছোট নয়। আলাদা FittedBox
+    // থাকলে লম্বাটাই শুধু ছোট হয়ে যেত — তাই মাপ আগেই
+    // হিসাব করে দুটোতেই একই style।
+    final String massLabel = _cellMassLabel(e);
     final TextStyle cornerStyle = TextStyle(
-        fontSize: (_cell * 0.16).clamp(6.0, 14.0),
+        fontSize: periodicCornerFontSize(
+          cell: _cell,
+          pad: pad,
+          zLabel: '${e.z}',
+          massLabel: massLabel,
+          textScaler: MediaQuery.textScalerOf(context),
+        ),
         height: 1,
         fontWeight: FontWeight.w700,
         color: _candyInk.withValues(alpha: 0.8 * dim));
@@ -1089,21 +1183,25 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
+                  Expanded(
+                    child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text('${e.z}',
-                          maxLines: 1, softWrap: false, style: cornerStyle),
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.clip,
+                          style: cornerStyle),
                     ),
                   ),
                   SizedBox(width: pad),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
+                  Expanded(
+                    child: Align(
                       alignment: Alignment.centerRight,
-                      child: Text(_cellMassLabel(e),
-                          maxLines: 1, softWrap: false, style: cornerStyle),
+                      child: Text(massLabel,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.clip,
+                          style: cornerStyle),
                     ),
                   ),
                 ],

@@ -8141,7 +8141,12 @@ class _SortScreenState extends State<SortScreen> {
                   label: Text(tr('পূর্ণমান ${numStr(_totalMarks)}',
                       'Full marks $_totalMarks')),
                 ),
-                for (final String t in <String>['mcq', 'cq', 'short', 'textbook'])
+                for (final String t in <String>[
+                  'mcq',
+                  'cq',
+                  'short',
+                  'textbook'
+                ])
                   Chip(
                     label: Text(
                         '${typeLabel(t)} ${numStr(_list.where((Question q) => q.type == t).length)} × ${numStr(_marks[t]!)}'),
@@ -8344,6 +8349,30 @@ class _SortScreenState extends State<SortScreen> {
   }
 }
 
+/// সেভ করা সেট প্র্যাকটিস: প্রশ্ন ফোনে থাকলে সঙ্গে সঙ্গে
+/// খোলে; memory-তে একটাও না থাকলে (local cache/server থেকে)
+/// এনে তবেই খোলে — ফাঁকা প্র্যাকটিস screen নয়।
+Future<void> openSavedSetPractice(BuildContext context, QuestionSet set) async {
+  List<Question> questions = Store.instance.questionsOfSet(set);
+  if (questions.length < set.questionIds.length) {
+    await AuthController.instance.ensureQuestionsByIds(set.questionIds);
+    questions = Store.instance.questionsOfSet(set);
+  }
+  if (!context.mounted) return;
+  if (questions.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tr(
+            'এই সেটের প্রশ্ন এখন পাওয়া যাচ্ছে না — internet চালু করে আবার চেষ্টা করো।',
+            "This set's questions are unavailable now — try again with internet on."))));
+    return;
+  }
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PracticeScreen(title: set.name, questions: questions),
+    ),
+  );
+}
+
 class SavedTab extends StatefulWidget {
   const SavedTab({super.key});
   @override
@@ -8356,7 +8385,10 @@ class _SavedTabState extends State<SavedTab> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Store.instance,
+      // Store (সেট তালিকা) + AuthController (account-এ ওঠার
+      // অবস্থা) — দুটো বদলালেই এই tab আবার আঁকা হবে।
+      animation: Listenable.merge(
+          <Listenable>[Store.instance, AuthController.instance]),
       builder: (BuildContext context, Widget? child) {
         final List<QuestionSet> sets =
             List<QuestionSet>.of(Store.instance.sets);
@@ -8366,6 +8398,21 @@ class _SavedTabState extends State<SavedTab> {
           if (_sort == 'za') return b.name.compareTo(a.name);
           return b.createdAt.compareTo(a.createdAt);
         });
+        if (sets.isEmpty && !Store.instance.setsLoaded) {
+          // ফোনের storage থেকে সেট পড়া চলছে — "কোনো সেট
+          // নেই" ভুল করে দেখানো যাবে না।
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const CircularProgressIndicator(),
+                const SizedBox(height: 12),
+                Text(tr('সেভ করা সেট ফোন থেকে আসছে…',
+                    'Loading saved sets from this phone…')),
+              ],
+            ),
+          );
+        }
         if (sets.isEmpty) {
           return Center(
             child: Padding(
@@ -8416,6 +8463,33 @@ class _SavedTabState extends State<SavedTab> {
                 ],
               ),
             ),
+            // Account-এ ওঠার অবস্থা ছোট করে: ফোনের copy
+            // সবসময়ই আছে, এটা শুধু জানানোর জন্য।
+            if (AuthController.instance.setPushPending ||
+                AuthController.instance.setPushFailed ||
+                AuthController.instance.lastSetPushAt != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    AuthController.instance.setPushFailed
+                        ? tr(
+                            'ফোনে সেভ আছে · account-এ ওঠেনি — internet পেলেই নিজে আবার চেষ্টা হবে',
+                            'Saved on this phone · not in your account yet — will retry when internet is back')
+                        : AuthController.instance.setPushPending
+                            ? tr('ফোনে সেভ আছে · account-এ উঠছে…',
+                                'Saved on this phone · uploading to your account…')
+                            : tr('ফোনে ও account-এ সেভ আছে ✓',
+                                'Saved on this phone and in your account ✓'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color:
+                          AuthController.instance.setPushFailed ? kBad : kMuted,
+                    ),
+                  ),
+                ),
+              ),
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.all(16),
@@ -8509,17 +8583,7 @@ class _SavedTabState extends State<SavedTab> {
                                 color: kPrimary),
                             onPressed: count == 0
                                 ? null
-                                : () {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => PracticeScreen(
-                                          title: set.name,
-                                          questions: Store.instance
-                                              .questionsOfSet(set),
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                : () => openSavedSetPractice(context, set),
                           ),
                         ],
                       ),
@@ -8555,6 +8619,11 @@ class SetViewScreen extends StatefulWidget {
 class _SetViewScreenState extends State<SetViewScreen> {
   /// সবসময় live সেট — add/remove-এর পর পুরনো copy দেখাবে না।
   QuestionSet get set => Store.instance.setById(widget.set.id) ?? widget.set;
+
+  /// প্রশ্ন local cache/server থেকে আনা চলছে কিনা — শেষ না
+  /// হওয়া পর্যন্ত "প্রশ্ন পাওয়া যাচ্ছে না" সতর্কতা নয়,
+  /// শুধু loading (আগে খুললেই ০/কম + সতর্কতা দেখাত)।
+  bool _loadingQuestions = true;
 
   void _openAddQuestions() {
     Navigator.of(context).push(
@@ -8620,10 +8689,13 @@ class _SetViewScreenState extends State<SetViewScreen> {
   @override
   void initState() {
     super.initState();
-    // পুরনো saved set: memory-তে না থাকা প্রশ্ন id ধরে টেনে আনো,
-    // যাতে preview/PDF/print-এ সব পৃষ্ঠা/সব প্রশ্ন আসে।
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      AuthController.instance.ensureQuestionsByIds(set.questionIds);
+    // সেটের প্রশ্ন আগে ফোনের local cache থেকে (internet
+    // ছাড়াই পুরোটা), না থাকলে id ধরে server থেকে — await
+    // করে শেষ হলে তবেই missing সতর্কতা। Screen সঙ্গে সঙ্গে
+    // খোলে, local-এ থাকা প্রশ্ন তখনই দেখায়।
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await AuthController.instance.ensureQuestionsByIds(set.questionIds);
+      if (mounted) setState(() => _loadingQuestions = false);
     });
   }
 
@@ -8696,7 +8768,32 @@ class _SetViewScreenState extends State<SetViewScreen> {
           ),
           body: Column(
             children: <Widget>[
-              if (missing > 0)
+              if (_loadingQuestions && missing > 0)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                      color: kSoft,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: kBorder)),
+                  child: Row(
+                    children: <Widget>[
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(tr(
+                            'সেটের প্রশ্ন আসছে (${numStr(list.length)}/${numStr(set.questionIds.length)})…',
+                            "Loading this set's questions (${list.length}/${set.questionIds.length})…")),
+                      ),
+                    ],
+                  ),
+                ),
+              if (!_loadingQuestions && missing > 0)
                 Container(
                   width: double.infinity,
                   margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -8716,8 +8813,11 @@ class _SetViewScreenState extends State<SetViewScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             Text(
-                              tr('এই সেটে এখন কোনো প্রশ্ন নেই',
-                                  'This set has no questions now'),
+                              _loadingQuestions
+                                  ? tr('সেটের প্রশ্ন আসছে…',
+                                      "Loading this set's questions…")
+                                  : tr('এই সেটে এখন কোনো প্রশ্ন নেই',
+                                      'This set has no questions now'),
                               style: TextStyle(color: kMuted),
                             ),
                             const SizedBox(height: 12),
@@ -8963,17 +9063,7 @@ class PracticeTab extends StatelessWidget {
                             '${numStr(count)} questions')),
                         onTap: count == 0
                             ? null
-                            : () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => PracticeScreen(
-                                      title: set.name,
-                                      questions:
-                                          Store.instance.questionsOfSet(set),
-                                    ),
-                                  ),
-                                );
-                              },
+                            : () => openSavedSetPractice(context, set),
                       ),
                     );
                   }),
@@ -10547,7 +10637,8 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                                 color: kInk, fontSize: 16.5, height: 1.45),
                             // Settings → Exam Settings toggle:
                             // উত্তরমালায় বোর্ডের নাম দেখাবে কিনা।
-                            showSourceTag: Store.instance.answerKeyBoardName && _paperBoardTag),
+                            showSourceTag: Store.instance.answerKeyBoardName &&
+                                _paperBoardTag),
                         const SizedBox(height: 6),
                         MathText(
                             q.answer.isEmpty
@@ -12195,8 +12286,7 @@ List<StandardEnglishSlot> standardEnglishSlots(int classNo, String subject) {
     return const <StandardEnglishSlot>[];
   }
   return <StandardEnglishSlot>[
-    for (final EnglishPatternSlot s
-        in englishPatternSlots(classNo, subject))
+    for (final EnglishPatternSlot s in englishPatternSlots(classNo, subject))
       (
         q: s.q,
         label: s.label,
@@ -12400,8 +12490,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
             missing.add('${s.q} ${s.label} (0/1)');
           } else {
             out.add(_slotQuestion(
-                informationTransferWholeQuestion(passage, classNo, subject),
-                s,
+                informationTransferWholeQuestion(passage, classNo, subject), s,
                 first: true));
           }
           continue;
@@ -12472,12 +12561,12 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
             subjectVisibleInDivision(
                 classNo, q.subject, q.division, division)) &&
         (englishPatternSlotFor(
-                    classNo: classNo,
-                    subject: subject,
-                    chapter: q.chapter,
-                    stem: q.stem)
-                ?.key ==
-            '${slot.q}|${slot.label}' ||
+                        classNo: classNo,
+                        subject: subject,
+                        chapter: q.chapter,
+                        stem: q.stem)
+                    ?.key ==
+                '${slot.q}|${slot.label}' ||
             chapterMatches(q.chapter, slot.chapter) ||
             slot.keywords
                 .any((String k) => q.chapter.toLowerCase().contains(k)));
@@ -12677,8 +12766,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       int marks = 0;
       for (final StandardEnglishSlot s in slots) {
         final List<Question> qs = bySlot[s] ?? const <Question>[];
-        final int real =
-            qs.where((Question q) => q.type != 'passage').length;
+        final int real = qs.where((Question q) => q.type != 'passage').length;
         if (real > 0) {
           final int cap = s.count == 7 ? 5 : s.count;
           marks += (s.marks * (real < cap ? real : cap) / cap).round();
@@ -13403,7 +13491,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                     'Make full standard question')
                                 : tr('প্রশ্ন বানাও', 'Make questions')),
                       ),
-                      if (_generating && _standardProgress.isNotEmpty) ...<Widget>[
+                      if (_generating &&
+                          _standardProgress.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 10),
                         const LinearProgressIndicator(),
                         const SizedBox(height: 6),
@@ -14386,6 +14475,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
       DateTime.now().millisecondsSinceEpoch + widget.minutes * 60000;
   late final ValueNotifier<int> _secondsLeft =
       ValueNotifier<int>(_remainingSeconds());
+
   Timer? _timer;
   Timer? _persistTimer;
   // Session save-এ প্রশ্নের JSON একবারই বানানো — প্রতি tap-এ
@@ -16327,6 +16417,36 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   final Set<int> _uploadingCq = <int>{};
   late final ValueNotifier<int> _secondsLeft =
       ValueNotifier<int>(_remainingSeconds());
+
+  /// Floating counter (akter, ২০২৬-১২-২৬): কয়টার উত্তর
+  /// হয়েছে / কয়টা বাকি — ওপরে সবসময় দেখা যাবে, প্রতি
+  /// উত্তরে সঙ্গে সঙ্গে বদলাবে। শুধু এই pill-টাই rebuild
+  /// হয়, পুরো প্রশ্ন তালিকা নয়।
+  final ValueNotifier<int> _answeredCount = ValueNotifier<int>(0);
+
+  int _countAnswered() {
+    int n = 0;
+    for (int idx = 0; idx < _questions.length; idx++) {
+      final Map<String, dynamic> q = _questions[idx];
+      final int i = (q['i'] as num?)?.toInt() ?? idx;
+      final String type = (q['type'] ?? 'mcq').toString();
+      if (type == 'mcq') {
+        if (_answers.containsKey(i)) n++;
+      } else if ((_cqImages[i] ?? const <String>[]).isNotEmpty ||
+          (_written[i]?.text.trim().isNotEmpty ?? false)) {
+        // লেখা উত্তর, CQ ছবি বা CQ note — যেকোনো একটা
+        // থাকলেই ওই প্রশ্নের উত্তর হয়েছে ধরা হয়।
+        n++;
+      }
+    }
+    return n;
+  }
+
+  void _refreshAnsweredCount() {
+    final int n = _countAnswered();
+    if (_answeredCount.value != n) _answeredCount.value = n;
+  }
+
   Timer? _timer;
   Timer? _persistTimer;
   bool _submitting = false;
@@ -16507,6 +16627,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
               v.map((dynamic e) => e.toString()).toList();
         }
       });
+      _refreshAnsweredCount();
       if (mounted) setState(() {});
     } else {
       _persistSession();
@@ -16526,6 +16647,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
       _persistSession();
     }
     _secondsLeft.dispose();
+    _answeredCount.dispose();
     for (final TextEditingController c in _written.values) {
       c.dispose();
     }
@@ -16573,6 +16695,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                     upsert: false));
         current.add(path);
         _cqBytes[path] = bytes;
+        _refreshAnsweredCount();
         _persistSession();
         if (mounted) setState(() {});
       }
@@ -16591,6 +16714,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   Future<void> _removeCqImage(int i, String path) async {
     _cqImages[i]?.remove(path);
     _cqBytes.remove(path);
+    _refreshAnsweredCount();
     _persistSession();
     if (mounted) setState(() {});
     try {
@@ -16699,235 +16823,307 @@ class _LiveExamScreenState extends State<LiveExamScreen>
               ),
             ),
             Expanded(
-              child: ListView.builder(
-                padding: const EdgeInsets.all(16),
-                // কম cacheExtent: tap-এর সময় পর্দার বাইরের
-                // অনেক MathText card build-এর চাপ নয়।
-                cacheExtent: 600,
-                itemCount: _flatItems.length,
-                itemBuilder: (BuildContext context, int index) {
-                  final (
-                    StimulusMcqGroup? group,
-                    Map<String, dynamic>? qOrNull,
-                    int displayNumber,
-                    int flatI
-                  ) = _flatItems[index];
-                  if (group != null) {
-                    return stimulusHeaderCard(<int>[
-                      for (int k = 0; k < group.questions.length; k++)
-                        displayNumber + k,
-                    ], group.stimulus);
-                  }
-                  final Map<String, dynamic> q = qOrNull!;
-                  final int i =
-                      flatI >= 0 ? flatI : (q['i'] as num?)?.toInt() ?? index;
-                  final String type = (q['type'] ?? 'mcq').toString();
-                  final List<String> options =
-                      _optionsByI[i] ?? const <String>[];
-                  return RepaintBoundary(
-                    child: Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Row(
+              child: Stack(
+                children: <Widget>[
+                  ListView.builder(
+                    // ওপরে floating counter pill-এর জায়গা:
+                    // প্রথম কার্ড pill-এর নিচে ঢাকা পড়বে না,
+                    // scroll করলে pill ওপরেই ভেসে থাকবে।
+                    padding: const EdgeInsets.fromLTRB(16, 54, 16, 16),
+                    // কম cacheExtent: tap-এর সময় পর্দার বাইরের
+                    // অনেক MathText card build-এর চাপ নয়।
+                    cacheExtent: 600,
+                    itemCount: _flatItems.length,
+                    itemBuilder: (BuildContext context, int index) {
+                      final (
+                        StimulusMcqGroup? group,
+                        Map<String, dynamic>? qOrNull,
+                        int displayNumber,
+                        int flatI
+                      ) = _flatItems[index];
+                      if (group != null) {
+                        return stimulusHeaderCard(<int>[
+                          for (int k = 0; k < group.questions.length; k++)
+                            displayNumber + k,
+                        ], group.stimulus);
+                      }
+                      final Map<String, dynamic> q = qOrNull!;
+                      final int i = flatI >= 0
+                          ? flatI
+                          : (q['i'] as num?)?.toInt() ?? index;
+                      final String type = (q['type'] ?? 'mcq').toString();
+                      final List<String> options =
+                          _optionsByI[i] ?? const <String>[];
+                      return RepaintBoundary(
+                        child: Card(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
-                                CircleAvatar(
-                                  radius: 14,
-                                  backgroundColor:
-                                      kPrimary.withValues(alpha: 0.12),
-                                  child: Text(numStr(displayNumber),
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: kPrimary)),
+                                Row(
+                                  children: <Widget>[
+                                    CircleAvatar(
+                                      radius: 14,
+                                      backgroundColor:
+                                          kPrimary.withValues(alpha: 0.12),
+                                      child: Text(numStr(displayNumber),
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: kPrimary)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(typeLabel(type),
+                                        style: TextStyle(
+                                            fontSize: 12, color: kMuted)),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                Text(typeLabel(type),
-                                    style:
-                                        TextStyle(fontSize: 12, color: kMuted)),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            MathText(_stemOverride[i] ?? q['stem'].toString(),
-                                style: TextStyle(
-                                    fontSize: 16, height: 1.55, color: kInk)),
-                            const SizedBox(height: 10),
-                            if (type == 'mcq')
-                              StatefulBuilder(
-                                builder: (BuildContext context,
-                                    StateSetter setLocal) {
-                                  final int? chosen = _answers[i];
-                                  return Column(
-                                    children: <Widget>[
-                                      for (int j = 0; j < options.length; j++)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(bottom: 7),
-                                          child: InkWell(
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            // Ripple-এর অপেক্ষা নয়:
-                                            // tap-এর frame-এই lock
-                                            // রঙ/border/তালা দেখাবে।
-                                            splashColor: Colors.transparent,
-                                            highlightColor: Colors.transparent,
-                                            onTap: chosen != null
-                                                ? null
-                                                : () {
-                                                    _answers[i] = j;
-                                                    setLocal(() {});
-                                                    _persistSoon();
-                                                  },
-                                            child: Container(
-                                              width: double.infinity,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 12,
-                                                      vertical: 10),
-                                              decoration: BoxDecoration(
-                                                color: chosen == j
-                                                    ? kSoft
-                                                    : kSurface,
+                                const SizedBox(height: 8),
+                                MathText(
+                                    _stemOverride[i] ?? q['stem'].toString(),
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        height: 1.55,
+                                        color: kInk)),
+                                const SizedBox(height: 10),
+                                if (type == 'mcq')
+                                  StatefulBuilder(
+                                    builder: (BuildContext context,
+                                        StateSetter setLocal) {
+                                      final int? chosen = _answers[i];
+                                      return Column(
+                                        children: <Widget>[
+                                          for (int j = 0;
+                                              j < options.length;
+                                              j++)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  bottom: 7),
+                                              child: InkWell(
                                                 borderRadius:
                                                     BorderRadius.circular(12),
-                                                border: Border.all(
-                                                  color: chosen == j
-                                                      ? kPrimary
-                                                      : kBorder,
-                                                  width: chosen == j ? 1.6 : 1,
-                                                ),
-                                              ),
-                                              child: Row(
-                                                children: <Widget>[
-                                                  optionCircleLetter(
-                                                      optionLettersForSubject(
-                                                          '${q['subject'] ?? widget.data['subject'] ?? ''}',
-                                                          sampleText:
-                                                              '${q['stem'] ?? ''} ${options.join(' ')}')[j],
-                                                      filled: chosen == j),
-                                                  const SizedBox(width: 10),
-                                                  Expanded(
-                                                    child: MathText(options[j],
-                                                        style: TextStyle(
-                                                            fontSize: 15.5,
-                                                            height: 1.45,
-                                                            color: kInk)),
-                                                  ),
-                                                  if (chosen == j)
-                                                    Icon(Icons.lock,
-                                                        size: 15,
-                                                        color: kMuted),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  );
-                                },
-                              )
-                            else if (type == 'cq')
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                      liveCqImageUploadEnabled
-                                          ? tr(
-                                              'খাতায় লিখে প্রতিটা পৃষ্ঠার ছবি upload করো (সর্বোচ্চ ৬টা)। শিক্ষক ছবি দেখে নম্বর দেবেন।',
-                                              'Write in your notebook and upload a photo of each page (max 6). Your teacher will mark from the photos.')
-                                          : tr(
-                                              'খাতায় উত্তর লেখো। ছবি পাঠানো এখন বন্ধ আছে — শিক্ষক যেভাবে বলেছেন সেভাবে খাতা দেখাও, আর চাইলে নিচে ছোট note লেখো।',
-                                              'Write the answer in your notebook. Photo sending is off for now — show your notebook as your teacher instructed, and add a short note below if you like.'),
-                                      style: TextStyle(
-                                          color: kMuted, height: 1.45)),
-                                  const SizedBox(height: 10),
-                                  if ((_cqImages[i] ?? const <String>[])
-                                      .isNotEmpty)
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 8,
-                                      children: <Widget>[
-                                        for (final String path in _cqImages[i]!)
-                                          Stack(children: <Widget>[
-                                            liveCqThumb(path,
-                                                bytes: _cqBytes[path]),
-                                            Positioned(
-                                              right: 0,
-                                              top: 0,
-                                              child: InkWell(
-                                                onTap: () =>
-                                                    _removeCqImage(i, path),
+                                                // Ripple-এর অপেক্ষা নয়:
+                                                // tap-এর frame-এই lock
+                                                // রঙ/border/তালা দেখাবে।
+                                                splashColor: Colors.transparent,
+                                                highlightColor:
+                                                    Colors.transparent,
+                                                onTap: chosen != null
+                                                    ? null
+                                                    : () {
+                                                        _answers[i] = j;
+                                                        setLocal(() {});
+                                                        _persistSoon();
+                                                        _refreshAnsweredCount();
+                                                      },
                                                 child: Container(
-                                                  decoration:
-                                                      const BoxDecoration(
-                                                          color: Colors.black54,
-                                                          shape:
-                                                              BoxShape.circle),
-                                                  padding:
-                                                      const EdgeInsets.all(3),
-                                                  child: const Icon(Icons.close,
-                                                      size: 15,
-                                                      color: Colors.white),
+                                                  width: double.infinity,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 10),
+                                                  decoration: BoxDecoration(
+                                                    color: chosen == j
+                                                        ? kSoft
+                                                        : kSurface,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            12),
+                                                    border: Border.all(
+                                                      color: chosen == j
+                                                          ? kPrimary
+                                                          : kBorder,
+                                                      width:
+                                                          chosen == j ? 1.6 : 1,
+                                                    ),
+                                                  ),
+                                                  child: Row(
+                                                    children: <Widget>[
+                                                      optionCircleLetter(
+                                                          optionLettersForSubject(
+                                                              '${q['subject'] ?? widget.data['subject'] ?? ''}',
+                                                              sampleText:
+                                                                  '${q['stem'] ?? ''} ${options.join(' ')}')[j],
+                                                          filled: chosen == j),
+                                                      const SizedBox(width: 10),
+                                                      Expanded(
+                                                        child: MathText(
+                                                            options[j],
+                                                            style: TextStyle(
+                                                                fontSize: 15.5,
+                                                                height: 1.45,
+                                                                color: kInk)),
+                                                      ),
+                                                      if (chosen == j)
+                                                        Icon(Icons.lock,
+                                                            size: 15,
+                                                            color: kMuted),
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ]),
+                                        ],
+                                      );
+                                    },
+                                  )
+                                else if (type == 'cq')
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                          liveCqImageUploadEnabled
+                                              ? tr(
+                                                  'খাতায় লিখে প্রতিটা পৃষ্ঠার ছবি upload করো (সর্বোচ্চ ৬টা)। শিক্ষক ছবি দেখে নম্বর দেবেন।',
+                                                  'Write in your notebook and upload a photo of each page (max 6). Your teacher will mark from the photos.')
+                                              : tr(
+                                                  'খাতায় উত্তর লেখো। ছবি পাঠানো এখন বন্ধ আছে — শিক্ষক যেভাবে বলেছেন সেভাবে খাতা দেখাও, আর চাইলে নিচে ছোট note লেখো।',
+                                                  'Write the answer in your notebook. Photo sending is off for now — show your notebook as your teacher instructed, and add a short note below if you like.'),
+                                          style: TextStyle(
+                                              color: kMuted, height: 1.45)),
+                                      const SizedBox(height: 10),
+                                      if ((_cqImages[i] ?? const <String>[])
+                                          .isNotEmpty)
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: <Widget>[
+                                            for (final String path
+                                                in _cqImages[i]!)
+                                              Stack(children: <Widget>[
+                                                liveCqThumb(path,
+                                                    bytes: _cqBytes[path]),
+                                                Positioned(
+                                                  right: 0,
+                                                  top: 0,
+                                                  child: InkWell(
+                                                    onTap: () =>
+                                                        _removeCqImage(i, path),
+                                                    child: Container(
+                                                      decoration:
+                                                          const BoxDecoration(
+                                                              color: Colors
+                                                                  .black54,
+                                                              shape: BoxShape
+                                                                  .circle),
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                              3),
+                                                      child: const Icon(
+                                                          Icons.close,
+                                                          size: 15,
+                                                          color: Colors.white),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ]),
+                                          ],
+                                        ),
+                                      if (liveCqImageUploadEnabled) ...<Widget>[
+                                        const SizedBox(height: 10),
+                                        OutlinedButton.icon(
+                                          onPressed: _uploadingCq.contains(i)
+                                              ? null
+                                              : () => _pickCqImages(i),
+                                          icon: _uploadingCq.contains(i)
+                                              ? const SizedBox(
+                                                  width: 16,
+                                                  height: 16,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                          strokeWidth: 2))
+                                              : const Icon(Icons
+                                                  .add_photo_alternate_outlined),
+                                          label: Text(tr('খাতার ছবি upload করো',
+                                              'Upload notebook photo')),
+                                        ),
                                       ],
-                                    ),
-                                  if (liveCqImageUploadEnabled) ...<Widget>[
-                                    const SizedBox(height: 10),
-                                    OutlinedButton.icon(
-                                      onPressed: _uploadingCq.contains(i)
-                                          ? null
-                                          : () => _pickCqImages(i),
-                                      icon: _uploadingCq.contains(i)
-                                          ? const SizedBox(
-                                              width: 16,
-                                              height: 16,
-                                              child: CircularProgressIndicator(
-                                                  strokeWidth: 2))
-                                          : const Icon(Icons
-                                              .add_photo_alternate_outlined),
-                                      label: Text(tr('খাতার ছবি upload করো',
-                                          'Upload notebook photo')),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 10),
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                        controller: _writtenFor(i),
+                                        minLines: 1,
+                                        maxLines: 3,
+                                        decoration: InputDecoration(
+                                          hintText: tr(
+                                              'চাইলে ছোট note লেখো (optional)…',
+                                              'Optional short note…'),
+                                          border: const OutlineInputBorder(),
+                                        ),
+                                        onChanged: (_) {
+                                          _refreshAnsweredCount();
+                                          _persistSoon();
+                                        },
+                                      ),
+                                    ],
+                                  )
+                                else
                                   TextField(
                                     controller: _writtenFor(i),
-                                    minLines: 1,
-                                    maxLines: 3,
+                                    minLines: 3,
+                                    maxLines: 8,
                                     decoration: InputDecoration(
-                                      hintText: tr(
-                                          'চাইলে ছোট note লেখো (optional)…',
-                                          'Optional short note…'),
+                                      hintText: tr('তোমার উত্তর এখানে লেখো…',
+                                          'Write your answer here…'),
                                       border: const OutlineInputBorder(),
                                     ),
-                                    onChanged: (_) => _persistSoon(),
+                                    onChanged: (_) {
+                                      _refreshAnsweredCount();
+                                      _persistSoon();
+                                    },
                                   ),
-                                ],
-                              )
-                            else
-                              TextField(
-                                controller: _writtenFor(i),
-                                minLines: 3,
-                                maxLines: 8,
-                                decoration: InputDecoration(
-                                  hintText: tr('তোমার উত্তর এখানে লেখো…',
-                                      'Write your answer here…'),
-                                  border: const OutlineInputBorder(),
-                                ),
-                                onChanged: (_) => _persistSoon(),
-                              ),
-                          ],
+                              ],
+                            ),
+                          ),
                         ),
+                      );
+                    },
+                  ),
+                  // Floating counter: উত্তর দিয়েছ কয়টা, বাকি
+                  // কয়টা — scroll যেখানেই হোক ওপরে দেখা
+                  // যাবে, প্রতি উত্তরে সঙ্গে সঙ্গে বদলায়।
+                  Positioned(
+                    top: 8,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _answeredCount,
+                        builder:
+                            (BuildContext context, int answered, Widget? _) {
+                          final int left = _questions.length - answered;
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: kSurface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: kPrimary, width: 1.2),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.12),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Text(
+                              tr('উত্তর দিয়েছ ${numStr(answered)}টি · বাকি ${numStr(left)}টি',
+                                  'Answered ${numStr(answered)} · ${numStr(left)} left'),
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: kPrimary,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
-                  );
-                },
+                  ),
+                ],
               ),
             ),
             SafeArea(
@@ -17580,7 +17776,8 @@ List<Map<dynamic, dynamic>> dedupePassageEntries(
         .trim();
     // শেষে [Board 2024] / — College জাতীয় source লাইন বাদ।
     text = text.replaceAll(
-        RegExp(r'[\[(—-][^\])]{0,80}(board|college|school|test)[^\])]{0,40}[\])]?$'),
+        RegExp(
+            r'[\[(—-][^\])]{0,80}(board|college|school|test)[^\])]{0,40}[\])]?$'),
         '');
     return text.trim();
   }
@@ -17594,8 +17791,10 @@ List<Map<dynamic, dynamic>> dedupePassageEntries(
       out.add(p);
       continue;
     }
-    final String key =
-        '${_pStr(p, <String>['kind'])}|${_pStr(p, <String>['lesson', 'title'])}|$core';
+    final String key = '${_pStr(p, <String>['kind'])}|${_pStr(p, <String>[
+          'lesson',
+          'title'
+        ])}|$core';
     final Map<dynamic, dynamic>? kept = byKey[key];
     if (kept == null) {
       final Map<dynamic, dynamic> copy = Map<dynamic, dynamic>.of(p);
@@ -17603,19 +17802,28 @@ List<Map<dynamic, dynamic>> dedupePassageEntries(
       out.add(copy);
       continue;
     }
-    final List<dynamic> keptQs =
-        kept['questions'] is List ? kept['questions'] as List<dynamic> : <dynamic>[];
+    final List<dynamic> keptQs = kept['questions'] is List
+        ? kept['questions'] as List<dynamic>
+        : <dynamic>[];
     final Set<String> seen = keptQs
         .whereType<Map<dynamic, dynamic>>()
         .map((Map<dynamic, dynamic> q) =>
-            '${_pStr(q, <String>['section', 'questionNo'])}|${_pStr(q, <String>['stem', 'question']).trim().toLowerCase()}')
+            '${_pStr(q, <String>['section', 'questionNo'])}|${_pStr(q, <String>[
+                  'stem',
+                  'question'
+                ]).trim().toLowerCase()}')
         .toSet();
     final dynamic incoming = p['questions'];
     if (incoming is List) {
       for (final dynamic q in incoming) {
         if (q is Map &&
-            seen.add(
-                '${_pStr(q, <String>['section', 'questionNo'])}|${_pStr(q, <String>['stem', 'question']).trim().toLowerCase()}')) {
+            seen.add('${_pStr(q, <String>[
+                  'section',
+                  'questionNo'
+                ])}|${_pStr(q, <String>[
+                  'stem',
+                  'question'
+                ]).trim().toLowerCase()}')) {
           keptQs.add(q);
         }
       }
@@ -17776,8 +17984,7 @@ List<String> passagePatternSlots(int classNo, bool unseen) {
 /// প্রশ্নটা কোন pattern slot-এ যাবে; pattern-এর বাইরে
 /// হলে null (passage screen-এ দেখাবে না)।
 @visibleForTesting
-String? passageQuestionSlot(
-    int classNo, bool unseen, Map<dynamic, dynamic> q) {
+String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q) {
   final int c = normalizeClassNo(classNo);
   final List<String> slots = passagePatternSlots(c, unseen);
   if (slots.isEmpty) return _passageQuestionGroup(q);
@@ -17795,9 +18002,7 @@ String? passageQuestionSlot(
 
   if (section.isNotEmpty) {
     if (c == 11 && (section == 'Q1A' || section == 'Q1B')) {
-      return section == 'Q1A'
-          ? 'Q1 · MCQ'
-          : 'Q1 · Answering Questions';
+      return section == 'Q1A' ? 'Q1 · MCQ' : 'Q1 · Answering Questions';
     }
     // HSC Q2/Q3 কখনো Q2A জাতীয় নামে আসে।
     final RegExpMatch? m = RegExp(r'^(Q\d+)').firstMatch(section);
@@ -17906,8 +18111,7 @@ String passageItemLabel(int position) {
 }
 
 @visibleForTesting
-String passageGroupHeading(int classNo, String group, String section) =>
-    group;
+String passageGroupHeading(int classNo, String group, String section) => group;
 
 /// English 1st Paper (Class 6–HSC)-এর ভেতরে Practice +
 /// প্রশ্ন বানানো দুই জায়গাতেই Passage entry। Pack সূত্রের মতো
@@ -18623,8 +18827,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
   // নিজের Q-section-এ (Q8/Q9/Q10) যাবে, Seen/Unseen
   // তালিকায় ঢুকবে না (akter, build 171)। Data থাকে।
   bool isPassageEntry(Map<dynamic, dynamic> p) {
-    final String kind =
-        _pStr(p, <String>['kind', 'passageType']).toLowerCase();
+    final String kind = _pStr(p, <String>['kind', 'passageType']).toLowerCase();
     return !const <String>['matching', 'poem', 'rearranging', 'story']
         .contains(kind);
   }
@@ -18841,8 +19044,8 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                             unseen[i], <String>['passage', 'text', 'content']);
                         final String first = text.split('\n').first.trim();
                         if (first.isEmpty) {
-                          return tr('Passage ${numStr(i + 1)}',
-                              'Passage ${i + 1}');
+                          return tr(
+                              'Passage ${numStr(i + 1)}', 'Passage ${i + 1}');
                         }
                         return first.length > 70
                             ? '${first.substring(0, 70)}…'
@@ -19029,8 +19232,7 @@ List<Map<dynamic, dynamic>> informationTransferRows(
         if (isInformationTransferRow(classNo, passage, q)) q,
     ];
 
-String informationTransferWholeId(
-        Map<dynamic, dynamic> passage, int classNo) =>
+String informationTransferWholeId(Map<dynamic, dynamic> passage, int classNo) =>
     '${passageBlockIdFor(passage, classNo)}-information-transfer';
 
 /// Effective item সংখ্যা: Information Transfer-এর সব row
@@ -19066,7 +19268,14 @@ Question informationTransferWholeQuestion(
   final List<Map<dynamic, dynamic>> rows =
       informationTransferRows(classNo, passage);
   const List<String> roman = <String>[
-    '(i)', '(ii)', '(iii)', '(iv)', '(v)', '(vi)', '(vii)', '(viii)'
+    '(i)',
+    '(ii)',
+    '(iii)',
+    '(iv)',
+    '(v)',
+    '(vi)',
+    '(vii)',
+    '(viii)'
   ];
   String cleanRow(String stem) => stem
       .replaceFirst(RegExp(r'^\s*\((?:i{1,3}|iv|v|vi{1,3})\)\s*[—–-]?\s*'), '')
@@ -19260,8 +19469,7 @@ void togglePassageAllQuestions({
       for (int i = 0; i < qs.length; i++)
         if (!isInformationTransferRow(classNo, passage, qs[i]))
           _passageQuestion(qs[i], passage, classNo, subject, text, i),
-      if (hasInfo)
-        informationTransferWholeQuestion(passage, classNo, subject),
+      if (hasInfo) informationTransferWholeQuestion(passage, classNo, subject),
     ]);
     Store.instance.setSelectedBatch(ids,
         selected: true, classNo: classNo, subject: subject);
@@ -19724,9 +19932,8 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
               if (slot == null) continue;
               byGroup.putIfAbsent(slot, () => <int>[]).add(i);
             }
-            final List<String> effectiveOrder = groupOrder.isNotEmpty
-                ? groupOrder
-                : byGroup.keys.toList();
+            final List<String> effectiveOrder =
+                groupOrder.isNotEmpty ? groupOrder : byGroup.keys.toList();
             for (final String group in effectiveOrder) {
               final List<int>? idx = byGroup[group];
               if (idx == null || idx.isEmpty) continue;
@@ -19764,15 +19971,12 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 }
               }
 
-              if (group.contains('Information Transfer') &&
-                  idx.length > 1) {
+              if (group.contains('Information Transfer') && idx.length > 1) {
                 // Information Transfer আসল টেবিলে (akter):
                 // প্রতি row-তে statement + blank, select
                 // checkbox row-তেই, উত্তর row-র নিচে।
                 items.add(_informationTransferTable(
-                    <int>[for (final int i in idx) i],
-                    questions,
-                    passageText));
+                    <int>[for (final int i in idx) i], questions, passageText));
               } else if (!fold) {
                 addRange(0, idx.length);
               } else {
@@ -19918,13 +20122,18 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
                             const <String>[
-                              '(i)', '(ii)', '(iii)', '(iv)', '(v)',
-                              '(vi)', '(vii)', '(viii)'
+                              '(i)',
+                              '(ii)',
+                              '(iii)',
+                              '(iv)',
+                              '(v)',
+                              '(vi)',
+                              '(vii)',
+                              '(viii)'
                             ][r.clamp(0, 7)],
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                                color: kPrimary,
-                                fontWeight: FontWeight.w900)),
+                                color: kPrimary, fontWeight: FontWeight.w900)),
                       ),
                       Padding(
                         padding: const EdgeInsets.all(8),
@@ -19939,8 +20148,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                                     fontSize: 15.5,
                                     fontWeight: FontWeight.w600,
                                     height: 1.5)),
-                            if (_pStr(questions[indexes[r]],
-                                    <String>['answer'])
+                            if (_pStr(questions[indexes[r]], <String>['answer'])
                                 .isNotEmpty)
                               AnswerToggle(
                                   answer: _pStr(questions[indexes[r]],

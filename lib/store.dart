@@ -1489,6 +1489,168 @@ class Store extends ChangeNotifier {
   void _appearanceChanged() => appearanceVersion.value++;
   List<QuestionSet> sets = <QuestionSet>[];
 
+  /// সেভ করা সেট ফোনের storage থেকে পড়া শেষ হয়েছে কিনা।
+  /// আগে সেট পড়া হতো পুরো load()-এর একদম শেষে — বড় remote
+  /// cache decode/pack index-এর পরে — তাই Saved tab/Home-এ
+  /// সেট আসতে দেরি হতো, internet না থাকলে আরো (akter,
+  /// ২০২৬-১২-২৬)। এখন শুধু সেট+deleted-id আগে পড়া হয়
+  /// (loadSetsFast), বাকি load পেছনে চলে; account sync তার
+  /// পরে background-এ মেশে।
+  bool setsLoaded = false;
+  Future<void>? _setsLoadJob;
+
+  Future<void> loadSetsFast() => _setsLoadJob ??= _loadSetsFastInner();
+
+  Future<void> _loadSetsFastInner() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      // মুছে ফেলা set-এর id সেটের আগেই — নাহলে মুছে ফেলা
+      // set এক মুহূর্তের জন্য ফিরে দেখাত/sync-এ ফিরে আসত।
+      try {
+        final List<String>? deleted =
+            prefs.getStringList('examelia_deleted_sets_v1');
+        if (deleted != null) deletedSetIds.addAll(deleted);
+      } catch (_) {}
+      final String? sRaw = prefs.getString(_setsKey);
+      if (sRaw != null && sRaw.isNotEmpty) {
+        final List<dynamic> list = jsonDecode(sRaw) as List<dynamic>;
+        final List<QuestionSet> loaded = list
+            .map((dynamic e) => QuestionSet.fromJson(e as Map<String, dynamic>))
+            .where((QuestionSet e) => !deletedSetIds.contains(e.id))
+            .toList();
+        if (sets.isEmpty) {
+          sets = loaded;
+        } else {
+          // এর মধ্যে memory-তে নতুন/বদলানো সেট থাকলে সেটাই
+          // জিতবে; disk-এর বাকিগুলো শুধু যোগ হবে।
+          final Set<String> have = sets.map((QuestionSet e) => e.id).toSet();
+          sets = <QuestionSet>[
+            ...sets,
+            ...loaded.where((QuestionSet e) => !have.contains(e.id)),
+          ];
+        }
+      }
+    } catch (_) {
+      // পড়া ব্যর্থ হলে memory-র সেটই থাকবে; পরের load-এ
+      // আবার চেষ্টা হবে (job ছেড়ে দেওয়া হয় নিচে)।
+      _setsLoadJob = null;
+    }
+    setsLoaded = true;
+    notifyListeners();
+    // সেটের প্রশ্নগুলোও ফোনের cache থেকে সঙ্গে সঙ্গে memory-তে
+    // — সেট খুললেই internet ছাড়া পুরো প্রশ্ন দেখাবে।
+    unawaited(ensureSavedSetQuestionsLoaded());
+  }
+
+  /// সেভ করা সেটের প্রশ্নের নিজস্ব ছোট local cache (pack file,
+  /// web-এ prefs): সাধারণ remote cache cap (৫০০০/২MB)-এ
+  /// সেটের প্রশ্ন বাদ পড়ে যেত, আর download করা অধ্যায়ের
+  /// pack lazy বলে memory-তে থাকত না — তাই সেট খুললে
+  /// ০/কম প্রশ্ন দেখাত আর internet ছাড়া আসতই না। এখন
+  /// সেটে থাকা প্রতিটা প্রশ্ন (memory-তে থাকলেই) এখানে
+  /// সেভ থাকে; সেট খোলা মানেই local থেকে পুরোটা।
+  static const String _savedSetQuestionsFile = 'saved_set_questions_v1.json';
+  static const String _savedSetQuestionsKey = 'examelia_saved_set_questions_v1';
+  List<Question> _savedSetQuestions = <Question>[];
+  bool _savedSetQuestionsLoaded = false;
+  Future<void>? _savedSetQuestionsJob;
+  Timer? _savedSetQuestionsSaveTimer;
+
+  Future<void> ensureSavedSetQuestionsLoaded() =>
+      _savedSetQuestionsJob ??= _loadSavedSetQuestions();
+
+  Future<void> _loadSavedSetQuestions() async {
+    try {
+      String? raw;
+      if (packFilesSupported) {
+        raw = await readPackFile(_savedSetQuestionsFile);
+      }
+      if (raw == null || raw.isEmpty) {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        raw = prefs.getString(_savedSetQuestionsKey);
+      }
+      if (raw != null && raw.isNotEmpty) {
+        final (List<Question>, Set<String>) decoded =
+            await compute(_decodeRemoteCache, raw);
+        _savedSetQuestions = decoded.$1
+            .where((Question q) => !_tombstoneIds.contains(q.id))
+            .toList();
+        if (_savedSetQuestions.isNotEmpty) {
+          // Incremental merge: পুরো bank rebuild নয়, শুধু
+          // সেটের প্রশ্নগুলোই index-এ বসে।
+          await mergeRemotePack(_savedSetQuestions, _tombstoneIds,
+              persist: false);
+        }
+      }
+    } catch (_) {
+      _savedSetQuestionsJob = null;
+    }
+    _savedSetQuestionsLoaded = true;
+  }
+
+  /// সেট বদলালে/সেটের প্রশ্ন memory-তে এলে cache আবার লেখা
+  /// (debounce — প্রতি tap-এ file লেখা নয়)।
+  void schedulePersistSavedSetQuestions() {
+    if (!_savedSetQuestionsLoaded && _savedSetQuestionsJob == null) {
+      // Cache এখনো পড়াই হয়নি: আগে পড়ো, নাহলে অর্ধেক
+      // প্রশ্ন দিয়ে ভালো cache overwrite হয়ে যেত।
+      unawaited(ensureSavedSetQuestionsLoaded()
+          .then((_) => schedulePersistSavedSetQuestions()));
+      return;
+    }
+    _savedSetQuestionsSaveTimer?.cancel();
+    _savedSetQuestionsSaveTimer = Timer(const Duration(milliseconds: 800), () {
+      unawaited(persistSavedSetQuestionsNow());
+    });
+  }
+
+  Future<void> persistSavedSetQuestionsNow() async {
+    _savedSetQuestionsSaveTimer?.cancel();
+    try {
+      final Set<String> wantIds = <String>{
+        for (final QuestionSet s in sets) ...s.questionIds,
+      };
+      final Map<String, Question> byId = <String, Question>{
+        // আগের cache-এর প্রশ্নও থাকবে (এখন memory-তে না
+        // থাকলেও), যতক্ষণ কোনো সেটে আছে।
+        for (final Question q in _savedSetQuestions)
+          if (wantIds.contains(q.id)) q.id: q,
+        for (final String id in wantIds)
+          if (questionById(id) != null) id: questionById(id)!,
+      };
+      _savedSetQuestions = byId.values.toList();
+      final String encoded = await compute(
+        _encodeRemoteCache,
+        <String, dynamic>{
+          'v': 1,
+          'count': _savedSetQuestions.length,
+          'questions':
+              _savedSetQuestions.map((Question q) => q.toJson()).toList(),
+          'tombstones': <String>[],
+        },
+      );
+      if (packFilesSupported) {
+        final (bool ok, String _) =
+            await _writePack(_savedSetQuestionsFile, encoded);
+        if (ok) return;
+      }
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_savedSetQuestionsKey, encoded);
+    } catch (_) {
+      // Cache লেখা ব্যর্থ হলে সেট নিজে অক্ষত (prefs-এ আছে);
+      // পরের বদলে আবার চেষ্টা হবে।
+    }
+  }
+
+  @visibleForTesting
+  void resetSavedSetsLoadForTest() {
+    setsLoaded = false;
+    _setsLoadJob = null;
+    _savedSetQuestionsLoaded = false;
+    _savedSetQuestionsJob = null;
+    _savedSetQuestions = <Question>[];
+  }
+
   /// নিজের যোগ করা প্রশ্ন (ফোনে সেভ থাকে) আর Supabase থেকে আসা
   /// প্রকাশিত প্রশ্ন (cache থাকে, offline-এও দেখা যায়)।
   List<Question> _localQuestions = <Question>[];
@@ -1739,6 +1901,9 @@ class Store extends ChangeNotifier {
       _localSaveTimer?.cancel();
       await _saveQuestions();
     }
+    if (_savedSetQuestionsSaveTimer?.isActive ?? false) {
+      await persistSavedSetQuestionsNow();
+    }
     // Load শেষ হওয়ার আগে pause হলে ফাঁকা তালিকা দিয়ে ভালো
     // cache overwrite করা যাবে না।
     if (!cacheLoaded) return;
@@ -1891,6 +2056,14 @@ class Store extends ChangeNotifier {
           byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
           persist: persist);
     }
+    // সেটের প্রশ্ন memory-তে এলেই (id ধরে টানা/chapter load)
+    // সেটের নিজস্ব local cache-এও সেভ থাকুক — পরেরবার
+    // internet ছাড়াই সেট পুরোটা খুলবে।
+    if (sets.isNotEmpty &&
+        effectivePack.any((Question q) =>
+            sets.any((QuestionSet s) => s.questionIds.contains(q.id)))) {
+      schedulePersistSavedSetQuestions();
+    }
     if (subjectPack ||
         pack.any((Question q) => _completeSubjects
             .contains(subjectCacheKey(q.classNo, q.subject)))) {
@@ -2016,6 +2189,9 @@ class Store extends ChangeNotifier {
         .toList();
     notifyListeners();
     _persistSetsInBackground();
+    // Sync-এ আসা সেটের প্রশ্ন memory-তে থাকলে local cache-এও
+    // থাকুক — পরেরবার offline-এ সেট পুরোটা খুলবে।
+    schedulePersistSavedSetQuestions();
   }
 
   Future<void> applySyncedMarks(Map<String, String> r, Map<String, String> pr,
@@ -2114,6 +2290,9 @@ class Store extends ChangeNotifier {
       });
 
   Future<void> _loadInner() async {
+    // সেভ করা সেট সবার আগে (শুধু ছোট prefs পড়া): Saved tab/
+    // Home-এর count বড় cache decode-এর জন্য অপেক্ষা করবে না।
+    await loadSetsFast();
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     // Settings আগেই load হয়ে থাকলে (secure ফাইল থেকে) পুরনো
     // prefs-এর বাসি মান দিয়ে theme/font/language আবার
@@ -2278,24 +2457,30 @@ class Store extends ChangeNotifier {
         }());
       }
     } catch (_) {}
-    // মুছে ফেলা set-এর id startup-এই load — নাহলে sync-এ
-    // মুছে ফেলা set ফিরে আসত।
-    try {
-      final List<String>? deleted =
-          prefs.getStringList('examelia_deleted_sets_v1');
-      if (deleted != null) deletedSetIds.addAll(deleted);
-    } catch (_) {}
-    final String? sRaw = prefs.getString(_setsKey);
-    if (sRaw != null && sRaw.isNotEmpty) {
+    // মুছে ফেলা set-এর id + সেট startup-এই load (loadSetsFast,
+    // উপরে) — এখানে আবার পড়লে load চলার মধ্যে বদলানো সেট
+    // বাসি prefs snapshot দিয়ে overwrite হয়ে যেত। Fast load
+    // না হয়ে থাকলেই শুধু এখানে পড়া হয়।
+    if (!setsLoaded) {
       try {
-        final List<dynamic> list = jsonDecode(sRaw) as List<dynamic>;
-        sets = list
-            .map((dynamic e) => QuestionSet.fromJson(e as Map<String, dynamic>))
-            .where((QuestionSet e) => !deletedSetIds.contains(e.id))
-            .toList();
-      } catch (_) {
-        sets = <QuestionSet>[];
+        final List<String>? deleted =
+            prefs.getStringList('examelia_deleted_sets_v1');
+        if (deleted != null) deletedSetIds.addAll(deleted);
+      } catch (_) {}
+      final String? sRaw = prefs.getString(_setsKey);
+      if (sRaw != null && sRaw.isNotEmpty) {
+        try {
+          final List<dynamic> list = jsonDecode(sRaw) as List<dynamic>;
+          sets = list
+              .map((dynamic e) =>
+                  QuestionSet.fromJson(e as Map<String, dynamic>))
+              .where((QuestionSet e) => !deletedSetIds.contains(e.id))
+              .toList();
+        } catch (_) {
+          sets = <QuestionSet>[];
+        }
       }
+      setsLoaded = true;
     }
     // অর্ধেক সিলেক্ট করে app বন্ধ হলেও সিলেকশন (ক্রমসহ) ফিরবে।
     try {
@@ -2327,6 +2512,20 @@ class Store extends ChangeNotifier {
             .map((dynamic e) => Map<String, dynamic>.from(e as Map))
             .toList();
       } catch (_) {}
+    }
+    // সেভ করা সেটের প্রশ্ন local cache থেকে: remote cache
+    // decode-এ _remoteQuestions নতুন করে বসেছে, তাই সেটের
+    // প্রশ্ন (remote cache cap-এ বাদ পড়া থাকলেও) আবার
+    // মিশিয়ে দাও — নাহলে সেট খুললে প্রশ্ন কম দেখাত।
+    await ensureSavedSetQuestionsLoaded();
+    if (_savedSetQuestions.isNotEmpty) {
+      final Set<String> have =
+          _remoteQuestions.map((Question q) => q.id).toSet();
+      for (final Question q in _savedSetQuestions) {
+        if (!have.contains(q.id) && !_tombstoneIds.contains(q.id)) {
+          _remoteQuestions.add(q);
+        }
+      }
     }
     // প্রশ্ন আসে Supabase cache আর নিজের যোগ করা প্রশ্ন থেকে;
     // built-in প্রশ্ন আর app-এর ভিতরে নেই (database-এ আছে)।
@@ -2562,7 +2761,10 @@ class Store extends ChangeNotifier {
         dataVersion.value++;
       }
     }
-    if (setsChanged) _persistSetsInBackground();
+    if (setsChanged) {
+      _persistSetsInBackground();
+      schedulePersistSavedSetQuestions();
+    }
     notifyListeners();
     _scheduleSaveQuestions();
   }
@@ -2615,6 +2817,7 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
+    schedulePersistSavedSetQuestions();
     // সত্যি ফল: disk-এ না লিখলে UI fail দেখাবে, মিথ্যা
     // success নয় (background retry চলতে থাকে)।
     return ok;
@@ -2659,6 +2862,7 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
+    schedulePersistSavedSetQuestions();
     return (ok, added);
   }
 
@@ -2693,6 +2897,7 @@ class Store extends ChangeNotifier {
       ok = false;
     }
     if (!ok) _persistSetsInBackground();
+    schedulePersistSavedSetQuestions();
     return (ok, removed);
   }
 
@@ -2711,6 +2916,7 @@ class Store extends ChangeNotifier {
     deletedSetIds.add(id);
     notifyListeners();
     _persistSetsInBackground();
+    schedulePersistSavedSetQuestions();
     unawaited(_saveDeletedSetIds());
   }
 

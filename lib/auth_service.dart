@@ -657,6 +657,22 @@ class AuthController extends ChangeNotifier {
   StreamSubscription<AuthState>? _sub;
   Timer? _pushTimer;
   String _lastPushedHash = '';
+
+  /// সেভ করা সেট account-এ ওঠার অবস্থা (Saved tab-এ দেখায়):
+  /// আগে push fail হলে নীরবে হারাত, পরের বদল না হলে আর
+  /// চেষ্টাই হতো না। এখন fail হলে backoff-এ নিজে retry হয়
+  /// আর অবস্থাটা চোখে দেখা যায়; ফোনের copy সবসময়ই থাকে।
+  bool setPushPending = false;
+  bool setPushFailed = false;
+  DateTime? lastSetPushAt;
+  int _pushFailures = 0;
+  Timer? _pushRetryTimer;
+  // user_sets.option_order column এখনো তৈরি হয়নি জানা গেলে
+  // true: push/pull থেকে বাদ, বাকি সব আগের মতোই চলে
+  // (SQL: supabase/examelia-set-option-order-run-once.sql —
+  // চালালে optionOrder-ও account-এ উঠবে, না চালালেও কিছু
+  // ভাঙবে না, শুধু অন্য ফোনে অপশন ক্রম যাবে না)।
+  bool _optionOrderColMissing = false;
   bool _handlingSession = false;
   Future<void>? _initJob;
   bool _supabaseReady = false;
@@ -1991,6 +2007,7 @@ class AuthController extends ChangeNotifier {
       throw StateError('delete-confirm-required');
     }
     _pushTimer?.cancel();
+    _pushRetryTimer?.cancel();
     await _db.rpc<dynamic>('delete_my_account_data');
     try {
       final FunctionResponse res =
@@ -2056,6 +2073,7 @@ class AuthController extends ChangeNotifier {
   void dispose() {
     _sub?.cancel();
     _pushTimer?.cancel();
+    _pushRetryTimer?.cancel();
     super.dispose();
   }
 
@@ -2171,6 +2189,12 @@ class AuthController extends ChangeNotifier {
 
   Future<void> signOut() async {
     _userSignedOut = true;
+    // Set push retry logout-এর পর চলবে না (ফোনের সেট থাকে,
+    // পরের login-এ sync-এ উঠবে)।
+    _pushRetryTimer?.cancel();
+    setPushPending = false;
+    setPushFailed = false;
+    _pushFailures = 0;
     shellEpoch++;
     // Logout-এর পর আগের tab অবস্থা restore হবে না।
     try {
@@ -2220,12 +2244,40 @@ class AuthController extends ChangeNotifier {
     }).hashCode.toString();
   }
 
+  void _schedulePushRetry() {
+    _pushRetryTimer?.cancel();
+    // ৫s → ১৫s → ৪৫s → তারপর প্রতি ২ মিনিটে: internet
+    // ফিরলেই সেট account-এ উঠে যাবে, user-কে কিছু করতে
+    // হবে না। সফল হলেই retry বন্ধ।
+    final int secs = _pushFailures <= 1
+        ? 5
+        : _pushFailures == 2
+            ? 15
+            : _pushFailures == 3
+                ? 45
+                : 120;
+    _pushRetryTimer = Timer(Duration(seconds: secs), () {
+      unawaited(_pushSetsAndMarks());
+    });
+  }
+
   Future<void> _pushSetsAndMarks() async {
     final User? u = user;
     if (u == null || !signedIn) return;
     final String hash = _localHash();
-    if (hash == _lastPushedHash) return;
+    if (hash == _lastPushedHash) {
+      if (setPushPending || setPushFailed) {
+        setPushPending = false;
+        setPushFailed = false;
+        notifyListeners();
+      }
+      return;
+    }
     final Store s = Store.instance;
+    if (!setPushPending) {
+      setPushPending = true;
+      notifyListeners();
+    }
     try {
       if (s.deletedSetIds.isNotEmpty) {
         await _db
@@ -2237,30 +2289,64 @@ class AuthController extends ChangeNotifier {
         await s.clearDeletedSetIds(Set<String>.of(s.deletedSetIds));
       }
       if (s.sets.isNotEmpty) {
-        await _db.from('user_sets').upsert(
-              s.sets
-                  .map((QuestionSet e) => <String, dynamic>{
-                        'id': e.id,
-                        'user_id': u.id,
-                        'name': e.name,
-                        'question_ids': e.questionIds,
-                        'created_at':
-                            DateTime.fromMillisecondsSinceEpoch(e.createdAt)
-                                .toUtc()
-                                .toIso8601String(),
-                      })
-                  .toList(),
-            );
+        List<Map<String, dynamic>> rows({required bool withOptionOrder}) =>
+            s.sets
+                .map((QuestionSet e) => <String, dynamic>{
+                      'id': e.id,
+                      'user_id': u.id,
+                      'name': e.name,
+                      'question_ids': e.questionIds,
+                      'created_at':
+                          DateTime.fromMillisecondsSinceEpoch(e.createdAt)
+                              .toUtc()
+                              .toIso8601String(),
+                      if (withOptionOrder && e.optionOrder.isNotEmpty)
+                        'option_order': e.optionOrder,
+                    })
+                .toList();
+        try {
+          await _db
+              .from('user_sets')
+              .upsert(rows(withOptionOrder: !_optionOrderColMissing))
+              .timeout(const Duration(seconds: 15));
+        } catch (e) {
+          // option_order column না থাকলে (SQL চালানো হয়নি)
+          // ওটা ছাড়াই আবার পাঠাও — সেট ওঠা আটকাবে না।
+          if (_optionOrderColMissing ||
+              !e.toString().contains('option_order')) {
+            rethrow;
+          }
+          _optionOrderColMissing = true;
+          await _db
+              .from('user_sets')
+              .upsert(rows(withOptionOrder: false))
+              .timeout(const Duration(seconds: 15));
+        }
       }
       await _db.from('user_marks').upsert(<String, dynamic>{
         'user_id': u.id,
         'reactions': s.reactions,
         'priorities': s.priorities,
         'ratings': s.ratings,
-      });
+      }).timeout(const Duration(seconds: 15));
       _lastPushedHash = hash;
+      _pushFailures = 0;
+      _pushRetryTimer?.cancel();
+      setPushPending = false;
+      setPushFailed = false;
+      lastSetPushAt = DateTime.now();
+      notifyListeners();
+      // Push চলার মধ্যে আবার বদল হয়ে থাকলে সেটাও উঠুক।
+      if (_localHash() != _lastPushedHash) _schedulePush();
     } catch (_) {
-      // Offline হলে পরের বদলে আবার চেষ্টা হবে; local copy আছেই।
+      // Offline/server ব্যস্ত: ফোনের copy অক্ষত, অবস্থা
+      // Saved tab-এ দেখা যাবে আর নিজে নিজে retry হবে —
+      // আগের মতো নীরবে হারাবে না।
+      _pushFailures++;
+      setPushPending = false;
+      setPushFailed = true;
+      notifyListeners();
+      _schedulePushRetry();
     }
   }
 
@@ -2415,12 +2501,26 @@ class AuthController extends ChangeNotifier {
     final Store s = Store.instance;
     // প্রথম login-এ ফোনের পুরনো set/marks account-এ উঠে যায়।
     await _pushSetsAndMarks();
-    final List<dynamic> setRows = await _db
+    Future<List<dynamic>> pullSets({required bool withOptionOrder}) => _db
         .from('user_sets')
-        .select('id,name,question_ids,created_at')
+        .select(withOptionOrder
+            ? 'id,name,question_ids,created_at,option_order'
+            : 'id,name,question_ids,created_at')
         .eq('user_id', u.id)
         .order('created_at', ascending: false)
         .timeout(const Duration(seconds: 15));
+    List<dynamic> setRows;
+    try {
+      setRows = await pullSets(withOptionOrder: !_optionOrderColMissing);
+    } catch (e) {
+      // option_order column না থাকলে ওটা ছাড়াই টানো —
+      // sync আটকাবে না (SQL চালালে ক্রমও আসবে)।
+      if (_optionOrderColMissing || !e.toString().contains('option_order')) {
+        rethrow;
+      }
+      _optionOrderColMissing = true;
+      setRows = await pullSets(withOptionOrder: false);
+    }
     final Map<String, QuestionSet> merged = <String, QuestionSet>{
       for (final QuestionSet e in s.sets) e.id: e,
     };
@@ -2437,6 +2537,16 @@ class AuthController extends ChangeNotifier {
         createdAt: DateTime.tryParse((row['created_at'] ?? '').toString())
                 ?.millisecondsSinceEpoch ??
             0,
+        // Account-এ optionOrder থাকলে (SQL চালানো থাকলে)
+        // সেটাই আসবে; না থাকলে applySyncedSets ফোনেরটা
+        // বাঁচিয়ে রাখে।
+        optionOrder: ((row['option_order'] as Map<String, dynamic>?) ??
+                <String, dynamic>{})
+            .map((String k, dynamic v) => MapEntry<String, List<int>>(
+                remapQuestionId(k),
+                ((v as List<dynamic>?) ?? <dynamic>[])
+                    .map((dynamic e) => (e as num).toInt())
+                    .toList())),
       );
     }
     final List<QuestionSet> all = merged.values.toList()
@@ -4976,17 +5086,47 @@ class AuthController extends ChangeNotifier {
     return fetched;
   }
 
-  /// Saved set-এর প্রশ্ন memory/cache-এ না থাকলে id ধরে টেনে আনে।
-  /// আগে questionsOfSet শুধু loaded প্রশ্নই দিত, তাই পুরনো saved
-  /// set আবার download করলে শুধু প্রথম পৃষ্ঠার মতো অল্প প্রশ্ন আসত,
-  /// বাকিগুলো হারিয়ে যেত (lazy pack-এর কারণে memory-তে ছিল না)।
-  Future<void> ensureQuestionsByIds(List<String> ids) async {
-    final List<String> missing = ids
-        .map(remapQuestionId)
-        .toSet()
+  final Map<String, Future<int>> _ensureByIdsJobs = <String, Future<int>>{};
+
+  /// Saved set-এর প্রশ্ন আগে ফোনের local cache থেকে, তারপরও
+  /// না থাকলে id ধরে server থেকে টেনে আনে। ফেরত: শেষে
+  /// কয়টা প্রশ্ন তবু পাওয়া গেল না।
+  /// আগে এটা fire-and-forget ছিল আর session তৈরি না হলে
+  /// (user == null) চুপচাপ ফিরে যেত — সেট খুললে ০/কম প্রশ্ন
+  /// দেখাত, count মিলত না (akter, ২০২৬-১২-২৬)। এখন caller
+  /// await করে: local cache শেষ হওয়ার আগে missing হিসাবই
+  /// হয় না, আর একই সেট বারবার খুললে একই কাজ একবারই চলে।
+  Future<int> ensureQuestionsByIds(List<String> ids) {
+    final List<String> want = ids.map(remapQuestionId).toSet().toList()..sort();
+    final String key = want.join(',');
+    final Future<int>? running = _ensureByIdsJobs[key];
+    if (running != null) return running;
+    final Future<int> job = _ensureQuestionsByIdsInner(want);
+    _ensureByIdsJobs[key] = job;
+    return job.whenComplete(() {
+      if (identical(_ensureByIdsJobs[key], job)) {
+        _ensureByIdsJobs.remove(key);
+      }
+    });
+  }
+
+  Future<int> _ensureQuestionsByIdsInner(List<String> want) async {
+    // ১) ফোনের storage আগে: সেট + সেটের প্রশ্নের local
+    // cache load শেষ না হলে "missing" ভুল হতো।
+    await Store.instance.loadSetsFast();
+    await Store.instance.ensureSavedSetQuestionsLoaded();
+    List<String> missing = want
         .where((String id) => Store.instance.questionById(id) == null)
         .toList();
-    if (missing.isEmpty || user == null) return;
+    if (missing.isEmpty) return 0;
+    // ২) Session তৈরি হতে একটু সময় লাগতে পারে (app সবে
+    // খুলেছে): সঙ্গে সঙ্গে হাল না ছেড়ে সর্বোচ্চ ৫ সেকেন্ড
+    // অপেক্ষা — local-এ সব থাকলে এখানে আসেই না, তাই
+    // offline সেট খোলা আটকায় না।
+    for (int i = 0; user == null && i < 10; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (user == null) return missing.length;
     try {
       final List<Question> collected = <Question>[];
       for (int i = 0; i < missing.length; i += 200) {
@@ -5012,6 +5152,10 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       // Offline হলে cache-এর প্রশ্ন দিয়েই চলবে।
     }
+    missing = want
+        .where((String id) => Store.instance.questionById(id) == null)
+        .toList();
+    return missing.length;
   }
 
   /// বিষয় খুললে background-এ pack টাটকা করে (UI আটকায় না)।
