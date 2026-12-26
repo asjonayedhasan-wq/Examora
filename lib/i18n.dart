@@ -86,9 +86,52 @@ const Map<String, String> _boardEn = <String, String>{
 /// বোর্ডের দেখানোর নাম (ভিতরের মান বাংলাতেই থাকে)।
 String boardLabel(String board) => isEn ? (_boardEn[board] ?? board) : board;
 
-/// "ঢাকা বোর্ড" / "Dhaka Board"।
-String boardTitle(String board) =>
-    isEn ? '${boardLabel(board)} Board' : '$board বোর্ড';
+/// Board নাম সব জায়গায় short form-এ (akter, 2026-12-26):
+/// DB, CTGB (Chattogram; CB নয়, CB Cumilla), RB, JB, BB,
+/// SB, DinB, MB, MadB — প্রতিটা আলাদা বোঝা যায় এমন।
+/// ভিতরের মান (database/filter) বদলায় না, শুধু দেখানো।
+String boardShortName(String board) {
+  final String b = board.toLowerCase();
+  if (b.contains('dhaka') || b.contains('ঢাকা')) return 'DB';
+  if (b.contains('chattogram') ||
+      b.contains('chittagong') ||
+      b.contains('চট্টগ্রাম')) {
+    return 'CTGB';
+  }
+  if (b.contains('cumilla') || b.contains('comilla') || b.contains('কুমিল্লা')) {
+    return 'CB';
+  }
+  if (b.contains('rajshahi') || b.contains('রাজশাহী')) return 'RB';
+  if (b.contains('jashore') || b.contains('jessore') || b.contains('যশোর')) {
+    return 'JB';
+  }
+  if (b.contains('barishal') || b.contains('barisal') || b.contains('বরিশাল')) {
+    return 'BB';
+  }
+  if (b.contains('sylhet') || b.contains('সিলেট')) return 'SB';
+  if (b.contains('dinajpur') || b.contains('দিনাজপুর')) return 'DinB';
+  if (b.contains('mymensingh') || b.contains('ময়মনসিংহ')) return 'MB';
+  if (b.contains('madrasah') ||
+      b.contains('madrasa') ||
+      b.contains('মাদরাসা') ||
+      b.contains('আলিম') ||
+      b.contains('alim')) {
+    return 'MadB';
+  }
+  if (b.contains('technical') || b.contains('কারিগরি')) return 'TB';
+  final List<String> words = board
+      .replaceAll(RegExp(r'board', caseSensitive: false), '')
+      .replaceAll('বোর্ড', '')
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((String w) => w.isNotEmpty)
+      .toList();
+  if (words.isEmpty) return '';
+  return '${words.map((String w) => w[0].toUpperCase()).join()}B';
+}
+
+/// Board-এর দেখানোর নাম এখন short form-ই (DB/CTGB/CB…)।
+String boardTitle(String board) => boardShortName(board);
 
 /// MCQ অপশনের অক্ষর: ক খ গ ঘ ঙ / a b c d e।
 List<String> optionLetters() => isEn

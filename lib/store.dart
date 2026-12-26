@@ -3041,12 +3041,26 @@ class Store extends ChangeNotifier {
     // বলেই প্রথম load blank হতো। কিছুই না থাকলে ফাঁকা
     // তালিকা (UI-তে 'সব অধ্যায়' থাকেই), taxonomy এলে
     // dataVersion বেড়ে তালিকা নিজে ভরে যাবে।
+    // English section-এর সব topic filter/chapter তালিকায়
+    // থাকবেই (akter, 2026-12-26: SSC Rearrangement filter-এ
+    // option আসছিল না)। আগে তালিকা শুধু taxonomy/cache থেকে
+    // আসত — taxonomy না এলে বা DB chapter নাম ভিন্ন হলে
+    // section-টা filter-এ থাকতই না, select করা যেত না।
+    // Section নাম সবার শেষে: আসল DB chapter নাম আগে থাকে,
+    // resolveEnglishTopicChapter আসল নামটাই বেছে নেয়।
+    final List<String> sectionChapters = <String>[
+      for (final EnglishSection section
+          in englishSectionsFor(classNo, subject))
+        for (final EnglishTopic topic in section.topics)
+          topic.chapterFilter,
+    ];
     final Set<String> seenNorm = <String>{};
     final List<String> out = <String>[
       for (final String c in <String>[
         ...taxonomy,
         ...?known,
         ...fromQuestions,
+        ...sectionChapters,
       ])
         if (seenNorm.add(normalizeChapterDigits(c))) c,
     ];

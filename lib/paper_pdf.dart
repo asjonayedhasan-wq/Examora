@@ -348,6 +348,20 @@ TextStyle paperAnswerStyle(PaperFormat f) =>
     _paperTextStyle(f, fontSize: f.fontSize - 1, w: FontWeight.w600)
         .copyWith(height: paperAnswerLineHeight(f));
 
+/// Rearrange order উত্তর Paper answer key-তে বড় font,
+/// বেশি ফাঁক (akter, 2026-12-26): 'c  →  i  →  g'।
+/// Height মাপ আর widget দুটোই এই style — pagination মিলবে।
+TextStyle paperAnswerStyleFor(String answer, PaperFormat f) {
+  final TextStyle base = paperAnswerStyle(f);
+  if (!isRearrangeOrderText(answer)) return base;
+  return base.copyWith(
+    fontSize: (f.fontSize - 1) * 1.45,
+    letterSpacing: 1.5,
+    height: 1.9,
+    fontWeight: FontWeight.w700,
+  );
+}
+
 /// উত্তরের height মাপ — widget (MathText answerSteps) যেভাবে
 /// সাজায় হুবহু সেভাবে: formatAnswerSteps-এর ধাপ-ভাঙা লাইনসহ।
 /// আগে শুধু কাঁচা লেখা মাপা হতো; block split-এ newline হারিয়ে
@@ -355,14 +369,15 @@ TextStyle paperAnswerStyle(PaperFormat f) =>
 /// height বেড়ে কলাম উপচে উত্তরমালার ডানদিক/নিচ কেটে যেত
 /// (akter-এর screenshot, ২০২৬-১২-২৪)।
 double paperAnswerTextHeight(String text, PaperFormat f, double width) =>
-    paperTextHeight(
-        formatAnswerSteps(formatCqStem(text)), paperAnswerStyle(f), width);
+    paperTextHeight(formatAnswerSteps(formatCqStem(text)),
+        paperAnswerStyleFor(text, f), width);
 
 /// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন: গোল বৃত্তের ভেতরে ক/খ/গ/ঘ
 /// বা A/B/C/D — "ক." ফোঁটা-স্টাইল নয়।
 double paperOptionCircleSize(PaperFormat f) => f.fontSize + 4;
 
-Widget paperOptionWidget(String letter, String text, PaperFormat f) {
+Widget paperOptionWidget(String letter, String text, PaperFormat f,
+    {double? width}) {
   final double d = paperOptionCircleSize(f);
   return Row(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -391,7 +406,8 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f) {
             style: paperOptionStyle(f),
             textAlign: TextAlign.justify,
             exactStyle: true,
-            mathMaxWidth: paperOptionWidth(f) - paperOptionCircleSize(f) - 6),
+            mathMaxWidth:
+                (width ?? paperOptionWidth(f)) - paperOptionCircleSize(f) - 6),
       ),
     ],
   );
@@ -623,7 +639,10 @@ String paperSourceTag(Question q, PaperFormat f) {
           ? sourceLabelOf(q.source)
           : '${sourceLabelOf(q.source)} · $detail';
   if (sourceName.isEmpty) return '';
-  return q.year.isEmpty ? sourceName : '$sourceName · ${q.year}';
+  if (q.year.isEmpty) return sourceName;
+  return q.source == 'board' && q.classNo != 13
+      ? '$sourceName ${q.year}'
+      : '$sourceName · ${q.year}';
 }
 
 /// অপশন সারিতে কয়টা: কলাম ২+ হলে বোর্ডের মতো ২টা করে
@@ -642,6 +661,37 @@ int paperOptionsPerRow(PaperFormat f) {
     perRow--;
   }
   return perRow;
+}
+
+/// লম্বা option চাপা পড়বে না (akter, 2026-12-26): বাছাই করা
+/// perRow-তে কোনো option ২ লাইনের বেশি হলে সারিতে option কমে
+/// যাবে — প্রয়োজনে ১টা করে নিচে নিচে, লেখা ১–২ লাইনে শেষ।
+/// Height মাপ, preview, PDF, block split — সব একই হিসাব।
+int paperOptionsPerRowFor(List<String> options, PaperFormat f) {
+  int perRow = paperOptionsPerRow(f);
+  final TextStyle style = paperOptionStyle(f);
+  final double lineH = (f.fontSize - 1) * f.lineHeight;
+  while (perRow > 1) {
+    final double colW = paperColumnInnerWidth(f) - 34;
+    final double optW = (colW - (perRow - 1) * 14) / perRow - 1;
+    final double textW = optW - paperOptionCircleSize(f) - 6;
+    bool squeezed = false;
+    for (final String opt in options) {
+      if (paperTextHeight(opt, style, textW) > lineH * 2 + 1) {
+        squeezed = true;
+        break;
+      }
+    }
+    if (!squeezed) break;
+    perRow--;
+  }
+  return perRow;
+}
+
+double paperOptionWidthFor(List<String> options, PaperFormat f) {
+  final int perRow = paperOptionsPerRowFor(options, f);
+  final double colW = paperColumnInnerWidth(f) - 34;
+  return (colW - (perRow - 1) * 14) / perRow - 1;
 }
 
 double paperOptionWidth(PaperFormat f) {
@@ -748,8 +798,8 @@ double paperQuestionHeight(Question q, PaperFormat f,
     h += (s.startsWith('http') || s.startsWith('data:image')) ? 196 : 176;
   }
   if (!answerOnly && q.options.isNotEmpty) {
-    final double optW = paperOptionWidth(f);
-    final int perRow = paperOptionsPerRow(f);
+    final double optW = paperOptionWidthFor(q.options, f);
+    final int perRow = paperOptionsPerRowFor(q.options, f);
     h += 6;
     for (int r = 0; r < q.options.length; r += perRow) {
       double rowH = 0;
@@ -949,7 +999,7 @@ String paperStemKeepMarks(Question q) {
 Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   final List<String> letters = optionLetters();
-  final double optW = paperOptionWidth(f);
+  final double optW = paperOptionWidthFor(q.options, f);
   final TextStyle stemStyle = paperStemStyle(f);
   final TextStyle marksStyle = TextStyle(
     fontSize: f.fontSize,
@@ -1077,7 +1127,8 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                   child: paperOptionWidget(
                       j < letters.length ? letters[j] : numStr(j + 1),
                       q.options[j],
-                      f),
+                      f,
+                      width: optW),
                 ),
               ),
             ),
@@ -1090,11 +1141,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                 q.answer.isEmpty
                     ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
                     : '${tr('উত্তর', 'Answer')}: ${q.answer}',
-                style: TextStyle(
-                    fontSize: f.fontSize - 1,
-                    color: Colors.black,
-                    fontWeight: FontWeight.w600,
-                    height: paperAnswerLineHeight(f)),
+                style: paperAnswerStyleFor(q.answer, f),
                 textAlign: TextAlign.justify,
                 exactStyle: true,
                 answerSteps: true,
@@ -1442,8 +1489,8 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
           paperTextHeight(b.continuation ? b.text : '${b.letter}. ${b.text}',
               stemStyle, colW - 34 - 28);
     case 'options':
-      final double optW = paperOptionWidth(f);
-      final int perRow = paperOptionsPerRow(f);
+      final double optW = paperOptionWidthFor(b.q.options, f);
+      final int perRow = paperOptionsPerRowFor(b.q.options, f);
       final TextStyle smallStyle = paperOptionStyle(f);
       h = b.continuation ? 0 : 6;
       for (int r = 0; r < b.optionCount; r += perRow) {
@@ -1554,7 +1601,7 @@ List<PaperBlock> paperQuestionBlocks(
     PaperBlock b, double maxHeight, PaperFormat f,
     {bool showAnswer = false, bool answerOnly = false}) {
   if (b.kind == 'options') {
-    final int perRow = paperOptionsPerRow(f);
+    final int perRow = paperOptionsPerRowFor(b.q.options, f);
     for (int count = b.optionCount - perRow; count >= perRow; count -= perRow) {
       final PaperBlock head = PaperBlock(
           qIndex: b.qIndex,
@@ -1840,11 +1887,12 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
             final int idx = b.optionStart + j;
             final List<String> letters = optionLetters();
             return SizedBox(
-              width: paperOptionWidth(f),
+              width: paperOptionWidthFor(b.q.options, f),
               child: paperOptionWidget(
                   idx < letters.length ? letters[idx] : numStr(idx + 1),
                   b.q.options[idx],
-                  f),
+                  f,
+                  width: paperOptionWidthFor(b.q.options, f)),
             );
           }),
         ),
@@ -1857,11 +1905,7 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
     'answer' => Padding(
         padding: const EdgeInsets.only(top: 6, left: serialW),
         child: MathText(b.text,
-            style: TextStyle(
-                fontSize: f.fontSize - 1,
-                color: Colors.black,
-                fontWeight: FontWeight.w600,
-                height: paperAnswerLineHeight(f)),
+            style: paperAnswerStyleFor(b.text, f),
             textAlign: TextAlign.justify,
             exactStyle: true,
             answerSteps: true,

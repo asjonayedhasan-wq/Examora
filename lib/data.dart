@@ -1371,9 +1371,20 @@ String resolveEnglishTopicChapter(
   for (final String ch in availableChapters) {
     if (ch.trim().toLowerCase() == want.toLowerCase()) {
       exact = ch;
-      break;
+      continue;
     }
+    // আসল লম্বা DB নাম ('Rearranging Sentences') exact
+    // synthetic নামের ('Rearranging') পরেও থাকতে পারে —
+    // break না করে পুরো তালিকা দেখা হয়।
     if (prefix == null && chapterMatches(ch, want)) prefix = ch;
+  }
+  // তালিকায় section-এর নিজের নামও থাকে (filter-এ option
+  // দেখানোর জন্য) — কিন্তু DB-তে আসল লম্বা নাম থাকলে
+  // ('Rearranging Sentences', 'Poems (Q.8)') সেটাই আগে,
+  // নাহলে synthetic exact নাম server filter-এ মিলবে না।
+  if (prefix != null &&
+      prefix.trim().toLowerCase() != want.toLowerCase()) {
+    return prefix;
   }
   if (exact != null) return exact;
   if (prefix != null) return prefix;

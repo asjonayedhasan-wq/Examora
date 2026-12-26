@@ -133,6 +133,12 @@ String grammarRulesPackPath(int classNo, String subject) =>
     'grammar/${normalizeClassNo(classNo)}/'
     '${englishPackSlug(subject)}.json';
 
+/// English Sample pack: samples/<class>/english-<paper>-paper.json
+/// (1st/2nd/admission আলাদা)। Login-এর সঙ্গে সম্পর্ক নেই,
+/// শুধু file-storage pack path।
+String englishSamplePackPathFor(int classNo, String paper) =>
+    'samples/${normalizeClassNo(classNo)}/english-$paper-paper.json';
+
 /// CQ উত্তর pack (akter, ২০২৬-১২-২২): শুধু সৃজনশীলের পূর্ণ
 /// উত্তর file storage-এ, সেখান থেকে load হবে — database-এ
 /// space কম। MCQ উত্তর database-এই থাকে। সূত্রের একই public
@@ -6742,6 +6748,53 @@ cq = cq.eq('chapter', chapter);
         'CQ উত্তর মোট $totalAnswersটি, ${parsed.length}টা বিষয়ের pack '
             'file storage-এ উঠেছে ✓',
         ...cqLines,
+      ];
+    }
+    // ── English Sample pack (Marks + Sample Question):
+    // type english_samples, packs[] প্রতি class+paper আলাদা
+    // samples/ path-এ। Merge OFF = replace। ──
+    if (decoded is Map &&
+        '${decoded['type'] ?? ''}'.trim().toLowerCase() ==
+            'english_samples') {
+      final List<dynamic> packs =
+          decoded['packs'] is List ? decoded['packs'] as List<dynamic> : <dynamic>[decoded];
+      final List<String> sampleLines = <String>[];
+      for (final dynamic raw in packs) {
+        if (raw is! Map) continue;
+        final int c = normalizeClassNo(
+            (raw['classNo'] as num?)?.toInt() ??
+                int.tryParse('${raw['classNo']}') ??
+                0);
+        final String paper = '${raw['paper'] ?? ''}'.trim().toLowerCase();
+        final String sampleText = '${raw['sampleText'] ?? ''}'.trim();
+        if (c == 0 ||
+            !const <String>['1st', '2nd', 'admission'].contains(paper) ||
+            sampleText.isEmpty) {
+          continue;
+        }
+        final String path = englishSamplePackPathFor(c, paper);
+        await _db.storage.from(formulasBucket).uploadBinary(
+              path,
+              Uint8List.fromList(utf8.encode(jsonEncode(<String, dynamic>{
+                'type': 'english_sample',
+                'classNo': c,
+                'paper': paper,
+                'title': '${raw['title'] ?? ''}',
+                'source': '${raw['source'] ?? ''}',
+                'sampleText': sampleText,
+              }))),
+              fileOptions: const FileOptions(
+                  upsert: true, contentType: 'application/json'),
+            );
+        sampleLines.add('$path ✓');
+      }
+      if (sampleLines.isEmpty) {
+        throw StateError('English Sample pack চেনা গেল না '
+            '(packs[]-এ classNo + paper + sampleText লাগবে)।');
+      }
+      return <String>[
+        'English Sample ${sampleLines.length}টা pack file storage-এ উঠেছে ✓',
+        ...sampleLines,
       ];
     }
     // ── Grammar rules pack: type দেখেই চেনা, প্রশ্ন import নয়। ──

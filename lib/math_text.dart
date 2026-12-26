@@ -201,8 +201,19 @@ class MathText extends StatelessWidget {
         children: children,
       );
     }
-    final TextStyle effective = mathTextEffectiveStyle(context,
+    TextStyle effective = mathTextEffectiveStyle(context,
         style: style, exactStyle: exactStyle, answerSteps: answerSteps);
+    // Rearrange order উত্তর: বড় font, বেশি ফাঁক (akter)।
+    // Paper-এ exactStyle — সেখানে caller-এর বড় style-ই
+    // height মাপের সঙ্গে মিলিয়ে দেওয়া হয়, এখানে বদল নয়।
+    if (answerSteps && !exactStyle && isRearrangeOrderText(displayText)) {
+      effective = effective.copyWith(
+        fontSize: (effective.fontSize ?? 14) * 1.45,
+        letterSpacing: 1.5,
+        height: 1.9,
+        fontWeight: FontWeight.w700,
+      );
+    }
     return RichText(
       text: TextSpan(style: effective, children: <InlineSpan>[
         for (final MarkupSegment seg in markupSegments(displayText))
@@ -305,12 +316,118 @@ String formatCqStem(String text) {
     _cqStemCache[text] = hit;
     return hit;
   }
-  final String out = _formatCqStemInner(text);
+  final String out = _formatCqStemInner(_formatRearrangeItems(text));
   if (_cqStemCache.length >= 300) {
     _cqStemCache.remove(_cqStemCache.keys.first);
   }
   _cqStemCache[text] = out;
   return out;
+}
+
+
+/// Rearrange প্রশ্ন সাজানো (akter, 2026-12-26 — কাল বাদ
+/// পড়েছিল): (a) (b) (c)… বা (i) (ii) (iii)… প্রতিটা item
+/// আলাদা লাইনে নিচে নিচে, একটানা paragraph-এ চাপা নয়।
+/// MathText-এর কেন্দ্রীয় formatting-এ থাকায় Practice/প্রশ্ন
+/// বানানো/Self/Live/Passage/Paper preview+PDF+height মাপ —
+/// সব জায়গায় একই সাজ। শুধু পরপর অন্তত ৪টা সঠিক ক্রমের
+/// marker থাকলেই ভাঙে, তাই MCQ option/ছোট subpart/
+/// সাধারণ লেখার (a) (b) ছোঁয়া হয় না। শব্দ বদলায় না,
+/// শুধু marker-এর আগে newline বসে।
+final RegExp _rearrangeMarkerRe = RegExp(
+    r'(\((?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)\)|(?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)[.)])(?=\s|$)');
+
+String _formatRearrangeItems(String text) {
+  if (text.contains('```')) return text;
+  final List<RegExpMatch> all =
+      _rearrangeMarkerRe.allMatches(text).toList();
+  if (all.length < 4) return text;
+  String labelOf(RegExpMatch m) {
+    final String raw = m.group(1)!;
+    return raw.startsWith('(')
+        ? raw.substring(1, raw.length - 1)
+        : raw.substring(0, raw.length - 1);
+  }
+
+  bool parenOf(RegExpMatch m) => m.group(1)!.startsWith('(');
+  bool boundaryBefore(RegExpMatch m) {
+    if (m.start == 0) return true;
+    final String c = text[m.start - 1];
+    return c == ' ' || c == '\n' || c == '\t' || c == '.' || c == ']';
+  }
+
+  const List<String> alpha = <String>[
+    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'
+  ];
+  const List<String> roman = <String>[
+    'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'
+  ];
+  // সঠিক ক্রমের সবচেয়ে লম্বা run খোঁজা (a থেকে বা i থেকে)।
+  List<RegExpMatch> best = const <RegExpMatch>[];
+  for (int start = 0; start < all.length; start++) {
+    final String first = labelOf(all[start]);
+    final List<String>? seq =
+        first == 'a' ? alpha : (first == 'i' ? roman : null);
+    if (seq == null || !boundaryBefore(all[start])) continue;
+    final List<RegExpMatch> run = <RegExpMatch>[all[start]];
+    int expect = 1;
+    for (int k = start + 1; k < all.length && expect < seq.length; k++) {
+      final RegExpMatch m = all[k];
+      if (labelOf(m) != seq[expect]) continue;
+      if (parenOf(m) != parenOf(all[start])) continue;
+      if (!boundaryBefore(m)) continue;
+      // দুই marker-এর মাঝে আসল লেখা থাকতে হবে।
+      if (text.substring(run.last.end, m.start).trim().isEmpty) continue;
+      run.add(m);
+      expect++;
+    }
+    if (run.length > best.length) best = run;
+  }
+  if (best.length < 4) return text;
+  final StringBuffer buffer = StringBuffer();
+  int cursor = 0;
+  for (final RegExpMatch m in best) {
+    final String before = text.substring(cursor, m.start);
+    final String trimmed = before.trimRight();
+    if (trimmed.isEmpty || trimmed.endsWith('\n')) {
+      buffer.write(before);
+    } else {
+      buffer.write(trimmed);
+      buffer.write('\n');
+    }
+    buffer.write(m.group(1));
+    cursor = m.end;
+  }
+  buffer.write(text.substring(cursor));
+  return buffer.toString();
+}
+
+
+/// Rearrange section তালিকায় instruction প্রতি item-এ নয়
+/// (akter, 2026-12-26): "Rearrange the following
+/// sentences…" শুধু section-এর ওপরে একবার, item-এ শুধু
+/// নম্বর + (a)/(i) sentence-গুলো আলাদা লাইনে। এই function
+/// stem-এর শুরুর instruction অংশটা বাদ দেয়; Paper/Self/
+/// Live-এ ডাকা হয় না, সেখানে instruction প্রশ্নের সঙ্গেই
+/// থাকে। Instruction চেনা না গেলে stem হুবহু ফেরত।
+String stripRearrangeInstruction(String stem) {
+  final RegExpMatch? first = _rearrangeMarkerRe.firstMatch(stem);
+  if (first == null || first.start == 0) return stem;
+  final String head = stem.substring(0, first.start).toLowerCase();
+  final bool isInstruction = head.contains('rearrang') ||
+      head.contains('re-arrang') ||
+      head.contains('jumbled') ||
+      head.contains('coherent order') ||
+      head.contains('proper sequence') ||
+      head.contains('correct order');
+  if (!isInstruction) return stem;
+  return stem.substring(first.start).trimLeft();
+}
+
+/// Chapter-টা Rearrange কিনা (section header/strip-এর জন্য)।
+bool isRearrangeChapter(String chapter) {
+  final String c = chapter.toLowerCase();
+  return c.contains('rearrang') || c.contains('re-arrang');
 }
 
 String _formatCqStemInner(String text) {
@@ -383,6 +500,47 @@ String _formatCqStemInner(String text) {
 /// * লম্বা সমীকরণ-শৃঙ্খলে পরের '='-এর আগে (guide-এর মতো
 ///   '=' দিয়ে নতুন লাইন), ছোট সমীকরণ এক লাইনেই থাকে
 /// * লম্বা লাইনে ';'-এর পরে
+
+/// Rearrange উত্তর order দেখানো (akter, 2026-12-26):
+/// 'c-i-g' নয়, বড় করে ফাঁক দিয়ে 'c → i → g' — sequence
+/// এক নজরে বোঝা যায়। App-এ MathText নিজে font বড় করে,
+/// Paper answer key-তে paper style-এ বড় হয় (height মাপসহ)।
+final RegExp _rearrangeOrderRe = RegExp(
+    r'^\s*(?:\((?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)\)|[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)(?:\s*(?:→|->|-|–|,|>)\s*(?:\((?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)\)|[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)){2,}\s*\.?\s*$',
+    caseSensitive: false);
+
+bool isRearrangeOrderText(String text) {
+  String t = text.trim();
+  // 'উত্তর:' / 'Answer:' / 'সঠিক উত্তর:' label থাকলে বাদ দিয়ে দেখা।
+  t = t.replaceFirst(
+      RegExp(r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
+          caseSensitive: false),
+      '');
+  return _rearrangeOrderRe.hasMatch(t);
+}
+
+String rearrangeOrderDisplay(String text) {
+  String label = '';
+  String t = text.trim();
+  final RegExpMatch? lm = RegExp(
+          r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
+          caseSensitive: false)
+      .firstMatch(t);
+  if (lm != null) {
+    label = '${lm.group(1)}: ';
+    t = t.substring(lm.end).trim();
+  }
+  if (!_rearrangeOrderRe.hasMatch(t)) return text;
+  final List<String> parts = RegExp(
+          r'\((iv|vi{1,3}|ix|i{1,3}|x|[a-l])\)|(iv|vi{1,3}|ix|i{1,3}|x|[a-l])',
+          caseSensitive: false)
+      .allMatches(t)
+      .map((RegExpMatch m) => (m.group(1) ?? m.group(2))!.toLowerCase())
+      .toList();
+  if (parts.length < 3) return text;
+  return '$label${parts.join('  →  ')}';
+}
+
 final Map<String, String> _answerStepsCache = <String, String>{};
 
 String formatAnswerSteps(String text) {
@@ -410,6 +568,10 @@ String _formatAnswerStepsInner(String text) {
       if (outLines.isNotEmpty && outLines.last.isNotEmpty) {
         outLines.add('');
       }
+      continue;
+    }
+    if (isRearrangeOrderText(line)) {
+      outLines.add(rearrangeOrderDisplay(line));
       continue;
     }
     outLines.addAll(_answerStepLines(line));
