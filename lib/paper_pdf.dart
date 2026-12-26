@@ -273,7 +273,8 @@ Widget paperWatermark(String text) {
         style: TextStyle(
           fontSize: 72,
           fontWeight: FontWeight.w900,
-          color: const Color(0xFF0E7569).withValues(alpha: kExameliaWatermarkAlpha),
+          color: const Color(0xFF0E7569)
+              .withValues(alpha: kExameliaWatermarkAlpha),
           letterSpacing: 4,
         ),
       ),
@@ -581,6 +582,31 @@ double paperTextHeight(String text, TextStyle style, double width) {
       continue;
     }
     if (part.trim().isEmpty) continue;
+    // Matching টেবিলের height: intro + header + প্রতি row-তে
+    // সবচেয়ে উঁচু cell (widget-এর padding/border হুবহু)।
+    final MatchingColumns? matching = parseMatchingColumns(part.trim());
+    if (matching != null) {
+      if (matching.intro.isNotEmpty) {
+        h += paperTextHeight(matching.intro, style, width);
+      }
+      final double cellW =
+          width / matching.columns.length - matchingTableCellHPadding * 2 - 1;
+      h += matchingTableVerticalMargin * 2;
+      h += paperTextHeight(
+              'Column A', style.copyWith(fontWeight: FontWeight.w700), cellW) +
+          matchingTableCellVPadding * 2 +
+          1;
+      for (int r = 0; r < matching.columns.first.length; r++) {
+        double rowH = 0;
+        for (int c = 0; c < matching.columns.length; c++) {
+          final double ch =
+              paperTextHeight(matching.columns[c][r], style, cellW);
+          if (ch > rowH) rowH = ch;
+        }
+        h += rowH + matchingTableCellVPadding * 2 + 1;
+      }
+      continue;
+    }
     final String display = formatCqStem(part.trim());
     // B/I/U অংশ render-এর মতোই মাপা — bold লেখা চওড়া বলে
     // plain ধরে মাপলে লাইন কম ধরা পড়ত, কলাম উপচে যেত।
@@ -1536,7 +1562,12 @@ List<PaperBlock> paperQuestionBlocks(
   final int serial = qIndex + 1;
   if (heading) {
     out.add(PaperBlock(
-        qIndex: qIndex, serial: serial, kind: 'heading', q: q, text: q.type, groupKey: groupKey));
+        qIndex: qIndex,
+        serial: serial,
+        kind: 'heading',
+        q: q,
+        text: q.type,
+        groupKey: groupKey));
   }
   final (String clean, List<String> _) =
       splitFigures(cleanPaperStem(q.stem, classNo: q.classNo));
@@ -1710,8 +1741,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
           serial: qi + 1,
           kind: 'stimulus',
           q: item.questions.first,
-          text:
-              '${stimulusHeading(numbers, english: isEn)}\n${item.stimulus}',
+          text: '${stimulusHeading(numbers, english: isEn)}\n${item.stimulus}',
           groupKey: gk,
         ));
       }
@@ -1769,7 +1799,9 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
         (column.isEmpty || column.last.groupKey != b.groupKey)) {
       double groupH = _paperBlockHeight(b, format,
           showAnswer: withAnswers, answerOnly: answerOnly);
-      for (int j = bi; j < blocks.length && blocks[j].groupKey == b.groupKey; j++) {
+      for (int j = bi;
+          j < blocks.length && blocks[j].groupKey == b.groupKey;
+          j++) {
         groupH += _paperBlockHeight(blocks[j], format,
             showAnswer: withAnswers, answerOnly: answerOnly);
       }
@@ -2232,8 +2264,7 @@ Future<Uint8List> buildOmrPdfBytes({
                   pw.Padding(
                     padding: const pw.EdgeInsets.only(right: 2),
                     child: pw.SizedBox(
-                        width: 13,
-                        child: pw.Center(child: bubble(n(r), 11))),
+                        width: 13, child: pw.Center(child: bubble(n(r), 11))),
                   ),
               ]),
             ),
@@ -2275,136 +2306,137 @@ Future<Uint8List> buildOmrPdfBytes({
     return pw.Stack(children: <pw.Widget>[
       pw.Positioned.fill(child: pw.Center(child: exameliaPdfWatermark())),
       pw.Container(
-      decoration: pw.BoxDecoration(
-          border: pw.Border.all(color: PdfColors.black, width: 1.4)),
-      padding: const pw.EdgeInsets.fromLTRB(18, 12, 18, 10),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-        children: <pw.Widget>[
-          pw.Text(
-              options.institution.isEmpty ? 'Examelia' : options.institution,
-              textAlign: pw.TextAlign.center,
-              style: st(24, b: true)),
-          pw.Text(
-              t('বহুনির্বাচনি অভীক্ষা উত্তরপত্র',
-                  'Multiple Choice Answer Sheet (OMR)'),
-              textAlign: pw.TextAlign.center,
-              style: st(14, b: true)),
-          pw.SizedBox(height: 7),
-          pw.Container(height: 1.1, color: PdfColors.black),
-          pw.SizedBox(height: 7),
-          pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: <pw.Widget>[
-                field(t('পরীক্ষার নাম', 'Exam name'), options.examName, 210),
-                field(t('বিষয়', 'Subject'), options.subject, 135),
-                field(t('তারিখ', 'Date'), options.date, 92),
-              ]),
-          pw.SizedBox(height: 10),
-          pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: <pw.Widget>[
-                digitGrid(t('রোল নম্বর', 'Roll No.'), 6),
-                digitGrid(t('রেজিস্ট্রেশন নম্বর', 'Registration No.'), 10),
-                digitGrid(t('বিষয় কোড', 'Subject Code'), 3),
-                pw.Column(children: <pw.Widget>[
-                  pw.Text(t('সেট কোড', 'Set Code'), style: st(10, b: true)),
-                  pw.SizedBox(height: 4),
-                  pw.SizedBox(
-                      width: 46,
-                      child: pw.Center(
-                          child: pw.Container(
-                      width: 18,
-                      height: 18,
-                      alignment: pw.Alignment.center,
-                      decoration: pw.BoxDecoration(
-                          border: pw.Border.all(
-                              color: PdfColors.black, width: 0.9)),
-                      child: pw.Text(options.setLabel, style: st(10, b: true))))),
-                  pw.SizedBox(height: 7),
-                  for (final String l in letters)
-                    pw.Padding(
-                        padding: const pw.EdgeInsets.only(bottom: 8),
-                        child: pw.SizedBox(
-                            width: 46,
-                            child: pw.Center(child: bubble(l, 20)))),
-                ]),
-              ]),
-          pw.SizedBox(height: 6),
-          pw.Container(height: 1.1, color: PdfColors.black),
-          pw.SizedBox(height: 6),
-          pw.Text(
-              t('নির্দেশনা: কালো বলপয়েন্ট কলম দিয়ে সঠিক উত্তরের বৃত্তটি সম্পূর্ণ ভরাট করো।',
-                  'Instruction: Fill the correct bubble completely with a black ballpoint pen.'),
-              style: st(9.5)),
-          pw.SizedBox(height: 6),
-          pw.Row(children: <pw.Widget>[
-            pw.Text(t('উদাহরণ:', 'Example:'), style: st(9.5, b: true)),
-            pw.SizedBox(width: 10),
-            pw.Container(
-                width: 16,
-                height: 16,
-                decoration: const pw.BoxDecoration(
-                    color: PdfColors.black, shape: pw.BoxShape.circle)),
-            pw.SizedBox(width: 6),
-            pw.Text(t('সঠিক', 'Correct'), style: st(9.5)),
-            pw.SizedBox(width: 30),
-            pw.Text(t('ভুল:', 'Wrong:'), style: st(9.5, b: true)),
-            pw.SizedBox(width: 8),
-            bubble('X', 16),
-            pw.SizedBox(width: 10),
-            bubble('/', 16),
-            pw.SizedBox(width: 10),
-            pw.Row(children: <pw.Widget>[
-              pw.Container(
-                  width: 16,
-                  height: 16,
-                  decoration: const pw.BoxDecoration(
-                      color: PdfColors.black, shape: pw.BoxShape.circle)),
-              pw.SizedBox(width: 2),
-              pw.Container(
-                  width: 16,
-                  height: 16,
-                  decoration: const pw.BoxDecoration(
-                      color: PdfColors.black, shape: pw.BoxShape.circle)),
-            ]),
-          ]),
-          pw.SizedBox(height: 7),
-          pw.Container(height: 1.1, color: PdfColors.black),
-          pw.SizedBox(height: 4),
-          pw.Expanded(
-            child: pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
+        decoration: pw.BoxDecoration(
+            border: pw.Border.all(color: PdfColors.black, width: 1.4)),
+        padding: const pw.EdgeInsets.fromLTRB(18, 12, 18, 10),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: <pw.Widget>[
+            pw.Text(
+                options.institution.isEmpty ? 'Examelia' : options.institution,
+                textAlign: pw.TextAlign.center,
+                style: st(24, b: true)),
+            pw.Text(
+                t('বহুনির্বাচনি অভীক্ষা উত্তরপত্র',
+                    'Multiple Choice Answer Sheet (OMR)'),
+                textAlign: pw.TextAlign.center,
+                style: st(14, b: true)),
+            pw.SizedBox(height: 7),
+            pw.Container(height: 1.1, color: PdfColors.black),
+            pw.SizedBox(height: 7),
+            pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: <pw.Widget>[
-                  pw.Expanded(
-                      child: pw.Column(children: <pw.Widget>[
-                    for (int i = 0; i < half; i++)
-                        questionRow(pageNumbers[i], omrBubble, omrVPad),
-                  ])),
-                  pw.Container(width: 0.8, color: PdfColors.grey700),
-                  pw.SizedBox(width: 18),
-                  pw.Expanded(
-                      child: pw.Column(children: <pw.Widget>[
-                    for (int i = half; i < pageNumbers.length; i++)
-                      questionRow(pageNumbers[i], omrBubble, omrVPad),
-                  ])),
+                  field(t('পরীক্ষার নাম', 'Exam name'), options.examName, 210),
+                  field(t('বিষয়', 'Subject'), options.subject, 135),
+                  field(t('তারিখ', 'Date'), options.date, 92),
                 ]),
-          ),
-          pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: <pw.Widget>[
-                pw.Text(
-                    t('পরীক্ষার্থীর স্বাক্ষর: ________________',
-                        "Candidate's signature: ________________"),
-                    style: st(9)),
-                pw.Text(
-                    t('পরিদর্শকের স্বাক্ষর: ________________',
-                        "Invigilator's signature: ________________"),
-                    style: st(9)),
+            pw.SizedBox(height: 10),
+            pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: <pw.Widget>[
+                  digitGrid(t('রোল নম্বর', 'Roll No.'), 6),
+                  digitGrid(t('রেজিস্ট্রেশন নম্বর', 'Registration No.'), 10),
+                  digitGrid(t('বিষয় কোড', 'Subject Code'), 3),
+                  pw.Column(children: <pw.Widget>[
+                    pw.Text(t('সেট কোড', 'Set Code'), style: st(10, b: true)),
+                    pw.SizedBox(height: 4),
+                    pw.SizedBox(
+                        width: 46,
+                        child: pw.Center(
+                            child: pw.Container(
+                                width: 18,
+                                height: 18,
+                                alignment: pw.Alignment.center,
+                                decoration: pw.BoxDecoration(
+                                    border: pw.Border.all(
+                                        color: PdfColors.black, width: 0.9)),
+                                child: pw.Text(options.setLabel,
+                                    style: st(10, b: true))))),
+                    pw.SizedBox(height: 7),
+                    for (final String l in letters)
+                      pw.Padding(
+                          padding: const pw.EdgeInsets.only(bottom: 8),
+                          child: pw.SizedBox(
+                              width: 46,
+                              child: pw.Center(child: bubble(l, 20)))),
+                  ]),
+                ]),
+            pw.SizedBox(height: 6),
+            pw.Container(height: 1.1, color: PdfColors.black),
+            pw.SizedBox(height: 6),
+            pw.Text(
+                t('নির্দেশনা: কালো বলপয়েন্ট কলম দিয়ে সঠিক উত্তরের বৃত্তটি সম্পূর্ণ ভরাট করো।',
+                    'Instruction: Fill the correct bubble completely with a black ballpoint pen.'),
+                style: st(9.5)),
+            pw.SizedBox(height: 6),
+            pw.Row(children: <pw.Widget>[
+              pw.Text(t('উদাহরণ:', 'Example:'), style: st(9.5, b: true)),
+              pw.SizedBox(width: 10),
+              pw.Container(
+                  width: 16,
+                  height: 16,
+                  decoration: const pw.BoxDecoration(
+                      color: PdfColors.black, shape: pw.BoxShape.circle)),
+              pw.SizedBox(width: 6),
+              pw.Text(t('সঠিক', 'Correct'), style: st(9.5)),
+              pw.SizedBox(width: 30),
+              pw.Text(t('ভুল:', 'Wrong:'), style: st(9.5, b: true)),
+              pw.SizedBox(width: 8),
+              bubble('X', 16),
+              pw.SizedBox(width: 10),
+              bubble('/', 16),
+              pw.SizedBox(width: 10),
+              pw.Row(children: <pw.Widget>[
+                pw.Container(
+                    width: 16,
+                    height: 16,
+                    decoration: const pw.BoxDecoration(
+                        color: PdfColors.black, shape: pw.BoxShape.circle)),
+                pw.SizedBox(width: 2),
+                pw.Container(
+                    width: 16,
+                    height: 16,
+                    decoration: const pw.BoxDecoration(
+                        color: PdfColors.black, shape: pw.BoxShape.circle)),
               ]),
-        ],
-      ),
+            ]),
+            pw.SizedBox(height: 7),
+            pw.Container(height: 1.1, color: PdfColors.black),
+            pw.SizedBox(height: 4),
+            pw.Expanded(
+              child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: <pw.Widget>[
+                    pw.Expanded(
+                        child: pw.Column(children: <pw.Widget>[
+                      for (int i = 0; i < half; i++)
+                        questionRow(pageNumbers[i], omrBubble, omrVPad),
+                    ])),
+                    pw.Container(width: 0.8, color: PdfColors.grey700),
+                    pw.SizedBox(width: 18),
+                    pw.Expanded(
+                        child: pw.Column(children: <pw.Widget>[
+                      for (int i = half; i < pageNumbers.length; i++)
+                        questionRow(pageNumbers[i], omrBubble, omrVPad),
+                    ])),
+                  ]),
+            ),
+            pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: <pw.Widget>[
+                  pw.Text(
+                      t('পরীক্ষার্থীর স্বাক্ষর: ________________',
+                          "Candidate's signature: ________________"),
+                      style: st(9)),
+                  pw.Text(
+                      t('পরিদর্শকের স্বাক্ষর: ________________',
+                          "Invigilator's signature: ________________"),
+                      style: st(9)),
+                ]),
+          ],
+        ),
       ),
     ]);
   }
@@ -2435,7 +2467,8 @@ pw.Widget exameliaPdfWatermark({pw.Font? font}) => pw.Transform.rotate(
             font: font,
             fontSize: 64,
             fontWeight: pw.FontWeight.bold,
-            color: const PdfColor(0.820, 0.897, 0.888), // teal alpha .19 সাদায় মেশানো
+            color: const PdfColor(
+                0.820, 0.897, 0.888), // teal alpha .19 সাদায় মেশানো
             letterSpacing: 4,
           )),
     );
@@ -2473,7 +2506,6 @@ String notePdfCleanText(String raw) {
   return s;
 }
 
-
 /// Note PDF-এর একটা অংশ (topic/অধ্যায়ের heading বা একটা
 /// নিয়ম/সূত্র) — আনুমানিক উচ্চতাসহ, পৃষ্ঠা ভাগের জন্য।
 class NotePdfItem {
@@ -2488,7 +2520,10 @@ double _noteTextHeight(String text, double charsPerLine, double lineHeight) {
 }
 
 const TextStyle _noteBody = TextStyle(
-    fontSize: 15, height: 1.45, color: Colors.black, fontFamily: 'HindSiliguri');
+    fontSize: 15,
+    height: 1.45,
+    color: Colors.black,
+    fontFamily: 'HindSiliguri');
 const TextStyle _noteExample = TextStyle(
     fontSize: 14.5,
     height: 1.45,
@@ -2546,8 +2581,8 @@ List<NotePdfItem> grammarNoteItems(List<dynamic> topics) {
                       if (example.isNotEmpty)
                         Padding(
                             padding: const EdgeInsets.only(left: 20, top: 2),
-                            child: Text('Example: $example',
-                                style: _noteExample)),
+                            child:
+                                Text('Example: $example', style: _noteExample)),
                       if (note.isNotEmpty)
                         Padding(
                             padding: const EdgeInsets.only(left: 20, top: 2),
@@ -2600,8 +2635,8 @@ List<NotePdfItem> formulaNoteItems(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text('$no. $title',
-                          style: _noteBody.copyWith(
-                              fontWeight: FontWeight.w800)),
+                          style:
+                              _noteBody.copyWith(fontWeight: FontWeight.w800)),
                       Center(
                         child: MathText(formula,
                             formula: true,
@@ -2695,43 +2730,45 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
       padding: const EdgeInsets.fromLTRB(48, 44, 48, 44),
       child: Stack(children: <Widget>[
         Positioned.fill(child: paperWatermark('Examelia')),
-        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
-          if (pi == 0) ...<Widget>[
-            const Text('Examelia',
-                style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0E7569),
-                    fontFamily: 'HindSiliguri')),
-            Text(widget.title,
-                style: const TextStyle(
-                    fontSize: 30,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.black,
-                    fontFamily: 'HindSiliguri')),
-            Text(widget.subtitle, style: _noteSmall),
-            const SizedBox(height: 8),
-            Container(height: 2, color: const Color(0xFF0E7569)),
-          ],
-          Expanded(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 698,
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      for (final NotePdfItem item in _pages[pi])
-                        item.builder(),
-                    ]),
+        Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (pi == 0) ...<Widget>[
+                const Text('Examelia',
+                    style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0E7569),
+                        fontFamily: 'HindSiliguri')),
+                Text(widget.title,
+                    style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.black,
+                        fontFamily: 'HindSiliguri')),
+                Text(widget.subtitle, style: _noteSmall),
+                const SizedBox(height: 8),
+                Container(height: 2, color: const Color(0xFF0E7569)),
+              ],
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: 698,
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          for (final NotePdfItem item in _pages[pi])
+                            item.builder(),
+                        ]),
+                  ),
+                ),
               ),
-            ),
-          ),
-          Text('Examelia · ${pi + 1}/${_pages.length}',
-              textAlign: TextAlign.center, style: _noteSmall),
-        ]),
+              Text('Examelia · ${pi + 1}/${_pages.length}',
+                  textAlign: TextAlign.center, style: _noteSmall),
+            ]),
       ]),
     );
   }
@@ -2799,7 +2836,8 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
   Widget build(BuildContext context) {
     final int pi = _page.clamp(0, _pages.length - 1);
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(
+          title: Text(widget.title), actions: <Widget>[fontSizeTopButton()]),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -3524,8 +3562,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                     Padding(
                         padding: const EdgeInsets.only(right: 3),
                         child: SizedBox(
-                            width: 20,
-                            child: Center(child: bubble(n(r), 17)))),
+                            width: 20, child: Center(child: bubble(n(r), 17)))),
                 ]),
               ),
           ],
@@ -3634,24 +3671,24 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                       width: 56,
                       child: Center(
                           child: Container(
-                      width: 25,
-                      height: 25,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                          border: Border.all(color: Colors.black, width: 1.3)),
-                      child: Text(o.setLabel,
-                          maxLines: 1,
-                          style: ink.copyWith(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              height: 1.15))))),
+                              width: 25,
+                              height: 25,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                  border: Border.all(
+                                      color: Colors.black, width: 1.3)),
+                              child: Text(o.setLabel,
+                                  maxLines: 1,
+                                  style: ink.copyWith(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.15))))),
                   const SizedBox(height: 8),
                   for (final String l in letters)
                     Padding(
                         padding: const EdgeInsets.only(bottom: 9),
                         child: SizedBox(
-                            width: 56,
-                            child: Center(child: bubble(l, 27)))),
+                            width: 56, child: Center(child: bubble(l, 27)))),
                 ]),
               ]),
           const SizedBox(height: 6),
@@ -3774,6 +3811,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       appBar: AppBar(
         title: Text(widget.omr ? tr('OMR শিট', 'OMR sheet') : widget.title),
         actions: <Widget>[
+          fontSizeTopButton(),
           if (_omrPreview && !_working && _readyBytes == null)
             IconButton(
               tooltip: tr('Download করো', 'Download'),

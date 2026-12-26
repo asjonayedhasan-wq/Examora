@@ -63,21 +63,106 @@ TextStyle mathTextEffectiveStyle(BuildContext context,
 void warmMathText(BuildContext context, String text, {TextStyle? style}) {
   try {
     final String displayText = formatCqStem(text);
-    final TextStyle effective =
-        mathTextEffectiveStyle(context, style: style);
+    final TextStyle effective = mathTextEffectiveStyle(context, style: style);
     for (final MarkupSegment seg in markupSegments(displayText)) {
       mathSpans(
         seg.text,
         effective.copyWith(
           fontWeight: seg.bold ? FontWeight.w700 : effective.fontWeight,
           fontStyle: seg.italic ? FontStyle.italic : effective.fontStyle,
-          decoration: seg.underline
-              ? TextDecoration.underline
-              : effective.decoration,
+          decoration:
+              seg.underline ? TextDecoration.underline : effective.decoration,
         ),
       );
     }
   } catch (_) {}
+}
+
+/// English লেখা Word-এর মতো justified (akter, ২০২৬-১২-২৬):
+/// লেখাটা মূলত English (Latin অক্ষর বাংলা অক্ষরের চেয়ে
+/// বেশি) আর যথেষ্ট লম্বা হলে দুই পাশ সমান করে সাজানো হয়।
+/// বাংলা লেখা, ছোট label/option, সূত্র আর rearrange-এর
+/// উত্তর-ক্রম আগের মতোই থাকে। Caller নিজে textAlign দিলে
+/// সেটাই জেতে (centre/right বদলায় না)।
+bool isEnglishDominantText(String text) {
+  int latin = 0;
+  int bangla = 0;
+  for (final int r in text.runes) {
+    if ((r >= 0x41 && r <= 0x5A) || (r >= 0x61 && r <= 0x7A)) {
+      latin++;
+    } else if (r >= 0x0980 && r <= 0x09FE) {
+      bangla++;
+    }
+  }
+  return latin >= 40 && latin > bangla * 2;
+}
+
+TextAlign mathTextAlignFor(String text,
+    {TextAlign? textAlign, bool formula = false, int? maxLines}) {
+  if (textAlign != null) return textAlign;
+  if (formula || maxLines != null) return TextAlign.start;
+  if (isRearrangeOrderText(text)) return TextAlign.start;
+  // লম্বা পড়ার লেখা সব ভাষাতেই justified (akter, 2026-12-26)।
+  final String t = text.trim();
+  return t.length >= 40 && t.contains(' ')
+      ? TextAlign.justify
+      : TextAlign.start;
+}
+
+/// Matching প্রশ্ন (akter, 2026-12-26): SSC-তে Column A/B/C
+/// তিনটা আলাদা কলাম, Class 6-8-এ A/B দুই কলাম। Canonical
+/// stem-এ "Column A:" / "Column B:" / "Column C:" heading-এর
+/// নিচে (a)/(i) item থাকলে সেটা আসল টেবিলে সাজানো হয় —
+/// একটানা paragraph-এ উল্টাপাল্টা নয়। Paper height মাপও
+/// এই parser-ই ব্যবহার করে, তাই preview/PDF-এ কাটে না।
+class MatchingColumns {
+  const MatchingColumns(this.intro, this.columns);
+  final String intro;
+  final List<List<String>> columns;
+}
+
+const double matchingTableCellHPadding = 6;
+const double matchingTableCellVPadding = 4;
+const double matchingTableVerticalMargin = 6;
+
+MatchingColumns? parseMatchingColumns(String text) {
+  if (!text.contains('Column A')) return null;
+  final List<String> lines = text.split('\n');
+  final RegExp headingRe =
+      RegExp(r"^\s*Column\s+([ABC])\s*:?\s*$", caseSensitive: false);
+  final RegExp itemRe = RegExp(
+      r'^\s*(\((?:[a-e]|i{1,3}|iv|v)\)|(?:[a-e]|i{1,3}|iv|v)[.)])\s*(.*)$');
+  final List<List<String>> columns = <List<String>>[];
+  final List<String> intro = <String>[];
+  List<String>? current;
+  for (final String raw in lines) {
+    final RegExpMatch? h = headingRe.firstMatch(raw);
+    if (h != null) {
+      final int idx = 'ABC'.indexOf(h.group(1)!.toUpperCase());
+      if (idx != columns.length) return null;
+      current = <String>[];
+      columns.add(current);
+      continue;
+    }
+    if (current == null) {
+      intro.add(raw);
+      continue;
+    }
+    final RegExpMatch? item = itemRe.firstMatch(raw);
+    if (item != null) {
+      current.add('${item.group(1)} ${item.group(2)!.trim()}'.trim());
+    } else if (raw.trim().isNotEmpty && current.isNotEmpty) {
+      current[current.length - 1] = '${current.last} ${raw.trim()}'.trim();
+    } else if (raw.trim().isNotEmpty) {
+      return null;
+    }
+  }
+  if (columns.length < 2 || columns.length > 3) return null;
+  final int rows = columns.first.length;
+  if (rows < 3 || columns.any((List<String> c) => c.length != rows)) {
+    return null;
+  }
+  return MatchingColumns(intro.join('\n').trim(), columns);
 }
 
 class MathText extends StatelessWidget {
@@ -201,6 +286,56 @@ class MathText extends StatelessWidget {
         children: children,
       );
     }
+    // Matching: Column A/B/C আসল টেবিলে (SSC তিন কলাম)।
+    if (maxLines == null && !answerSteps) {
+      final MatchingColumns? matching = parseMatchingColumns(displayText);
+      if (matching != null) {
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        final TextStyle cellStyle = mathTextEffectiveStyle(context,
+            style: style, exactStyle: exactStyle);
+        Widget cell(String value, {bool header = false}) => Padding(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: matchingTableCellHPadding,
+                  vertical: matchingTableCellVPadding),
+              child: header
+                  ? Text(value,
+                      textAlign: TextAlign.center,
+                      style: cellStyle.copyWith(fontWeight: FontWeight.w700))
+                  : MathText(value,
+                      style: style,
+                      textAlign: TextAlign.start,
+                      exactStyle: exactStyle),
+            );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (matching.intro.isNotEmpty)
+              MathText(matching.intro,
+                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+            Container(
+              margin: const EdgeInsets.symmetric(
+                  vertical: matchingTableVerticalMargin),
+              child: Table(
+                border: TableBorder.all(color: scheme.outlineVariant),
+                defaultVerticalAlignment: TableCellVerticalAlignment.top,
+                children: <TableRow>[
+                  TableRow(children: <Widget>[
+                    for (int c = 0; c < matching.columns.length; c++)
+                      cell('Column ${'ABC'[c]}', header: true),
+                  ]),
+                  for (int r = 0; r < matching.columns.first.length; r++)
+                    TableRow(children: <Widget>[
+                      for (int c = 0; c < matching.columns.length; c++)
+                        cell(matching.columns[c][r]),
+                    ]),
+                ],
+              ),
+            ),
+          ],
+        );
+      }
+    }
     TextStyle effective = mathTextEffectiveStyle(context,
         style: style, exactStyle: exactStyle, answerSteps: answerSteps);
     // Rearrange order উত্তর: বড় font, বেশি ফাঁক (akter)।
@@ -232,7 +367,8 @@ class MathText extends StatelessWidget {
       ]),
       maxLines: maxLines,
       overflow: overflow ?? TextOverflow.clip,
-      textAlign: textAlign ?? TextAlign.start,
+      textAlign: mathTextAlignFor(displayText,
+          textAlign: textAlign, formula: formula, maxLines: maxLines),
       textDirection: Directionality.of(context),
       textScaler: TextScaler.noScaling,
     );
@@ -324,7 +460,6 @@ String formatCqStem(String text) {
   return out;
 }
 
-
 /// Rearrange প্রশ্ন সাজানো (akter, 2026-12-26 — কাল বাদ
 /// পড়েছিল): (a) (b) (c)… বা (i) (ii) (iii)… প্রতিটা item
 /// আলাদা লাইনে নিচে নিচে, একটানা paragraph-এ চাপা নয়।
@@ -339,8 +474,7 @@ final RegExp _rearrangeMarkerRe = RegExp(
 
 String _formatRearrangeItems(String text) {
   if (text.contains('```')) return text;
-  final List<RegExpMatch> all =
-      _rearrangeMarkerRe.allMatches(text).toList();
+  final List<RegExpMatch> all = _rearrangeMarkerRe.allMatches(text).toList();
   if (all.length < 4) return text;
   String labelOf(RegExpMatch m) {
     final String raw = m.group(1)!;
@@ -357,10 +491,30 @@ String _formatRearrangeItems(String text) {
   }
 
   const List<String> alpha = <String>[
-    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'
+    'a',
+    'b',
+    'c',
+    'd',
+    'e',
+    'f',
+    'g',
+    'h',
+    'i',
+    'j',
+    'k',
+    'l'
   ];
   const List<String> roman = <String>[
-    'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'
+    'i',
+    'ii',
+    'iii',
+    'iv',
+    'v',
+    'vi',
+    'vii',
+    'viii',
+    'ix',
+    'x'
   ];
   // সঠিক ক্রমের সবচেয়ে লম্বা run খোঁজা (a থেকে বা i থেকে)।
   List<RegExpMatch> best = const <RegExpMatch>[];
@@ -401,7 +555,6 @@ String _formatRearrangeItems(String text) {
   buffer.write(text.substring(cursor));
   return buffer.toString();
 }
-
 
 /// Rearrange section তালিকায় instruction প্রতি item-এ নয়
 /// (akter, 2026-12-26): "Rearrange the following
@@ -780,8 +933,7 @@ class _Item {
 }
 
 class _Parser {
-  _Parser(this.s, TextStyle style,
-      {bool? equationContext, this.mathMaxWidth})
+  _Parser(this.s, TextStyle style, {bool? equationContext, this.mathMaxWidth})
       : equationContext =
             equationContext ?? (s.contains('=') || s.contains('%')),
         plainStyle = style.copyWith(fontSize: style.fontSize ?? 14),
@@ -1427,32 +1579,32 @@ class _Parser {
         // হলে ডানদিকে উপচে কেটে যেত — এখন অনুপাতে ছোট হয়ে
         // কলামের ভেতরেই থাকে।
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-              maxWidth: mathMaxWidth ?? double.infinity),
+          constraints:
+              BoxConstraints(maxWidth: mathMaxWidth ?? double.infinity),
           child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: IntrinsicHeight(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                bracket(left: true),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    for (final List<String> row in rows)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          for (final String c in row) cell(c),
-                        ],
-                      ),
-                  ],
-                ),
-                bracket(left: false),
-              ],
+            fit: BoxFit.scaleDown,
+            child: IntrinsicHeight(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  bracket(left: true),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (final List<String> row in rows)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (final String c in row) cell(c),
+                          ],
+                        ),
+                    ],
+                  ),
+                  bracket(left: false),
+                ],
+              ),
             ),
-          ),
           ),
         ),
       ),

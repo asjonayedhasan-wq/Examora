@@ -291,15 +291,32 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
 }
 
 /// Web zoom-এ interface মাঝখানে, একই অনুপাতে (akter,
-/// ২০২৬-১২-২৫): browser zoom out করলে layout viewport
-/// চওড়া হয়ে AppBar/action/তালিকা কোণায় ছড়িয়ে যেত, zoom
-/// in-এ একদিকে সরে যেত। এখন ঢোকার সময়ের প্রস্থই (normal
-/// entry size, ছোট নয়) layout প্রস্থ থাকে — zoom out-এ
-/// পুরো interface অনুপাতে ছোট হয়ে মাঝখানে, zoom in-এ বড়
-/// হয়ে মাঝখান থেকে শুরু (দরকারে পাশে scroll করে দেখা
-/// যায়)। Window resize (zoom নয়, devicePixelRatio একই)
-/// হলে আগের মতোই responsive — নতুন প্রস্থই base হয়।
+/// ২০২৬-১২-২৫, সংশোধন ২০২৬-১২-২৬): আগের ব্যবস্থায় শুধু
+/// প্রস্থ আটকানো ছিল, উচ্চতা viewport-এর সঙ্গে বদলাত বলে
+/// ratio বদলে যেত, আর zoom in-এ horizontal scroll থাকায়
+/// content ডানে-বামে টেনে সরানো যেত (pan drift)। এখন
+/// ঢোকার সময়ের পুরো মাপটাই (প্রস্থ + উচ্চতা) default
+/// canvas: zoom out-এ canvas ওই মাপেই মাঝখানে ছোট হয়ে
+/// থাকে, zoom in-এ canvas viewport ভরে মাঝখানেই বড় হয়
+/// — দুই দিকেই ratio একই, কোনো scroll/pan নেই, কোণায়
+/// সরে না। Window resize (zoom নয়, devicePixelRatio একই)
+/// হলে আগের মতোই responsive — নতুন মাপই default হয়।
 /// Mobile app-এ কোনো বদল নেই।
+
+/// Zoom-এ content-এর মাপ: default মাপ আর viewport-এর
+/// ছোটটা, দুই অক্ষেই — তাই zoom out-এ default মাপ
+/// (মাঝখানে ছোট), zoom in-এ viewport মাপ (মাঝখানে বড়),
+/// ratio দুই ক্ষেত্রেই default-এর সমান।
+Size webZoomContentSize({required Size base, required Size viewport}) {
+  // একটাই scale দুই অক্ষে — viewport-এর অনুপাত বদলালেও
+  // content-এর ratio কখনো বদলায় না, Center-এ মাঝখানেই থাকে।
+  double scale = viewport.width / base.width;
+  final double hScale = viewport.height / base.height;
+  if (hScale < scale) scale = hScale;
+  if (scale > 1) scale = 1;
+  return Size(base.width * scale, base.height * scale);
+}
+
 class _WebZoomCentre extends StatefulWidget {
   const _WebZoomCentre({required this.background, required this.child});
   final Color background;
@@ -309,61 +326,39 @@ class _WebZoomCentre extends StatefulWidget {
 }
 
 class _WebZoomCentreState extends State<_WebZoomCentre> {
-  double? _baseWidth;
+  Size? _baseSize;
   double? _baseRatio;
-  double _lastZoom = 1;
-  final ScrollController _pan = ScrollController();
-
-  @override
-  void dispose() {
-    _pan.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     if (!kIsWeb) return widget.child;
     final MediaQueryData mq = MediaQuery.of(context);
-    final double viewportWidth = mq.size.width;
     final double ratio = mq.devicePixelRatio;
-    if (viewportWidth <= 0 || ratio <= 0) return widget.child;
-    if (_baseWidth == null || _baseRatio == null) {
-      _baseWidth = viewportWidth;
-      _baseRatio = ratio;
+    if (mq.size.width <= 0 || mq.size.height <= 0 || ratio <= 0) {
+      return widget.child;
     }
+    _baseSize ??= mq.size;
+    _baseRatio ??= ratio;
     final double zoom = ratio / _baseRatio!;
     if ((zoom - 1).abs() < 0.01) {
-      // Zoom নেই: window resize/rotate-এ responsive আগের মতো।
-      _baseWidth = viewportWidth;
+      // Zoom নেই: window resize/rotate-এ responsive আগের মতো,
+      // নতুন মাপই default canvas হয়।
+      _baseSize = mq.size;
       _baseRatio = ratio;
     }
-    final double contentWidth = _baseWidth!;
-    if ((zoom - _lastZoom).abs() > 0.01) {
-      _lastZoom = zoom;
-      // Zoom বদলালেই মাঝখানে ফেরত: কোণায় আটকে থাকবে না।
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_pan.hasClients) {
-          final double max = _pan.position.maxScrollExtent;
-          if (max > 0) _pan.jumpTo(max / 2);
-        }
-      });
-    }
-    final Widget centred = MediaQuery(
-      data: mq.copyWith(size: Size(contentWidth, mq.size.height)),
-      child: SizedBox(width: contentWidth, child: widget.child),
-    );
-    if (contentWidth <= viewportWidth + 0.5) {
-      return ColoredBox(
-        color: widget.background,
-        child: Center(child: centred),
-      );
-    }
+    final Size content =
+        webZoomContentSize(base: _baseSize!, viewport: mq.size);
     return ColoredBox(
       color: widget.background,
-      child: SingleChildScrollView(
-        controller: _pan,
-        scrollDirection: Axis.horizontal,
-        child: centred,
+      child: Center(
+        child: MediaQuery(
+          data: mq.copyWith(size: content),
+          child: SizedBox(
+            width: content.width,
+            height: content.height,
+            child: widget.child,
+          ),
+        ),
       ),
     );
   }
@@ -620,6 +615,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ],
           ),
           actions: <Widget>[
+            fontSizeTopButton(),
             // পরিচালনা Home-এও স্পষ্টভাবে: শুধু server-verified
             // author দেখবে (JSON import/file storage-এর জন্য),
             // সাধারণ user কখনো নয়। Drawer-এও একই tile আছে।

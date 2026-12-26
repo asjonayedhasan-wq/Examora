@@ -265,7 +265,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
       backgroundColor: kBg,
       appBar: AppBar(
         title: Text('$paperLabel · Sample', maxLines: 1),
-      ),
+       actions: <Widget>[fontSizeTopButton()]),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 860),
@@ -345,6 +345,8 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                               style: TextStyle(color: kMuted, height: 1.5))
                           : SelectableText(
                               _sampleText,
+                              // English sample Word-এর মতো justified।
+                              textAlign: TextAlign.justify,
                               style: TextStyle(
                                   color: kInk, fontSize: 16, height: 1.55),
                             ),

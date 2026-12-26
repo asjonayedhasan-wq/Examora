@@ -3,8 +3,11 @@
 // প্রশ্ন/অধ্যায়/বিষয়ের নাম data, তাই সেগুলো বদলায় না — শুধু app-এর
 // নিজের লেখা (বাটন, শিরোনাম, filter label ইত্যাদি) বদলায়।
 
+import 'package:flutter/material.dart';
+
 import 'data.dart';
 import 'store.dart';
+import 'theme.dart';
 
 bool get isEn => Store.instance.language == 'en';
 
@@ -98,7 +101,9 @@ String boardShortName(String board) {
       b.contains('চট্টগ্রাম')) {
     return 'CTGB';
   }
-  if (b.contains('cumilla') || b.contains('comilla') || b.contains('কুমিল্লা')) {
+  if (b.contains('cumilla') ||
+      b.contains('comilla') ||
+      b.contains('কুমিল্লা')) {
     return 'CB';
   }
   if (b.contains('rajshahi') || b.contains('রাজশাহী')) return 'RB';
@@ -139,38 +144,114 @@ List<String> optionLetters() => isEn
     : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
 
 const Map<String, String> _subjectEn = <String, String>{
-  'বাংলা': 'Bangla', 'ইংরেজি': 'English', 'গণিত': 'Mathematics',
-  'প্রাথমিক গণিত': 'Primary Mathematics', 'উচ্চতর গণিত': 'Higher Mathematics',
-  'বিজ্ঞান': 'Science', 'প্রাথমিক বিজ্ঞান': 'Primary Science',
-  'পদার্থবিজ্ঞান': 'Physics', 'পদার্থ': 'Physics', 'রসায়ন': 'Chemistry',
-  'জীববিজ্ঞান': 'Biology', 'তথ্য ও যোগাযোগ প্রযুক্তি': 'ICT',
+  'বাংলা': 'Bangla',
+  'ইংরেজি': 'English',
+  'গণিত': 'Mathematics',
+  'প্রাথমিক গণিত': 'Primary Mathematics',
+  'উচ্চতর গণিত': 'Higher Mathematics',
+  'বিজ্ঞান': 'Science',
+  'প্রাথমিক বিজ্ঞান': 'Primary Science',
+  'পদার্থবিজ্ঞান': 'Physics',
+  'পদার্থ': 'Physics',
+  'রসায়ন': 'Chemistry',
+  'জীববিজ্ঞান': 'Biology',
+  'তথ্য ও যোগাযোগ প্রযুক্তি': 'ICT',
   'বাংলাদেশ ও বিশ্বপরিচয়': 'Bangladesh & Global Studies',
-  'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা': 'History of Bangladesh & World Civilization',
-  'ইসলাম শিক্ষা': 'Islamic Studies', 'হিন্দুধর্ম শিক্ষা': 'Hindu Religion Studies',
+  'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা':
+      'History of Bangladesh & World Civilization',
+  'ইসলাম শিক্ষা': 'Islamic Studies',
+  'হিন্দুধর্ম শিক্ষা': 'Hindu Religion Studies',
   'বৌদ্ধধর্ম শিক্ষা': 'Buddhist Religion Studies',
-  'খ্রিস্টধর্ম শিক্ষা': 'Christian Religion Studies', 'ধর্ম শিক্ষা': 'Religion Studies',
-  'কৃষি শিক্ষা': 'Agriculture Studies', 'গার্হস্থ্য বিজ্ঞান': 'Home Science',
-  'চারু ও কারুকলা': 'Arts & Crafts', 'শারীরিক শিক্ষা': 'Physical Education',
-  'ক্যারিয়ার শিক্ষা': 'Career Education', 'সাধারণ জ্ঞান': 'General Knowledge',
-  'হিসাববিজ্ঞান': 'Accounting', 'ফিন্যান্স ও ব্যাংকিং': 'Finance & Banking',
+  'খ্রিস্টধর্ম শিক্ষা': 'Christian Religion Studies',
+  'ধর্ম শিক্ষা': 'Religion Studies',
+  'কৃষি শিক্ষা': 'Agriculture Studies',
+  'গার্হস্থ্য বিজ্ঞান': 'Home Science',
+  'চারু ও কারুকলা': 'Arts & Crafts',
+  'শারীরিক শিক্ষা': 'Physical Education',
+  'ক্যারিয়ার শিক্ষা': 'Career Education',
+  'সাধারণ জ্ঞান': 'General Knowledge',
+  'হিসাববিজ্ঞান': 'Accounting',
+  'ফিন্যান্স ও ব্যাংকিং': 'Finance & Banking',
   'ফিন্যান্স, ব্যাংকিং ও বীমা': 'Finance, Banking & Insurance',
   'ব্যবসায় সংগঠন ও ব্যবস্থাপনা': 'Business Organization & Management',
-  'ব্যবসায় উদ্যোগ': 'Business Entrepreneurship', 'বিপণন': 'Marketing',
+  'ব্যবসায় উদ্যোগ': 'Business Entrepreneurship',
+  'বিপণন': 'Marketing',
   'উৎপাদন ব্যবস্থাপনা ও বিপণন': 'Production Management & Marketing',
-  'অর্থনীতি': 'Economics', 'পৌরনীতি ও সুশাসন': 'Civics & Good Governance',
-  'যুক্তিবিদ্যা': 'Logic', 'সমাজকর্ম': 'Social Work', 'সমাজবিজ্ঞান': 'Sociology',
-  'মনোবিজ্ঞান': 'Psychology', 'ভূগোল': 'Geography', 'ইতিহাস': 'History',
+  'অর্থনীতি': 'Economics',
+  'পৌরনীতি ও সুশাসন': 'Civics & Good Governance',
+  'যুক্তিবিদ্যা': 'Logic',
+  'সমাজকর্ম': 'Social Work',
+  'সমাজবিজ্ঞান': 'Sociology',
+  'মনোবিজ্ঞান': 'Psychology',
+  'ভূগোল': 'Geography',
+  'ইতিহাস': 'History',
   'ইসলামের ইতিহাস ও সংস্কৃতি': 'Islamic History & Culture',
-  'পরিসংখ্যান': 'Statistics', 'আরবি': 'Arabic', 'পালি': 'Pali',
-  'সংস্কৃত': 'Sanskrit', 'সংগীত': 'Music', 'সঙ্গীত': 'Music',
+  'পরিসংখ্যান': 'Statistics',
+  'আরবি': 'Arabic',
+  'পালি': 'Pali',
+  'সংস্কৃত': 'Sanskrit',
+  'সংগীত': 'Music',
+  'সঙ্গীত': 'Music',
 };
+
 /// বিষয়ের দেখানোর নাম; ভিতরের মান (database/filter) বদলায় না।
 String subjectLabel(String subject) {
   if (!isEn) return subject;
   String s = subject.trim();
   String suffix = '';
-  for (final e in const {' ১ম পত্র':' 1st Paper',' ২য় পত্র':' 2nd Paper',' ১ম':' 1st',' ২য়':' 2nd'}.entries) {
-    if (s.endsWith(e.key)) { suffix = e.value; s = s.substring(0, s.length - e.key.length).trim(); break; }
+  for (final e in const {
+    ' ১ম পত্র': ' 1st Paper',
+    ' ২য় পত্র': ' 2nd Paper',
+    ' ১ম': ' 1st',
+    ' ২য়': ' 2nd'
+  }.entries) {
+    if (s.endsWith(e.key)) {
+      suffix = e.value;
+      s = s.substring(0, s.length - e.key.length).trim();
+      break;
+    }
   }
   return (_subjectEn[s] ?? s) + suffix;
+}
+
+/// Top bar থেকে font ছোট/বড়: tap করলে মাপ বাছাই আসে,
+/// বাছলেই সঙ্গে সঙ্গে পুরো app-এ প্রয়োগ ও save হয়।
+Widget fontSizeTopButton() {
+  return AnimatedBuilder(
+    animation: Store.instance,
+    builder: (BuildContext context, Widget? child) {
+      final double cur = Store.instance.fontScale;
+      final List<(double, String)> sizes = <(double, String)>[
+        (0.95, tr('খুব ছোট', 'Very Small')),
+        (1.15, tr('ছোট', 'Small')),
+        (1.35, tr('স্বাভাবিক', 'Normal')),
+        (1.51, tr('বড়', 'Large')),
+        (1.63, tr('আরো বড়', 'Extra large')),
+      ];
+      return PopupMenuButton<double>(
+        tooltip: tr('Font ছোট/বড়', 'Font size'),
+        icon: const Icon(Icons.text_fields),
+        padding: EdgeInsets.zero,
+        onSelected: (double v) => Store.instance.setFontScale(v),
+        itemBuilder: (BuildContext context) => <PopupMenuEntry<double>>[
+          for (final (double v, String label) in sizes)
+            PopupMenuItem<double>(
+              value: v,
+              child: Row(children: <Widget>[
+                Icon(
+                    (cur - v).abs() < 0.03
+                        ? Icons.check_circle
+                        : Icons.circle_outlined,
+                    size: 18,
+                    color: kPrimary),
+                const SizedBox(width: 10),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 14 * v / 1.35, fontWeight: FontWeight.w700)),
+              ]),
+            ),
+        ],
+      );
+    },
+  );
 }
