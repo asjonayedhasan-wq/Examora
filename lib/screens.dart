@@ -17964,7 +17964,9 @@ List<String> _passageSourceLabels(Map<dynamic, dynamic> m) {
   final String board = _pStr(m, <String>['board']);
   if (board.isEmpty) return const <String>[];
   final String year = _pStr(m, <String>['year']);
-  return <String>[year.isEmpty ? board : '$board · $year'];
+  // সব জায়গায় একই রূপ: short board + year (DB 2024)।
+  final String name = boardTitle(board);
+  return <String>[year.isEmpty ? name : '$name $year'];
 }
 
 List<String> _allPassageLabels(Map<dynamic, dynamic> p) {
@@ -18091,10 +18093,24 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
     // HSC Q2/Q3 কখনো Q2A জাতীয় নামে আসে।
     final RegExpMatch? m = RegExp(r'^(Q\d+)').firstMatch(section);
     if (m != null) return bySection(m.group(1)!);
-    // Q-নম্বর ছাড়া section নাম: শুধু স্পষ্ট Gap item-ই
-    // ভেতরে আসবে, বাকি pattern-বাইরের প্রশ্ন আগের মতোই
-    // লুকানো (Q8/Q9 Seen passage-এ ঢুকবে না)।
-    return gapLike() ? gapSlot() : null;
+    // Q-নম্বর ছাড়া section নাম: স্পষ্ট Gap / Information
+    // Transfer / Summary item ভেতরে আসবে, বাকি
+    // pattern-বাইরের প্রশ্ন লুকানো (Q8/Q9 Seen-এ নয়)।
+    if (gapLike()) return gapSlot();
+    final String secLow = section.toLowerCase();
+    if (secLow.contains('informationtransfer') ||
+        secLow.contains('completethetable') ||
+        type == 'table') {
+      for (final String slot in slots) {
+        if (slot.contains('Information')) return slot;
+      }
+    }
+    if (secLow.contains('summary')) {
+      for (final String slot in slots) {
+        if (slot.contains('Summary')) return slot;
+      }
+    }
+    return null;
   }
   // Section না থাকলে ধরন দেখে pattern slot-এ বসানো।
   final dynamic options = q['options'];
@@ -20395,7 +20411,9 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   passageSampleCount(widget.classNo, group, section);
               final bool fold = sample > 0 && idx.length > sample;
               final int extra = fold ? idx.length - sample : 0;
-              final String heading = group.contains('Gap Filling')
+              // Marks section heading-এ একবার (Q3/Q4 দুটোই ৫)।
+              final String heading = group.contains('Gap Filling') ||
+                      group.contains('Information Transfer')
                   ? '$group · ${tr('পূর্ণমান ৫', '5 marks')}'
                   : group;
               items.add(SectionTitle(fold
@@ -20541,6 +20559,21 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                             fontWeight: FontWeight.w800,
                             height: 1.45)),
                   ),
+                  // Board name+year একবার, একদম ডানদিকে;
+                  // per-question marks নয় (heading-এ ৫)।
+                  if (whole.board.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8, top: 2),
+                      child: Text(
+                          whole.year.isEmpty
+                              ? boardTitle(whole.board)
+                              : '${boardTitle(whole.board)} ${whole.year}',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                              color: kMuted,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700)),
+                    ),
                 ],
               ),
               if (false)

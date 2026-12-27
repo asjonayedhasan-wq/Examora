@@ -460,14 +460,54 @@ PipeTable? parsePipeTable(String text) {
   List<List<String>> rows =
       raw.where((List<String> r) => !_isPipeSeparator(r)).toList();
   if (rows.isEmpty) return null;
-  // কলাম সংখ্যা separator/header থেকে; সারিতে কম cell থাকলে
-  // ফাঁকা দিয়ে পূরণ, বেশি থাকলে শেষ cell-এ জোড়া — কোনো
-  // Information Transfer সারিই raw text হয়ে থাকবে না।
-  int cols = rows.first.length;
-  for (final List<String> r in raw) {
-    if (_isPipeSeparator(r) && r.length > cols) cols = r.length;
+  // Join-এর আগেই ফাঁকা কলাম বাদ: নইলে বাড়তি cell শেষ
+  // cell-এ ' | ' দিয়ে জুড়ে merged wrong cell হতো, আর
+  // leading ফাঁকা cell empty left column হয়ে থাকত।
+  {
+    int maxW = 0;
+    for (final List<String> r in rows) {
+      if (r.length > maxW) maxW = r.length;
+    }
+    final List<int> keep = <int>[
+      for (int c = 0; c < maxW; c++)
+        if (rows.any((List<String> r) =>
+            c < r.length && r[c].trim().isNotEmpty))
+          c,
+    ];
+    if (keep.length >= 2 && keep.length < maxW) {
+      rows = <List<String>>[
+        for (final List<String> r in rows)
+          <String>[
+            for (final int c in keep) c < r.length ? r[c] : '',
+          ],
+      ];
+    }
   }
+  // কলাম সংখ্যা header থেকে; separator-এ বাড়তি কলাম
+  // থাকলে সেটা ফাঁকা কলাম হয়ে আসত (Q4 extra empty
+  // left column, akter 2026-12-27) — separator কলাম
+  // বাড়াবে না। সারিতে কম cell থাকলে ফাঁকা দিয়ে পূরণ,
+  // বেশি থাকলে শেষ cell-এ জোড়া।
+  int cols = rows.first.length;
   if (cols < 2 || cols > 7) return null;
+  // Header-এর চেয়ে লম্বা সারির leading/trailing ফাঁকা
+  // cell আগে বাদ, নইলে join-এ merged cell হয়।
+  rows = <List<String>>[
+    for (final List<String> r in rows)
+      if (r.length <= cols)
+        r
+      else
+        () {
+          List<String> x = List<String>.of(r);
+          while (x.length > cols && x.first.trim().isEmpty) {
+            x = x.sublist(1);
+          }
+          while (x.length > cols && x.last.trim().isEmpty) {
+            x = x.sublist(0, x.length - 1);
+          }
+          return x;
+        }(),
+  ];
   rows = <List<String>>[
     for (final List<String> r in rows)
       if (r.length == cols)
@@ -512,6 +552,37 @@ PipeTable? parsePipeTable(String text) {
     ];
   } else if (rows.length < 2) {
     return null;
+  }
+  // পুরোপুরি ফাঁকা কলাম বাদ (extra empty column) আর
+  // হুবহু duplicate সারি একবারই (duplicated (iv)/(v))।
+  if (rows.length > 1) {
+    final List<int> keepCols = <int>[
+      for (int c = 0; c < cols; c++)
+        if (rows.any((List<String> r) => r[c].trim().isNotEmpty)) c,
+    ];
+    if (keepCols.length >= 2 && keepCols.length < cols) {
+      rows = <List<String>>[
+        for (final List<String> r in rows)
+          <String>[for (final int c in keepCols) r[c]],
+      ];
+      cols = keepCols.length;
+    }
+    // Duplicate row বাদ শুধু No./Information টেবিলে —
+    // Matching/Substitution-এ বৈধ repeat row থাকতে পারে।
+    final bool infoTable = rows.first
+        .any((String c) => c.toLowerCase().contains('information'));
+    if (infoTable) {
+      final Set<String> seenRows = <String>{};
+      rows = <List<String>>[
+        for (int i = 0; i < rows.length; i++)
+          if (i == 0 ||
+              seenRows.add(rows[i]
+                  .map((String c) =>
+                      c.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase())
+                  .join('\u0001')))
+            rows[i],
+      ];
+    }
   }
   final bool header = hadSeparator ||
       rows.first.every((String c) =>

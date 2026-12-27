@@ -1458,6 +1458,22 @@ List<Question> paperDedupePassages(List<Question> questions) {
             (Question q) => q.type != 'passage' && q.passageId == block.id),
         block);
   }
+  // একই passage-এর Q4 Information Transfer সবসময় Q5
+  // Summary-র আগে (selection order যাই হোক); বাকি ক্রম
+  // selection order-ই থাকে।
+  for (int i = 0; i < ordered.length; i++) {
+    final EnglishPatternSlot? s = paperSlotFor(ordered[i]);
+    if (s == null || !s.label.contains('Summary')) continue;
+    final int infoAt = ordered.indexWhere((Question q) =>
+        q.passageId.isNotEmpty &&
+        q.passageId == ordered[i].passageId &&
+        (paperSlotFor(q)?.label.contains('Information Transfer') ??
+            false));
+    if (infoAt > i) {
+      final Question info = ordered.removeAt(infoAt);
+      ordered.insert(i, info);
+    }
+  }
   final Set<String> seen = <String>{};
   return ordered.map((Question q) {
     if (q.type == 'passage') return q;
@@ -1816,6 +1832,10 @@ List<PaperBlock> paperQuestionBlocks(
     return null;
   }
   if (b.kind == 'heading' || b.text.trim().isEmpty) return null;
+  // Pipe টেবিল (Q4 Information Transfer) শব্দ ধরে কাটলে
+  // newline ভেঙে flattened/merged cell হতো — পুরো
+  // টেবিল একসঙ্গে পরের column-এ যাবে, ভাঙবে না।
+  if (parsePipeTable(b.text) != null) return null;
   final List<String> words = b.text.trim().split(RegExp(r'\s+'));
   if (words.length < 2) return null;
   // Matrix/bracket-এর মাঝখানে কাটা যাবে না: [[a + b, c]; [d, e]]
@@ -1875,7 +1895,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   final Set<String> _gapSeen = <String>{};
   final List<Question> deduped = <Question>[
     for (final Question q in dedupedRaw)
-      if (!(paperSlotFor(q)?.label.contains('Gap') ?? false) ||
+      if (!((paperSlotFor(q)?.label.contains('Gap') ?? false) ||
+              (paperSlotFor(q)?.wholeTable ?? false)) ||
           _gapSeen.add(q.stem.trim()))
         q,
   ];
@@ -2110,7 +2131,10 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
   final Widget inner = switch (b.kind) {
     'heading' => Padding(
         padding: const EdgeInsets.only(top: 10, bottom: 6),
-        child: b.text.startsWith('Q')
+        // Slot heading '4. Complete the table…' রূপে আসে,
+        // 'Q' দিয়ে শুরু নয় — আগে marks ডানদিকে দেখাতই না
+        // (Q4 marks box missing)। Marks থাকলেই Row।
+        child: b.marks.isNotEmpty || b.text.startsWith('Q')
             ? Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[

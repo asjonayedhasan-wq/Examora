@@ -1660,10 +1660,12 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
       slot('Q4', 'Seen Passage · Vocabulary', 5, 5,
           passageKind: 'seen', passageSection: 'Q4'),
       slot('Q5', 'Unseen Passage · Information Transfer', 5, 1,
+          keywords: const <String>['information transfer'],
           passageKind: 'unseen', passageSection: 'Q5', wholeTable: true),
       slot('Q6', 'Unseen Passage · True/False', 5, 5,
           passageKind: 'unseen', passageSection: 'Q6'),
       slot('Q7', 'Unseen Passage · Summary', 10, 1,
+          keywords: const <String>['summary'],
           passageKind: 'unseen', passageSection: 'Q7'),
     ]);
   } else if (first && c == 9) {
@@ -1678,8 +1680,10 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
           passageKind: 'seen',
           passageSection: 'Q3'),
       slot('Q4', 'Unseen Passage · Information Transfer', 5, 1,
+          keywords: const <String>['information transfer'],
           passageKind: 'unseen', passageSection: 'Q4', wholeTable: true),
       slot('Q5', 'Unseen Passage · Summary', 10, 1,
+          keywords: const <String>['summary'],
           passageKind: 'unseen', passageSection: 'Q5'),
     ]);
   } else if (first && c == 11) {
