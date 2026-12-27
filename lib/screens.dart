@@ -18056,6 +18056,22 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
       .replaceAll(RegExp(r'[\s.]'), '');
   final String type = _pStr(q, <String>['type']).toLowerCase();
   final String stem = _pStr(q, <String>['stem', 'question']).toLowerCase();
+  if (poem) {
+    // Poem lesson-এর প্রশ্ন Seen pack-এ Q1/Q2 label-এও আসতে
+    // পারে (kind='seen' poem) — সেগুলো Q8 Poems slot-এই
+    // যাবে, filter-এ লুকাবে না। অন্য pattern section
+    // (Q3 gap, Q6 matching, Q9 story…) poem-এ ঢুকবে না।
+    final String own = slots.first.split(' ·').first; // Q8/Q10/Q11
+    if (section.isEmpty ||
+        section == own ||
+        section == 'Q1' ||
+        section == 'Q2' ||
+        section == 'Q1A' ||
+        section == 'Q1B') {
+      return slots.first;
+    }
+    return null;
+  }
   String? bySection(String sec) {
     for (final String slot in slots) {
       if (slot.startsWith('$sec ·')) return slot;
@@ -18820,8 +18836,106 @@ class ClassOneEnglishGuideCard extends StatelessWidget {
 
 /// Passage-এর ধরন: pack-এর kind field; না থাকলে chapter/
 /// title দেখে অনুমান (unseen/model test নাম থাকলে unseen)।
-bool passageIsPoem(Map<dynamic, dynamic> p) =>
-    _pStr(p, <String>['kind', 'passageType']).toLowerCase() == 'poem';
+///
+/// Poem lesson (akter, 2026-12-27-au): Seen pack-এ kind
+/// 'seen'/ফাঁকা থাকলেও poem lesson (যেমন Ch1L3 'O Me O
+/// Life', Chapter 11-এর poem) Seen Q1–Q3 তালিকায় নয় —
+/// ওগুলো Q8 Poems-এর। তাই শুধু kind=='poem' নয়: type/
+/// category/section/chapter/unit/lesson/title-এ poem/
+/// poetry/কবিতা, পরিচিত NCTB poem-এর title, অথবা ভেতরের
+/// প্রশ্নের বেশিরভাগই Q8/poem-section হলে poem ধরা হবে।
+/// Explicit unseen kind থাকলে unseen-ই থাকবে (unseen
+/// passage-এর title-এ poem শব্দ থাকলেই Poems-এ যাবে না)।
+@visibleForTesting
+bool passageIsPoem(Map<dynamic, dynamic> p) {
+  final String kind =
+      _pStr(p, <String>['kind', 'passageType']).toLowerCase().trim();
+  if (kind == 'poem' || kind.contains('poetry')) return true;
+  if (kind.contains('unseen')) return false;
+  final String typeHay = <String>[
+    _pStr(p, <String>['type', 'category', 'section', 'questionNo']),
+  ].join(' ').toLowerCase();
+  if (typeHay.contains('poem') || typeHay.contains('poetry')) return true;
+  final String title = _pStr(p, <String>['title', 'name']);
+  final String hay = <String>[
+    _passageChapter(p),
+    _passageLesson(p),
+    _pStr(p, <String>['chapter', 'unit', 'lesson']),
+    title,
+  ].join(' ').toLowerCase();
+  if (hay.contains('poem') ||
+      hay.contains('poetry') ||
+      hay.contains('কবিতা')) {
+    return true;
+  }
+  // পরিচিত NCTB poem title (kind/title-এ poem শব্দ নেই):
+  // punctuation বাদ দিয়ে মিলিয়ে দেখা, যাতে 'O Me! O Life!'
+  // আর 'O Me O Life' একই হয়।
+  String norm(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final String normTitle = norm(title);
+  final String normHay = norm(hay);
+  const List<String> knownPoems = <String>[
+    'o me o life',
+    'hold fast to dreams',
+    'i died for beauty',
+    'time you old gypsy man',
+    'the sands of dee',
+    'september 1 1939',
+    'ozymandias',
+    'i wandered lonely as a cloud',
+    'she walks in beauty',
+    'a dream within a dream',
+    'what is this life',
+    'the lake isle of innisfree',
+    'stopping by woods on a snowy evening',
+    'mother to son',
+    'still i rise',
+    'the road not taken',
+    'my heart leaps up',
+    'to daffodils',
+    'shall i compare thee',
+    'because i could not stop for death',
+    'the tyger',
+    'a poison tree',
+    'the schoolboy',
+    'rain in summer',
+    'dreams deferred',
+  ];
+  for (final String known in knownPoems) {
+    if (normTitle == known || normHay.contains(known)) return true;
+  }
+  // ভেতরের প্রশ্নই প্রমাণ: বেশিরভাগ প্রশ্ন Q8 section-এর
+  // বা chapter/type/stem-এ poem/poet থাকলে এটা poem pack
+  // (Seen Q1–Q3 passage-এ Q8 প্রশ্ন সংখ্যাগরিষ্ঠ হয় না)।
+  final dynamic qs = p['questions'];
+  if (qs is List && qs.length >= 2) {
+    int poemQs = 0;
+    int total = 0;
+    for (final dynamic q in qs) {
+      if (q is! Map) continue;
+      total++;
+      final String sec = _pStr(q, <String>['section', 'questionNo'])
+          .toUpperCase()
+          .replaceAll(RegExp(r'[\s.]'), '');
+      final String qMeta =
+          _pStr(q, <String>['chapter', 'type', 'category']).toLowerCase();
+      final String qStem =
+          _pStr(q, <String>['stem', 'question']).toLowerCase();
+      if (sec == 'Q8' ||
+          qMeta.contains('poem') ||
+          qStem.contains('the poem') ||
+          qStem.contains('this poem')) {
+        poemQs++;
+      }
+    }
+    if (total >= 2 && poemQs * 2 > total) return true;
+  }
+  return false;
+}
 
 bool _passageIsUnseen(Map<dynamic, dynamic> p) {
   final String kind = _pStr(p, <String>['kind', 'passageType']).toLowerCase();
@@ -18943,6 +19057,9 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
   // তালিকায় ঢুকবে না (akter, build 171)। Data থাকে।
   bool isPassageEntry(Map<dynamic, dynamic> p) {
     final String kind = _pStr(p, <String>['kind', 'passageType']).toLowerCase();
+    // Poem lesson kind='seen' হলেও Seen Q1–Q3 তালিকায় নয়
+    // (passageIsPoem generic detection) — Q8 Poems-এ যাবে।
+    if (passageIsPoem(p)) return false;
     return !const <String>['matching', 'poem', 'rearranging', 'story']
         .contains(kind);
   }
@@ -19124,6 +19241,12 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                       title: Text(
                           unitMode ? chapter : _seenChapterLabel(chapter),
                           style: const TextStyle(fontWeight: FontWeight.w800)),
+                      // খুললে যত lesson দেখা যাবে ঠিক ততই
+                      // (poem lesson Seen-এ নেই, text-ছাড়া
+                      // entry-ও নয়)।
+                      subtitle: Text(tr(
+                          '${numStr(byChapter[chapter]!.where(_hasPassageText).length)}টি lesson',
+                          '${byChapter[chapter]!.where(_hasPassageText).length} lessons')),
                       trailing: Icon(Icons.chevron_right, color: kMuted),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -19184,17 +19307,22 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                             style: TextStyle(
                                 color: kInk, fontWeight: FontWeight.w800)),
                         trailing: Icon(Icons.chevron_right, color: kMuted),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => PassageReadingScreen(
-                              classNo: widget.classNo,
-                              subject: widget.subject,
-                              passage: poem,
-                              makeMode: widget.makeMode,
-                              targetSetId: widget.targetSetId,
+                        // ভেতরে select করে ফিরলে count আবার
+                        // হিসাব হবে — পুরোনো ০-তে আটকে নয়।
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PassageReadingScreen(
+                                classNo: widget.classNo,
+                                subject: widget.subject,
+                                passage: poem,
+                                makeMode: widget.makeMode,
+                                targetSetId: widget.targetSetId,
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                          setRow(() {});
+                        },
                       ),
                     ),
                   ),
@@ -19249,17 +19377,20 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                           style: TextStyle(
                               color: kInk, fontWeight: FontWeight.w800)),
                       trailing: Icon(Icons.chevron_right, color: kMuted),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => PassageReadingScreen(
-                            classNo: widget.classNo,
-                            subject: widget.subject,
-                            passage: unseen[i],
-                            makeMode: widget.makeMode,
-                            targetSetId: widget.targetSetId,
+                      onTap: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => PassageReadingScreen(
+                              classNo: widget.classNo,
+                              subject: widget.subject,
+                              passage: unseen[i],
+                              makeMode: widget.makeMode,
+                              targetSetId: widget.targetSetId,
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                        setRow(() {});
+                      },
                     ),
                   ),
                 ),
@@ -19361,17 +19492,22 @@ class PassageLessonScreen extends StatelessWidget {
                             style:
                                 const TextStyle(fontWeight: FontWeight.w800)),
                         trailing: Icon(Icons.chevron_right, color: kMuted),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => PassageReadingScreen(
-                              classNo: classNo,
-                              subject: subject,
-                              passage: p,
-                              makeMode: makeMode,
-                              targetSetId: targetSetId,
+                        // ভেতরে select করে ফিরলে lesson count
+                        // নতুন selected সংখ্যাই দেখাবে, ০ নয়।
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PassageReadingScreen(
+                                classNo: classNo,
+                                subject: subject,
+                                passage: p,
+                                makeMode: makeMode,
+                                targetSetId: targetSetId,
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                          setRow(() {});
+                        },
                       ),
                     ),
                   ),
@@ -19528,14 +19664,31 @@ List<InformationTransferGroup> informationTransferGroups(
 }
 
 /// Effective item সংখ্যা: প্রতি Information Transfer টেবিল
-/// ১টা item (legacy row group-ও ১টা)।
+/// ১টা item (legacy row group-ও ১টা)। তালিকার count খোলা
+/// content-এর সঙ্গে মিলবে (akter, 2026-12-27-au): pattern-
+/// বাইরের প্রশ্ন (Seen-এর ভেতরে leaked Q8/Q9) খুললে দেখা
+/// যায় না, তাই count-এও নয় — আগে তালিকায় বেশি দেখাত।
 int passageEffectiveTotal(Map<dynamic, dynamic> passage, int classNo) {
   final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
   final List<InformationTransferGroup> groups =
       informationTransferGroups(classNo, passage);
-  final int rows = groups.fold<int>(
-      0, (int a, InformationTransferGroup g) => a + g.items.length);
-  return qs.length - rows + groups.length;
+  final Set<int> infoIndexes = <int>{
+    for (final InformationTransferGroup g in groups) ...g.indexes,
+  };
+  final bool unseen = _passageIsUnseen(passage);
+  final bool poem = passageIsPoem(passage);
+  final bool hasPattern =
+      passagePatternSlots(classNo, unseen, poem: poem).isNotEmpty;
+  int n = groups.length;
+  for (int i = 0; i < qs.length; i++) {
+    if (infoIndexes.contains(i)) continue;
+    if (hasPattern &&
+        passageQuestionSlot(classNo, unseen, qs[i], poem: poem) == null) {
+      continue;
+    }
+    n++;
+  }
+  return n;
 }
 
 int passageSelectedCount(
@@ -19547,9 +19700,19 @@ int passageSelectedCount(
   final Set<int> infoIndexes = <int>{
     for (final InformationTransferGroup g in groups) ...g.indexes,
   };
+  final bool unseen = _passageIsUnseen(passage);
+  final bool poem = passageIsPoem(passage);
+  final bool hasPattern =
+      passagePatternSlots(classNo, unseen, poem: poem).isNotEmpty;
   int n = 0;
   for (int i = 0; i < qs.length; i++) {
     if (infoIndexes.contains(i)) continue;
+    // Effective total-এর মতোই শুধু খুললে-দেখা প্রশ্ন গুনবে,
+    // নইলে selected/total মিলত না।
+    if (hasPattern &&
+        passageQuestionSlot(classNo, unseen, qs[i], poem: poem) == null) {
+      continue;
+    }
     if (selectedIds.contains(passageQuestionIdFor(qs[i], classNo, text, i))) {
       n++;
     }
@@ -19867,6 +20030,41 @@ void togglePassageInclusion({
   return (<int>[for (final (int, int) e in picked) e.$2], info);
 }
 
+/// SSC Seen Q1–Q3 warning (akter, 2026-12-27-au): Standard
+/// select ১৩টির (Q1 MCQ ৭ + Q2 Answering ৫ + Q3 Gap ১) কম
+/// হলে, বা কোনো section missing/কম থাকলে, passage খুললেই
+/// চোখে পড়ার মতো Bengali warning — নীরবে কম select নয়।
+/// ঠিক ১৩টি হলে null (warning নয়)। SSC Seen ছাড়া নয়:
+/// Unseen/Poem/অন্য class-এ এই হিসাব খাটে না।
+@visibleForTesting
+String? seenStandardSelectWarning(
+    int classNo, Map<dynamic, dynamic> passage) {
+  if (normalizeClassNo(classNo) != 9) return null;
+  if (_passageIsUnseen(passage) || passageIsPoem(passage)) return null;
+  final (List<int> idx, bool _) =
+      standardPassageSelectPlan(classNo, passage);
+  if (idx.length >= 13) return null;
+  final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
+  final Map<String, int> have = <String, int>{};
+  for (final int i in idx) {
+    final String? slot = passageQuestionSlot(classNo, false, qs[i]);
+    if (slot == null) continue;
+    final String q = slot.split(' ·').first;
+    have[q] = (have[q] ?? 0) + 1;
+  }
+  const Map<String, int> need = <String, int>{'Q1': 7, 'Q2': 5, 'Q3': 1};
+  final List<String> missing = <String>[
+    for (final MapEntry<String, int> e in need.entries)
+      if ((have[e.key] ?? 0) < e.value)
+        '${e.key} (${numStr(have[e.key] ?? 0)}/${numStr(e.value)})',
+  ];
+  return tr(
+      'সতর্কতা: Standard select ১৩টির কম: ${numStr(idx.length)}টি'
+          '${missing.isEmpty ? '' : ' — ${missing.join(', ')} missing থাকতে পারে'}',
+      'Warning: Standard select is under 13: ${idx.length}'
+          '${missing.isEmpty ? '' : ' — ${missing.join(', ')} may be missing'}');
+}
+
 void togglePassageAllQuestions({
   required int classNo,
   required String subject,
@@ -20137,15 +20335,24 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
     final bool _unseenKind = _passageIsUnseen(p);
     final bool _poemKind = passageIsPoem(p);
     // Pattern-এর বাইরের প্রশ্ন এই screen-এ নয় (data থাকে)।
-    final List<Map<dynamic, dynamic>> questions =
-        passagePatternSlots(widget.classNo, _unseenKind, poem: _poemKind).isEmpty
-            ? _questions
-            : <Map<dynamic, dynamic>>[
-                for (final Map<dynamic, dynamic> q in _questions)
-                  if (passageQuestionSlot(widget.classNo, _unseenKind, q, poem: _poemKind) !=
-                      null)
-                    q,
-              ];
+    // আসল (pack) index ধরে রাখা হয়: id-ছাড়া প্রশ্নের stable
+    // id index দিয়ে বানানো — filtered index ব্যবহার করলে
+    // ভেতরে select করা প্রশ্ন তালিকায় ০ দেখাত (count
+    // revert, akter 2026-12-27-au)।
+    final bool _hasPattern =
+        passagePatternSlots(widget.classNo, _unseenKind, poem: _poemKind)
+            .isNotEmpty;
+    final List<int> questionIndexes = <int>[
+      for (int i = 0; i < _questions.length; i++)
+        if (!_hasPattern ||
+            passageQuestionSlot(widget.classNo, _unseenKind, _questions[i],
+                    poem: _poemKind) !=
+                null)
+          i,
+    ];
+    final List<Map<dynamic, dynamic>> questions = <Map<dynamic, dynamic>>[
+      for (final int i in questionIndexes) _questions[i],
+    ];
     Widget block(String heading, String body,
         {bool bangla = false,
         required bool shown,
@@ -20237,6 +20444,8 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
             final List<String> groupOrder =
                 passagePatternSlots(widget.classNo, unseenPassage,
                     poem: poemPassage);
+            final String? standardWarning =
+                seenStandardSelectWarning(widget.classNo, p);
             final List<Object> items = <Object>[
               if (labels.isNotEmpty)
                 Padding(
@@ -20377,6 +20586,35 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     ),
                   ),
                 ),
+              // SSC Seen: Standard select ১৩টির কম / Q1–Q3
+              // missing হলে প্রশ্নের ওপরেই warning (Practice
+              // + প্রশ্ন বানানো দুই mode-এই চোখে পড়বে)।
+              if (standardWarning != null)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: kAmberSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: kAmber, width: 1.4),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(Icons.warning_amber_rounded,
+                          color: kAmber, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(standardWarning,
+                            style: TextStyle(
+                                color: kInk,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                height: 1.4)),
+                      ),
+                    ],
+                  ),
+                ),
               if (questions.isNotEmpty) SectionTitle(tr('প্রশ্ন', 'Questions')),
             ];
             // Group একবার হিসাব: প্রতি প্রশ্নে বারবার group scan নয়।
@@ -20425,8 +20663,11 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   sample > 0 || group.contains('Gap Filling');
               void addRange(int from, int to) {
                 for (int pos = from; pos < to; pos++) {
+                  // (প্রশ্ন, আসল pack index, label) — select id
+                  // আসল index দিয়েই, filtered অবস্থান দিয়ে নয়।
                   items.add((
-                    idx[pos],
+                    questions[idx[pos]],
+                    questionIndexes[idx[pos]],
                     lettered ? passageItemLabel(pos) : null,
                   ));
                 }
@@ -20491,13 +20732,14 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
               itemBuilder: (BuildContext context, int i) {
                 final Object item = items[i];
                 if (item is Widget) return item;
-                final (int index, String? label) = item as (int, String?);
+                final (Map<dynamic, dynamic> q, int index, String? label) =
+                    item as (Map<dynamic, dynamic>, int, String?);
                 // Tap-এ শুধু এই card rebuild: পুরো passage/table/
                 // সব প্রশ্ন আবার build/layout নয়।
                 return RepaintBoundary(
                   child: StatefulBuilder(
                     builder: (BuildContext context, StateSetter setCard) {
-                      return _questionCard(questions[index], index, passageText,
+                      return _questionCard(q, index, passageText,
                           label: label, refreshCard: () => setCard(() {}));
                     },
                   ),
