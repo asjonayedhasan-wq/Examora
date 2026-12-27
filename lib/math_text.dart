@@ -192,11 +192,50 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
         rest.contains(';');
   }
 
+  // Flattened রূপ (akter, 2026-12-27-aw Q6): পুরো টেবিল
+  // এক লাইনে "…sentences. Column A: (a) … (b) … Column B:
+  // (i) …" থাকলেও heading/item ধরে ভেঙে আসল টেবিল হবে —
+  // একটানা paragraph নয়। Instruction-এর "columns A, B
+  // and C" heading নয় (colon/item নেই বলে মিলবে না)।
+  final String flat = text
+      .replaceAllMapped(
+          RegExp(
+              r'\s+(columns?\s*[-–—:]?\s*[abc123]\b\s*[:\-–—]\s*(?=\())',
+              caseSensitive: false),
+          (Match m) => '\n${m.group(1)}')
+      .replaceAllMapped(
+          RegExp(
+              r'\s+(columns?\s+[-–—:]?\s*[abc]\b\s+(?=\((?:a|i)\)))',
+              caseSensitive: false),
+          (Match m) => '\n${m.group(1)}');
+  final List<String> rawLines = <String>[];
+  final RegExp flatMarkerRe =
+      RegExp(r'\((?:[a-e]|i{1,3}|iv|v)\)\s');
+  for (final String rawLine in flat.split('\n')) {
+    final List<RegExpMatch> ms =
+        flatMarkerRe.allMatches(rawLine).toList();
+    if (ms.length < 2) {
+      rawLines.add(rawLine);
+      continue;
+    }
+    // এক লাইনে একাধিক item: marker-এর আগে ভাঙা। Heading
+    // অংশ ("Column A:") নিজের টুকরোয় থাকে।
+    int start = 0;
+    for (final RegExpMatch m in ms) {
+      if (m.start > start) {
+        final String piece = rawLine.substring(start, m.start).trim();
+        if (piece.isNotEmpty) rawLines.add(piece);
+      }
+      start = m.start;
+    }
+    rawLines.add(rawLine.substring(start).trim());
+  }
+
   // Heading লাইনগুলোকে canonical "Column A:" লাইনে ভাঙা;
   // heading-এর পরের item একই লাইনে থাকলে পরের লাইনে।
   final List<String> lines = <String>[];
   final List<String> headers = <String>[];
-  for (final String raw in text.split('\n')) {
+  for (final String raw in rawLines) {
     final String line = raw.trim();
     if (line.isEmpty) continue;
     if (multiHeadingRe.hasMatch(line)) {
@@ -255,6 +294,31 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     final int tailAt = cells.indexWhere((String e) =>
         nextQuestionRe.hasMatch(e) && !itemRe.hasMatch(e));
     if (tailAt >= 0) cells = cells.sublist(0, tailAt);
+    // Cell-এর লেখা পরের লাইনে গড়ালে (label ছাড়া
+    // continuation) আগের cell-এর সঙ্গেই থাকবে — আলাদা
+    // cell হয়ে পুরো row সরে যাবে না (2026-12-27-aw)।
+    {
+      final List<String> merged = <String>[];
+      for (final String cell in cells) {
+        // শুধু ছোট হাতের continuation / comma-hyphen-এ শেষ
+        // cell-এর ধারাবাহিকতা — label-ছাড়া আসল cell
+        // (বড় হাতের শুরু) আলাদা cell-ই থাকবে।
+        final bool continuation = cell.isNotEmpty &&
+            (RegExp(r'^[a-z]').hasMatch(cell) ||
+                merged.isNotEmpty &&
+                    RegExp(r'[,\-–—]$').hasMatch(merged.last.trim()));
+        if (merged.isNotEmpty &&
+            continuation &&
+            !itemRe.hasMatch(cell) &&
+            itemRe.hasMatch(merged.last) &&
+            !nextQuestionRe.hasMatch(cell)) {
+          merged[merged.length - 1] = '${merged.last} $cell'.trim();
+        } else {
+          merged.add(cell);
+        }
+      }
+      cells = merged;
+    }
     // পাশাপাশি row এক লাইনে থাকলে marker ধরে ভাঙা।
     if (cells.length < hCount * 3) {
       final List<String> split = <String>[];
@@ -365,6 +429,21 @@ class PipeTable {
   final bool header;
 }
 
+/// Pipe টেবিলের কলাম প্রস্থের ভাগ (akter, 2026-12-27-av):
+/// লম্বা লেখার কলাম বেশি জায়গা পাবে, কিন্তু cap আছে —
+/// একটা লম্বা cell ৫-কলাম টেবিলের বাকি কলাম চেপে
+/// ফেলবে না, টেবিল page/column width-এর ভেতরেই থাকবে।
+/// Widget আর paper height মাপ দুটোই এখান থেকে।
+double pipeTableColumnFlex(List<List<String>> rows, int col) {
+  int longest = 4;
+  for (final List<String> r in rows) {
+    if (col < r.length && r[col].length > longest) {
+      longest = r[col].length;
+    }
+  }
+  return 1 + longest.clamp(4, 36) / 18;
+}
+
 bool _isPipeRow(String line) {
   final String t = line.trim();
   if (t.startsWith('[') || t.startsWith('<!--')) return false;
@@ -419,11 +498,26 @@ PipeTable? parsePipeTable(String text) {
       semiRows.add(cells);
     }
     if (ok && semiRows.length >= 2) {
-      final int cols = semiRows.first.length;
-      if (cols >= 2 &&
-          cols <= 7 &&
-          semiRows.every((List<String> r) => r.length == cols)) {
-        return PipeTable(before, semiRows, '', header: true);
+      // Ragged সারি (শেষ cell ফাঁকা বলে বাদ) হলেও টেবিলই
+      // হবে (akter, 2026-12-27-av): কলাম সবচেয়ে লম্বা সারি
+      // থেকে, কম cell ফাঁকা দিয়ে পূরণ — আগে পুরো টেবিল
+      // বাতিল হয়ে একটানা লেখা (flatten) হয়ে যেত।
+      int cols = 0;
+      for (final List<String> r in semiRows) {
+        if (r.length > cols) cols = r.length;
+      }
+      if (cols >= 2 && cols <= 7) {
+        return PipeTable(
+            before,
+            <List<String>>[
+              for (final List<String> r in semiRows)
+                <String>[
+                  ...r,
+                  for (int i = r.length; i < cols; i++) '',
+                ],
+            ],
+            '',
+            header: true);
       }
     }
   }
@@ -483,31 +577,33 @@ PipeTable? parsePipeTable(String text) {
       ];
     }
   }
-  // কলাম সংখ্যা header থেকে; separator-এ বাড়তি কলাম
-  // থাকলে সেটা ফাঁকা কলাম হয়ে আসত (Q4 extra empty
-  // left column, akter 2026-12-27) — separator কলাম
-  // বাড়াবে না। সারিতে কম cell থাকলে ফাঁকা দিয়ে পূরণ,
-  // বেশি থাকলে শেষ cell-এ জোড়া।
-  int cols = rows.first.length;
-  if (cols < 2 || cols > 7) return null;
   // Header-এর চেয়ে লম্বা সারির leading/trailing ফাঁকা
-  // cell আগে বাদ, নইলে join-এ merged cell হয়।
+  // cell আগে বাদ (নইলে ফাঁকা বাড়তি কলাম/merged cell),
+  // তারপর কলাম সংখ্যা সবচেয়ে লম্বা সারি থেকে (akter,
+  // 2026-12-27-av): header-এ cell বাদ থাকলেও data-র
+  // ৩/৪/৫ কলাম হুবহু থাকবে, শেষ cell-এ ' | ' জুড়ে
+  // flatten নয়। Separator আগেই বাদ, তাই separator-এর
+  // বাড়তি কলাম ফাঁকা কলাম হয়ে আসে না (Q4 extra empty
+  // column, akter 2026-12-27)। কম cell ফাঁকা দিয়ে পূরণ।
+  final int headerCols = rows.first.length;
   rows = <List<String>>[
     for (final List<String> r in rows)
-      if (r.length <= cols)
-        r
-      else
-        () {
-          List<String> x = List<String>.of(r);
-          while (x.length > cols && x.first.trim().isEmpty) {
-            x = x.sublist(1);
-          }
-          while (x.length > cols && x.last.trim().isEmpty) {
-            x = x.sublist(0, x.length - 1);
-          }
-          return x;
-        }(),
+      () {
+        List<String> x = List<String>.of(r);
+        while (x.length > headerCols && x.first.trim().isEmpty) {
+          x = x.sublist(1);
+        }
+        while (x.length > headerCols && x.last.trim().isEmpty) {
+          x = x.sublist(0, x.length - 1);
+        }
+        return x;
+      }(),
   ];
+  int cols = 0;
+  for (final List<String> r in rows) {
+    if (r.length > cols) cols = r.length;
+  }
+  if (cols < 2 || cols > 7) return null;
   rows = <List<String>>[
     for (final List<String> r in rows)
       if (r.length == cols)
@@ -822,16 +918,13 @@ class MathText extends StatelessWidget {
         final TextStyle cellStyle = mathTextEffectiveStyle(context,
             style: style, exactStyle: exactStyle);
         final int cols = pipeTable.rows.first.length;
-        // লম্বা লেখার কলাম বেশি জায়গা পাবে।
+        // সব কলামই grid-এ (৩/৪/৫…), flex cap-সহ যাতে
+        // টেবিল width-এর ভেতরে fit করে।
         final Map<int, TableColumnWidth> widths =
-            <int, TableColumnWidth>{};
-        for (int c = 0; c < cols; c++) {
-          int longest = 4;
-          for (final List<String> r in pipeTable.rows) {
-            if (r[c].length > longest) longest = r[c].length;
-          }
-          widths[c] = FlexColumnWidth(1 + longest / 18);
-        }
+            <int, TableColumnWidth>{
+          for (int c = 0; c < cols; c++)
+            c: FlexColumnWidth(pipeTableColumnFlex(pipeTable.rows, c)),
+        };
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -1127,7 +1220,7 @@ String formatCqStem(String text) {
 /// সাধারণ লেখার (a) (b) ছোঁয়া হয় না। শব্দ বদলায় না,
 /// শুধু marker-এর আগে newline বসে।
 final RegExp _rearrangeMarkerRe = RegExp(
-    r'(\((?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)\)|(?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)[.)])(?=\s|$)');
+    r'(\((?:[a-lA-L]|i{1,3}|iv|v|vi{1,3}|ix|x)\)|(?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)[.)])(?=\s|$)');
 
 String _formatRearrangeItems(String text) {
   if (text.contains('```')) return text;
@@ -1135,16 +1228,25 @@ String _formatRearrangeItems(String text) {
   if (all.length < 4) return text;
   String labelOf(RegExpMatch m) {
     final String raw = m.group(1)!;
-    return raw.startsWith('(')
-        ? raw.substring(1, raw.length - 1)
-        : raw.substring(0, raw.length - 1);
+    // (A)–(J) বড় হাতের label-ও একই ক্রম (2026-12-27-ax)।
+    return (raw.startsWith('(')
+            ? raw.substring(1, raw.length - 1)
+            : raw.substring(0, raw.length - 1))
+        .toLowerCase();
   }
 
   bool parenOf(RegExpMatch m) => m.group(1)!.startsWith('(');
   bool boundaryBefore(RegExpMatch m) {
     if (m.start == 0) return true;
     final String c = text[m.start - 1];
-    return c == ' ' || c == '\n' || c == '\t' || c == '.' || c == ']';
+    return c == ' ' ||
+        c == '\n' ||
+        c == '\t' ||
+        c == '.' ||
+        c == ',' ||
+        c == ';' ||
+        c == ':' ||
+        c == ']';
   }
 
   const List<String> alpha = <String>[
@@ -1253,11 +1355,11 @@ class QuestionInstruction {
 }
 
 final RegExp _instructionStartRe = RegExp(
-    r'^(read the following|fill in the (blanks|gaps)|fill in each blank|rearrange|re-arrange|complete the|answer the following|choose the correct|rewrite|change the following|make sentences|use the following|write (a|an|the) following|match the|join the following|transform the|punctuate|add (a )?(suffix|prefix)|use (a )?(suffix|prefix)|put the right form|use the right form|correct the following|identify the|underline the|translate the|write the summary|make a flow|questions? \d+\s*[-–]\s*\d+ (are|is) based)',
+    r'^(read the following|fill in the (blanks|gaps)|fill in each blank|rearrange|re-arrange|put the following parts|complete the|answer the following|choose the correct|rewrite|change the following|make sentences|use the following|write (a|an|the) following|write (a suitable|the) ending|give (the story )?a suitable (ending|title)|match the|join the following|transform the|punctuate|add (a )?(suffix|prefix)|use (a )?(suffix|prefix)|put the right form|use the right form|correct the following|identify the|underline the|translate the|write the summary|make a flow|questions? \d+\s*[-–]\s*\d+ (are|is) based)',
     caseSensitive: false);
 
 final RegExp _instructionContinueRe = RegExp(
-    r'^(there are more words|make any grammatical|use only one word|you may need|you need to|answer the following questions|choose the correct answer|write your answer|give a suitable title|use appropriate|change the form|one word for each|more words than)',
+    r'^(there are more words|make any grammatical|use only one word|only the corresponding|you may need|you need to|answer the following questions|choose the correct answer|write your answer|give a suitable (title|ending)|add at least|use appropriate|change the form|one word for each|more words than)',
     caseSensitive: false);
 
 QuestionInstruction? splitQuestionInstruction(String stem) {
@@ -1320,13 +1422,21 @@ String canonicalChapterInstruction(String chapter) {
     return 'Read the following passage and answer the questions.';
   }
   if (c.contains('matching')) {
-    return 'Match the following.';
+    return 'Match the parts of sentences given in the columns to write five complete sentences.';
   }
   if (c.contains('flow chart') || c.contains('flowchart')) {
     return 'Make a flow chart showing the following.';
   }
   if (c.contains('summary')) {
     return 'Write the summary of the following passage.';
+  }
+  // Q10 Completing Story (2026-12-27-ba): stem-এ
+  // instruction না থাকলেও Practice header-এ instruction
+  // + marks 15 একবার ডানদিকে আসবে, হারাবে না।
+  if (c.contains('completing story') ||
+      c.contains('completing a story') ||
+      c.contains('complete the story')) {
+    return 'Complete the following story.';
   }
   return '';
 }
@@ -1433,7 +1543,7 @@ String rearrangeOrderDisplay(String text) {
   }
   if (!_rearrangeOrderRe.hasMatch(t)) return text;
   final List<String> parts = RegExp(
-          r'\((iv|vi{1,3}|ix|i{1,3}|x|[a-l])\)|(iv|vi{1,3}|ix|i{1,3}|x|[a-l])',
+          r'\((iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])\)|(iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])',
           caseSensitive: false)
       .allMatches(t)
       .map((RegExpMatch m) => (m.group(1) ?? m.group(2))!.toLowerCase())

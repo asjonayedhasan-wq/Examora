@@ -51,8 +51,8 @@ Map<dynamic, dynamic> poemEntry(
     };
 
 void main() {
-  test('build marker au', () {
-    expect(kBuildMarker, 'build 2026.12.27-au');
+  test('build marker av', () {
+    expect(kBuildMarker, 'build 2026.12.27-ax');
   });
 
   group('poem detection', () {

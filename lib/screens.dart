@@ -3537,7 +3537,14 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                           final String sheetInstruction =
                               practiceInstructionFor(widget.chapter, qs);
                           if (sheetInstruction.isNotEmpty && rawI == 0) {
-                            return instructionHeaderCard(sheetInstruction);
+                            return instructionHeaderCard(sheetInstruction,
+                                marks: englishPatternSlotFor(
+                                            classNo: widget.classNo,
+                                            subject: widget.subject,
+                                            chapter: widget.chapter,
+                                            stem: qs.first.stem)
+                                        ?.marksText ??
+                                    '');
                           }
                           final int i =
                               rawI - (sheetInstruction.isNotEmpty ? 1 : 0);
@@ -3602,7 +3609,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                     const SizedBox(height: 8),
                                     if (open)
                                       MathText(
-                                          '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
+                                          '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                                           answerSteps: true,
                                           style: TextStyle(
                                               color: kPrimary,
@@ -5964,7 +5971,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
                               itemBuilder: (BuildContext context, int rawI) {
                                 if (showRearrange && rawI == 0) {
                                   return instructionHeaderCard(
-                                      headerInstruction);
+                                      headerInstruction,
+                                      marks: englishPatternSlotFor(
+                                                  classNo: _classNo,
+                                                  subject: _subject,
+                                                  chapter: _chapter,
+                                                  stem: list.first.stem)
+                                              ?.marksText ??
+                                          '');
                                 }
                                 if (showGrammarNote &&
                                     rawI == (showRearrange ? 1 : 0)) {
@@ -6307,6 +6321,10 @@ Widget questionStemBlock(int number, Question q, TextStyle style,
     {bool showSourceTag = true,
     bool hideRearrangeInstruction = false,
     bool hideInstruction = false}) {
+  // Matching-এর marks/board prefix এখানেও বাদ (root
+  // normalize, 2026-12-27-aw) — board+year ডানদিকে একবার।
+  final String stem = normalizeEnglishStem(q.stem,
+      subject: q.subject, chapter: q.chapter);
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: <Widget>[
@@ -6317,15 +6335,15 @@ Widget questionStemBlock(int number, Question q, TextStyle style,
             '${numStr(number)}.',
             style: style.copyWith(fontWeight: FontWeight.w800),
           ),
-          const Spacer(),
-          if (showSourceTag && questionSourceTag(q).isNotEmpty)
-            Flexible(
-              child: Text(
-                questionSourceTag(q),
-                textAlign: TextAlign.right,
-                style: TextStyle(fontSize: 12, color: kMuted),
-              ),
-            ),
+          Expanded(
+            child: showSourceTag && questionSourceTag(q).isNotEmpty
+                ? Text(
+                    questionSourceTag(q),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(fontSize: 12, color: kMuted),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
       const SizedBox(height: 4),
@@ -6334,11 +6352,11 @@ Widget questionStemBlock(int number, Question q, TextStyle style,
         child: MathText(
             (hideInstruction || hideRearrangeInstruction)
                 ? (splitQuestionInstruction(stripEmbeddedBoardTag(
-                            stripCqMarks(q.stem), q.classNo))
+                            stripCqMarks(stem), q.classNo))
                         ?.body ??
                     stripRearrangeInstruction(
-                        stripEmbeddedBoardTag(stripCqMarks(q.stem), q.classNo)))
-                : stripEmbeddedBoardTag(stripCqMarks(q.stem), q.classNo),
+                        stripEmbeddedBoardTag(stripCqMarks(stem), q.classNo)))
+                : stripEmbeddedBoardTag(stripCqMarks(stem), q.classNo),
             style: style),
       ),
     ],
@@ -6353,16 +6371,39 @@ Widget rearrangeInstructionCard() => instructionHeaderCard(
 /// Practice-এ instruction section-এর ওপরে একবারই bold
 /// (akter, 2026-12-26) — প্রতি প্রশ্নে আবার নয়। প্রশ্ন
 /// বানানো/paper-এ প্রতি প্রশ্নের সঙ্গেই instruction থাকে।
-Widget instructionHeaderCard(String instruction) {
+/// Marks heading-এর একদম ডানদিকে একবারই (Q6 Matching
+/// 5, akter 2026-12-27-aw) — প্রতি card-এ নয়।
+Widget instructionHeaderCard(String instruction, {String marks = ''}) {
   return Card(
     color: kSoft,
     margin: const EdgeInsets.only(bottom: 10),
     child: Padding(
       padding: const EdgeInsets.all(13),
-      child: Text(
-        instruction,
-        style: TextStyle(
-            fontSize: 15.5, fontWeight: FontWeight.w800, color: kPrimary),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              instruction,
+              style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: kPrimary),
+            ),
+          ),
+          if (marks.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Text(
+                marks,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w900,
+                    color: kPrimary),
+              ),
+            ),
+        ],
       ),
     ),
   );
@@ -6372,7 +6413,8 @@ Widget instructionHeaderCard(String instruction) {
 /// থেকে তোলা, না পেলে chapter-এর canonical।
 String practiceInstructionFor(String chapter, List<Question> list) {
   for (final Question q in list) {
-    final QuestionInstruction? split = splitQuestionInstruction(q.stem);
+    final QuestionInstruction? split = splitQuestionInstruction(
+        normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter));
     if (split != null) return split.instruction;
   }
   return canonicalChapterInstruction(chapter);
@@ -6522,7 +6564,14 @@ class _QuestionCardState extends State<QuestionCard> {
                       height: 1.45,
                     ),
                   ),
-                  const Spacer(),
+                  // Board+year একদম ডানে (2026-12-27-aw):
+                  // Spacer+Flexible-এ tag মাঝখানে বসত
+                  // (flex ভাগাভাগি) — Expanded-এর ভেতরে
+                  // end-aligned Row-তে সত্যিই ডানদিকে।
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
                   // আসল marks ডানদিকে (akter, build 173: সব
                   // short-এ 2 দেখাত) — English pattern slot
                   // থেকে, নাহলে ধরন অনুযায়ী।
@@ -6560,6 +6609,9 @@ class _QuestionCardState extends State<QuestionCard> {
                         style: TextStyle(fontSize: 12, color: kMuted),
                       ),
                     ),
+                      ],
+                    ),
+                  ),
                   // Pencil শুধু author edit mode চালু থাকলে দেখায়
                   // (top bar-এর pencil icon দিয়ে toggle)।
                   // পরিচালনা edit mode: edit pencil-এর পাশেই
@@ -9525,7 +9577,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
               constraints: const BoxConstraints(maxHeight: 340),
               child: SingleChildScrollView(
                 child: MathText(
-                    '${tr('উত্তর', 'Answer')}: ${_answer.isEmpty ? tr('এই প্রশ্নের উত্তর এখনো যোগ হয়নি।', 'Answer not added yet.') : displayOptionAnswer(_answer, widget.question?.subject)}'
+                    '${tr('উত্তর', 'Answer')}: ${_answer.isEmpty ? tr('এই প্রশ্নের উত্তর এখনো যোগ হয়নি।', 'Answer not added yet.') : displayOptionAnswer(widget.question == null ? _answer : rearrangeOrderOnly(widget.question!.chapter, widget.question!.stem, _answer), widget.question?.subject)}'
                     '${widget.explanation.isEmpty ? '' : '\n${tr('ব্যাখ্যা', 'Explanation')}: ${widget.explanation}'}',
                     answerSteps: true,
                     style: TextStyle(color: kInk, height: 1.45)),
@@ -10698,7 +10750,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                         MathText(
                             q.answer.isEmpty
                                 ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
-                                : '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
+                                : '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                             answerSteps: true,
                             style: TextStyle(
                                 color: kInk,
@@ -12334,7 +12386,7 @@ bool isStandardEnglishAuto(int classNo, String subject) {
 
 /// Root slot model (data.dart englishPatternSlots) থেকেই —
 /// আলাদা তালিকা নয়, তাই count/marks/section drift হয় না।
-/// Poem/Story count 7 (any 5), Information Transfer whole
+/// Poem/Story count 8 (any 5), Information Transfer whole
 /// table count 1, বাকি পুরো প্রশ্ন count 1।
 @visibleForTesting
 List<StandardEnglishSlot> standardEnglishSlots(int classNo, String subject) {
@@ -15059,7 +15111,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                   const SizedBox(height: 10),
                                   if (q.answer.isNotEmpty)
                                     MathText(
-                                        '${tr('সঠিক উত্তর', 'Correct answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
+                                        '${tr('সঠিক উত্তর', 'Correct answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                                         answerSteps: true,
                                         style: TextStyle(
                                             color: kInk,
@@ -15112,7 +15164,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: MathText(
-                                      '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(q.answer, q.subject)}',
+                                      '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                                       answerSteps: true,
                                       style: TextStyle(
                                           color: kInk,
@@ -18208,7 +18260,13 @@ int passageSampleCount(int classNo, String group, String section) {
     if (c == 11) return 5;
     return 0;
   }
+  if (group.contains('Stories')) return 8;
+  // Poems Q8 (akter, 2026-12-27-ba): board/sample format
+  // a–h, any five — sample 8, বাকি Extra fold-এ। HSC
+  // Theme of Poem আলাদা (আগের মতোই)।
+  if (group.contains('Poem') && !group.contains('Theme')) return 8;
   if (group.contains('Answering') && c >= 6 && c <= 11) return 5;
+  if (group.contains('Poem')) return 7;
   return 0;
 }
 
@@ -19915,6 +19973,19 @@ Question _passageQuestion(
   final List<String> options = rawOptions is List
       ? rawOptions.map((dynamic e) => e.toString()).toList()
       : <String>[];
+  final String? slot =
+      passageQuestionSlot(classNo, _passageIsUnseen(passage), q);
+  // Q5 Summary-তে board/year প্রশ্নে না থাকলে passage-এরটাই
+  // (akter, 2026-12-27-av): নইলে paper-এ board tag হারাত।
+  // বাকি slot-এ আগের মতোই শুধু প্রশ্নের নিজের board।
+  final bool isSummary = slot?.contains('Summary') ?? false;
+  String boardOrPassage(String key) {
+    final String own = _pStr(q, <String>[key]);
+    return own.isNotEmpty || !isSummary
+        ? own
+        : _pStr(passage, <String>[key]);
+  }
+
   return Question(
     id: passageQuestionIdFor(q, classNo, passageText, index),
     classNo: classNo,
@@ -19922,7 +19993,7 @@ Question _passageQuestion(
     subject: subject,
     // Chapter-এ pattern slot (Q1 · MCQ…): paper/marks root
     // থেকে automatic, lesson নামে sequential নম্বর নয়।
-    chapter: passageQuestionSlot(classNo, _passageIsUnseen(passage), q) ??
+    chapter: slot ??
         <String>[_passageChapter(passage), _passageLesson(passage)]
             .where((String e) => e.isNotEmpty)
             .join(': '),
@@ -19935,8 +20006,8 @@ Question _passageQuestion(
     // Stem-এ শুধু প্রশ্নটাই — passage আলাদা select item।
     stem: _pStr(q, <String>['stem', 'question']),
     options: options,
-    board: _pStr(q, <String>['board']),
-    year: _pStr(q, <String>['year']),
+    board: boardOrPassage('board'),
+    year: boardOrPassage('year'),
     institution: _pStr(q, <String>['institution', 'school', 'college']),
     answer: _pStr(q, <String>['answer']),
     explanation: _pStr(q, <String>['explanation']),
@@ -20002,6 +20073,14 @@ void togglePassageInclusion({
     final String? slot = passageQuestionSlot(classNo, unseen, qs[i],
         poem: passageIsPoem(passage));
     if (slot == null || slot.isEmpty) continue;
+    // SSC Unseen Standard select = Q4 Information Transfer +
+    // Q5 Summary শুধু (akter, 2026-12-27-av): Q3 Gap এই
+    // passage-এ দেখা/select করা যাবে, কিন্তু Standard-এ নয়।
+    if (normalizeClassNo(classNo) == 9 &&
+        unseen &&
+        slot.contains('Gap')) {
+      continue;
+    }
     int limit = 999;
     if (slot.contains('MCQ')) {
       limit = normalizeClassNo(classNo) == 11 ? 5 : 7;
@@ -20014,6 +20093,9 @@ void togglePassageInclusion({
       limit = 1;
     } else if (slot.contains('Vocabulary') || slot.contains('True/False')) {
       limit = 5;
+    } else if (slot.contains('Poem') && !slot.contains('Theme')) {
+      // Q8 Poems Standard select-ও a–h 8টা (any five)।
+      limit = 8;
     } else if (slot.contains('Poem')) {
       limit = 7;
     }
@@ -20355,6 +20437,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
     ];
     Widget block(String heading, String body,
         {bool bangla = false,
+        bool poemText = false,
         required bool shown,
         required VoidCallback onToggle}) {
       return Card(
@@ -20385,7 +20468,10 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 Text(body,
                     // English passage Word-এর মতো justified;
                     // বাংলা অর্থ আগের মতোই বাঁয়ে।
-                    textAlign: TextAlign.justify,
+                    // Poem board-এর মতো বাঁয়ে, line break হুবহু
+                    // (justify নয়, akter 2026-12-27-ay)।
+                    textAlign:
+                        poemText ? TextAlign.left : TextAlign.justify,
                     style: TextStyle(
                         color: kInk,
                         fontSize: bangla ? 16.5 : 17,
@@ -20485,6 +20571,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   ),
                 ),
                 block(_poemKind ? 'Poem' : 'Passage', passageText,
+                    poemText: _poemKind,
                     shown: _showPassage,
                     onToggle: () =>
                         setState(() => _showPassage = !_showPassage)),
@@ -20654,11 +20741,55 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                       group.contains('Information Transfer')
                   ? '$group · ${tr('পূর্ণমান ৫', '5 marks')}'
                   : group;
-              items.add(SectionTitle(fold
-                  ? '$heading · ${tr('sample ${numStr(sample)}টা + Extra ${numStr(extra)}টা', 'sample $sample + Extra $extra')}'
-                  : heading));
-              // Q1/Q2 item label a, b, c…; অন্য group-এ আগের
-              // ধারাবাহিক নম্বরই থাকবে।
+              final bool isSummaryGroup = group.contains('Summary');
+              // Q8 Poems (akter, 2026-12-27-ay): marks 10
+              // heading-এর ডানদিকে একবার, প্রতি প্রশ্নে নয়।
+              final bool isPoemGroup = group.contains('Poem');
+              final bool isStoryGroup = group.contains('Stories');
+              if (isSummaryGroup || isPoemGroup || isStoryGroup) {
+                // Q5 Summary (akter, 2026-12-27-av): marks 10
+                // heading-এর একদম ডানদিকে একবারই, প্রতি
+                // প্রশ্নে নয় — আগে heading-এ marks-ই ছিল না।
+                String summaryMarks = isPoemGroup ? '10' : '10';
+                for (final EnglishPatternSlot s in englishPatternSlots(
+                    widget.classNo, widget.subject)) {
+                  if (s.q == group.split(' ·').first &&
+                      s.label.contains('Summary')) {
+                    summaryMarks = s.marksText;
+                    break;
+                  }
+                }
+                items.add(Padding(
+                  padding: const EdgeInsets.only(top: 14, bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(heading,
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: kPrimary)),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(summaryMarks,
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: kPrimary)),
+                    ],
+                  ),
+                ));
+              } else {
+                items.add(SectionTitle(fold
+                    ? '$heading · ${tr('sample ${numStr(sample)}টা + Extra ${numStr(extra)}টা', 'sample $sample + Extra $extra')}'
+                    : heading));
+              }
+              // Q1/Q2 item label a, b, c…; Summary card-এ
+              // pack index নম্বর নয় (heading-এই Q5 আছে, Q4
+              // টেবিলের মতোই); অন্য group-এ আগের ধারাবাহিক
+              // নম্বরই থাকবে।
               final bool lettered =
                   sample > 0 || group.contains('Gap Filling');
               void addRange(int from, int to) {
@@ -20668,7 +20799,11 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   items.add((
                     questions[idx[pos]],
                     questionIndexes[idx[pos]],
-                    lettered ? passageItemLabel(pos) : null,
+                    isSummaryGroup
+                        ? ''
+                        : lettered
+                            ? passageItemLabel(pos)
+                            : null,
                   ));
                 }
               }
@@ -20841,6 +20976,22 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
   Widget _questionCard(Map<dynamic, dynamic> q, int index, String passageText,
       {String? label, VoidCallback? refreshCard}) {
     final String stem = _pStr(q, <String>['stem', 'question']);
+    // Q5 Summary (akter, 2026-12-27-av): board+year card-এর
+    // একদম ডানদিকে একবারই — stem-এর ভেতরের [Board year]
+    // বাদ, নিচে বাঁয়ে আবার নয়। প্রশ্নে board না থাকলে
+    // passage-এরটাই।
+    final String? cardSlot = passageQuestionSlot(
+        widget.classNo, _passageIsUnseen(widget.passage), q,
+        poem: passageIsPoem(widget.passage));
+    final bool isSummaryCard = cardSlot?.contains('Summary') ?? false;
+    final List<String> ownLabels = _passageSourceLabels(q);
+    final List<String> boardLabels = ownLabels.isNotEmpty
+        ? ownLabels
+        : isSummaryCard
+            ? _passageSourceLabels(widget.passage)
+            : const <String>[];
+    final String displayStem =
+        isSummaryCard ? stripEmbeddedBoardTag(stem, widget.classNo) : stem;
     final dynamic rawOptions = q['options'];
     final List<String> options = rawOptions is List
         ? rawOptions.map((dynamic e) => e.toString()).toList()
@@ -20888,16 +21039,18 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(label ?? '${numStr(index + 1)}.',
-                          style: TextStyle(
-                              color: kPrimary,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w900)),
-                      const SizedBox(height: 2),
+                      if (label == null || label.isNotEmpty) ...<Widget>[
+                        Text(label ?? '${numStr(index + 1)}.',
+                            style: TextStyle(
+                                color: kPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 2),
+                      ],
                       // MathText: Matching/Information/Flow
                       // Chart/Cloze টেবিল এখানেও আসল টেবিলে
                       // (আগে plain Text-এ একটানা লেখা হতো)।
-                      MathText(stem,
+                      MathText(displayStem,
                           style: TextStyle(
                               color: kInk,
                               fontSize: 16,
@@ -20906,9 +21059,19 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     ],
                   ),
                 ),
+                if (isSummaryCard && boardLabels.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8, top: 2),
+                    child: Text(boardLabels.join(' · '),
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                            color: kMuted,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700)),
+                  ),
               ],
             ),
-            if (_passageSourceLabels(q).isNotEmpty)
+            if (!isSummaryCard && _passageSourceLabels(q).isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(_passageSourceLabels(q).join(' · '),

@@ -67,26 +67,36 @@ String rearrangeOrderOnly(String chapter, String stem, String answer) {
   final String st = stem.toLowerCase();
   // Chapter ভুল থাকলেও (যেমন 'Letter'-এ rearrange প্রশ্ন)
   // stem দেখে ধরা হবে; 'rearranging words' grammar নয়।
-  final bool stemSaysRearrange =
-      (st.contains('rearrange the following') ||
-              st.contains('re-arrange the following') ||
-              st.contains('put the following parts') ||
-              st.contains('sentences are jumbled')) &&
-          !st.contains('following words');
+  final bool stemSaysRearrange = (st.contains('rearrange the following') ||
+          st.contains('re-arrange the following') ||
+          st.contains('put the following parts') ||
+          st.contains('sentences are jumbled')) &&
+      !st.contains('following words');
   final bool isRearrange =
       ((c.contains('rearrang') || c.contains('re-arrang')) ||
               stemSaysRearrange) &&
           !c.contains('words');
   if (!isRearrange || answer.trim().isEmpty) return answer;
+  // Board/guide-এর আসল রূপ 'Correct order: d-h-c-…' +
+  // নিচে সাজানো passage (akter, 2026-12-27-ax Q7) — আগে
+  // শুধু 'Answer:' prefix চিনত বলে পুরো passage-ই উত্তর
+  // হিসেবে দেখাত। সব prefix রূপ বাদ দিয়ে শুধু order।
+  final String body = answer.trim().replaceFirst(
+      RegExp(
+          r'^(?:the\s+)?(?:correct\s+)?(?:answer|order|ans)\s*(?:is\s*)?[:\-]?\s*|^(?:সঠিক\s+)?(?:উত্তর|ক্রম)\s*[:ঃ\-]?\s*',
+          caseSensitive: false),
+      '');
+  const String token = r'(?:[a-l]|i{1,3}|iv|v|vi{1,3}|ix|x)';
   final RegExp re = RegExp(
-      r'^\s*(?:answer\s*[:\-]?\s*)?\(?([a-z]+|[ivx]+)\)?\s*(?:→|->|-|–|,|>)\s*\(?([a-z]+|[ivx]+)\)?((?:\s*(?:→|->|-|–|,|>)\s*\(?[a-z]+\s*\)?|\s*(?:→|->|-|–|,|>)\s*\(?[ivx]+\s*\)?)+)',
+      '^\\s*\\(?$token\\)?(?:\\s*(?:→|->|-|–|,|>)\\s*\\(?$token\\s*\\)?){2,}',
       caseSensitive: false);
-  final Match? m = re.firstMatch(answer.trim());
+  final Match? m = re.firstMatch(body);
   if (m == null) return answer;
-  final List<String> parts = RegExp(r'[a-z]+|[ivx]+', caseSensitive: false)
+  final List<String> parts = RegExp(
+          r'\((iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])\)|(iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])',
+          caseSensitive: false)
       .allMatches(m.group(0)!)
-      .map((Match e) => e.group(0)!.toLowerCase())
-      .where((String e) => e != 'answer')
+      .map((Match e) => (e.group(1) ?? e.group(2))!.toLowerCase())
       .toList();
   if (parts.length < 3) return answer;
   return parts.join('-');

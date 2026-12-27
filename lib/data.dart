@@ -1431,7 +1431,7 @@ class EnglishPatternSlot {
   final String passageSection; // Q1, Q2, Q1A…
   final bool wholeTable; // Information Transfer: পুরো টেবিল এক item
   // কয়টার উত্তর দিতে হবে: MCQ 7-এর 7টাই, Poem/Story
-  // 7টার মধ্যে any 5। 0 হলে count-ই। আগে count==7 মানেই
+  // 8টার মধ্যে any 5। 0 হলে count-ই। আগে count==7 মানেই
   // cap 5 ধরা হতো বলে MCQ 7 marks-এর বদলে 5, Poem/Story
   // 10-এর বদলে 7.14 যোগ হতো (header-এ 80.142857…).
   final int answerCount;
@@ -1492,7 +1492,10 @@ String englishSlotInstruction(String label, String chapter) {
     return 'Read the following passage and write a summary of it.';
   }
   if (c.contains('matching')) {
-    return 'Match the parts of sentences given in Column A, B and C to make five complete sentences.';
+    // SSC board হুবহু (akter, 2026-12-27-aw): columns A, B
+    // and C … to write five complete sentences। Class 6–8-এ
+    // শুধু A/B — slot তৈরির জায়গায় class ধরে বদলায়।
+    return 'Match the parts of sentences given in columns A, B and C to write five complete sentences.';
   }
   if (c.contains('rearrang') || c.contains('re-arrang')) {
     return 'Rearrange the following sentences in a coherent order.';
@@ -1504,7 +1507,7 @@ String englishSlotInstruction(String label, String chapter) {
     return 'Answer the following questions from poems. (Any five)';
   }
   if (c.contains('stories') || c.contains('story questions')) {
-    return 'Answer the following questions from stories. (Any five)';
+    return 'Answer the following questions (any five) from the stories of your text book:';
   }
   if (c.contains('substitution')) {
     return 'Make five sentences using parts of sentences from each column of the table below.';
@@ -1606,14 +1609,14 @@ String englishSlotInstruction(String label, String chapter) {
 }
 
 /// Sub-item সংখ্যা: poem/story প্রশ্ন আলাদা আলাদা item
-/// (7টা, any 5); Matching/Rearranging/Cloze/Substitution/
+/// (8টা, any 5); Matching/Rearranging/Cloze/Substitution/
 /// Gap একটাই পুরো প্রশ্ন (ভেতরে a–i / gap থাকে)।
 int _englishSlotCount(String label, String chapter) {
   final String c = '$label $chapter'.toLowerCase();
-  if ((c.contains('poem') && !c.contains('theme')) ||
-      c.contains('stories')) {
-    return 7;
-  }
+  // Stories Q9 / Poems Q8: board/sample format a–h,
+  // any five (2×5=10) (akter, 2026-12-27-ba: Poem-ও 8)।
+  if (c.contains('stories')) return 8;
+  if (c.contains('poem') && !c.contains('theme')) return 8;
   return 1;
 }
 
@@ -1633,14 +1636,17 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
           String passageKind = '',
           String passageSection = '',
           bool wholeTable = false,
-          int answerCount = 0}) =>
+          int answerCount = 0,
+          String instruction = ''}) =>
       EnglishPatternSlot(
         q: q,
         label: label,
         marks: marks,
         count: count,
         section: section,
-        instruction: englishSlotInstruction(label, chapter),
+        instruction: instruction.isNotEmpty
+            ? instruction
+            : englishSlotInstruction(label, chapter),
         chapter: chapter.isEmpty ? label : chapter,
         keywords: keywords,
         passageKind: passageKind,
@@ -1719,9 +1725,19 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
           section: _englishSectionHeading(section.title),
           chapter: topic.chapterFilter,
           keywords: topic.keywords,
-          // Poem/Story: 7টা প্রশ্ন, any 5-এর উত্তর (marks 10)।
-          answerCount: slotCount == 7 ? 5 : 0,
-          wholeTable: topic.title.toLowerCase().contains('substitution')));
+          // Poem/Story: 8টা প্রশ্ন, any 5-এর উত্তর (marks 10)।
+          answerCount: (slotCount == 7 || slotCount == 8) ? 5 : 0,
+          // Matching/Substitution: পুরো টেবিল একটাই item —
+          // select/paper/answer key-তে row আলাদা হয় না
+          // (akter, 2026-12-27-aw Q6)।
+          wholeTable: topic.title.toLowerCase().contains('substitution') ||
+              topic.title.toLowerCase().contains('matching'),
+          // Class 6–8 Matching শুধু Column A/B (SSC-তে A/B/C)।
+          instruction: topic.title.toLowerCase().contains('matching') &&
+                  c >= 6 &&
+                  c <= 8
+              ? 'Match the parts of sentences from columns A and B to make five complete sentences.'
+              : ''));
     }
   }
   return out;
@@ -1743,12 +1759,16 @@ String englishWritingChapterForStem(String chapter, String stem) {
       .hasMatch(ch);
   if (!writingChapter()) return chapter;
   String? want;
-  if (RegExp(r'write a paragraph|paragraph (on|about)\b|answering[^\n]*write a paragraph')
-      .hasMatch(low)) {
-    want = 'Paragraph';
-  } else if (RegExp(r'complet\w* (the |a )?story|story[^\n]{0,40}complet|give (the story )?a suitable ending')
+  // Story আগে (2026-12-27-ba): 'Complete the following
+  // story' আগের regex-এ মিলত না ('following' মাঝে), আর
+  // story stem-এর শেষে leak হওয়া Paragraph লাইন থাকলে
+  // পুরো প্রশ্ন Paragraph হয়ে যেত।
+  if (RegExp(r'complet\w* (the |a )?(following )?story|story[^\n]{0,40}complet|give (the story )?a suitable ending|write (a suitable|the) ending')
       .hasMatch(low)) {
     want = 'Completing Story';
+  } else if (RegExp(r'write a paragraph|paragraph (on|about)\b|answering[^\n]*write a paragraph|^\s*(?:\d+\s*[.)]\s*)?paragraph\b')
+      .hasMatch(low)) {
+    want = 'Paragraph';
   } else if (RegExp(r'write a dialogue|dialogue between').hasMatch(low)) {
     want = 'Dialogue';
   } else if (RegExp(r'write an? e-?mail|send an? e-?mail').hasMatch(low)) {
@@ -1781,6 +1801,12 @@ EnglishPatternSlot? englishPatternSlotFor({
         return s;
       }
     }
+    // Stem-এর আসল type এই pattern-এ নেই (SSC 1st-এ
+    // Paragraph নেই): ভুল chapter-এর slot-এ ফেরত নয় —
+    // Paragraph item Q10 Completing Story হবে না
+    // (akter, 2026-12-27-ba)। Slot ছাড়া প্রশ্ন নিজের
+    // serial/marks fallback-এ থাকবে, Q10-এর 15 পাবে না।
+    return null;
   }
   final String ch = chapter.trim().toLowerCase();
   // Standard chapter: 'Q7 · Paragraph [10]' — q + label মিল।
@@ -1882,6 +1908,245 @@ String normalizeEnglishStem(String stem,
     s = headLines.join('\n');
   }
   final String low = s.toLowerCase();
+  // Matching (Q6, akter 2026-12-27-aw): instruction-এর
+  // আগে/পরে বসা source নম্বর, marks (5 / 1×5=5 / [5]) আর
+  // board+year stem-এ থাকবে না — marks শুধু heading-এ
+  // একবার, board+year ডানদিকে একবার (card/paper নিজে
+  // বসায়)। টেবিলের cell-এ হাত নয়: শুধু টেবিল শুরুর
+  // আগের intro অংশ পরিষ্কার হয়। Pipe টেবিলে Column
+  // header না থাকলে board-এর মতো header সারি বসে।
+  if (ch.contains('matching') ||
+      (low.contains('match the parts') && low.contains('column'))) {
+    int tableAt = -1;
+    for (final RegExp re in <RegExp>[
+      RegExp(r'(?:^|\n)\s*columns?\s*[-–—:]?\s*[abc]\b',
+          caseSensitive: false),
+      RegExp(r'(?:^|\n)\s*\|'),
+      RegExp(r'\scolumns?\s*[-–—:]?\s*a\b\s*[:\-–—]\s*(?=\()',
+          caseSensitive: false),
+    ]) {
+      final RegExpMatch? m = re.firstMatch(s);
+      if (m != null && (tableAt < 0 || m.start < tableAt)) {
+        tableAt = m.start;
+      }
+    }
+    String intro = (tableAt < 0 ? s : s.substring(0, tableAt)).trim();
+    String table = tableAt < 0 ? '' : s.substring(tableAt).trim();
+    intro = intro
+        .replaceFirst(
+            RegExp(
+                r'^\s*q\.?\s*\d+\s*[·\-–—:]\s*matching\s*(?:\[\d+\])?\s*[-–—:.\n]*',
+                caseSensitive: false),
+            '')
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:marks?\s*:?\s*)?\(?\d{1,2}\)?\s*[.)\-–—:]?\s+(?=match\b)',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*[-–—,]?\s*[A-Za-z\u0980-\u09FF.]+\s+(?:Board|বোর্ড|বো\.?)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\b',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$'), '')
+        .replaceAllMapped(
+            RegExp(r'([.!?])\s*\d+\s*$'), (Match m) => m.group(1)!)
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
+    if (table.contains('|')) {
+      final List<String> lines = table.split('\n');
+      final int firstPipe =
+          lines.indexWhere((String l) => l.trim().startsWith('|'));
+      if (firstPipe >= 0) {
+        List<String> cellsOf(String l) {
+          String t = l.trim();
+          if (t.startsWith('|')) t = t.substring(1);
+          if (t.endsWith('|')) t = t.substring(0, t.length - 1);
+          return t.split('|').map((String e) => e.trim()).toList();
+        }
+
+        final List<String> firstCells = cellsOf(lines[firstPipe]);
+        final bool hasHeader = firstCells.any((String c) =>
+            RegExp(r'^column[\s\-–—]*[abc]$', caseSensitive: false)
+                .hasMatch(c));
+        if (!hasHeader &&
+            (firstCells.length == 2 || firstCells.length == 3)) {
+          final String header = firstCells.length == 3
+              ? '| Column A | Column B | Column C |'
+              : '| Column A | Column B |';
+          final String sep =
+              firstCells.length == 3 ? '|---|---|---|' : '|---|---|';
+          final List<String> rest = <String>[
+            for (int i = firstPipe; i < lines.length; i++)
+              if (!cellsOf(lines[i]).every(
+                  (String c) => RegExp(r'^:?-+:?$').hasMatch(c)))
+                lines[i],
+          ];
+          table = <String>[
+            ...lines.sublist(0, firstPipe),
+            header,
+            sep,
+            ...rest,
+          ].join('\n');
+        }
+      }
+    }
+    return <String>[if (intro.isNotEmpty) intro, if (table.isNotEmpty) table]
+        .join('\n')
+        .trim();
+  }
+  // Completing Story (Q10, akter 2026-12-27-ba): Matching/
+  // Rearranging-এর মতোই instruction-এর আগে/পরে বসা source
+  // নম্বর, marks (15 / [15] / Marks: 15) আর board+year
+  // stem-এ থাকবে না — marks শুধু heading-এ একবার ডানদিকে,
+  // board+year ডানদিকে একবার (card/paper নিজে বসায়)।
+  // Story-র আসল লেখায় হাত নয়: পরিষ্কার শুধু শুরুর intro
+  // অংশে (প্রথম 420 অক্ষর) আর একদম শেষের marks token-এ।
+  final String headLow = low.length > 320 ? low.substring(0, 320) : low;
+  final bool storyChapter = ch.contains('completing story') ||
+      ch.contains('completing a story') ||
+      ch.contains('complete the story');
+  final bool storyStem = RegExp(
+          r'complet\w*\s+(?:the\s+|a\s+)?(?:following\s+)?story|give\s+(?:the\s+story\s+)?a\s+suitable\s+ending|write\s+(?:a\s+suitable|the)\s+ending')
+      .hasMatch(headLow);
+  if (storyStem ||
+      (storyChapter &&
+          !RegExp(r'^\s*(?:\d+\s*[.)]\s*)?write a paragraph')
+              .hasMatch(low))) {
+    // পরের section leak বাদ (Q11 Dialogue / Paragraph…)।
+    s = s
+        .split(RegExp(
+            r'\n\s*(?:part\s*[bc]\b|writing test\b|q\.?\s*1[12]\b|(?:\d{1,2}\s*[.)]\s*)?write a (?:paragraph|dialogue)\b|(?:paragraph|dialogue) writing\b)',
+            caseSensitive: false))
+        .first
+        .trim();
+    // 'Q10 · Completing Story [15]' / 'Completing Story:' label।
+    s = s.replaceFirst(
+        RegExp(
+            r'^\s*(?:q\.?\s*\d+\s*[·\-–—:]\s*)?completing\s+(?:a\s+)?story\s*(?:\[\d+\])?\s*[-–—:.\n]*',
+            caseSensitive: false),
+        '');
+    // Double numbering / marks prefix: '10. Complete…',
+    // '15 Complete…', 'Marks: 15 Complete…'।
+    s = s.replaceFirst(
+        RegExp(
+            r'^\s*(?:marks?\s*:?\s*)?\(?\d{1,2}\)?\s*[.)\-–—:]?\s+(?=(?:complete|write|give|add)\b)',
+            caseSensitive: false),
+        '');
+    // Instruction ছাড়া stem: '10. Once…' নম্বর, '[15] Once…',
+    // '15 Once…' marks — আসল গল্পের লেখা থেকে শুরু।
+    s = s
+        .replaceFirst(
+            RegExp(r'^\s*(?:q\.?\s*)?\d{1,2}[.)]\s+(?=[A-Z"“])'), '')
+        .replaceFirst(RegExp(r'^\s*[\[(]\s*\d{1,2}\s*[\])]\s*'), '')
+        .replaceFirst(
+            RegExp(r'^\s*(?:marks?\s*:?\s*)?(?:7|10|15)\s+(?=[A-Z"“])'),
+            '');
+    final int cut = s.length > 420 ? 420 : s.length;
+    String intro = s.substring(0, cut);
+    final String rest = s.substring(cut);
+    intro = intro
+        .replaceAll(
+            RegExp(
+                r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*[-–—,]?\s*[A-Za-z\u0980-\u09FF.]+\s+(?:Board|বোর্ড|বো\.?)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\b',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?',
+                caseSensitive: false),
+            '')
+        .replaceAllMapped(
+            RegExp(r'\b(story|ending|title)\s+(?:marks?\s*:?\s*)?\d{1,2}\s*([.:])',
+                caseSensitive: false),
+            (Match m) => '${m.group(1)}${m.group(2)}')
+        .replaceAllMapped(
+            RegExp(
+                r'([.:])\s*(?:marks?\s*:?\s*)?[\[(]?\d{1,2}[\])]?\s+(?=[A-Z"“])'),
+            (Match m) => '${m.group(1)} ')
+        .replaceAll(RegExp(r'\s+[\[(]\d{1,2}[\])](?=[\s.:]|$)'), '')
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
+    // Cut শব্দের মাঝে পড়লে জোড়া হুবহু, নইলে এক space —
+    // trim-এ দুই শব্দ এক হয়ে যাবে না।
+    final bool midWord = cut < s.length &&
+        cut > 0 &&
+        RegExp(r'[A-Za-z0-9]').hasMatch(s[cut - 1]) &&
+        RegExp(r'[A-Za-z0-9]').hasMatch(s[cut]);
+    s = intro.isEmpty
+        ? rest.trim()
+        : (rest.isEmpty || midWord ? '$intro$rest' : '$intro $rest');
+    // শেষে আলাদা marks token: '…happy life. 15'।
+    s = s
+        .replaceAllMapped(
+            RegExp(r'([.!?”"])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
+            (Match m) => m.group(1)!)
+        .trim();
+    return s;
+  }
+  // Dialogue (Q11, akter 2026-12-27-bb): email/paragraph/
+  // story leak, source নম্বর, marks prefix, board+year stem-এ
+  // থাকবে না — marks heading-এ 15 একবার, board+year ডানদিকে
+  // একবার। Dialogue topic হুবহু board-এর মতো।
+  if (ch.contains('dialogue') ||
+      RegExp(r'write a dialogue|dialogue between').hasMatch(low)) {
+    // আগে email prompt থাকলে dialogue অংশটুকুই নাও।
+    final RegExpMatch? dm = RegExp(
+            r'(?:^|\n)\s*(?:q\.?\s*\d+\s*[·\-–—:]?\s*)?(?:\d{1,2}\s*[.)]\s*)?(write a dialogue\b.*)',
+            caseSensitive: false, dotAll: true)
+        .firstMatch(s);
+    if (dm != null) s = dm.group(1)!.trim();
+    // পরে leak: email/paragraph/story/part heading বাদ।
+    s = s
+        .split(RegExp(
+            r'\n\s*(?:part\s*[bc]\b|writing test\b|q\.?\s*\d+\b|(?:\d{1,2}\s*[.)]\s*)?(?:write an? (?:e-?mail|paragraph|composition|letter|application|report)|complete the (?:following )?story)\b)',
+            caseSensitive: false))
+        .first
+        .trim();
+    s = s
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:q\.?\s*\d+\s*[·\-–—:]\s*)?dialogue(?:\s+writing)?\s*(?:\[\d+\])?\s*[-–—:.\n]*',
+                caseSensitive: false),
+            '')
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:marks?\s*:?\s*)?\(?\d{1,2}\)?\s*[.)\-–—:]?\s+(?=write a dialogue\b)',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*[-–—,]?\s*[A-Za-z\u0980-\u09FF.]+\s+(?:Board|বোর্ড|বো\.?)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\b',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'\s*[\[(]\s*\d{1,2}\s*[\])]\s*$'), '')
+        .replaceAllMapped(
+            RegExp(r'([.!?])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
+            (Match m) => m.group(1)!)
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
+    return s;
+  }
   // Paragraph sub-questions বাদ।
   if (ch.contains('paragraph') || low.contains('write a paragraph')) {
     // 'Answer the following questions to write a paragraph
@@ -1923,27 +2188,79 @@ String normalizeEnglishStem(String stem,
     }
     return s;
   }
-  // Rearranging item প্রতিটা লাইনে।
-  if (ch.contains('rearrang') ||
-      low.contains('rearrange the following') ||
-      low.contains('re-arrange the following') ||
-      low.contains('put the following parts') ||
-      low.contains('sentences are jumbled')) {
+  // Rearranging (Q7, akter 2026-12-27-ax): Matching-এর
+  // মতোই instruction-এর আগে/পরে বসা source নম্বর, marks
+  // (1×8=8 / [8]) আর board+year stem-এ থাকবে না — marks
+  // শুধু heading-এ একবার, board+year ডানদিকে একবার
+  // (card/paper নিজে বসায়)। (a)–(j) প্রতিটা আলাদা লাইনে।
+  if ((ch.contains('rearrang') ||
+          low.contains('rearrange the following') ||
+          low.contains('re-arrange the following') ||
+          low.contains('put the following parts') ||
+          low.contains('sentences are jumbled')) &&
+      !low.contains('following words')) {
     // পরের section leak বাদ: Part B/Writing/Paragraph/Q10+
     s = s.split(RegExp(
             r'\n\s*(?:part\s*b\b|writing test|write a paragraph|q\.?\s*1[01]\b|completing story|dialogue\b)',
             caseSensitive: false))
         .first
         .trim();
-    // Instruction আলাদা লাইনে, তারপর (a)/(i) থেকে — roman
-    // label (i)–(x)-ও প্রতিটা আলাদা লাইনে।
-    s = s.replaceAllMapped(
-        RegExp(r'\s+(?=\((?:[a-l]|x|ix|viii|vii|vi|iv|v|iii|ii|i)\)\s)'),
-        (Match m) => '\n');
-    // 'a. … b. …' রূপ (লাইনের শুরুতে না থাকলে)।
-    s = s.replaceAllMapped(
-        RegExp(r'\s+(?=[b-l][.)]\s+[A-Z])'), (Match m) => '\n');
-    return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    // প্রথম item (a)/(i)/a. থেকে intro আলাদা — শুধু
+    // intro পরিষ্কার হয়, item বাক্যে হাত নয়।
+    final RegExpMatch? firstItem = RegExp(
+            r'(?:^|\s)(\((?:a|i)\)|a[.)])\s',
+            caseSensitive: false)
+        .firstMatch(s);
+    String intro =
+        (firstItem == null ? s : s.substring(0, firstItem.start)).trim();
+    String items = firstItem == null
+        ? ''
+        : s.substring(firstItem.start).trim();
+    intro = intro
+        .replaceFirst(
+            RegExp(
+                r'^\s*q\.?\s*\d+\s*[·\-–—:]?\s*re-?arrang\w*\s*(?:\[\d+\])?\s*[-–—:.\n]*',
+                caseSensitive: false),
+            '')
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:marks?\s*:?\s*)?\(?\d{1,2}\)?\s*[.)\-–—:]?\s+(?=(?:re-?arrange|put|the following)\b)',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*[-–—,]?\s*[A-Za-z\u0980-\u09FF.]+\s+(?:Board|বোর্ড|বো\.?)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\b',
+                caseSensitive: false),
+            '')
+        .replaceAll(
+            RegExp(
+                r'\s*\(?\s*(?:marks?\s*:?\s*)?[0-9Il|]+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$'), '')
+        .replaceAllMapped(
+            RegExp(r'([.!?:])\s*\d+\s*$'), (Match m) => m.group(1)!)
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
+    // (a)–(j)/(A)–(J)/roman (i)–(x) প্রতিটা আলাদা লাইনে —
+    // space না থাকলেও ('…family.(b) He…')।
+    items = items.replaceAllMapped(
+        RegExp(
+            r'([^\n])\s*(?=\((?:[a-lA-L]|x|ix|viii|vii|vi|iv|v|iii|ii|i)\)\s)'),
+        (Match m) => '${m.group(1)}\n');
+    // 'a. … b. …' / 'a) … b) …' রূপ।
+    items = items.replaceAllMapped(
+        RegExp(r'([^\n])\s+(?=[b-l][.)]\s+[A-Z])'),
+        (Match m) => '${m.group(1)}\n');
+    return <String>[if (intro.isNotEmpty) intro, if (items.isNotEmpty) items]
+        .join('\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
   }
   // OCR item label মেরামত (Tag Question ইত্যাদি): লাইনের
   // শুরুতে (a) (b) তারপর (6) (@) (©) এলে sequence ধরে
