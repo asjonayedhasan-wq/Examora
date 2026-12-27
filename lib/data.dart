@@ -1702,6 +1702,40 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
 /// প্রশ্নের chapter/stem দেখে তার pattern slot। Chapter-এ
 /// 'Q6 · Matching [5]' (standard) বা 'Matching (Q.6)' বা
 /// শুধু 'Matching' — সব রূপেই মিলবে। মিল না হলে null।
+
+/// Writing swap root fix (akter, 2026-12-27): chapter ভুল
+/// tag হলেও stem-এর স্পষ্ট নির্দেশই আসল type — Completing
+/// Story-তে Paragraph, Paragraph-এ Story ইত্যাদি থাকবে না।
+/// শুধু স্পষ্ট stem-এ retag, অস্পষ্টে chapter হুবহু।
+String englishWritingChapterForStem(String chapter, String stem) {
+  final String low = stem.trim().toLowerCase();
+  final String ch = chapter.toLowerCase();
+  bool writingChapter() => RegExp(
+          r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report')
+      .hasMatch(ch);
+  if (!writingChapter()) return chapter;
+  String? want;
+  if (RegExp(r'write a paragraph|paragraph (on|about)\b|answering[^\n]*write a paragraph')
+      .hasMatch(low)) {
+    want = 'Paragraph';
+  } else if (RegExp(r'complet\w* (the |a )?story|story[^\n]{0,40}complet|give (the story )?a suitable ending')
+      .hasMatch(low)) {
+    want = 'Completing Story';
+  } else if (RegExp(r'write a dialogue|dialogue between').hasMatch(low)) {
+    want = 'Dialogue';
+  } else if (RegExp(r'write an? e-?mail|send an? e-?mail').hasMatch(low)) {
+    want = 'E-mail';
+  } else if (RegExp(r'graph|chart|diagram').hasMatch(low) &&
+      RegExp(r'describ|interpret|analys').hasMatch(low)) {
+    want = 'Graph/Chart';
+  } else if (RegExp(r'write (a |the )?summary|summarise|summarize').hasMatch(low)) {
+    want = 'Summary';
+  }
+  if (want == null) return chapter;
+  if (ch.contains(want.toLowerCase())) return chapter;
+  return want;
+}
+
 EnglishPatternSlot? englishPatternSlotFor({
   required int classNo,
   required String subject,
@@ -1711,6 +1745,15 @@ EnglishPatternSlot? englishPatternSlotFor({
   final List<EnglishPatternSlot> slots =
       englishPatternSlots(classNo, subject);
   if (slots.isEmpty) return null;
+  final String stemChapter = englishWritingChapterForStem(chapter, stem);
+  if (stemChapter != chapter) {
+    for (final EnglishPatternSlot s in slots) {
+      if (s.label.toLowerCase().contains(stemChapter.toLowerCase()) ||
+          s.chapter.toLowerCase().contains(stemChapter.toLowerCase())) {
+        return s;
+      }
+    }
+  }
   final String ch = chapter.trim().toLowerCase();
   // Standard chapter: 'Q7 · Paragraph [10]' — q + label মিল।
   final RegExpMatch? std =
@@ -1795,6 +1838,9 @@ String normalizeEnglishStem(String stem,
   final String sub = subject.toLowerCase();
   if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;
   String s = stem.trim();
+  s = s.replaceFirst(RegExp(r'^\s*(?:\[)?Special Model Test \d+[^\].\n]*[\].]\s*', caseSensitive: false), '');
+  // Gap whole-item: trailing 'Gap (a) —' label নয়।
+  s = s.replaceAll(RegExp(r'\n+\s*Gap\s*\([a-e]\)\s*[—-]\s*$', caseSensitive: false), '').trim();
   final String ch = chapter.toLowerCase();
   // OCR-এ ভাঙা marks token instruction-এর শেষে থাকলে বাদ
   // ('1x85', 'TxSe5', '05x10-5', '0.510»') — আসল
@@ -1855,6 +1901,12 @@ String normalizeEnglishStem(String stem,
       low.contains('re-arrange the following') ||
       low.contains('put the following parts') ||
       low.contains('sentences are jumbled')) {
+    // পরের section leak বাদ: Part B/Writing/Paragraph/Q10+
+    s = s.split(RegExp(
+            r'\n\s*(?:part\s*b\b|writing test|write a paragraph|q\.?\s*1[01]\b|completing story|dialogue\b)',
+            caseSensitive: false))
+        .first
+        .trim();
     // Instruction আলাদা লাইনে, তারপর (a)/(i) থেকে — roman
     // label (i)–(x)-ও প্রতিটা আলাদা লাইনে।
     s = s.replaceAllMapped(
@@ -1986,6 +2038,8 @@ String resolveEnglishTopicChapter(
     // 'Completing Story' (HSC Q8) যেন Q9 E-mail-এ না যায়
     // (আগে 'stor' মিললেই stories/q9 alias চলত)।
     if (wantNorm == 'stories') ...<String>['stories', 'q9'],
+    if (wantNorm.contains('dialogue')) ...<String>['dialogue', 'q11'],
+    if (wantNorm.contains('stories')) ...<String>['stories', 'storyquestions'],
     if (wantNorm.contains('completing') && wantNorm.contains('story'))
       ...<String>['completingastory', 'completingstory'],
   ].where((String a) => a.length >= 2).toList();

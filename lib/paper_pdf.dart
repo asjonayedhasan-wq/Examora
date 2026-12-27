@@ -739,23 +739,12 @@ double paperTextHeight(String text, TextStyle style, double width) {
 /// Widget আর height মাপ — দুটোই এখান থেকে, যাতে মাপ না মেলে না।
 String paperSourceTag(Question q, PaperFormat f) {
   if (!f.boardTag) return '';
-  final String detail = q.classNo == 13
-      ? q.board
-      : q.source == 'board' && q.board.isNotEmpty
-          ? boardTitle(q.board)
-          : q.institution.isNotEmpty
-              ? q.institution
-              : q.sourceLabel;
-  final String sourceName = q.classNo == 13 || q.source == 'board'
-      ? detail
-      : detail.isEmpty
-          ? sourceLabelOf(q.source)
-          : '${sourceLabelOf(q.source)} · $detail';
-  if (sourceName.isEmpty) return '';
-  if (q.year.isEmpty) return sourceName;
-  return q.source == 'board' && q.classNo != 13
-      ? '$sourceName ${q.year}'
-      : '$sourceName · ${q.year}';
+  if (q.classNo == 13) {
+    return q.board.isEmpty ? '' : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
+  }
+  if (q.source != 'board' || q.board.isEmpty) return '';
+  final String name = boardTitle(q.board);
+  return q.year.isEmpty ? name : '$name ${q.year}';
 }
 
 /// অপশন সারিতে কয়টা: কলাম ২+ হলে বোর্ডের মতো ২টা করে
@@ -1097,6 +1086,9 @@ String cleanPaperStem(String stem, {int classNo = 0}) {
       RegExp(r'\n\s*(নমুনা\s*)?(উত্তর|Answer|Ans)\s*[:ঃ][^\n]*$',
           caseSensitive: false),
       '');
+  // Source main number (12./13./Q4.) নয় — serial selection order-এ।
+  s = s.replaceFirst(
+      RegExp(r'^\s*(?:Q\.?\s*)?\d{1,2}[.)]\s+(?=[A-Z|])'), '');
   return s.trim();
 }
 
@@ -1443,41 +1435,9 @@ EnglishPatternSlot? paperSlotFor(Question q) => englishPatternSlotFor(
 /// mixed set-এর ক্রম বদলায় না। Passage block তার প্রথম
 /// প্রশ্নের ঠিক আগে থাকে।
 List<Question> paperOrderedQuestions(List<Question> questions) {
-  final List<Question> real =
-      questions.where((Question q) => q.type != 'passage').toList();
-  if (real.length < 2) return questions;
-  final Map<String, int> slotIndex = <String, int>{};
-  final List<EnglishPatternSlot> slots =
-      englishPatternSlots(real.first.classNo, real.first.subject);
-  for (int i = 0; i < slots.length; i++) {
-    slotIndex[slots[i].key] = i;
-  }
-  if (slots.isEmpty) return questions;
-  final Map<String, double> keyOf = <String, double>{};
-  for (final Question q in real) {
-    if (q.classNo != real.first.classNo || q.subject != real.first.subject) {
-      return questions;
-    }
-    final EnglishPatternSlot? slot = paperSlotFor(q);
-    if (slot == null) return questions;
-    keyOf[q.id] = slotIndex[slot.key]!.toDouble();
-  }
-  for (final Question q in questions.where((Question q) => q.type == 'passage')) {
-    final List<double> linked = <double>[
-      for (final Question r in real)
-        if (r.passageId == q.id) keyOf[r.id]!,
-    ];
-    keyOf[q.id] = linked.isEmpty
-        ? -1
-        : linked.reduce((double a, double b) => a < b ? a : b) - 0.5;
-  }
-  final List<int> order = List<int>.generate(questions.length, (int i) => i)
-    ..sort((int a, int b) {
-      final int c =
-          (keyOf[questions[a].id] ?? 0).compareTo(keyOf[questions[b].id] ?? 0);
-      return c != 0 ? c : a.compareTo(b);
-    });
-  return <Question>[for (final int i in order) questions[i]];
+  // akter 2026-12-27: selection order-ই serial (Math-এর মতো);
+  // pattern sort নয় — প্রথম select = 1, তারপর 2, 3…
+  return questions;
 }
 
 List<Question> paperDedupePassages(List<Question> questions) {
@@ -1739,9 +1699,10 @@ List<PaperBlock> paperQuestionBlocks(
   String serialLabel = '',
   String headingText = '',
   String headingMarks = '',
+  int? serialOverride,
 }) {
   final List<PaperBlock> out = <PaperBlock>[];
-  final int serial = qIndex + 1;
+  final int serial = serialOverride ?? qIndex + 1;
   if (heading) {
     out.add(PaperBlock(
         qIndex: qIndex,
@@ -1755,7 +1716,7 @@ List<PaperBlock> paperQuestionBlocks(
   String stemNorm = normalizeEnglishStem(q.stem,
       subject: q.subject, chapter: q.chapter);
   // Slot heading-এ instruction থাকলে stem-এ আবার নয়।
-  if (headingText.startsWith('Q')) {
+  if (headingText.isNotEmpty) {
     final QuestionInstruction? split = splitQuestionInstruction(stemNorm);
     if (split != null) stemNorm = split.body;
   }
@@ -1909,7 +1870,14 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     double headerHeight = 0,
     bool hasFooter = false,
     Map<String, List<double>> spacing = const <String, List<double>>{}}) {
-  final List<Question> deduped = paperDedupePassages(questionsIn);
+  final List<Question> dedupedRaw = paperDedupePassages(questionsIn);
+  final Set<String> _gapSeen = <String>{};
+  final List<Question> deduped = <Question>[
+    for (final Question q in dedupedRaw)
+      if (!(paperSlotFor(q)?.label.contains('Gap') ?? false) ||
+          _gapSeen.add(q.stem.trim()))
+        q,
+  ];
   // উদ্দীপক group (akter, ২০২৬-১২-২৫): উদ্দীপক একবার,
   // সব linked MCQ একসঙ্গে, heading-এ আসল নম্বর।
   final List<Object> items = groupStimulusItems(deduped);
@@ -1934,6 +1902,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     if (slot != null) slotCounts[slot.key] = (slotCounts[slot.key] ?? 0) + 1;
   }
   int qi = 0;
+  int mainSerial = 1;
   void addSectionHeading(Question q, String section) {
     if (section.isEmpty || section == prevSection) return;
     prevSection = section;
@@ -2008,8 +1977,9 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
         if (slot.key != prevSlot) {
           heading = true;
           headingText =
-              '${slot.q}. ${slot.instruction.isEmpty ? slot.label : slot.instruction}';
+              '$mainSerial. ${slot.instruction.isEmpty ? slot.label : slot.instruction}';
           headingMarks = slot.marksText;
+          mainSerial++;
         }
         prevSlot = slot.key;
       }
@@ -2020,7 +1990,9 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
           headingText: headingText,
           headingMarks: headingMarks,
           serialLabel: serialLabel,
+          serialOverride: slot == null ? mainSerial : mainSerial - 1,
           spacing: spacing[q.id]));
+      if (slot == null) mainSerial++;
       prevType = q.type;
       qi++;
     }
@@ -2335,33 +2307,39 @@ Widget paperFlowPageBody({
   return bodyHeight == null ? row : SizedBox(height: bodyHeight, child: row);
 }
 
+/// Slot marks-সহ মোট পূর্ণমান (set page + header একই হিসাব)।
+double paperTotalMarks(List<Question> questions,
+    [Map<String, int> fallback = const <String, int>{}]) {
+  double total = 0;
+  final Map<String, int> seenCount = <String, int>{};
+  final Set<String> gapStems = <String>{};
+  for (final Question e in questions) {
+    if (e.type == 'passage') continue;
+    final EnglishPatternSlot? slot = paperSlotFor(e);
+    if (slot != null) {
+      if (slot.label.contains('Gap')) {
+        final String key = e.stem.trim();
+        if (!gapStems.add(key)) continue;
+      }
+      final int seen = seenCount[slot.key] ?? 0;
+      seenCount[slot.key] = seen + 1;
+      final int cap = slot.count == 7 ? 5 : slot.count;
+      if (seen < cap) total += slot.perItemMarks;
+    } else {
+      total += fallback[e.type] ??
+          (e.type == 'cq' ? 10 : e.type == 'short' || e.type == 'textbook' ? 2 : 1);
+    }
+  }
+  return total;
+}
+
 /// Header-এর বিষয়/শ্রেণি/পূর্ণমান প্রশ্ন থেকেই — ভুল default নয়।
 Map<String, String> paperHeaderDefaults(List<Question> questions) {
   if (questions.isEmpty) return <String, String>{};
   final Question q = questions.first;
   final bool sameSubject =
       questions.every((Question e) => e.subject == q.subject);
-  double marksValue = 0;
-  final Map<String, int> slotSeenCount = <String, int>{};
-  for (final Question e in questions) {
-    if (e.type == 'passage') continue;
-    final EnglishPatternSlot? slot = paperSlotFor(e);
-    if (slot != null) {
-      final int seen = slotSeenCount[slot.key] ?? 0;
-      slotSeenCount[slot.key] = seen + 1;
-      // Poem/story 7টা থেকে any 5: ৫টার বেশি marks নয়।
-      final int cap = slot.count == 7 ? 5 : slot.count;
-      if (seen < cap) marksValue += slot.perItemMarks;
-    } else {
-      marksValue += e.type == 'cq'
-          ? 10
-          : e.type == 'short'
-              ? 2
-              : e.type == 'textbook'
-                  ? 2
-                  : 1;
-    }
-  }
+  final double marksValue = paperTotalMarks(questions);
   final String marks = marksValue == marksValue.roundToDouble()
       ? numStr(marksValue.toInt())
       : '$marksValue';

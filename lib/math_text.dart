@@ -368,8 +368,7 @@ class PipeTable {
 bool _isPipeRow(String line) {
   final String t = line.trim();
   if (t.startsWith('[') || t.startsWith('<!--')) return false;
-  return t.contains('|') &&
-      (t.startsWith('|') || t.endsWith('|') || '|'.allMatches(t).length >= 2);
+  return t.contains('|');
 }
 
 List<String> _pipeCells(String line) {
@@ -437,20 +436,50 @@ PipeTable? parsePipeTable(String text) {
     }
   }
   if (start < 0) return null;
+  // Information Transfer-এর সব রূপ (akter, 2026-12-27):
+  // সারির মাঝে ফাঁকা লাইন বা শুধু '|' লাইন থাকতে পারে
+  // (screenshot Q4: header, |---|, |, (i) | ... |, |, ...) —
+  // আগে ওই '|' লাইনেই parser ভেঙে raw markdown দেখাত।
+  // ফাঁকা/'|' লাইন বাদ দিয়ে পরের pipe সারি পর্যন্ত যাওয়া হয়;
+  // pipe-ছাড়া লেখা এলে টেবিল শেষ (সেটা after)।
   int end = start;
-  while (end + 1 < lines.length && _isPipeRow(lines[end + 1])) {
-    end++;
+  final List<List<String>> raw = <List<String>>[];
+  for (int i = start; i < lines.length; i++) {
+    final String t = lines[i].trim();
+    if (t.isEmpty || RegExp(r'^[|\s]+$').hasMatch(t)) {
+      // টেবিলের ভেতরের ফাঁক — পরের সারি pipe হলে চলবে,
+      // নাহলে এখানেই শেষ ধরা হবে নিচের break-এ।
+      continue;
+    }
+    if (!_isPipeRow(lines[i])) break;
+    end = i;
+    raw.add(_pipeCells(lines[i]));
   }
-  final List<List<String>> raw = <List<String>>[
-    for (int i = start; i <= end; i++) _pipeCells(lines[i]),
-  ];
+  if (raw.isEmpty) return null;
   final bool hadSeparator = raw.any(_isPipeSeparator);
   List<List<String>> rows =
       raw.where((List<String> r) => !_isPipeSeparator(r)).toList();
   if (rows.isEmpty) return null;
-  final int cols = rows.first.length;
+  // কলাম সংখ্যা separator/header থেকে; সারিতে কম cell থাকলে
+  // ফাঁকা দিয়ে পূরণ, বেশি থাকলে শেষ cell-এ জোড়া — কোনো
+  // Information Transfer সারিই raw text হয়ে থাকবে না।
+  int cols = rows.first.length;
+  for (final List<String> r in raw) {
+    if (_isPipeSeparator(r) && r.length > cols) cols = r.length;
+  }
   if (cols < 2 || cols > 7) return null;
-  if (rows.any((List<String> r) => r.length != cols)) return null;
+  rows = <List<String>>[
+    for (final List<String> r in rows)
+      if (r.length == cols)
+        r
+      else if (r.length < cols)
+        <String>[...r, for (int i = r.length; i < cols; i++) '']
+      else
+        <String>[
+          ...r.sublist(0, cols - 1),
+          r.sublist(cols - 1).join(' | '),
+        ],
+  ];
   // এক লাইনে প্রতি cell-এ / দিয়ে কলামের সব item
   // (Substitution Table-এর database রূপ)।
   if (rows.length == 1 &&
@@ -493,7 +522,7 @@ PipeTable? parsePipeTable(String text) {
   return PipeTable(
     lines.sublist(0, start).join('\n').trim(),
     rows,
-    lines.sublist(end + 1).join('\n').trim(),
+    lines.sublist(end + 1).where((String l) => !RegExp(r'^[|\s]*$').hasMatch(l.trim())).join('\n').trim(),
     header: header,
   );
 }

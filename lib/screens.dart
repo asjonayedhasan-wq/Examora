@@ -4132,8 +4132,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// সফল না হওয়া পর্যন্ত) আর offline cache-এ local pack
   /// থেকে পেজ ধরে — সব filter-ই local engine-এ চলে।
   List<Question> get _displayQuestions {
+    // Writing swap: ভুল type-এর প্রশ্ন এই chapter-এ নয়।
+    bool writingOk(Question q) =>
+        englishWritingChapterForStem(_chapter, q.stem) == _chapter ||
+        !RegExp(r'paragraph|completing story|dialogue|e-?mail|graph|summary',
+                caseSensitive: false)
+            .hasMatch(_chapter);
     if (_localFilterActive || _localDisplay) {
-      final List<Question> local = _filtered;
+      final List<Question> local = _filtered.where(writingOk).toList();
       final int page = clampQuestionPage(_page, local.length);
       final int start = (page - 1) * kQuestionsPerPage;
       if (start >= local.length) return <Question>[];
@@ -4145,9 +4151,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
           ? slice.sublist(0, _revealCount)
           : slice;
     }
-    return _pageQuestions.length > _revealCount
-        ? _pageQuestions.sublist(0, _revealCount)
-        : _pageQuestions;
+    final List<Question> page = _pageQuestions.where(writingOk).toList();
+    return page.length > _revealCount ? page.sublist(0, _revealCount) : page;
   }
 
   /// প্রথম ৫টা দেখিয়ে বাকিটা frame ধরে যোগ (render খরচ
@@ -4280,7 +4285,18 @@ class _QuestionScreenState extends State<QuestionScreen> {
     _refreshingKey = cacheKey;
     unawaited(() async {
       try {
-        final QuestionPageResult result = await _fetchPageFromServer(page);
+        QuestionPageResult result;
+      try {
+        result = await _fetchPageFromServer(page);
+      } catch (e) {
+        // Session error-এ একবার retry (Q9-Q11 0/session bug):
+        // token refresh হয়ে গেলে দ্বিতীয়বারেই আসে।
+        if (e is PackDownloadException && e.kind == 'session') {
+          result = await _fetchPageFromServer(page);
+        } else {
+          rethrow;
+        }
+      }
         if (!mounted) return;
         _rememberServerPage(cacheKey, sig, result);
         // Signature মিললেই (একই filter + একই page + সর্বশেষ
@@ -6173,25 +6189,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
 /// Admission (classNo 13)-এ board ঘরে বিশ্ববিদ্যালয়ের নাম থাকে,
 /// তাই "বোর্ড" যোগ না করে শুধু বিশ্ববিদ্যালয় + সাল।
 String questionSourceTag(Question q) {
-  // Auto-সহ সব প্রশ্নেই source থাকবে: Board হলে board+year,
-  // School/College হলে প্রতিষ্ঠান, Textbook/Extra হলে source+label।
-  final String detail = q.classNo == 13
-      ? q.board
-      : q.source == 'board' && q.board.isNotEmpty
-          ? boardTitle(q.board)
-          : q.institution.isNotEmpty
-              ? q.institution
-              : q.sourceLabel;
-  final String name = q.classNo == 13 || q.source == 'board'
-      ? (detail.isEmpty ? sourceLabelOf(q.source) : detail)
-      : detail.isEmpty
-          ? sourceLabelOf(q.source)
-          : '${sourceLabelOf(q.source)} · $detail';
-  if (q.year.isEmpty) return name;
-  // Board হলে 'DB 2024' আকারে, বাকি source-এ আগের মতো।
-  return q.source == 'board' && q.classNo != 13
-      ? '$name ${q.year}'
-      : '$name · ${q.year}';
+  // akter 2026-12-27: শুধু Board label; Model/School/sourceLabel নয়।
+  if (q.classNo == 13) {
+    return q.board.isEmpty ? '' : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
+  }
+  if (q.source != 'board' || q.board.isEmpty) return '';
+  final String name = boardTitle(q.board);
+  return q.year.isEmpty ? name : '$name ${q.year}';
 }
 
 /// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন (তালিকা/Practice/Self Test):
@@ -7428,10 +7432,7 @@ class _SortScreenState extends State<SortScreen> {
     'textbook': 2,
   };
 
-  int get _totalMarks => _list.fold(
-      0,
-      (int a, Question q) =>
-          a + (q.type == 'passage' ? 0 : (_marks[q.type] ?? 1)));
+  int get _totalMarks => paperTotalMarks(_list, _marks).round();
 
   String get _title => _name.text.trim().isEmpty
       ? tr('প্রশ্নপত্র', 'Question paper')
@@ -17956,19 +17957,10 @@ bool _hasPassageText(Map<dynamic, dynamic> p) =>
 /// Board/school label: SSC/HSC-তে কোন board-এ বা কোন
 /// school/college-এর test-এ এসেছিল (passage বা প্রশ্নে থাকলে)।
 List<String> _passageSourceLabels(Map<dynamic, dynamic> m) {
-  final List<String> out = <String>[];
   final String board = _pStr(m, <String>['board']);
+  if (board.isEmpty) return const <String>[];
   final String year = _pStr(m, <String>['year']);
-  if (board.isNotEmpty) {
-    out.add(year.isEmpty ? board : '$board · $year');
-  }
-  final String school = _pStr(m, <String>['school', 'institution', 'college']);
-  if (school.isNotEmpty) {
-    out.add(year.isEmpty ? school : '$school · $year');
-  }
-  final String label = _pStr(m, <String>['sourceLabel', 'source_label']);
-  if (label.isNotEmpty && !out.contains(label)) out.add(label);
-  return out;
+  return <String>[year.isEmpty ? board : '$board · $year'];
 }
 
 List<String> _allPassageLabels(Map<dynamic, dynamic> p) {
@@ -18008,6 +18000,7 @@ List<String> passagePatternSlots(int classNo, bool unseen,
   if (c == 9) {
     return unseen
         ? const <String>[
+            'Q3 · Gap Filling',
             'Q4 · Information Transfer',
             'Q5 · Summary',
           ]
@@ -19020,7 +19013,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
           : null,
       appBar: AppBar(
         leading: exameliaBackButton(context),
-        title: Text(tr('Passage বেছে নাও', 'Choose a passage')),
+        title: Text(_poems ? 'Poems' : _unseen ? 'Unseen Passage' : tr('Passage বেছে নাও', 'Choose a passage')),
         actions: <Widget>[themeModeTopButton(), fontSizeTopButton()],
       ),
       body: Center(
@@ -19788,24 +19781,51 @@ void togglePassageAllQuestions({
   final String text = _pStr(passage, <String>['passage', 'text', 'content']);
   final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
   if (qs.isEmpty) return;
-  final bool allSelected =
-      passageSelectedCount(passage, classNo, Store.instance.selectedIds) ==
-          passageEffectiveTotal(passage, classNo);
+  // Standard select (akter 2026-12-27): Select all নয় —
+  // Seen: MCQ 7 (HSC 5) + Answering 5 + Gap/Vocab group;
+  // Unseen: 1 Information Transfer + 1 Summary।
+  final bool unseen = _passageIsUnseen(passage);
+  final Map<String, int> perSlot = <String, int>{};
+  final Set<int> keepIdx = <int>{};
+  for (int i = 0; i < qs.length; i++) {
+    if (isInformationTransferRow(classNo, passage, qs[i])) continue;
+    final String slot =
+        passageQuestionSlot(classNo, unseen, qs[i], poem: passageIsPoem(passage)) ?? '';
+    int limit = 999;
+    if (slot.contains('MCQ')) {
+      limit = normalizeClassNo(classNo) == 11 ? 5 : 7;
+    } else if (slot.contains('Answering')) {
+      limit = 5;
+    } else if (slot.contains('Summary') || slot.contains('Flow Chart')) {
+      limit = 1;
+    } else if (slot.contains('Gap')) {
+      // SSC Q3 whole gap passage একটাই item (5 gap ভেতরে)।
+      limit = 1;
+    } else if (slot.contains('Vocabulary') || slot.contains('True/False')) {
+      limit = 5;
+    } else if (slot.contains('Poem')) {
+      limit = 7;
+    }
+    final int n = perSlot[slot] ?? 0;
+    if (n < limit) {
+      keepIdx.add(i);
+      perSlot[slot] = n + 1;
+    }
+  }
   final List<InformationTransferGroup> infoGroups =
       informationTransferGroups(classNo, passage);
   final List<String> ids = <String>[
-    for (int i = 0; i < qs.length; i++)
-      if (!isInformationTransferRow(classNo, passage, qs[i]))
-        passageQuestionIdFor(qs[i], classNo, text, i),
-    for (final InformationTransferGroup g in infoGroups) g.wholeId,
+    for (final int i in keepIdx) passageQuestionIdFor(qs[i], classNo, text, i),
+    if (infoGroups.isNotEmpty) infoGroups.first.wholeId,
   ];
+  final bool allSelected = ids.isNotEmpty &&
+      ids.every(Store.instance.selectedIds.contains);
   if (!allSelected) {
     Store.instance.addQuestionsBatch(<Question>[
-      for (int i = 0; i < qs.length; i++)
-        if (!isInformationTransferRow(classNo, passage, qs[i]))
-          _passageQuestion(qs[i], passage, classNo, subject, text, i),
-      for (final InformationTransferGroup g in infoGroups)
-        informationTransferGroupQuestion(passage, classNo, subject, g),
+      for (final int i in keepIdx)
+        _passageQuestion(qs[i], passage, classNo, subject, text, i),
+      if (infoGroups.isNotEmpty)
+        informationTransferGroupQuestion(passage, classNo, subject, infoGroups.first),
     ]);
     Store.instance.setSelectedBatch(ids,
         selected: true, classNo: classNo, subject: subject);
@@ -20257,10 +20277,8 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                           ),
                           title: Text(
                               _poemKind
-                                  ? tr('এই poem-এর সব প্রশ্ন select করো',
-                                      'Select all questions of this poem')
-                                  : tr('এই passage-এর সব প্রশ্ন select করো',
-                                      'Select all questions of this passage'),
+                                  ? tr('Standard select — পরীক্ষার সংখ্যায় বাছো', 'Standard select')
+                                  : tr('Standard select — পরীক্ষার সংখ্যায় বাছো', 'Standard select'),
                               style:
                                   const TextStyle(fontWeight: FontWeight.w800)),
                           subtitle: Text(tr(
@@ -20450,7 +20468,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   ),
                 ],
               ),
-              if (group.sourceLabel.isNotEmpty)
+              if (false)
                 Padding(
                   padding: const EdgeInsets.only(top: 2, bottom: 2),
                   child: Text(group.sourceLabel,

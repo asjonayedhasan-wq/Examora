@@ -98,7 +98,7 @@ void main() {
       q('a', 'Q1 · MCQ', 'What?', type: 'mcq'),
     ];
     final List<Question> ordered = paperOrderedQuestions(qs);
-    expect(ordered.map((Question e) => e.id).toList(), <String>['a', 'm', 'd']);
+    expect(ordered.map((Question e) => e.id).toList(), <String>['d', 'm', 'a']); // selection order serial
     expect(englishPatternSlotFor(
             classNo: 9, subject: 'English 1st Paper', chapter: 'Q11 · Dialogue')
         ?.section, 'Writing Test');

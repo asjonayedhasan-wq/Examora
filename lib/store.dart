@@ -246,7 +246,8 @@ class Question {
       classNo: normalizeClassNo(parseClass(j['classNo'] ?? j['class_no'])),
       division: (j['division'] ?? '').toString(),
       subject: canonicalSubject((j['subject'] ?? '').toString()),
-      chapter: (j['chapter'] ?? '').toString(),
+      chapter: englishWritingChapterForStem(
+          (j['chapter'] ?? '').toString(), stemText),
       source: (j['source'] ?? 'general').toString(),
       type: (j['type'] ?? 'mcq').toString(),
       stem: stemText,
