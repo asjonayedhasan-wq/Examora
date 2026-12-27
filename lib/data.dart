@@ -1417,6 +1417,7 @@ class EnglishPatternSlot {
     this.passageKind = '',
     this.passageSection = '',
     this.wholeTable = false,
+    this.answerCount = 0,
   });
   final String q; // Q1, Q2…
   final String label;
@@ -1429,9 +1430,16 @@ class EnglishPatternSlot {
   final String passageKind; // seen / unseen / ''
   final String passageSection; // Q1, Q2, Q1A…
   final bool wholeTable; // Information Transfer: পুরো টেবিল এক item
+  // কয়টার উত্তর দিতে হবে: MCQ 7-এর 7টাই, Poem/Story
+  // 7টার মধ্যে any 5। 0 হলে count-ই। আগে count==7 মানেই
+  // cap 5 ধরা হতো বলে MCQ 7 marks-এর বদলে 5, Poem/Story
+  // 10-এর বদলে 7.14 যোগ হতো (header-এ 80.142857…).
+  final int answerCount;
 
+  int get effectiveAnswerCount => answerCount > 0 ? answerCount : count;
   String get key => '$q|$label';
-  double get perItemMarks => count <= 1 ? marks : marks / count;
+  double get perItemMarks =>
+      effectiveAnswerCount <= 1 ? marks : marks / effectiveAnswerCount;
   String get marksText => englishMarksText(marks);
   String get perItemMarksText => englishMarksText(perItemMarks);
   String get heading => '$q. $instruction';
@@ -1624,7 +1632,8 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
           List<String> keywords = const <String>[],
           String passageKind = '',
           String passageSection = '',
-          bool wholeTable = false}) =>
+          bool wholeTable = false,
+          int answerCount = 0}) =>
       EnglishPatternSlot(
         q: q,
         label: label,
@@ -1637,6 +1646,7 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
         passageKind: passageKind,
         passageSection: passageSection,
         wholeTable: wholeTable,
+        answerCount: answerCount,
       );
   final List<EnglishPatternSlot> out = <EnglishPatternSlot>[];
   if (first && c >= 6 && c <= 8) {
@@ -1699,11 +1709,14 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
       if (q.isEmpty) continue;
       // HSC Q2/Q3 passage slot-এ আগেই আছে।
       if (first && c == 11 && (q == 'Q2' || q == 'Q3')) continue;
-      out.add(slot(q, topic.title, _englishTopicMarks(topic.marks),
-          _englishSlotCount(topic.title, topic.chapterFilter),
+      final int slotCount =
+          _englishSlotCount(topic.title, topic.chapterFilter);
+      out.add(slot(q, topic.title, _englishTopicMarks(topic.marks), slotCount,
           section: _englishSectionHeading(section.title),
           chapter: topic.chapterFilter,
           keywords: topic.keywords,
+          // Poem/Story: 7টা প্রশ্ন, any 5-এর উত্তর (marks 10)।
+          answerCount: slotCount == 7 ? 5 : 0,
           wholeTable: topic.title.toLowerCase().contains('substitution')));
     }
   }

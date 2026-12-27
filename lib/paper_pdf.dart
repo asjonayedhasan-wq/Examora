@@ -1088,7 +1088,8 @@ String cleanPaperStem(String stem, {int classNo = 0}) {
       '');
   // Source main number (12./13./Q4.) নয় — serial selection order-এ।
   s = s.replaceFirst(
-      RegExp(r'^\s*(?:Q\.?\s*)?\d{1,2}[.)]\s+(?=[A-Z|])'), '');
+      RegExp(r'^\s*(?:Q\.?\s*)?[0-9\u09E6-\u09EF]{1,2}[.)]\s+(?=[A-Z|])'),
+      '');
   return s.trim();
 }
 
@@ -2324,7 +2325,7 @@ double paperTotalMarks(List<Question> questions,
       }
       final int seen = seenCount[slot.key] ?? 0;
       seenCount[slot.key] = seen + 1;
-      final int cap = slot.count == 7 ? 5 : slot.count;
+      final int cap = slot.effectiveAnswerCount;
       if (seen < cap) total += slot.perItemMarks;
     } else {
       total += fallback[e.type] ??

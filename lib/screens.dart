@@ -12316,6 +12316,7 @@ typedef StandardEnglishSlot = ({
   String chapter,
   List<String> keywords,
   int count,
+  int answerCount,
   String passageKind,
   String passageSection,
   String instruction,
@@ -12349,6 +12350,7 @@ List<StandardEnglishSlot> standardEnglishSlots(int classNo, String subject) {
         chapter: s.chapter,
         keywords: s.keywords,
         count: s.count,
+        answerCount: s.effectiveAnswerCount,
         passageKind: s.passageKind,
         passageSection: s.passageSection,
         instruction: s.instruction,
@@ -12510,7 +12512,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
               .where((Map<dynamic, dynamic> q) =>
                   _pStr(q, <String>['section', 'questionNo'])
                       .toUpperCase()
-                      .replaceAll(' ', '') ==
+                      .replaceAll(RegExp(r'[\s.]'), '') ==
                   s.passageSection)
               .length;
           score += n >= s.count ? s.count * 10 : n;
@@ -12538,7 +12540,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
               .where((Map<dynamic, dynamic> q) =>
                   _pStr(q, <String>['section', 'questionNo'])
                       .toUpperCase()
-                      .replaceAll(' ', '') ==
+                      .replaceAll(RegExp(r'[\s.]'), '') ==
                   s.passageSection)
               .toList();
           if (rows.isEmpty) {
@@ -12554,7 +12556,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
             .where((Map<dynamic, dynamic> q) =>
                 _pStr(q, <String>['section', 'questionNo'])
                     .toUpperCase()
-                    .replaceAll(' ', '') ==
+                    .replaceAll(RegExp(r'[\s.]'), '') ==
                 s.passageSection)
             .take(s.count)
             .toList();
@@ -12823,7 +12825,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         final List<Question> qs = bySlot[s] ?? const <Question>[];
         final int real = qs.where((Question q) => q.type != 'passage').length;
         if (real > 0) {
-          final int cap = s.count == 7 ? 5 : s.count;
+          final int cap = s.answerCount;
           marks += (s.marks * (real < cap ? real : cap) / cap).round();
         }
         for (final Question q in qs) {
@@ -18045,9 +18047,11 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
   final int c = normalizeClassNo(classNo);
   final List<String> slots = passagePatternSlots(c, unseen, poem: poem);
   if (slots.isEmpty) return _passageQuestionGroup(q);
+  // 'Q.3' / 'Q 3' / 'q3' একই section (আগে Q.3 মিলত না
+  // বলে Q3 Gap প্রশ্ন Practice/Make থেকে লুকিয়ে যেত)।
   final String section = _pStr(q, <String>['section', 'questionNo'])
       .toUpperCase()
-      .replaceAll(' ', '');
+      .replaceAll(RegExp(r'[\s.]'), '');
   final String type = _pStr(q, <String>['type']).toLowerCase();
   final String stem = _pStr(q, <String>['stem', 'question']).toLowerCase();
   String? bySection(String sec) {
@@ -18057,13 +18061,40 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
     return null;
   }
 
+  String? gapSlot() {
+    for (final String slot in slots) {
+      if (slot.contains('Gap Filling')) return slot;
+    }
+    return null;
+  }
+
+  // Gap item চেনা: section/chapter/type-এ gap/fill নাম,
+  // বা stem-এর স্পষ্ট fill-in নির্দেশ। Section-এ Q-নম্বর
+  // না থাকলেও (যেমন 'Gap Filling') Q3 লুকাবে না।
+  bool gapLike() {
+    final String hay =
+        '${section.toLowerCase()} ${_pStr(q, <String>['chapter']).toLowerCase()} $type';
+    if (hay.contains('gap') ||
+        hay.contains('fillintheblank') ||
+        hay.contains('fillinthegap')) {
+      return true;
+    }
+    final String head = stem.length > 220 ? stem.substring(0, 220) : stem;
+    return head.contains('fill in') &&
+        (head.contains('gap') || head.contains('blank'));
+  }
+
   if (section.isNotEmpty) {
     if (c == 11 && (section == 'Q1A' || section == 'Q1B')) {
       return section == 'Q1A' ? 'Q1 · MCQ' : 'Q1 · Answering Questions';
     }
     // HSC Q2/Q3 কখনো Q2A জাতীয় নামে আসে।
     final RegExpMatch? m = RegExp(r'^(Q\d+)').firstMatch(section);
-    return m == null ? null : bySection(m.group(1)!);
+    if (m != null) return bySection(m.group(1)!);
+    // Q-নম্বর ছাড়া section নাম: শুধু স্পষ্ট Gap item-ই
+    // ভেতরে আসবে, বাকি pattern-বাইরের প্রশ্ন আগের মতোই
+    // লুকানো (Q8/Q9 Seen passage-এ ঢুকবে না)।
+    return gapLike() ? gapSlot() : null;
   }
   // Section না থাকলে ধরন দেখে pattern slot-এ বসানো।
   final dynamic options = q['options'];
@@ -18086,12 +18117,7 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
     }
     return null;
   }
-  if (stem.contains('fill in') || type.contains('gap')) {
-    for (final String slot in slots) {
-      if (slot.contains('Gap Filling')) return slot;
-    }
-    return null;
-  }
+  if (gapLike()) return gapSlot();
   if (stem.contains('true') && stem.contains('false')) {
     for (final String slot in slots) {
       if (slot.contains('True/False')) return slot;
@@ -19775,24 +19801,28 @@ void togglePassageInclusion({
 /// Unseen select স্লো হওয়ার fix। Passage inclusion এতে
 /// বদলায় না: সব প্রশ্ন select করলেও passage যাবে না,
 /// passage আলাদা করে select করতে হবে।
-void togglePassageAllQuestions({
-  required int classNo,
-  required String subject,
-  required Map<dynamic, dynamic> passage,
-}) {
-  final String text = _pStr(passage, <String>['passage', 'text', 'content']);
+/// Standard select-এর পরিকল্পনা (pure, testable): কোন
+/// index-গুলো select হবে, pattern slot order-এ সাজানো —
+/// Seen: Q1 MCQ 7 + Q2 Answering 5 + Q3 Gap 1 = 13;
+/// Unseen: Q4 Information Transfer (whole) + Q5 Summary 1।
+/// Pattern-বাইরের item (slot null, যেমন Seen passage-এর
+/// ভেতরে থাকা Q8/Q9) Standard select-এ আসবে না — আগে
+/// slot '' bucket-এ সব ঢুকে যেত, আবার Q3 বাদ পড়লে
+/// 12 হয়ে যেত। ফেরত: (সাজানো index, info whole নেবে কিনা)।
+@visibleForTesting
+(List<int>, bool) standardPassageSelectPlan(
+    int classNo, Map<dynamic, dynamic> passage) {
   final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
-  if (qs.isEmpty) return;
-  // Standard select (akter 2026-12-27): Select all নয় —
-  // Seen: MCQ 7 (HSC 5) + Answering 5 + Gap/Vocab group;
-  // Unseen: 1 Information Transfer + 1 Summary।
   final bool unseen = _passageIsUnseen(passage);
+  final List<String> order =
+      passagePatternSlots(classNo, unseen, poem: passageIsPoem(passage));
   final Map<String, int> perSlot = <String, int>{};
-  final Set<int> keepIdx = <int>{};
+  final List<(int, int)> picked = <(int, int)>[]; // (slot order, index)
   for (int i = 0; i < qs.length; i++) {
     if (isInformationTransferRow(classNo, passage, qs[i])) continue;
-    final String slot =
-        passageQuestionSlot(classNo, unseen, qs[i], poem: passageIsPoem(passage)) ?? '';
+    final String? slot = passageQuestionSlot(classNo, unseen, qs[i],
+        poem: passageIsPoem(passage));
+    if (slot == null || slot.isEmpty) continue;
     int limit = 999;
     if (slot.contains('MCQ')) {
       limit = normalizeClassNo(classNo) == 11 ? 5 : 7;
@@ -19810,25 +19840,65 @@ void togglePassageAllQuestions({
     }
     final int n = perSlot[slot] ?? 0;
     if (n < limit) {
-      keepIdx.add(i);
+      final int at = order.indexOf(slot);
+      picked.add((at < 0 ? order.length : at, i));
       perSlot[slot] = n + 1;
     }
   }
+  picked.sort(((int, int) a, (int, int) b) =>
+      a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2));
+  final bool info = informationTransferGroups(classNo, passage).isNotEmpty;
+  return (<int>[for (final (int, int) e in picked) e.$2], info);
+}
+
+void togglePassageAllQuestions({
+  required int classNo,
+  required String subject,
+  required Map<dynamic, dynamic> passage,
+}) {
+  final String text = _pStr(passage, <String>['passage', 'text', 'content']);
+  final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
+  if (qs.isEmpty) return;
+  // Standard select (akter 2026-12-27): Select all নয় —
+  // Seen: MCQ 7 (HSC 5) + Answering 5 + Q3 Gap 1 = 13;
+  // Unseen: 1 Information Transfer + 1 Summary।
+  // Selection order = pattern order, যাতে paper-এ Q3
+  // তৃতীয় group-এই বসে (serial selection order-এই)।
+  final (List<int> keepIdx, bool takeInfo) =
+      standardPassageSelectPlan(classNo, passage);
   final List<InformationTransferGroup> infoGroups =
-      informationTransferGroups(classNo, passage);
-  final List<String> ids = <String>[
-    for (final int i in keepIdx) passageQuestionIdFor(qs[i], classNo, text, i),
-    if (infoGroups.isNotEmpty) infoGroups.first.wholeId,
-  ];
+      takeInfo ? informationTransferGroups(classNo, passage) : const [];
+  // Information Transfer whole item তার slot-এর জায়গায়:
+  // Unseen-এ Summary-র আগে (আগে শেষে যোগ হতো বলে
+  // paper-এ Summary আগে চলে আসত)।
+  final List<String> ids = <String>[];
+  final List<Question> questions = <Question>[];
+  void addInfo() {
+    ids.add(infoGroups.first.wholeId);
+    questions.add(informationTransferGroupQuestion(
+        passage, classNo, subject, infoGroups.first));
+  }
+
+  bool infoAdded = false;
+  for (final int i in keepIdx) {
+    final String? slot = passageQuestionSlot(
+        classNo, _passageIsUnseen(passage), qs[i],
+        poem: passageIsPoem(passage));
+    if (!infoAdded &&
+        infoGroups.isNotEmpty &&
+        slot != null &&
+        (slot.contains('Summary') || slot.contains('Flow Chart'))) {
+      addInfo();
+      infoAdded = true;
+    }
+    ids.add(passageQuestionIdFor(qs[i], classNo, text, i));
+    questions.add(_passageQuestion(qs[i], passage, classNo, subject, text, i));
+  }
+  if (!infoAdded && infoGroups.isNotEmpty) addInfo();
   final bool allSelected = ids.isNotEmpty &&
       ids.every(Store.instance.selectedIds.contains);
   if (!allSelected) {
-    Store.instance.addQuestionsBatch(<Question>[
-      for (final int i in keepIdx)
-        _passageQuestion(qs[i], passage, classNo, subject, text, i),
-      if (infoGroups.isNotEmpty)
-        informationTransferGroupQuestion(passage, classNo, subject, infoGroups.first),
-    ]);
+    Store.instance.addQuestionsBatch(questions);
     Store.instance.setSelectedBatch(ids,
         selected: true, classNo: classNo, subject: subject);
   } else {
@@ -20325,13 +20395,16 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   passageSampleCount(widget.classNo, group, section);
               final bool fold = sample > 0 && idx.length > sample;
               final int extra = fold ? idx.length - sample : 0;
-              final String heading = group;
+              final String heading = group.contains('Gap Filling')
+                  ? '$group · ${tr('পূর্ণমান ৫', '5 marks')}'
+                  : group;
               items.add(SectionTitle(fold
                   ? '$heading · ${tr('sample ${numStr(sample)}টা + Extra ${numStr(extra)}টা', 'sample $sample + Extra $extra')}'
                   : heading));
               // Q1/Q2 item label a, b, c…; অন্য group-এ আগের
               // ধারাবাহিক নম্বরই থাকবে।
-              final bool lettered = sample > 0;
+              final bool lettered =
+                  sample > 0 || group.contains('Gap Filling');
               void addRange(int from, int to) {
                 for (int pos = from; pos < to; pos++) {
                   items.add((
