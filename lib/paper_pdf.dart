@@ -405,13 +405,13 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f,
         )
       else
         Container(
-        width: d,
-        height: d,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.black, width: 1.1),
-        ),
+          width: d,
+          height: d,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.black, width: 1.1),
+          ),
           child: Text(letter,
               style: TextStyle(
                 fontSize: f.fontSize - 3.5,
@@ -428,8 +428,7 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f,
             style: paperOptionStyle(f),
             textAlign: TextAlign.justify,
             exactStyle: true,
-            mathMaxWidth:
-                (width ?? paperOptionWidth(f)) - labelW - 6),
+            mathMaxWidth: (width ?? paperOptionWidth(f)) - labelW - 6),
       ),
     ],
   );
@@ -605,7 +604,10 @@ double paperTextHeight(String text, TextStyle style, double width) {
     if (part.trim().isEmpty) continue;
 
     // Substitution/Matching pipe টেবিলের height (widget হুবহু)।
-    final PipeTable? pipeTable = parsePipeTable(part.trim());
+    // Clue box-এর মাপ cloze parser-এই (widget হুবহু) —
+    // generic pipe মাপে গেলে preview/PDF-এ কাটত।
+    final PipeTable? pipeTable =
+        parseClozeBox(part.trim()) == null ? parsePipeTable(part.trim()) : null;
     if (pipeTable != null) {
       if (pipeTable.before.isNotEmpty) {
         h += paperTextHeight(pipeTable.before, style, width);
@@ -613,8 +615,7 @@ double paperTextHeight(String text, TextStyle style, double width) {
       final int cols = pipeTable.rows.first.length;
       // Widget-এর হুবহু একই flex (cap-সহ) — মাপ মিলবে।
       final List<double> flex = <double>[
-        for (int c = 0; c < cols; c++)
-          pipeTableColumnFlex(pipeTable.rows, c),
+        for (int c = 0; c < cols; c++) pipeTableColumnFlex(pipeTable.rows, c),
       ];
       final double flexTotal = flex.reduce((double a, double b) => a + b);
       h += matchingTableVerticalMargin * 2;
@@ -736,9 +737,14 @@ double paperTextHeight(String text, TextStyle style, double width) {
 String paperSourceTag(Question q, PaperFormat f) {
   if (!f.boardTag) return '';
   if (q.classNo == 13) {
-    return q.board.isEmpty ? '' : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
+    return q.board.isEmpty
+        ? ''
+        : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
-  if (q.board.isEmpty) return ''; // board field থাকলেই label (source ভুল হলেও)
+  if (q.source == 'extra' || q.source == 'school' || q.source == 'college') {
+    return 'Extra';
+  }
+  if (q.board.isEmpty) return '';
   final String name = boardTitle(q.board);
   return q.year.isEmpty ? name : '$name ${q.year}';
 }
@@ -870,16 +876,23 @@ double paperQuestionHeight(Question q, PaperFormat f,
     }
     tp.dispose();
   }
-  final (String clean, List<String> figs) =
-      splitFigures(cleanPaperStem(normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter), classNo: q.classNo));
+  final (String clean, List<String> figs) = splitFigures(cleanPaperStem(
+      normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter),
+      classNo: q.classNo));
   final (String stimulus, List<(String, String, String)> cqParts) =
       q.type == 'cq' && !answerOnly
           ? paperCqParts(splitFigures(paperStemKeepMarks(q)).$1)
           : (clean, const <(String, String, String)>[]);
   if (cqParts.isEmpty) {
     // Short প্রশ্নে ডানদিকে নম্বর (২) বসে, stem ততটা সরু।
-    h += paperTextHeight(clean, stemStyle,
-        q.type == 'short' && !answerOnly && !hideHeaderMarksForChapter(q.chapter, subject: q.subject) ? stemW - 28 : stemW);
+    h += paperTextHeight(
+        clean,
+        stemStyle,
+        q.type == 'short' &&
+                !answerOnly &&
+                !hideHeaderMarksForChapter(q.chapter, subject: q.subject)
+            ? stemW - 28
+            : stemW);
   } else {
     if (stimulus.isNotEmpty) {
       h += paperTextHeight(stimulus, stemStyle, stemW);
@@ -1084,8 +1097,7 @@ String cleanPaperStem(String stem, {int classNo = 0}) {
       '');
   // Source main number (12./13./Q4.) নয় — serial selection order-এ।
   s = s.replaceFirst(
-      RegExp(r'^\s*(?:Q\.?\s*)?[0-9\u09E6-\u09EF]{1,2}[.)]\s+(?=[A-Z|])'),
-      '');
+      RegExp(r'^\s*(?:Q\.?\s*)?[0-9\u09E6-\u09EF]{1,2}[.)]\s+(?=[A-Z|])'), '');
   return s.trim();
 }
 
@@ -1171,18 +1183,22 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
               tag.isNotEmpty && tp.width <= paperColumnInnerWidth(f) * 0.30;
           final String mainText = cqParts.isNotEmpty
               ? stimulus
-              : cleanPaperStem(normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter), classNo: q.classNo);
+              : cleanPaperStem(
+                  normalizeEnglishStem(q.stem,
+                      subject: q.subject, chapter: q.chapter),
+                  classNo: q.classNo);
           final Widget row = Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               serialText(),
               Expanded(child: justified(mainText)),
               // Short প্রশ্নের নম্বর ডানদিকে (বোর্ডের মতো)।
-              if (q.type == 'short' && !answerOnly && !hideHeaderMarksForChapter(q.chapter, subject: q.subject))
+              if (q.type == 'short' &&
+                  !answerOnly &&
+                  !hideHeaderMarksForChapter(q.chapter, subject: q.subject))
                 SizedBox(
                   width: 28,
-                  child: Text(
-                      paperSlotFor(q)?.perItemMarksText ?? numStr(2),
+                  child: Text(paperSlotFor(q)?.perItemMarksText ?? numStr(2),
                       textAlign: TextAlign.right, style: marksStyle),
                 ),
               if (tagFits) ...<Widget>[
@@ -1247,7 +1263,8 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                 q.answer.isEmpty
                     ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
                     : '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
-                style: paperAnswerStyleFor(rearrangeOrderOnly(q.chapter, q.stem, q.answer), f),
+                style: paperAnswerStyleFor(
+                    rearrangeOrderOnly(q.chapter, q.stem, q.answer), f),
                 textAlign: TextAlign.justify,
                 exactStyle: true,
                 answerSteps: true,
@@ -1416,8 +1433,11 @@ EnglishPatternSlot? paperSlotFor(Question q) => englishPatternSlotFor(
 (String, String, String)? paperStandardSlot(Question q) {
   final EnglishPatternSlot? slot = paperSlotFor(q);
   if (slot != null) {
-    return (slot.q, slot.instruction.isEmpty ? slot.label : slot.instruction,
-        slot.marksText);
+    return (
+      slot.q,
+      slot.instruction.isEmpty ? slot.label : slot.instruction,
+      slot.marksText
+    );
   }
   final RegExpMatch? m =
       RegExp(r'^(Q\d+)\s*·\s*(.*?)(?:\s*\[(\d+(?:\.\d+)?)\])?$')
@@ -1463,8 +1483,7 @@ List<Question> paperDedupePassages(List<Question> questions) {
     final int infoAt = ordered.indexWhere((Question q) =>
         q.passageId.isNotEmpty &&
         q.passageId == ordered[i].passageId &&
-        (paperSlotFor(q)?.label.contains('Information Transfer') ??
-            false));
+        (paperSlotFor(q)?.label.contains('Information Transfer') ?? false));
     if (infoAt > i) {
       final Question info = ordered.removeAt(infoAt);
       ordered.insert(i, info);
@@ -1682,7 +1701,9 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
           tp.dispose();
         }
       }
-      final bool shortMarks = b.q.type == 'short' && !answerOnly && !hideHeaderMarksForChapter(b.q.chapter, subject: b.q.subject);
+      final bool shortMarks = b.q.type == 'short' &&
+          !answerOnly &&
+          !hideHeaderMarksForChapter(b.q.chapter, subject: b.q.subject);
       h += paperTextHeight(b.text, stemStyle, shortMarks ? stemW - 28 : stemW);
       // Figure-এর জায়গা main block-এই (আগের মাপের মতো)।
       if (!b.continuation) {
@@ -1761,8 +1782,8 @@ List<PaperBlock> paperQuestionBlocks(
         groupKey: groupKey,
         boardTag: headingBoardTag));
   }
-  String stemNorm = normalizeEnglishStem(q.stem,
-      subject: q.subject, chapter: q.chapter);
+  String stemNorm =
+      normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter);
   // Slot heading-এ instruction থাকলে stem-এ আবার নয়।
   if (headingText.isNotEmpty) {
     final QuestionInstruction? split = splitQuestionInstruction(stemNorm);
@@ -1783,10 +1804,9 @@ List<PaperBlock> paperQuestionBlocks(
   // following parts…') split চিনতে না পারলেও দ্বিতীয়বার
   // নয় (akter, 2026-12-27-ax)।
   if (headingText.toLowerCase().contains('rearrange the following')) {
-    final RegExpMatch? tm = RegExp(
-            r'(?:^|\n)\s*(?:\((?:a|i)\)|a[.)])\s',
-            caseSensitive: false)
-        .firstMatch(clean);
+    final RegExpMatch? tm =
+        RegExp(r'(?:^|\n)\s*(?:\((?:a|i)\)|a[.)])\s', caseSensitive: false)
+            .firstMatch(clean);
     if (tm != null && tm.start > 0) {
       mainText = clean.substring(tm.start).trim();
     }
@@ -1901,6 +1921,10 @@ List<PaperBlock> paperQuestionBlocks(
   // newline ভেঙে flattened/merged cell হতো — পুরো
   // টেবিল একসঙ্গে পরের column-এ যাবে, ভাঙবে না।
   if (parsePipeTable(b.text) != null) return null;
+  // Cloze clue box+passage (Q1, 2026-12-27-bc): শব্দ ধরে
+  // কাটলে box flatten/passage থেকে আলাদা হতো — পুরো
+  // item একসঙ্গে পরের column-এ যাবে, ভাঙবে না।
+  if (parseClozeBox(b.text) != null) return null;
   // Matching Column A/B/C টেবিলও (Q6, 2026-12-27-aw):
   // শব্দ ধরে কাটলে row ভেঙে flattened হতো — পুরো
   // টেবিল একসঙ্গে পরের column-এ যাবে।
@@ -1910,8 +1934,8 @@ List<PaperBlock> paperQuestionBlocks(
   // যেত — item লাইন ধরে কাটা, প্রতিটা item অক্ষত।
   final List<String> lines = b.text.trim().split('\n');
   final int itemLines = lines
-      .where((String l) =>
-          RegExp(r'^\s*(?:\([a-lA-L]\)|[a-l][.)])\s').hasMatch(l))
+      .where(
+          (String l) => RegExp(r'^\s*(?:\([a-lA-L]\)|[a-l][.)])\s').hasMatch(l))
       .length;
   if (itemLines >= 4 && lines.length > 1) {
     for (int cut = lines.length - 1; cut >= 1; cut--) {
@@ -1948,7 +1972,15 @@ List<PaperBlock> paperQuestionBlocks(
       if (c == ')' || c == ']' || c == '}') depth--;
       if (c == '|') inBar = !inBar;
     }
-    if (depth <= 0 && !inBar) cuts.add(w + 1);
+    // Gap pair ভাঙা নয় (Q3, 2026-12-27-be): '(a) — (be)'
+    // column-এর দুই পাশে ছিঁড়ে যাবে না — marker-এর ঠিক
+    // পরে, dash-এর আগে/পরে cut নয়।
+    final bool gapCut = RegExp(r'^\([a-jA-J]\)$').hasMatch(words[w]) ||
+        words[w] == '—' ||
+        words[w] == '–' ||
+        words[w + 1] == '—' ||
+        words[w + 1] == '–';
+    if (depth <= 0 && !inBar && !gapCut) cuts.add(w + 1);
   }
   if (cuts.isEmpty) return null;
   int lo = 0, hi = cuts.length - 1, best = 0;
@@ -1997,8 +2029,7 @@ String? paperSummaryRemainder(Question q) {
       .map((RegExpMatch m) => m.group(0)!.trim())
       .where((String e) => e.isNotEmpty)
       .toList();
-  if (sentences.isEmpty ||
-      !sentences.first.toLowerCase().contains('summar')) {
+  if (sentences.isEmpty || !sentences.first.toLowerCase().contains('summar')) {
     return null;
   }
   return sentences.skip(1).join(' ').trim();
@@ -2054,6 +2085,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     blocks.add(PaperBlock(
         qIndex: qi, serial: qi + 1, kind: 'heading', q: q, text: section));
   }
+
   final Map<String, int> slotSeen = <String, int>{};
   for (final Object item in items) {
     if (item is StimulusMcqGroup) {
@@ -2121,9 +2153,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
         // Main number heading-এ একবারই, sub-item (a)(b)(c)…;
         // পুরো টেবিল/একটাই প্রশ্ন (Q6 Matching) হলে main-এ
         // আবার একই নম্বর নয় (akter, 2026-12-27-aw)।
-        serialLabel = slot.count > 1
-            ? '(${String.fromCharCode(97 + seen)})'
-            : ' ';
+        serialLabel =
+            slot.count > 1 ? '(${String.fromCharCode(97 + seen)})' : ' ';
         // Q7 Rearranging-ও পুরো একটাই item (Q6 Matching-এর
         // মতো): board+year heading-এর ডানদিকে একবার
         // (marks-এর বাঁয়ে), (a) লাইনের পাশে চেপে নয়;
@@ -2409,9 +2440,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
             mathMaxWidth: paperColumnInnerWidth(f) - 34),
       ),
     _ => LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
-        final String tag = b.continuation || b.hideBoardTag
-            ? ''
-            : paperSourceTag(b.q, f);
+        final String tag =
+            b.continuation || b.hideBoardTag ? '' : paperSourceTag(b.q, f);
         final TextStyle tagStyle = const TextStyle(
             fontSize: 11,
             letterSpacing: 0.25,
@@ -2545,7 +2575,11 @@ double paperTotalMarks(List<Question> questions,
       if (seen < cap) total += slot.perItemMarks;
     } else {
       total += fallback[e.type] ??
-          (e.type == 'cq' ? 10 : e.type == 'short' || e.type == 'textbook' ? 2 : 1);
+          (e.type == 'cq'
+              ? 10
+              : e.type == 'short' || e.type == 'textbook'
+                  ? 2
+                  : 1);
     }
   }
   return total;

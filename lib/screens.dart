@@ -3239,13 +3239,10 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
         // বামে sample-এর Q নম্বরই (Matching Q6, Dialogue
         // Q11) — section-এর ভেতরের ক্রমিক ১/২ নয়, নইলে
         // marks chip-এর Q-label-এর সঙ্গে মিলত না।
-        final RegExpMatch? qm =
-            RegExp(r'Q(\d+)').firstMatch(topic.marks) ??
-                RegExp(r'^Q(\d+)').firstMatch(topic.title);
-        items.add(_ShelfTopic(
-            topic,
-            qm == null ? topicNumber : int.parse(qm.group(1)!),
-            section.peach));
+        final RegExpMatch? qm = RegExp(r'Q(\d+)').firstMatch(topic.marks) ??
+            RegExp(r'^Q(\d+)').firstMatch(topic.title);
+        items.add(_ShelfTopic(topic,
+            qm == null ? topicNumber : int.parse(qm.group(1)!), section.peach));
       }
     }
     if (!hideChapterList) {
@@ -3364,8 +3361,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
                       ),
                     ));
                   } else {
-                    _openChapter(
-                        resolveEnglishTopicChapter(topic, chapters));
+                    _openChapter(resolveEnglishTopicChapter(topic, chapters));
                   }
                 },
               ),
@@ -4142,7 +4138,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
     // Writing swap: ভুল type-এর প্রশ্ন এই chapter-এ নয়।
     bool writingOk(Question q) =>
         englishWritingChapterForStem(_chapter, q.stem) == _chapter ||
-        !RegExp(r'paragraph|completing story|dialogue|e-?mail|graph|summary',
+        !RegExp(r'paragraph|completing story|dialogue|e-?mail|graph|summary|formal letter|application|composition',
                 caseSensitive: false)
             .hasMatch(_chapter);
     if (_localFilterActive || _localDisplay) {
@@ -4293,17 +4289,17 @@ class _QuestionScreenState extends State<QuestionScreen> {
     unawaited(() async {
       try {
         QuestionPageResult result;
-      try {
-        result = await _fetchPageFromServer(page);
-      } catch (e) {
-        // Session error-এ একবার retry (Q9-Q11 0/session bug):
-        // token refresh হয়ে গেলে দ্বিতীয়বারেই আসে।
-        if (e is PackDownloadException && e.kind == 'session') {
+        try {
           result = await _fetchPageFromServer(page);
-        } else {
-          rethrow;
+        } catch (e) {
+          // Session error-এ একবার retry (Q9-Q11 0/session bug):
+          // token refresh হয়ে গেলে দ্বিতীয়বারেই আসে।
+          if (e is PackDownloadException && e.kind == 'session') {
+            result = await _fetchPageFromServer(page);
+          } else {
+            rethrow;
+          }
         }
-      }
         if (!mounted) return;
         _rememberServerPage(cacheKey, sig, result);
         // Signature মিললেই (একই filter + একই page + সর্বশেষ
@@ -6205,9 +6201,16 @@ class _QuestionScreenState extends State<QuestionScreen> {
 String questionSourceTag(Question q) {
   // akter 2026-12-27: শুধু Board label; Model/School/sourceLabel নয়।
   if (q.classNo == 13) {
-    return q.board.isEmpty ? '' : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
+    return q.board.isEmpty
+        ? ''
+        : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
-  if (q.board.isEmpty) return ''; // board field থাকলেই label (source ভুল হলেও)
+  if (q.source == 'extra' ||
+      q.source == 'school' ||
+      q.source == 'college') {
+    return 'Extra';
+  }
+  if (q.board.isEmpty) return '';
   final String name = boardTitle(q.board);
   return q.year.isEmpty ? name : '$name ${q.year}';
 }
@@ -6323,8 +6326,8 @@ Widget questionStemBlock(int number, Question q, TextStyle style,
     bool hideInstruction = false}) {
   // Matching-এর marks/board prefix এখানেও বাদ (root
   // normalize, 2026-12-27-aw) — board+year ডানদিকে একবার।
-  final String stem = normalizeEnglishStem(q.stem,
-      subject: q.subject, chapter: q.chapter);
+  final String stem =
+      normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter);
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: <Widget>[
@@ -6386,9 +6389,7 @@ Widget instructionHeaderCard(String instruction, {String marks = ''}) {
             child: Text(
               instruction,
               style: TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w800,
-                  color: kPrimary),
+                  fontSize: 15.5, fontWeight: FontWeight.w800, color: kPrimary),
             ),
           ),
           if (marks.isNotEmpty)
@@ -6412,6 +6413,46 @@ Widget instructionHeaderCard(String instruction, {String marks = ''}) {
 /// Practice list-এর header instruction: প্রথম প্রশ্নের stem
 /// থেকে তোলা, না পেলে chapter-এর canonical।
 String practiceInstructionFor(String chapter, List<Question> list) {
+  // Cloze with Clues (Q1, 2026-12-27-bc): Practice header,
+  // প্রশ্ন বানানো আর paper-এ একই canonical instruction —
+  // board ভেদে stem-এর variant নয়।
+  final String chLow = chapter.toLowerCase();
+  if (chLow.contains('cloze') && !chLow.contains('without')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  // Right Form (Q3, 2026-12-27-be): Practice header,
+  // প্রশ্ন বানানো আর paper-এ একই canonical instruction —
+  // board ভেদে stem-এর variant নয়, marks 5 একবার ডানে।
+  if (chLow.contains('right form') || chLow.contains('correct form of verb')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('changing sentence') || chLow.contains('transformation')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('tag question')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('suffix') || chLow.contains('prefix')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('preposition')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('connector')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('punctuation')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('paragraph')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('formal letter') || chLow.contains('application')) {
+    return canonicalChapterInstruction(chapter);
+  }
+  if (chLow.contains('composition')) {
+    return canonicalChapterInstruction(chapter);
+  }
   for (final Question q in list) {
     final QuestionInstruction? split = splitQuestionInstruction(
         normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter));
@@ -6572,43 +6613,47 @@ class _QuestionCardState extends State<QuestionCard> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: <Widget>[
-                  // আসল marks ডানদিকে (akter, build 173: সব
-                  // short-এ 2 দেখাত) — English pattern slot
-                  // থেকে, নাহলে ধরন অনুযায়ী।
-                  Builder(builder: (BuildContext context) {
-                    final EnglishPatternSlot? slot = englishPatternSlotFor(
-                        classNo: q.classNo,
-                        subject: q.subject,
-                        chapter: q.chapter,
-                        stem: q.stem);
-                    final String marks = hideHeaderMarksForChapter(q.chapter, subject: q.subject)
-                        ? ''
-                        : slot?.perItemMarksText ??
-                        (q.type == 'cq'
-                            ? '10'
-                            : q.type == 'short' || q.type == 'textbook'
-                                ? '2'
-                                : q.type == 'mcq'
-                                    ? '1'
-                                    : '');
-                    if (marks.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Text(marks,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w900,
-                              color: kPrimary)),
-                    );
-                  }),
-                  if (sourceTag.isNotEmpty)
-                    Flexible(
-                      child: Text(
-                        sourceTag,
-                        textAlign: TextAlign.right,
-                        style: TextStyle(fontSize: 12, color: kMuted),
-                      ),
-                    ),
+                        // আসল marks ডানদিকে (akter, build 173: সব
+                        // short-এ 2 দেখাত) — English pattern slot
+                        // থেকে, নাহলে ধরন অনুযায়ী।
+                        Builder(builder: (BuildContext context) {
+                          final EnglishPatternSlot? slot =
+                              englishPatternSlotFor(
+                                  classNo: q.classNo,
+                                  subject: q.subject,
+                                  chapter: q.chapter,
+                                  stem: q.stem);
+                          final String marks = hideHeaderMarksForChapter(
+                                  q.chapter,
+                                  subject: q.subject)
+                              ? ''
+                              : slot?.perItemMarksText ??
+                                  (q.type == 'cq'
+                                      ? '10'
+                                      : q.type == 'short' ||
+                                              q.type == 'textbook'
+                                          ? '2'
+                                          : q.type == 'mcq'
+                                              ? '1'
+                                              : '');
+                          if (marks.isEmpty) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(marks,
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w900,
+                                    color: kPrimary)),
+                          );
+                        }),
+                        if (sourceTag.isNotEmpty)
+                          Flexible(
+                            child: Text(
+                              sourceTag,
+                              textAlign: TextAlign.right,
+                              style: TextStyle(fontSize: 12, color: kMuted),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -12467,7 +12512,15 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     if (split != null &&
         (slot.instruction.isEmpty ||
             split.instruction.toLowerCase().contains(
-                slot.instruction.split(' ').take(3).join(' ').toLowerCase()))) {
+                slot.instruction.split(' ').take(3).join(' ').toLowerCase()) ||
+            // Q3 variant ('Fill in the gaps with the correct
+            // form…') canonical 'Read the text…' দিয়ে শুরু
+            // নয়, তবু heading-এর সঙ্গে duplicate নয়।
+            (slot.label.toLowerCase().contains('right form') &&
+                (split.instruction.toLowerCase().contains('right form') ||
+                    split.instruction
+                        .toLowerCase()
+                        .contains('correct form of verb'))))) {
       body = split.body;
     }
     return Question(
@@ -18142,8 +18195,9 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
   // বা stem-এর স্পষ্ট fill-in নির্দেশ। Section-এ Q-নম্বর
   // না থাকলেও (যেমন 'Gap Filling') Q3 লুকাবে না।
   bool gapLike() {
-    final String hay =
-        '${section.toLowerCase()} ${_pStr(q, <String>['chapter']).toLowerCase()} $type';
+    final String hay = '${section.toLowerCase()} ${_pStr(q, <String>[
+          'chapter'
+        ]).toLowerCase()} $type';
     if (hay.contains('gap') ||
         hay.contains('fillintheblank') ||
         hay.contains('fillinthegap')) {
@@ -18323,8 +18377,7 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
     super.initState();
     _checkCache();
     if (widget.autoOpenPoems) {
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _open(poems: true));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _open(poems: true));
     }
   }
 
@@ -18921,9 +18974,7 @@ bool passageIsPoem(Map<dynamic, dynamic> p) {
     _pStr(p, <String>['chapter', 'unit', 'lesson']),
     title,
   ].join(' ').toLowerCase();
-  if (hay.contains('poem') ||
-      hay.contains('poetry') ||
-      hay.contains('কবিতা')) {
+  if (hay.contains('poem') || hay.contains('poetry') || hay.contains('কবিতা')) {
     return true;
   }
   // পরিচিত NCTB poem title (kind/title-এ poem শব্দ নেই):
@@ -18981,8 +19032,7 @@ bool passageIsPoem(Map<dynamic, dynamic> p) {
           .replaceAll(RegExp(r'[\s.]'), '');
       final String qMeta =
           _pStr(q, <String>['chapter', 'type', 'category']).toLowerCase();
-      final String qStem =
-          _pStr(q, <String>['stem', 'question']).toLowerCase();
+      final String qStem = _pStr(q, <String>['stem', 'question']).toLowerCase();
       if (sec == 'Q8' ||
           qMeta.contains('poem') ||
           qStem.contains('the poem') ||
@@ -19232,7 +19282,11 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
           : null,
       appBar: AppBar(
         leading: exameliaBackButton(context),
-        title: Text(_poems ? 'Poems' : _unseen ? 'Unseen Passage' : tr('Passage বেছে নাও', 'Choose a passage')),
+        title: Text(_poems
+            ? 'Poems'
+            : _unseen
+                ? 'Unseen Passage'
+                : tr('Passage বেছে নাও', 'Choose a passage')),
         actions: <Widget>[themeModeTopButton(), fontSizeTopButton()],
       ),
       body: Center(
@@ -19254,14 +19308,19 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                   padding: const EdgeInsets.only(bottom: 14),
                   child: Column(
                     children: <Widget>[
-                      box('Seen Passage', seen.length, !_unseen && !_poems,
+                      box(
+                          'Seen Passage',
+                          seen.length,
+                          !_unseen && !_poems,
                           () => setState(() {
                                 _unseen = false;
                                 _poems = false;
                               })),
                       if (!isHsc) ...<Widget>[
                         const SizedBox(height: 10),
-                        box('Unseen Passage', unseen.length,
+                        box(
+                            'Unseen Passage',
+                            unseen.length,
                             _unseen && !_poems,
                             () => setState(() {
                                   _unseen = true;
@@ -19328,8 +19387,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                   return Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                        tr('Poem এখনো আপলোড হয়নি।',
-                            'No poem uploaded yet.'),
+                        tr('Poem এখনো আপলোড হয়নি।', 'No poem uploaded yet.'),
                         textAlign: TextAlign.center,
                         style: TextStyle(color: kMuted, height: 1.5)),
                   );
@@ -19339,8 +19397,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                     cleanPassageHead(_pStr(poem, <String>['title', 'name']));
                 return RepaintBoundary(
                   child: StatefulBuilder(
-                    builder: (BuildContext context, StateSetter setRow) =>
-                        Card(
+                    builder: (BuildContext context, StateSetter setRow) => Card(
                       child: ListTile(
                         leading: widget.makeMode
                             ? passageSelectCheckbox(
@@ -19349,8 +19406,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
                                 passage: poem,
                                 onChanged: () => setRow(() {}),
                               )
-                            : Icon(Icons.menu_book_outlined,
-                                color: kPrimary),
+                            : Icon(Icons.menu_book_outlined, color: kPrimary),
                         subtitle: widget.makeMode
                             ? Text(tr(
                                 'Poem select করলে প্রশ্নপত্রে যাবে · ${numStr(passageSelectedCount(poem, widget.classNo, Store.instance.selectedIds))}/${numStr(passageEffectiveTotal(poem, widget.classNo))}টি প্রশ্ন select করা',
@@ -19795,14 +19851,12 @@ Question informationTransferGroupQuestion(
   final String slotLabel =
       passageQuestionSlot(classNo, _passageIsUnseen(passage), first) ??
           'Q4 · Information Transfer';
-  String boardOf(Map<dynamic, dynamic> q) =>
-      _pStr(q, <String>['board']).isEmpty
-          ? _pStr(passage, <String>['board'])
-          : _pStr(q, <String>['board']);
-  String yearOf(Map<dynamic, dynamic> q) =>
-      _pStr(q, <String>['year']).isEmpty
-          ? _pStr(passage, <String>['year'])
-          : _pStr(q, <String>['year']);
+  String boardOf(Map<dynamic, dynamic> q) => _pStr(q, <String>['board']).isEmpty
+      ? _pStr(passage, <String>['board'])
+      : _pStr(q, <String>['board']);
+  String yearOf(Map<dynamic, dynamic> q) => _pStr(q, <String>['year']).isEmpty
+      ? _pStr(passage, <String>['year'])
+      : _pStr(q, <String>['year']);
   if (group.isTableItem) {
     return Question(
       id: group.wholeId,
@@ -19981,9 +20035,7 @@ Question _passageQuestion(
   final bool isSummary = slot?.contains('Summary') ?? false;
   String boardOrPassage(String key) {
     final String own = _pStr(q, <String>[key]);
-    return own.isNotEmpty || !isSummary
-        ? own
-        : _pStr(passage, <String>[key]);
+    return own.isNotEmpty || !isSummary ? own : _pStr(passage, <String>[key]);
   }
 
   return Question(
@@ -20076,9 +20128,7 @@ void togglePassageInclusion({
     // SSC Unseen Standard select = Q4 Information Transfer +
     // Q5 Summary শুধু (akter, 2026-12-27-av): Q3 Gap এই
     // passage-এ দেখা/select করা যাবে, কিন্তু Standard-এ নয়।
-    if (normalizeClassNo(classNo) == 9 &&
-        unseen &&
-        slot.contains('Gap')) {
+    if (normalizeClassNo(classNo) == 9 && unseen && slot.contains('Gap')) {
       continue;
     }
     int limit = 999;
@@ -20119,12 +20169,10 @@ void togglePassageInclusion({
 /// ঠিক ১৩টি হলে null (warning নয়)। SSC Seen ছাড়া নয়:
 /// Unseen/Poem/অন্য class-এ এই হিসাব খাটে না।
 @visibleForTesting
-String? seenStandardSelectWarning(
-    int classNo, Map<dynamic, dynamic> passage) {
+String? seenStandardSelectWarning(int classNo, Map<dynamic, dynamic> passage) {
   if (normalizeClassNo(classNo) != 9) return null;
   if (_passageIsUnseen(passage) || passageIsPoem(passage)) return null;
-  final (List<int> idx, bool _) =
-      standardPassageSelectPlan(classNo, passage);
+  final (List<int> idx, bool _) = standardPassageSelectPlan(classNo, passage);
   if (idx.length >= 13) return null;
   final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(passage);
   final Map<String, int> have = <String, int>{};
@@ -20191,8 +20239,8 @@ void togglePassageAllQuestions({
     questions.add(_passageQuestion(qs[i], passage, classNo, subject, text, i));
   }
   if (!infoAdded && infoGroups.isNotEmpty) addInfo();
-  final bool allSelected = ids.isNotEmpty &&
-      ids.every(Store.instance.selectedIds.contains);
+  final bool allSelected =
+      ids.isNotEmpty && ids.every(Store.instance.selectedIds.contains);
   if (!allSelected) {
     Store.instance.addQuestionsBatch(questions);
     Store.instance.setSelectedBatch(ids,
@@ -20470,8 +20518,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     // বাংলা অর্থ আগের মতোই বাঁয়ে।
                     // Poem board-এর মতো বাঁয়ে, line break হুবহু
                     // (justify নয়, akter 2026-12-27-ay)।
-                    textAlign:
-                        poemText ? TextAlign.left : TextAlign.justify,
+                    textAlign: poemText ? TextAlign.left : TextAlign.justify,
                     style: TextStyle(
                         color: kInk,
                         fontSize: bangla ? 16.5 : 17,
@@ -20527,9 +20574,9 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
             // card একসঙ্গে নয় (akter ২০২৬-১২-২৫ audit)।
             final bool unseenPassage = _passageIsUnseen(p);
             final bool poemPassage = passageIsPoem(p);
-            final List<String> groupOrder =
-                passagePatternSlots(widget.classNo, unseenPassage,
-                    poem: poemPassage);
+            final List<String> groupOrder = passagePatternSlots(
+                widget.classNo, unseenPassage,
+                poem: poemPassage);
             final String? standardWarning =
                 seenStandardSelectWarning(widget.classNo, p);
             final List<Object> items = <Object>[
@@ -20661,8 +20708,12 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                           ),
                           title: Text(
                               _poemKind
-                                  ? tr('Standard select — পরীক্ষার সংখ্যায় বাছো', 'Standard select')
-                                  : tr('Standard select — পরীক্ষার সংখ্যায় বাছো', 'Standard select'),
+                                  ? tr(
+                                      'Standard select — পরীক্ষার সংখ্যায় বাছো',
+                                      'Standard select')
+                                  : tr(
+                                      'Standard select — পরীক্ষার সংখ্যায় বাছো',
+                                      'Standard select'),
                               style:
                                   const TextStyle(fontWeight: FontWeight.w800)),
                           subtitle: Text(tr(
@@ -20751,8 +20802,8 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 // heading-এর একদম ডানদিকে একবারই, প্রতি
                 // প্রশ্নে নয় — আগে heading-এ marks-ই ছিল না।
                 String summaryMarks = isPoemGroup ? '10' : '10';
-                for (final EnglishPatternSlot s in englishPatternSlots(
-                    widget.classNo, widget.subject)) {
+                for (final EnglishPatternSlot s
+                    in englishPatternSlots(widget.classNo, widget.subject)) {
                   if (s.q == group.split(' ·').first &&
                       s.label.contains('Summary')) {
                     summaryMarks = s.marksText;
@@ -20790,8 +20841,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
               // pack index নম্বর নয় (heading-এই Q5 আছে, Q4
               // টেবিলের মতোই); অন্য group-এ আগের ধারাবাহিক
               // নম্বরই থাকবে।
-              final bool lettered =
-                  sample > 0 || group.contains('Gap Filling');
+              final bool lettered = sample > 0 || group.contains('Gap Filling');
               void addRange(int from, int to) {
                 for (int pos = from; pos < to; pos++) {
                   // (প্রশ্ন, আসল pack index, label) — select id
@@ -20914,8 +20964,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                 children: <Widget>[
                   if (widget.makeMode)
                     Checkbox(
-                      value:
-                          Store.instance.selectedIds.contains(group.wholeId),
+                      value: Store.instance.selectedIds.contains(group.wholeId),
                       activeColor: kAmber,
                       onChanged: (_) {
                         toggleInformationTransferGroup(

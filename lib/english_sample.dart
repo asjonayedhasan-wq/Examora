@@ -249,10 +249,10 @@ List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
         marks: 10
       ),
       (q: '5', item: 'Tag Questions (1×5)', section: 'Grammar', marks: 5),
-      (q: '6', item: 'Suffix/Prefix (1×5)', section: 'Grammar', marks: 5),
+      (q: '6', item: 'Suffix/Prefix (0.5×10)', section: 'Grammar', marks: 5),
       (q: '7', item: 'Prepositions (1×5)', section: 'Grammar', marks: 5),
       (q: '8', item: 'Connectors (1×5)', section: 'Grammar', marks: 5),
-      (q: '9', item: 'Punctuation', section: 'Grammar', marks: 5),
+      (q: '9', item: 'Punctuation (0.5×10)', section: 'Grammar', marks: 5),
       (q: '10', item: 'Paragraph', section: 'Composition', marks: 10),
       (q: '11', item: 'Application', section: 'Composition', marks: 10),
       (q: '12', item: 'Composition', section: 'Composition', marks: 20),
@@ -499,7 +499,8 @@ class EnglishSampleEntryCard extends StatelessWidget {
                           height: 1.25),
                     ),
                     const SizedBox(height: 4),
-                    Text('$paperLabel · ${sampleMarksFor(kind, classNo, paper).fold<int>(0, (int a, SampleMarkRow r) => a + r.marks)} Marks',
+                    Text(
+                        '$paperLabel · ${sampleMarksFor(kind, classNo, paper).fold<int>(0, (int a, SampleMarkRow r) => a + r.marks)} Marks',
                         style: TextStyle(
                             color: kOnPrimary.withValues(alpha: 0.9),
                             fontSize: 13,
@@ -522,10 +523,7 @@ class EnglishSampleEntryCard extends StatelessWidget {
 /// কলাম টেবিলে, আর পুরো sample PDF download যোগ্য।
 class SampleBlock {
   const SampleBlock(this.text,
-      {this.marks = '',
-      this.bold = false,
-      this.center = false,
-      this.rows});
+      {this.marks = '', this.bold = false, this.center = false, this.rows});
   final String text;
   final String marks;
   final bool bold;
@@ -561,17 +559,45 @@ bool _isSampleInstruction(String line) {
   }
   // নম্বরসহ প্রশ্নের instruction: "1. Choose…", "02. Read…",
   // "A. Choose…", বাংলা "১। (ক) …"।
-  final RegExpMatch? numbered = RegExp(
-          r'^(?:\d{1,2}|[০-৯]{1,2}|[AB])\s*[.)।]\s*(.*)$')
-      .firstMatch(t);
+  final RegExpMatch? numbered =
+      RegExp(r'^(?:\d{1,2}|[০-৯]{1,2}|[AB])\s*[.)।]\s*(.*)$').firstMatch(t);
   final String rest = (numbered?.group(1) ?? t).toLowerCase();
   const List<String> verbs = <String>[
-    'choose', 'answer', 'read', 'fill', 'complete', 'make', 'write',
-    'match', 'put', 'rearrange', 'change', 'use', 'identify',
-    're-write', 'rewrite', 'replace', 'summarize', 'summarise',
-    'describe', 'explain', 'discuss', 'translate', 'correct',
-    'give', 'list', 'find', 'underline', 'circle', 'tick',
-    'উদাহরণসহ', 'নির্দেশ', 'নিচের', 'শুদ্ধ', 'ব্যাখ্যা', 'আলোচনা',
+    'choose',
+    'answer',
+    'read',
+    'fill',
+    'complete',
+    'make',
+    'write',
+    'match',
+    'put',
+    'rearrange',
+    'change',
+    'use',
+    'identify',
+    're-write',
+    'rewrite',
+    'replace',
+    'summarize',
+    'summarise',
+    'describe',
+    'explain',
+    'discuss',
+    'translate',
+    'correct',
+    'give',
+    'list',
+    'find',
+    'underline',
+    'circle',
+    'tick',
+    'উদাহরণসহ',
+    'নির্দেশ',
+    'নিচের',
+    'শুদ্ধ',
+    'ব্যাখ্যা',
+    'আলোচনা',
   ];
   if (numbered != null && verbs.any(rest.startsWith)) return true;
   if (numbered == null && verbs.any(lower.startsWith) && t.length < 220) {
@@ -582,8 +608,7 @@ bool _isSampleInstruction(String line) {
 
 List<SampleBlock> parseSampleBlocks(String raw) {
   final List<SampleBlock> out = <SampleBlock>[];
-  final List<String> lines =
-      raw.replaceAll('(text cut off)', '').split('\n');
+  final List<String> lines = raw.replaceAll('(text cut off)', '').split('\n');
   int i = 0;
   void addText(String text, {String marks = '', bool bold = false}) {
     final String t = text.trim();
@@ -632,8 +657,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           }
           // পরের নম্বরওয়ালা instruction এলে টেবিল শেষ।
           if (cells.length >= heads.length &&
-              RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S')
-                      .hasMatch(next) &&
+              RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S').hasMatch(next) &&
               _isSampleInstruction(next)) {
             break;
           }
@@ -667,8 +691,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         final String next = lines[j].trim();
         if (next.isNotEmpty &&
             chunk.length > 3 &&
-            RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S')
-                .hasMatch(next) &&
+            RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S').hasMatch(next) &&
             _isSampleInstruction(next)) {
           break;
         }
@@ -717,8 +740,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         if (t.endsWith('|')) t = t.substring(0, t.length - 1);
         final List<String> cells =
             t.split('|').map((String e) => e.trim()).toList();
-        if (!cells.every(
-            (String c) => RegExp(r'^:?-+:?$').hasMatch(c))) {
+        if (!cells.every((String c) => RegExp(r'^:?-+:?$').hasMatch(c))) {
           rawRows.add(cells);
         }
         if (i < lines.length &&
@@ -731,7 +753,10 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         }
       }
       if (rawRows.isNotEmpty) {
-        final int cols = rawRows.first.length;
+        int cols = 0;
+        for (final List<String> r in rawRows) {
+          if (r.length > cols) cols = r.length;
+        }
         if (rawRows.length == 1 && cols > 5) {
           // Word box: ৫ কলামে ভাগ করে টেবিল।
           final List<String> words = rawRows.first;
@@ -743,9 +768,18 @@ List<SampleBlock> parseSampleBlocks(String raw) {
             ]);
           }
           out.add(SampleBlock('', rows: rows));
-        } else if (cols >= 2 &&
-            rawRows.every((List<String> r) => r.length == cols)) {
-          out.add(SampleBlock('', rows: rawRows, bold: true));
+        } else if (cols >= 2 && cols <= 7) {
+          // Ragged সারি ফাঁকা cell দিয়ে পূরণ — ৩/৪/৫ কলাম
+          // হুবহু grid-এ, flatten নয় (akter, 2026-12-27-av)।
+          out.add(SampleBlock('',
+              rows: <List<String>>[
+                for (final List<String> r in rawRows)
+                  <String>[
+                    ...r,
+                    for (int i = r.length; i < cols; i++) '',
+                  ],
+              ],
+              bold: true));
         } else {
           for (final List<String> r in rawRows) {
             addText(r.join('  '));
@@ -782,14 +816,13 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     // অনেক সময় pipe ছাড়া প্রতি cell আলাদা লাইনে থাকে —
     // আগে একটানা লেখা হতো, টেবিল হতো না।
     final String lowerLine = line.toLowerCase();
-    final bool tableInstruction =
-        lowerLine.contains('complete the table') ||
-            lowerLine.contains('substitution table') ||
-            lowerLine.contains('each column of the table') ||
-            lowerLine.contains('parts of sentences from') ||
-            lowerLine.contains('words from the box') ||
-            lowerLine.contains('words in the box') ||
-            lowerLine.contains('words given in the box');
+    final bool tableInstruction = lowerLine.contains('complete the table') ||
+        lowerLine.contains('substitution table') ||
+        lowerLine.contains('each column of the table') ||
+        lowerLine.contains('parts of sentences from') ||
+        lowerLine.contains('words from the box') ||
+        lowerLine.contains('words in the box') ||
+        lowerLine.contains('words given in the box');
     if (tableInstruction) {
       // Instruction নিজে bold + marks ডানে (নিচের সাধারণ
       // পথে যাবে না বলে এখানেই বসানো)।
@@ -811,8 +844,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           continue;
         }
         if (chunk.isNotEmpty &&
-            RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S')
-                .hasMatch(next) &&
+            RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s+\S').hasMatch(next) &&
             _isSampleInstruction(next)) {
           break;
         }
@@ -822,9 +854,13 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         // marks হিসেবে নিচে বসবে।
         if (_sampleMarksOnlyRe.hasMatch(next)) break;
         // Word box-এর পরের gap-ওয়ালা লেখা chunk নয়।
+        // Pipe box-এর পরেও নয় (Q3 top box, 2026-12-27-be):
+        // ছোট passage লাইন chunk-এ ঢুকলে box flatten হয়ে
+        // raw pipe লেখা দেখাত, passage-ও টেবিলে মিশত।
         if (chunk.isNotEmpty &&
-            chunk.first.contains('/') &&
-            RegExp(r'\([a-j]\)').hasMatch(next)) {
+            (chunk.first.contains('/') || chunk.first.contains('|')) &&
+            !next.contains('|') &&
+            RegExp(r'\([a-j]\)\s*(?:—|–|-|_|\()').hasMatch(next)) {
           break;
         }
         chunk.add(next);
@@ -833,10 +869,9 @@ List<SampleBlock> parseSampleBlocks(String raw) {
       if (insMarks.isEmpty &&
           j < lines.length &&
           _sampleMarksOnlyRe.hasMatch(lines[j].trim())) {
-        final RegExpMatch mm1 =
-            _sampleMarksOnlyRe.firstMatch(lines[j].trim())!;
-        out[out.length - 1] = SampleBlock(ins,
-            marks: _marksLabel(mm1), bold: true);
+        final RegExpMatch mm1 = _sampleMarksOnlyRe.firstMatch(lines[j].trim())!;
+        out[out.length - 1] =
+            SampleBlock(ins, marks: _marksLabel(mm1), bold: true);
         j++;
       }
       bool handled = false;
@@ -850,10 +885,24 @@ List<SampleBlock> parseSampleBlocks(String raw) {
                   .split('|')
                   .map((String c) => c.trim())
                   .toList(),
-          ].where((List<String> r) =>
-              !r.every((String c) => RegExp(r'^:?-+:?$').hasMatch(c))).toList();
+          ]
+              .where((List<String> r) =>
+                  !r.every((String c) => RegExp(r'^:?-+:?$').hasMatch(c)))
+              .toList();
           final int cols = rows.isEmpty ? 0 : rows.first.length;
-          if (cols >= 2 &&
+          if (rows.length == 1 && cols > 5) {
+            // এক সারির word/verb box: ৫ কলামে ভাগ করে
+            // টেবিল (সাধারণ pipe পথের মতোই), চাপা নয়।
+            final List<String> words = rows.first;
+            out.add(SampleBlock('', rows: <List<String>>[
+              for (int r = 0; r < words.length; r += 5)
+                <String>[
+                  for (int c = 0; c < 5; c++)
+                    r + c < words.length ? words[r + c] : '',
+                ],
+            ]));
+            handled = true;
+          } else if (cols >= 2 &&
               rows.every((List<String> r) => r.length == cols)) {
             out.add(SampleBlock('', bold: true, rows: rows));
             handled = true;
@@ -886,10 +935,23 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         // header-সংখ্যা ধরে row।
         if (!handled) {
           const List<String> headerWords = <String>[
-            'who/what', 'who', 'event', 'event/activities', 'activity',
-            'year/when', 'time/when', 'when/where', 'place/where',
-            'time/place', 'when', 'where', 'place', 'time', 'topic',
-            'information', 'purpose',
+            'who/what',
+            'who',
+            'event',
+            'event/activities',
+            'activity',
+            'year/when',
+            'time/when',
+            'when/where',
+            'place/where',
+            'time/place',
+            'when',
+            'where',
+            'place',
+            'time',
+            'topic',
+            'information',
+            'purpose',
           ];
           int headerAt = -1;
           int headerCount = 0;
@@ -898,8 +960,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
                 chunk[k].toLowerCase().startsWith('where/')) {
               headerAt = k;
               while (k + headerCount < chunk.length &&
-                  (headerWords
-                          .contains(chunk[k + headerCount].toLowerCase()) ||
+                  (headerWords.contains(chunk[k + headerCount].toLowerCase()) ||
                       chunk[k + headerCount]
                           .toLowerCase()
                           .startsWith('where/'))) {
@@ -916,8 +977,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
             for (int k = 0; k + 1 < headerAt; k += 2) {
               rows.add(<String>[chunk[k], chunk[k + 1]]);
             }
-            final List<String> rest =
-                chunk.sublist(headerAt + headerCount);
+            final List<String> rest = chunk.sublist(headerAt + headerCount);
             if (rest.isNotEmpty) {
               rows.add(chunk.sublist(headerAt, headerAt + headerCount));
               for (int r = 0; r < rest.length; r += headerCount) {
@@ -944,8 +1004,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
             chunk.length % 3 == 0 &&
             chunk.every((String e) => e.length <= 70)) {
           out.add(SampleBlock('', bold: true, rows: <List<String>>[
-            for (int r = 0; r < chunk.length; r += 3)
-              chunk.sublist(r, r + 3),
+            for (int r = 0; r < chunk.length; r += 3) chunk.sublist(r, r + 3),
           ]));
           handled = true;
         }
@@ -1001,10 +1060,8 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         marks = pm.group(1)!;
         line = line.substring(0, pm.start).trim();
       } else {
-        final RegExpMatch? bm =
-            RegExp(r'\s([০-৯]{1,2})\s*$').firstMatch(line);
-        if (bm != null &&
-            RegExp(r'^(?:[০-৯]{1,2})\s*[।.)]').hasMatch(line)) {
+        final RegExpMatch? bm = RegExp(r'\s([০-৯]{1,2})\s*$').firstMatch(line);
+        if (bm != null && RegExp(r'^(?:[০-৯]{1,2})\s*[।.)]').hasMatch(line)) {
           marks = bm.group(1)!;
           line = line.substring(0, bm.start).trim();
         }
@@ -1042,8 +1099,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           RegExp(r'^(?:\d{1,2}|[০-৯]{1,2})\s*[.)।]\s').hasMatch(b.text) ||
               RegExp(r'^\([a-z]\)\s').hasMatch(b.text);
       if (lastPlain && !newItem) {
-        merged[merged.length - 1] =
-            SampleBlock('${last.text} ${b.text}');
+        merged[merged.length - 1] = SampleBlock('${last.text} ${b.text}');
         continue;
       }
     }
@@ -1081,8 +1137,7 @@ Widget sampleBlockWidget(SampleBlock b,
           TableRow(children: <Widget>[
             for (int c = 0; c < cols; c++)
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
                 child: Text(rows[r][c],
                     textAlign: b.bold && r == 0
                         ? TextAlign.center
@@ -1110,8 +1165,7 @@ Widget sampleBlockWidget(SampleBlock b,
   // প্রশ্নে প্রশ্নে ফাঁক: instruction-এর ওপরে বেশি জায়গা।
   final double top = b.bold && b.rows == null ? 16 : 0;
   if (b.marks.isEmpty) {
-    return Padding(
-        padding: EdgeInsets.only(top: top, bottom: 12), child: main);
+    return Padding(padding: EdgeInsets.only(top: top, bottom: 12), child: main);
   }
   // নম্বর একদম ডানে (right margin), প্রশ্নের গায়ে নয়।
   return Padding(
@@ -1209,9 +1263,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
               ? b.rows!.length * 34.0 + 14
               : (b.text.length / 62).ceil() * 24.0 + (b.bold ? 34 : 18),
           () => sampleBlockWidget(b,
-              ink: Colors.black,
-              border: Colors.black54,
-              fontSize: 15),
+              ink: Colors.black, border: Colors.black54, fontSize: 15),
         ),
     ];
     pushNotePdf(

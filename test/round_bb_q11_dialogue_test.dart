@@ -4,7 +4,7 @@ import 'package:examelia/theme.dart';
 
 void main() {
   test('marker bb', () {
-    expect(kBuildMarker, 'build 2026.12.27-bb');
+    expect(kBuildMarker, 'build 2026.12.27-bc');
   });
   test('SSC Q11 Dialogue slot marks 15', () {
     final slots = englishPatternSlots(9, 'English 1st Paper');
@@ -17,7 +17,8 @@ void main() {
         'Write an e-mail to your friend about your preparation.\n'
         '11. Write a dialogue between you and your friend about '
         'the importance of reading newspaper. [Dhaka Board-2024] 15',
-        subject: 'English 1st Paper', chapter: 'Dialogue');
+        subject: 'English 1st Paper',
+        chapter: 'Dialogue');
     expect(s, startsWith('Write a dialogue between'));
     expect(s.toLowerCase(), isNot(contains('e-mail')));
     expect(s, isNot(contains('Board')));
@@ -26,14 +27,16 @@ void main() {
   test('marks prefix and label removed', () {
     final s = normalizeEnglishStem(
         '15 Write a dialogue between a doctor and a patient.',
-        subject: 'English 1st Paper', chapter: 'Dialogue');
+        subject: 'English 1st Paper',
+        chapter: 'Dialogue');
     expect(s, 'Write a dialogue between a doctor and a patient.');
   });
   test('paragraph leak after dialogue removed', () {
     final s = normalizeEnglishStem(
         'Write a dialogue between two friends about a picnic.\n'
         'Write a paragraph on Your School.',
-        subject: 'English 1st Paper', chapter: 'Dialogue');
+        subject: 'English 1st Paper',
+        chapter: 'Dialogue');
     expect(s, 'Write a dialogue between two friends about a picnic.');
   });
 }

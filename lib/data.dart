@@ -989,8 +989,7 @@ const List<EnglishTopic> _admissionGrammarTopics = <EnglishTopic>[
       chapter: 'Narration', keywords: <String>['narration', 'voice']),
   EnglishTopic('Conditional Sentence',
       chapter: 'Conditional', keywords: <String>['conditional']),
-  EnglishTopic('Article',
-      chapter: 'Articles', keywords: <String>['article']),
+  EnglishTopic('Article', chapter: 'Articles', keywords: <String>['article']),
   EnglishTopic('Tag Question', keywords: <String>['tag question']),
   EnglishTopic('Punctuation', keywords: <String>['punctuation']),
   EnglishTopic('Framing WH Question',
@@ -1003,8 +1002,7 @@ const List<EnglishTopic> _admissionGrammarTopics = <EnglishTopic>[
   EnglishTopic('Degree · Transformation of Sentence',
       chapter: 'Transformation of Sentence',
       keywords: <String>['transformation', 'degree']),
-  EnglishTopic('Embedded Question',
-      keywords: <String>['embedded question']),
+  EnglishTopic('Embedded Question', keywords: <String>['embedded question']),
   EnglishTopic('Parallelism · Redundancy · Inversion',
       keywords: <String>['parallelism', 'redundancy', 'inversion']),
   EnglishTopic('Modal Auxiliaries',
@@ -1026,8 +1024,7 @@ const List<EnglishTopic> _admissionVocabularyTopics = <EnglishTopic>[
       chapter: 'Spelling', keywords: <String>['spelling']),
   EnglishTopic('Group Verb', keywords: <String>['group verb']),
   EnglishTopic('Phrase & Idioms',
-      chapter: 'Translation & Idioms',
-      keywords: <String>['idiom', 'phrase']),
+      chapter: 'Translation & Idioms', keywords: <String>['idiom', 'phrase']),
   EnglishTopic('One-Word Substitution',
       keywords: <String>['one-word', 'one word substitution']),
   EnglishTopic('Appropriate Preposition',
@@ -1053,8 +1050,11 @@ List<EnglishSection> _grammar68Sections(List<EnglishTopic> writing) =>
             keywords: <String>['with clues', 'gap filling with clues']),
         EnglishTopic('Substitution Table',
             marks: 'Q2 · 5', keywords: <String>['substitution table']),
-        EnglishTopic('Right Form of Verbs',
-            marks: 'Q3 · 5', keywords: <String>['right form of verb']),
+        EnglishTopic('Right Form of Verbs', marks: 'Q3 · 5', keywords: <String>[
+          'right form of verb',
+          'right forms of verb',
+          'correct form of verb'
+        ]),
         EnglishTopic('Changing / Reported Speech',
             marks: 'Q4 · 5',
             chapter: 'Narration',
@@ -1103,23 +1103,24 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               chapter: 'Rearranging',
               keywords: <String>['re-arrang', 'rearrang']),
           EnglishTopic('Questions from Poems',
-              marks: 'Q10 · 10',
-              chapter: 'Poems',
-              keywords: <String>['poem']),
+              marks: 'Q10 · 10', chapter: 'Poems', keywords: <String>['poem']),
         ]),
-        EnglishSection('Writing — Q11–Q13', <EnglishTopic>[
-          EnglishTopic('Completing Story',
-              marks: 'Q11 · 10',
-              keywords: <String>['completing story', 'complete the story']),
-          EnglishTopic('Writing Paragraph',
-              marks: 'Q12 · 10',
-              chapter: 'Paragraph',
-              keywords: <String>['paragraph']),
-          EnglishTopic('Dialogue Writing',
-              marks: 'Q13 · 10',
-              chapter: 'Dialogue',
-              keywords: <String>['dialogue']),
-        ], peach: true),
+        EnglishSection(
+            'Writing — Q11–Q13',
+            <EnglishTopic>[
+              EnglishTopic('Completing Story',
+                  marks: 'Q11 · 10',
+                  keywords: <String>['completing story', 'complete the story']),
+              EnglishTopic('Writing Paragraph',
+                  marks: 'Q12 · 10',
+                  chapter: 'Paragraph',
+                  keywords: <String>['paragraph']),
+              EnglishTopic('Dialogue Writing',
+                  marks: 'Q13 · 10',
+                  chapter: 'Dialogue',
+                  keywords: <String>['dialogue']),
+            ],
+            peach: true),
       ];
     }
     if (c == 9) {
@@ -1137,21 +1138,22 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               chapter: 'Rearranging',
               keywords: <String>['rearrang', 're-arrang']),
           EnglishTopic('Answering Questions from Poems',
-              marks: 'Q8 · 10',
-              chapter: 'Poems',
-              keywords: <String>['poem']),
+              marks: 'Q8 · 10', chapter: 'Poems', keywords: <String>['poem']),
           EnglishTopic('Answering Questions from Stories',
               marks: 'Q9 · 10',
               chapter: 'Stories',
               keywords: <String>['stories']),
         ]),
-        EnglishSection('Written — Q10–Q11', <EnglishTopic>[
-          EnglishTopic('Completing Story',
-              marks: 'Q10 · 15',
-              keywords: <String>['completing story', 'complete the story']),
-          EnglishTopic('Dialogue',
-              marks: 'Q11 · 15', keywords: <String>['dialogue']),
-        ], peach: true),
+        EnglishSection(
+            'Written — Q10–Q11',
+            <EnglishTopic>[
+              EnglishTopic('Completing Story',
+                  marks: 'Q10 · 15',
+                  keywords: <String>['completing story', 'complete the story']),
+              EnglishTopic('Dialogue',
+                  marks: 'Q11 · 15', keywords: <String>['dialogue']),
+            ],
+            peach: true),
       ];
     }
     if (c == 11) {
@@ -1182,26 +1184,28 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               chapter: 'Part B: Rearranging Sentences',
               keywords: <String>['rearrang']),
         ]),
-        EnglishSection('Writing — Q7–Q11', <EnglishTopic>[
-          EnglishTopic('Paragraph',
-              marks: 'Q7 · 10',
-              chapter: 'Writing Paragraph',
-              keywords: <String>['paragraph']),
-          EnglishTopic('Completing Story',
-              marks: 'Q8 · 7',
-              keywords: <String>['completing story', 'complete the story']),
-          EnglishTopic('E-mail',
-              marks: 'Q9 · 5',
-              keywords: <String>['e-mail', 'email']),
-          EnglishTopic('Graph / Chart',
-              marks: 'Q10 · 10',
-              chapter: 'Analysing Graph/Chart/Map (Part C)',
-              keywords: <String>['graph', 'chart']),
-          EnglishTopic('Theme of Poem',
-              marks: 'Q11 · 8',
-              chapter: 'Theme',
-              keywords: <String>['theme']),
-        ], peach: true),
+        EnglishSection(
+            'Writing — Q7–Q11',
+            <EnglishTopic>[
+              EnglishTopic('Paragraph',
+                  marks: 'Q7 · 10',
+                  chapter: 'Writing Paragraph',
+                  keywords: <String>['paragraph']),
+              EnglishTopic('Completing Story',
+                  marks: 'Q8 · 7',
+                  keywords: <String>['completing story', 'complete the story']),
+              EnglishTopic('E-mail',
+                  marks: 'Q9 · 5', keywords: <String>['e-mail', 'email']),
+              EnglishTopic('Graph / Chart',
+                  marks: 'Q10 · 10',
+                  chapter: 'Analysing Graph/Chart/Map (Part C)',
+                  keywords: <String>['graph', 'chart']),
+              EnglishTopic('Theme of Poem',
+                  marks: 'Q11 · 8',
+                  chapter: 'Theme',
+                  keywords: <String>['theme']),
+            ],
+            peach: true),
       ];
     }
     return const <EnglishSection>[];
@@ -1253,13 +1257,22 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               ]),
           EnglishTopic('Substitution Table',
               marks: 'Q2 · 5', keywords: <String>['substitution table']),
+          // Q3 marks 10 (1×10) (akter, 2026-12-27-bf total-100 root; আগে ভুল 5) —
+          // Q1/Q2-এর মতোই heading-এ একবার ডানদিকে।
           EnglishTopic('Right Form of Verbs',
-              marks: 'Q3 · 10', keywords: <String>['right form of verb']),
+              marks: 'Q3 · 10',
+              keywords: <String>[
+                'right form of verb',
+                'right forms of verb',
+                'correct form of verb'
+              ]),
           EnglishTopic('Changing Sentences',
               marks: 'Q4 · 10',
               keywords: <String>[
                 'changing sentence',
-                'transformation of sentence'
+                'transformation of sentence',
+                'transformation',
+                'sentence transformation'
               ]),
           EnglishTopic('Tag Questions',
               marks: 'Q5 · 5', keywords: <String>['tag question']),
@@ -1282,18 +1295,21 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
                 'capitalisation'
               ]),
         ]),
-        EnglishSection('Written — Q10–Q12', <EnglishTopic>[
-          EnglishTopic('Paragraph Writing',
-              marks: 'Q10 · 10',
-              chapter: 'Paragraph',
-              keywords: <String>['paragraph']),
-          EnglishTopic('Application / Formal Letter',
-              marks: 'Q11 · 10',
-              chapter: 'Formal Letter',
-              keywords: <String>['formal letter', 'application']),
-          EnglishTopic('Composition',
-              marks: 'Q12 · 20', keywords: <String>['composition']),
-        ], peach: true),
+        EnglishSection(
+            'Written — Q10–Q12',
+            <EnglishTopic>[
+              EnglishTopic('Paragraph Writing',
+                  marks: 'Q10 · 10',
+                  chapter: 'Paragraph',
+                  keywords: <String>['paragraph']),
+              EnglishTopic('Application / Formal Letter',
+                  marks: 'Q11 · 10',
+                  chapter: 'Formal Letter',
+                  keywords: <String>['formal letter', 'application', 'letter', 'e-mail', 'email']),
+              EnglishTopic('Composition',
+                  marks: 'Q12 · 20', keywords: <String>['composition']),
+            ],
+            peach: true),
       ];
     }
     if (c == 11) {
@@ -1301,8 +1317,7 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
       // শুধু board Q1–Q16। Admission Grammar/Vocabulary
       // Admission (class 13)-এই থাকে, এখানে নয়।
       return const <EnglishSection>[
-        EnglishSection(
-            'Board Exam Grammar — Part A · 60 marks', <EnglishTopic>[
+        EnglishSection('Board Exam Grammar — Part A · 60 marks', <EnglishTopic>[
           EnglishTopic('Q1 Articles',
               subtitle: 'Gap filling without clues',
               marks: '0.5×10=5',
@@ -1331,7 +1346,12 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               marks: '0.5×10=5',
               chapter:
                   'Question No 5: Filling in the Gaps by Using Right Form of Verbs',
-              keywords: <String>['question no 5', 'right form of verb']),
+              keywords: <String>[
+                'question no 5',
+                'right form of verb',
+                'right forms of verb',
+                'correct form of verb'
+              ]),
           EnglishTopic('Q6 Changing Sentences',
               subtitle: 'simple/complex/compound/voice/degree',
               marks: '1×5=5',
@@ -1345,8 +1365,7 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
           EnglishTopic('Q8 Pronoun Reference',
               subtitle: 'unclear pronoun ঠিক করা',
               marks: '1×5=5',
-              chapter:
-                  'Question No 8: Pronoun Reference/Pronoun Agreement',
+              chapter: 'Question No 8: Pronoun Reference/Pronoun Agreement',
               keywords: <String>['question no 8', 'pronoun reference']),
           EnglishTopic('Q9 Modifiers',
               subtitle: 'pre-modify / post-modify',
@@ -1370,26 +1389,28 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               keywords: <String>['question no 12', 'punctuation']),
         ]),
         EnglishSection(
-            'Writing / Composition — Part B · 40 marks', <EnglishTopic>[
-          EnglishTopic('Q13 Application / Formal Letter',
-              marks: '8',
-              chapter: 'Question No 13: Writing Formal Letter',
-              keywords: <String>['question no 13', 'formal letter']),
-          EnglishTopic('Q14 Report Writing',
-              marks: '8',
-              chapter: 'Report Writing',
-              keywords: <String>['report writing', 'report']),
-          EnglishTopic('Q15 Paragraph Writing',
-              subtitle: '150 words',
-              marks: '10',
-              chapter: 'Paragraph Writing',
-              keywords: <String>['paragraph']),
-          EnglishTopic('Q16 Composition',
-              subtitle: '200 words',
-              marks: '14',
-              chapter: 'Composition',
-              keywords: <String>['composition']),
-        ], peach: true),
+            'Writing / Composition — Part B · 40 marks',
+            <EnglishTopic>[
+              EnglishTopic('Q13 Application / Formal Letter',
+                  marks: '8',
+                  chapter: 'Question No 13: Writing Formal Letter',
+                  keywords: <String>['question no 13', 'formal letter']),
+              EnglishTopic('Q14 Report Writing',
+                  marks: '8',
+                  chapter: 'Report Writing',
+                  keywords: <String>['report writing', 'report']),
+              EnglishTopic('Q15 Paragraph Writing',
+                  subtitle: '150 words',
+                  marks: '10',
+                  chapter: 'Paragraph Writing',
+                  keywords: <String>['paragraph']),
+              EnglishTopic('Q16 Composition',
+                  subtitle: '200 words',
+                  marks: '14',
+                  chapter: 'Composition',
+                  keywords: <String>['composition']),
+            ],
+            peach: true),
       ];
     }
   }
@@ -1453,7 +1474,9 @@ bool hideHeaderMarksForChapter(String chapter, {String subject = ''}) {
   // English সব প্রশ্নে per-question marks নয় (10BB2023 / 0.5x10=5
   // জাতীয়) — marks শুধু section-এর ওপরে একবার।
   if (sub.contains('english') || subject.contains('ইংরেজি')) return true;
-  return c.contains('matching') || c.contains('rearrang') || c.contains('re-arrang');
+  return c.contains('matching') ||
+      c.contains('rearrang') ||
+      c.contains('re-arrang');
 }
 
 String englishMarksText(double marks) {
@@ -1518,14 +1541,24 @@ String englishSlotInstruction(String label, String chapter) {
   if (c.contains('vocabulary') || c.contains('synonym')) {
     return 'Give the synonym or antonym of the following words.';
   }
-  if (c.contains('gap filling') || c.contains('fill in')) {
-    return 'Fill in the gaps in the following text with suitable words.';
+  // Right Form আগে (akter, 2026-12-27-be): chapter-এ
+  // 'Filling in the Gaps by Using Right Form of Verbs' /
+  // top box থাকলেও generic gap/box instruction নয় —
+  // board-এর verb instruction-ই heading-এ যাবে।
+  if (c.contains('right form') || c.contains('correct form of verb')) {
+    return 'Read the text and fill in the gaps with the correct form of verbs as per subject and context.';
   }
+  // Cloze-with-clues আগে (akter, 2026-12-27-bc): label-এ
+  // 'Fill in the Blanks with Box' থাকায় generic gap
+  // instruction আগে fire হয়ে box-এর নির্দেশ হারাত।
   if (c.contains('cloze') && c.contains('without')) {
     return 'Fill in the blanks with suitable words. Use only one word for each gap.';
   }
   if (c.contains('cloze') || c.contains('with clues') || c.contains('box')) {
-    return 'Fill in the blanks with suitable words from the box. There are more words than necessary. Make any grammatical change if necessary.';
+    return 'Fill in the gaps using suitable words from the box. There are more words than necessary. Make any grammatical change if necessary.';
+  }
+  if (c.contains('gap filling') || c.contains('fill in')) {
+    return 'Fill in the gaps in the following text with suitable words.';
   }
   if (c.contains('mcq')) {
     return 'Read the following passage and choose the correct answer from the alternatives.';
@@ -1533,7 +1566,8 @@ String englishSlotInstruction(String label, String chapter) {
   if (c.contains('answering')) {
     return 'Read the following passage and answer the following questions.';
   }
-  if (c.contains('narration') || c.contains('reported speech') ||
+  if (c.contains('narration') ||
+      c.contains('reported speech') ||
       c.contains('narrative')) {
     return 'Change the following sentences into indirect speech.';
   }
@@ -1541,15 +1575,13 @@ String englishSlotInstruction(String label, String chapter) {
     return 'Make tag questions of the following sentences.';
   }
   if (c.contains('connector')) {
-    return 'Use appropriate sentence connectors in the blank spaces of the following passage.';
+    return 'Complete the passage using suitable connectors.';
   }
   if (c.contains('completing sentence')) {
     return 'Complete the sentences using suitable clauses/phrases.';
   }
-  if (c.contains('right form of verb')) {
-    return 'Read the text and fill in the gaps with the correct form of verbs as per subject and context.';
-  }
-  if (c.contains('punctuation') || c.contains('capitalization') ||
+  if (c.contains('punctuation') ||
+      c.contains('capitalization') ||
       c.contains('capitalisation')) {
     return 'Rewrite the following text correcting the errors in capitalization and punctuation.';
   }
@@ -1557,14 +1589,15 @@ String englishSlotInstruction(String label, String chapter) {
     return 'Complete the text adding suffixes, prefixes or both with the root words given in the parentheses.';
   }
   if (c.contains('preposition')) {
-    return 'Complete the text with suitable prepositions.';
+    return 'Fill in the gaps with appropriate prepositions.';
   }
-  if (c.contains('synonym') || c.contains('antonym') ||
+  if (c.contains('synonym') ||
+      c.contains('antonym') ||
       c.contains('vocabulary')) {
     return 'Write the synonym or antonym of the following words as directed.';
   }
   if (c.contains('changing sentence') || c.contains('transformation')) {
-    return 'Change the following sentences as directed.';
+    return 'Change the following sentences according to directions.';
   }
   if (c.contains('article')) {
     return 'Fill in the blanks with suitable articles.';
@@ -1600,7 +1633,7 @@ String englishSlotInstruction(String label, String chapter) {
     return 'Write a report on the following topic.';
   }
   if (c.contains('letter') || c.contains('application')) {
-    return 'Write a letter/application on the following topic.';
+    return 'Write an application/formal letter/e-mail on the following topic.';
   }
   if (c.contains('composition')) {
     return 'Write a composition on the following topic.';
@@ -1667,12 +1700,15 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
           passageKind: 'seen', passageSection: 'Q4'),
       slot('Q5', 'Unseen Passage · Information Transfer', 5, 1,
           keywords: const <String>['information transfer'],
-          passageKind: 'unseen', passageSection: 'Q5', wholeTable: true),
+          passageKind: 'unseen',
+          passageSection: 'Q5',
+          wholeTable: true),
       slot('Q6', 'Unseen Passage · True/False', 5, 5,
           passageKind: 'unseen', passageSection: 'Q6'),
       slot('Q7', 'Unseen Passage · Summary', 10, 1,
           keywords: const <String>['summary'],
-          passageKind: 'unseen', passageSection: 'Q7'),
+          passageKind: 'unseen',
+          passageSection: 'Q7'),
     ]);
   } else if (first && c == 9) {
     out.addAll(<EnglishPatternSlot>[
@@ -1687,10 +1723,13 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
           passageSection: 'Q3'),
       slot('Q4', 'Unseen Passage · Information Transfer', 5, 1,
           keywords: const <String>['information transfer'],
-          passageKind: 'unseen', passageSection: 'Q4', wholeTable: true),
+          passageKind: 'unseen',
+          passageSection: 'Q4',
+          wholeTable: true),
       slot('Q5', 'Unseen Passage · Summary', 10, 1,
           keywords: const <String>['summary'],
-          passageKind: 'unseen', passageSection: 'Q5'),
+          passageKind: 'unseen',
+          passageSection: 'Q5'),
     ]);
   } else if (first && c == 11) {
     out.addAll(<EnglishPatternSlot>[
@@ -1719,8 +1758,7 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
       if (q.isEmpty) continue;
       // HSC Q2/Q3 passage slot-এ আগেই আছে।
       if (first && c == 11 && (q == 'Q2' || q == 'Q3')) continue;
-      final int slotCount =
-          _englishSlotCount(topic.title, topic.chapterFilter);
+      final int slotCount = _englishSlotCount(topic.title, topic.chapterFilter);
       out.add(slot(q, topic.title, _englishTopicMarks(topic.marks), slotCount,
           section: _englishSectionHeading(section.title),
           chapter: topic.chapterFilter,
@@ -1731,13 +1769,63 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
           // select/paper/answer key-তে row আলাদা হয় না
           // (akter, 2026-12-27-aw Q6)।
           wholeTable: topic.title.toLowerCase().contains('substitution') ||
-              topic.title.toLowerCase().contains('matching'),
+              topic.title.toLowerCase().contains('matching') ||
+              // Cloze-with-clues (Q1, 2026-12-27-bc): heading+
+              // clue box+passage পুরো একটাই item — board+year
+              // ও marks 5 heading-এ একবার ডানদিকে, ভাঙা/
+              // flatten/dedupe ছাড়া।
+              topic.chapterFilter.toLowerCase().contains('cloze') &&
+                  !topic.chapterFilter.toLowerCase().contains('without') ||
+              topic.title.toLowerCase().contains('with box') ||
+              topic.title.toLowerCase().contains('with clues') ||
+              // Right Form of Verbs (Q3, 2026-12-27-be):
+              // heading+top box থাকলে box+gap passage পুরো
+              // একটাই item — board+year ও marks 5 heading-এ
+              // একবার ডানদিকে, dedupe/group Q1/Q2-এর মতোই।
+              topic.title.toLowerCase().contains('right form') ||
+              // Changing Sentences (Q4, 2026-12-27-bf): (a)-(j) পুরো এক item, marks 10 heading-এ একবার।
+              topic.title.toLowerCase().contains('changing sentence') ||
+              // Tag Questions (Q5, 2026-12-27-bg): (a)-(e) পুরো এক item, marks 5 heading-এ একবার।
+              topic.title.toLowerCase().contains('tag question') ||
+              // Suffix/Prefix (Q6, 2026-12-27-bh): (a)-(j) gap passage পুরো এক item, marks 5 heading-এ একবার।
+              topic.title.toLowerCase().contains('suffix') ||
+              // Prepositions (Q7, 2026-12-27-bi): (a)-(e) gap passage পুরো এক item, marks 5 heading-এ একবার।
+              topic.title.toLowerCase().contains('preposition') ||
+              // Connectors (Q8, 2026-12-27-bj): (a)-(e) gap passage পুরো এক item, marks 5 heading-এ একবার।
+              topic.title.toLowerCase().contains('connector') ||
+              // Punctuation (Q9, 2026-12-27-bk): পুরো text এক item, marks 5 heading-এ একবার।
+              topic.title.toLowerCase().contains('punctuation') ||
+              // Paragraph (Q10, 2026-12-27-bl): title-only পুরো
+              // এক item, marks 10 heading-এ একবার, dedupe।
+              topic.title.toLowerCase().contains('paragraph') ||
+              // Application/Formal Letter (Q11, 2026-12-27-bm): পুরো এক item, marks 10 heading-এ একবার।
+              (c == 9 && topic.chapterFilter.toLowerCase().contains('formal letter')) ||
+              // Composition (Q12, 2026-12-27-bn): পুরো এক item, marks 20 heading-এ একবার।
+              (c == 9 && topic.title.toLowerCase().contains('composition')),
           // Class 6–8 Matching শুধু Column A/B (SSC-তে A/B/C)।
           instruction: topic.title.toLowerCase().contains('matching') &&
                   c >= 6 &&
                   c <= 8
               ? 'Match the parts of sentences from columns A and B to make five complete sentences.'
-              : ''));
+              // SSC Q9 board instruction হুবহু (2026-12-27-bk);
+              // HSC Q12-এর rewrite instruction আলাদা থাকে।
+              : c == 9 &&
+                      topic.title.toLowerCase().contains('punctuation')
+                  ? 'Use capitals and punctuation marks where necessary in the following text:'
+                  : c == 9 &&
+                          topic.title.toLowerCase().contains('paragraph')
+                      ? 'Write a paragraph on the following topic.'
+                      : c == 9 &&
+                              topic.chapterFilter
+                                  .toLowerCase()
+                                  .contains('formal letter')
+                          ? 'Write an application/formal letter/e-mail on the following topic.'
+                          : c == 9 &&
+                                  topic.title
+                                      .toLowerCase()
+                                      .contains('composition')
+                              ? 'Write a composition on the following topic.'
+                              : ''));
     }
   }
   return out;
@@ -1763,20 +1851,32 @@ String englishWritingChapterForStem(String chapter, String stem) {
   // story' আগের regex-এ মিলত না ('following' মাঝে), আর
   // story stem-এর শেষে leak হওয়া Paragraph লাইন থাকলে
   // পুরো প্রশ্ন Paragraph হয়ে যেত।
-  if (RegExp(r'complet\w* (the |a )?(following )?story|story[^\n]{0,40}complet|give (the story )?a suitable ending|write (a suitable|the) ending')
+  if (RegExp(
+          r'complet\w* (the |a )?(following )?story|story[^\n]{0,40}complet|give (the story )?a suitable ending|write (a suitable|the) ending')
       .hasMatch(low)) {
     want = 'Completing Story';
-  } else if (RegExp(r'write a paragraph|paragraph (on|about)\b|answering[^\n]*write a paragraph|^\s*(?:\d+\s*[.)]\s*)?paragraph\b')
+  } else if (RegExp(
+          r'write a paragraph|paragraph (on|about)\b|answering[^\n]*write a paragraph|^\s*(?:\d+\s*[.)]\s*)?paragraph\b')
       .hasMatch(low)) {
     want = 'Paragraph';
   } else if (RegExp(r'write a dialogue|dialogue between').hasMatch(low)) {
     want = 'Dialogue';
+  } else if (RegExp(
+          r'write an application|write a (formal |complaint )?letter|application to the|letter to the')
+      .hasMatch(low)) {
+    want = 'Formal Letter';
   } else if (RegExp(r'write an? e-?mail|send an? e-?mail').hasMatch(low)) {
-    want = 'E-mail';
+    // SSC 2nd Q11-এ e-mail-ও Formal Letter slot (bm);
+    // অন্য pattern-এ E-mail chapter আলাদা থাকবে slot
+    // মিলিয়ে — chapter Formal Letter হলে এখানেই রাখা।
+    want = ch.contains('formal letter') ? 'Formal Letter' : 'E-mail';
+  } else if (RegExp(r'write a composition|composition on').hasMatch(low)) {
+    want = 'Composition';
   } else if (RegExp(r'graph|chart|diagram').hasMatch(low) &&
       RegExp(r'describ|interpret|analys').hasMatch(low)) {
     want = 'Graph/Chart';
-  } else if (RegExp(r'write (a |the )?summary|summarise|summarize').hasMatch(low)) {
+  } else if (RegExp(r'write (a |the )?summary|summarise|summarize')
+      .hasMatch(low)) {
     want = 'Summary';
   }
   if (want == null) return chapter;
@@ -1790,8 +1890,7 @@ EnglishPatternSlot? englishPatternSlotFor({
   required String chapter,
   String stem = '',
 }) {
-  final List<EnglishPatternSlot> slots =
-      englishPatternSlots(classNo, subject);
+  final List<EnglishPatternSlot> slots = englishPatternSlots(classNo, subject);
   if (slots.isEmpty) return null;
   final String stemChapter = englishWritingChapterForStem(chapter, stem);
   if (stemChapter != chapter) {
@@ -1829,7 +1928,7 @@ EnglishPatternSlot? englishPatternSlotFor({
     for (final EnglishPatternSlot s in slots) {
       if (stdLabel == s.label.toLowerCase() ||
           s.keywords.any((String k) =>
-              RegExp('(^|[^a-z])${RegExp.escape(k)}([^a-z]|\$)')
+              RegExp('(^|[^a-z])${RegExp.escape(k)}s?([^a-z]|\$)')
                   .hasMatch(stdLabel))) {
         return s;
       }
@@ -1841,8 +1940,7 @@ EnglishPatternSlot? englishPatternSlotFor({
       if (s.q.toLowerCase() == std.group(1)) return s;
     }
   }
-  String norm(String x) =>
-      x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  String norm(String x) => x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
   final String chNorm = norm(chapter);
   EnglishPatternSlot? best;
   int bestLen = 0;
@@ -1892,9 +1990,15 @@ String normalizeEnglishStem(String stem,
   final String sub = subject.toLowerCase();
   if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;
   String s = stem.trim();
-  s = s.replaceFirst(RegExp(r'^\s*(?:\[)?Special Model Test \d+[^\].\n]*[\].]\s*', caseSensitive: false), '');
+  s = s.replaceFirst(
+      RegExp(r'^\s*(?:\[)?Special Model Test \d+[^\].\n]*[\].]\s*',
+          caseSensitive: false),
+      '');
   // Gap whole-item: trailing 'Gap (a) —' label নয়।
-  s = s.replaceAll(RegExp(r'\n+\s*Gap\s*\([a-e]\)\s*[—-]\s*$', caseSensitive: false), '').trim();
+  s = s
+      .replaceAll(
+          RegExp(r'\n+\s*Gap\s*\([a-e]\)\s*[—-]\s*$', caseSensitive: false), '')
+      .trim();
   final String ch = chapter.toLowerCase();
   // OCR-এ ভাঙা marks token instruction-এর শেষে থাকলে বাদ
   // ('1x85', 'TxSe5', '05x10-5', '0.510»') — আসল
@@ -1908,6 +2012,337 @@ String normalizeEnglishStem(String stem,
     s = headLines.join('\n');
   }
   final String low = s.toLowerCase();
+  // Punctuation (SSC English 2nd Q9, akter 2026-12-27-bk):
+  // board format 0.5x10=5, পুরো text এক item। Source নম্বর/
+  // marks/board stem-এ নয়, marks 5 heading-এ একবার ডানদিকে,
+  // board+year ডানদিকে একবার। Merged Q8/Part B leak কাটা।
+  final RegExpMatch? punctAnchor = RegExp(
+          r'(?:use (?:capitals?|capital letters?) and punctuation marks where necessary in the following text|use punctuation (?:marks )?and capital letters where necessary in the following text|use punctuation marks where necessary in the following text)[^\n]*',
+          caseSensitive: false)
+      .firstMatch(s);
+  if ((ch.contains('punctuation') || punctAnchor != null) &&
+      punctAnchor != null &&
+      !ch.contains('question no 12')) {
+    String body = s.substring(punctAnchor.end).trim();
+    body = body
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:[:\-–—]\s*)?(?:\(?\s*(?:0\.5\s*[x×]\s*10|1\s*[x×]\s*5)\s*(?:=\s*5)?\s*\)?\s*)?(?:\[[^\]]*(?:Board|বোর্ড)[^\]]*\]\s*)?',
+                caseSensitive: false),
+            '')
+        .trim();
+    final RegExpMatch? leak = RegExp(
+            r'(?:^|\n|\s+)(?:part\s*[bc]\b|write (?:a|an|the) (?:paragraph|composition|letter|application|e-?mail)|suppose,? you are)',
+            caseSensitive: false)
+        .firstMatch(body);
+    if (leak != null && leak.start > 0) {
+      body = body.substring(0, leak.start).trim();
+    }
+    body = body.replaceAll(RegExp(r"^[\s‘’'\u0022“”]+"), '').trim();
+    if (body.isNotEmpty) {
+      return 'Use capitals and punctuation marks where necessary in the following text:\n$body';
+    }
+  }
+  // Connectors (SSC English 2nd Q8, akter 2026-12-27-bj):
+  // board format 1x5=5, (a)-(e) gap passage। Source নম্বর/
+  // marks/board stem-এ নয়, marks 5 heading-এ একবার ডানদিকে,
+  // board+year ডানদিকে একবার। Merged Q7/Q9 leak দুই দিকেই কাটা।
+  final RegExpMatch? connAnchor = RegExp(
+          r'(?:complete the (?:following )?(?:passage|text) (?:using|with) (?:suitable |appropriate )?(?:sentence )?connectors?(?=\s*[.:]|\s+1\s*[x×]|\s*\n)|fill in the (?:gaps|blanks) with (?:suitable |appropriate )?connectors?(?=\s*[.:]|\s+1\s*[x×]|\s*\n)|use (?:appropriate |suitable )?(?:sentence )?connectors?[^\n]*?(?=\s*[.:]|\s+1\s*[x×]))[^\n]*',
+          caseSensitive: false)
+      .firstMatch(s);
+  if ((ch.contains('connector') ||
+          (connAnchor != null &&
+              !ch.contains('preposition') &&
+              !ch.contains('suffix') &&
+              !ch.contains('tag') &&
+              !ch.contains('changing') &&
+              !ch.contains('punctuation'))) &&
+      connAnchor != null) {
+    String body = s.substring(connAnchor.end).trim();
+    body = body
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:[:\-–—]\s*)?(?:\(?\s*(?:1\s*[x×]\s*5|0\.5\s*[x×]\s*10)\s*(?:=\s*5)?\s*\)?\s*)?(?:\[[^\]]*(?:Board|বোর্ড)[^\]]*\]\s*)?',
+                caseSensitive: false),
+            '')
+        .trim();
+    final RegExpMatch? leak = RegExp(
+            r'(?:^|\n|\s+\d+\s*[.)]\s*)(?:\d+\s*[.)]\s*)?(?:fill in the (?:gaps|blanks) with (?:appropriate|suitable) prepositions|complete the (?:text|passage) adding suffixes|rewrite the (?:following )?(?:text|passage)[^\n]*(?:capital|punctuat)|punctuate the following|correct the following[^\n]*punctuat|use capital letters|write (?:a|an|the) (?:paragraph|composition|letter|application|e-?mail)|part\s*[bc]\b)',
+            caseSensitive: false)
+        .firstMatch(body);
+    if (leak != null && leak.start > 0) {
+      body = body.substring(0, leak.start).trim();
+    }
+    if (body.contains('(a)')) {
+      return 'Complete the passage using suitable connectors.\n$body';
+    }
+  }
+  // Prepositions (SSC English 2nd Q7, akter 2026-12-27-bi):
+  // board format 1x5=5, (a)-(e) gap passage। Source নম্বর/
+  // marks/board stem-এ নয়, marks 5 heading-এ একবার ডানদিকে,
+  // board+year ডানদিকে একবার। Merged Q6/Q8 leak দুই দিকেই কাটা।
+  final RegExpMatch? prepAnchor = RegExp(
+          r'(?:fill in the (?:gaps|blanks) with (?:appropriate|suitable) prepositions(?=\s*[.:]|\s+1\s*[x×])|complete the (?:text|passage) with (?:appropriate|suitable) prepositions(?=\s*[.:]|\s+1\s*[x×]))[^\n]*',
+          caseSensitive: false)
+      .firstMatch(s);
+  if ((ch.contains('preposition') ||
+          (prepAnchor != null &&
+              !ch.contains('suffix') &&
+              !ch.contains('tag') &&
+              !ch.contains('changing') &&
+              !ch.contains('connector'))) &&
+      prepAnchor != null) {
+    String body = s.substring(prepAnchor.end).trim();
+    body = body
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:[:\-–—]\s*)?(?:\(?\s*(?:1\s*[x×]\s*5|0\.5\s*[x×]\s*10)\s*(?:=\s*5)?\s*\)?\s*)?(?:\[[^\]]*(?:Board|বোর্ড)[^\]]*\]\s*)?',
+                caseSensitive: false),
+            '')
+        .trim();
+    final RegExpMatch? leak = RegExp(
+            r'(?:^|\n)\s*(?:\d+\s*[.)]\s*)?(?:complete the (?:passage|text) (?:using|with) (?:suitable )?(?:connectors?|suffix|prefix)|use (?:appropriate )?(?:sentence )?connectors?|rewrite the following (?:text|passage)[^\n]*(?:capital|punctuat)|write (?:a|an|the) (?:paragraph|composition|letter|application|e-?mail)|part\s*[bc]\b)',
+            caseSensitive: false)
+        .firstMatch(body);
+    if (leak != null && leak.start > 0) {
+      body = body.substring(0, leak.start).trim();
+    }
+    if (body.contains('(a)')) {
+      return 'Fill in the gaps with appropriate prepositions.\n$body';
+    }
+  }
+  // Suffix/Prefix (SSC English 2nd Q6, akter 2026-12-27-bh):
+  // board format 0.5x10=5, (a)-(j) gap passage। Source নম্বর/
+  // marks/board stem-এ নয়, marks 5 heading-এ একবার ডানদিকে,
+  // board+year ডানদিকে একবার। Passage lead-in সহ হুবহু।
+  final RegExpMatch? suffixAnchor = RegExp(
+          r'complete the (?:text|passage) adding suffixes?,? prefixes? or (?:the )?both[^\n]*',
+          caseSensitive: false)
+      .firstMatch(s);
+  if ((ch.contains('suffix') || ch.contains('prefix') ||
+          (suffixAnchor != null &&
+              !ch.contains('tag') &&
+              !ch.contains('connector') &&
+              !ch.contains('changing'))) &&
+      suffixAnchor != null) {
+    String body = s.substring(suffixAnchor.end).trim();
+    // Instruction লাইনের শেষে marks/board থাকলে বাদ।
+    body = body
+        .replaceFirst(
+            RegExp(
+                r'^\s*(?:[:\-–—]\s*)?(?:\(?\s*0\.5\s*[x×]\s*10\s*(?:=\s*5)?\s*\)?\s*)?(?:\[[^\]]*(?:Board|বোর্ড)[^\]]*\]\s*)?',
+                caseSensitive: false),
+            '')
+        .trim();
+    final RegExpMatch? leak = RegExp(
+            r'(?:^|\n)\s*(?:\d+\s*[.)]\s*)?(?:complete the (?:passage|text) (?:using|with) (?:suitable )?(?:connectors?|prepositions?)|use (?:appropriate )?(?:sentence )?connectors?|make tag questions?|add tag questions?|rewrite the following (?:text|passage)[^\n]*(?:capital|punctuat)|write (?:a|an|the) (?:paragraph|composition|letter|application|e-?mail)|part\s*[bc]\b)',
+            caseSensitive: false)
+        .firstMatch(body);
+    if (leak != null && leak.start > 0) {
+      body = body.substring(0, leak.start).trim();
+    }
+    if (body.contains('(a)')) {
+      return 'Complete the text adding suffixes, prefixes or both with the root words given in the parentheses.\n$body';
+    }
+  }
+  // Tag Questions (SSC English 2nd Q5, akter 2026-12-27-bg):
+  // merged whole-paper stem-এ Tag instruction-এর আগের
+  // Q1-Q4 leak আর (e)-এর পরের Q6+ leak বাদ; source
+  // নম্বর/marks/board stem-এ নয়, marks 5 heading-এ
+  // একবার ডানদিকে, board+year ডানদিকে একবার। (a)-(e)
+  // বাক্য হুবহু, শুধু intro canonical।
+  final RegExpMatch? tagAnchor = RegExp(
+          r'(?:make|add)\s+tag\s+questions?\b[^\n]*',
+          caseSensitive: false)
+      .firstMatch(s);
+  if ((ch.contains('tag question') ||
+          (tagAnchor != null && !ch.contains('connector'))) &&
+      (tagAnchor != null || s.contains('(a)'))) {
+    final String afterAnchor =
+        tagAnchor == null ? s : s.substring(tagAnchor.end);
+    final RegExpMatch? aM = RegExp(r'\(a\)\s').firstMatch(afterAnchor);
+    if (aM != null) {
+      String body = afterAnchor.substring(aM.start).trim();
+      // পরের প্রশ্নের leak কাটা: Q6+ instruction লাইন।
+      final RegExpMatch? leak = RegExp(
+              r'(?:^|\n)\s*(?:\d+\s*[.)]\s*)?(?:complete the (?:passage|text) (?:using|with) (?:suitable )?(?:connectors?|prepositions?|suffix|prefix)|use (?:appropriate )?(?:sentence )?connectors?|add (?:suffix|prefix)|rewrite the following (?:text|passage)[^\n]*(?:capital|punctuat)|write (?:a|an|the) (?:paragraph|composition|letter|application|e-?mail))',
+              caseSensitive: false)
+          .firstMatch(body);
+      if (leak != null && leak.start > 0) {
+        body = body.substring(0, leak.start).trim();
+      }
+      // OCR label মেরামত ক্রম ধরে: (b)-(e) জায়গায়
+      // (4)/(©)/(6)/(@) থাকলে ঠিক label।
+      final List<String> labels = <String>['b', 'c', 'd', 'e'];
+      for (final String lab in labels) {
+        if (!body.contains('($lab)')) {
+          body = body.replaceFirstMapped(
+              RegExp(r'\s+\([4©6@0]\)\s'),
+              (Match mm) => '\n($lab) ');
+        }
+      }
+      final String lined = body.replaceAllMapped(
+          RegExp(r'\s+(\([b-e]\))\s'), (Match mm) => '\n${mm.group(1)} ');
+      return 'Make tag questions of the following sentences.\n$lined';
+    }
+  }
+  // Right Form of Verbs (SSC English 2nd Q3, akter
+  // 2026-12-27-be): Q1/Q2-এর মতোই source নম্বর, marks
+  // (0.5×10=5 / [5]) আর board+year stem-এ থাকবে না —
+  // marks 5 শুধু heading-এ একবার ডানদিকে, board+year
+  // ডানদিকে একবার (card/paper নিজে বসায়)। Top box আর
+  // (a) — (verb) gap passage হুবহু: শুধু box/gap শুরুর
+  // আগের intro অংশ পরিষ্কার হয়, passage-এ হাত নয়।
+  if (ch.contains('right form') ||
+      ch.contains('correct form of verb') ||
+      ((low.contains('right form of verb') ||
+              low.contains('correct form of verb')) &&
+          low.contains('(a)'))) {
+    int cutAt = -1;
+    for (final RegExp re in <RegExp>[
+      RegExp(r'(?:^|\n)\s*\|'),
+      RegExp(r'\[[^\[\]]*\|'),
+      RegExp(r'\bBox\s*:', caseSensitive: false),
+      RegExp(r'\(a\)\s*(?:—|–|-|_|\(|\s)'),
+    ]) {
+      final RegExpMatch? m = re.firstMatch(s);
+      if (m != null && (cutAt < 0 || m.start < cutAt)) cutAt = m.start;
+    }
+    if (cutAt > 0) {
+      String intro = s.substring(0, cutAt).trim();
+      final String rest = s.substring(cutAt).trim();
+      intro = intro
+          .replaceFirst(
+              RegExp(
+                  r'^\s*(?:q\.?\s*\d+\s*[·\-–—:]\s*)?(?:right forms? of verbs?|correct form of verbs?)\s*(?:\[\d+\])?\s*[-–—:.\n]*',
+                  caseSensitive: false),
+              '')
+          .replaceFirst(
+              RegExp(
+                  r'^\s*(?:marks?\s*:?\s*)?\(?\d{1,2}\)?\s*[.)\-–—:]?\s+(?=(?:read|fill|use|put|complete)\b)',
+                  caseSensitive: false),
+              '')
+          .replaceAll(
+              RegExp(
+                  r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+                  caseSensitive: false),
+              '')
+          .replaceAll(
+              RegExp(
+                  r'\s*[-–—,]?\s*[A-Za-z\u0980-\u09FF.]+\s+(?:Board|বোর্ড|বো\.?)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\b',
+                  caseSensitive: false),
+              '')
+          .replaceAll(
+              RegExp(
+                  r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?',
+                  caseSensitive: false),
+              '')
+          .replaceAll(RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$'), '')
+          .replaceAllMapped(
+              RegExp(r'([.!?])\s*\d+\s*$'), (Match m) => m.group(1)!)
+          // Marks/board মুছলে 'context.Health' জুড়ে যেত —
+          // বাক্যের ফাঁক ফিরিয়ে দেওয়া, নইলে split-এ
+          // passage-এর প্রথম বাক্য instruction-এ ঢুকত।
+          .replaceAllMapped(RegExp(r'([.!?])([A-Z])'),
+              (Match m) => '${m.group(1)} ${m.group(2)}')
+          .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+          .trim();
+      // Gap-এর আগে newline নয় — passage একটানা থাকবে;
+      // top box-এর আগে newline (টেবিল আলাদা লাইনে)।
+      final String sep = rest.startsWith('(a)') ? ' ' : '\n';
+      return intro.isEmpty ? rest : '$intro$sep$rest';
+    }
+    if (cutAt == 0) return s;
+  }
+  // Cloze with Clues (SSC English 2nd Q1, akter
+  // 2026-12-27-bc): instruction-এর আগে/পরে বসা source
+  // নম্বর, marks (0.5×10=5 / [5]) আর board+year stem-এ
+  // থাকবে না — marks 5 শুধু heading-এ একবার ডানদিকে,
+  // board+year ডানদিকে একবার (card/paper নিজে বসায়)।
+  // Clue box আর passage হুবহু: শুধু box শুরুর আগের
+  // intro অংশ পরিষ্কার হয়, box/passage-এ হাত নয়।
+  if ((ch.contains('cloze') && !ch.contains('without')) ||
+      (low.contains('words from the box') && low.contains('(a)'))) {
+    int boxAt = -1;
+    for (final RegExp re in <RegExp>[
+      RegExp(r'(?:^|\n)\s*\|'),
+      RegExp(r'\[[^\[\]]*\|'),
+      RegExp(r'\bBox\s*:', caseSensitive: false),
+    ]) {
+      final RegExpMatch? m = re.firstMatch(s);
+      if (m != null && (boxAt < 0 || m.start < boxAt)) boxAt = m.start;
+    }
+    if (boxAt > 0) {
+      String intro = s.substring(0, boxAt).trim();
+      final String rest = s.substring(boxAt).trim();
+      intro = intro
+          .replaceFirst(
+              RegExp(
+                  r'^\s*q\.?\s*\d+\s*[·\-–—:]\s*(?:cloze[^\n]*?|fill in the blanks with box)\s*(?:\[\d+\])?\s*[-–—:.\n]*',
+                  caseSensitive: false),
+              '')
+          .replaceFirst(
+              RegExp(
+                  r'^\s*(?:marks?\s*:?\s*)?\(?\d{1,2}\)?\s*[.)\-–—:]?\s+(?=fill\b)',
+                  caseSensitive: false),
+              '')
+          .replaceAll(
+              RegExp(
+                  r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+                  caseSensitive: false),
+              '')
+          .replaceAll(
+              RegExp(
+                  r'\s*[-–—,]?\s*[A-Za-z\u0980-\u09FF.]+\s+(?:Board|বোর্ড|বো\.?)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\b',
+                  caseSensitive: false),
+              '')
+          .replaceAll(
+              RegExp(
+                  r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?',
+                  caseSensitive: false),
+              '')
+          .replaceAll(RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$'), '')
+          .replaceAllMapped(
+              RegExp(r'([.!?])\s*\d+\s*$'), (Match m) => m.group(1)!)
+          .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+          .trim();
+      return <String>[if (intro.isNotEmpty) intro, rest].join('\n').trim();
+    }
+  }
+  // Changing Sentences (SSC English 2nd Q4, akter
+  // 2026-12-27-bf): source নম্বর/marks/board stem-এ নয়,
+  // marks 10 heading-এ একবার ডানদিকে, board+year ডানদিকে
+  // একবার। (a)-(j) বাক্য হুবহু, শুধু intro পরিষ্কার।
+  if (ch.contains('changing sentence') ||
+      ch.contains('transformation') ||
+      (low.contains('change the following sentences') && low.contains('(a)'))) {
+    final RegExpMatch? m =
+        RegExp(r'\(a\)\s').firstMatch(s);
+    if (m != null && m.start > 0) {
+      String intro = s.substring(0, m.start).trim();
+      final String rest = s.substring(m.start).trim();
+      intro = intro
+          .replaceFirst(
+              RegExp(r'^\s*(?:q\.?\s*\d+\s*[·\-–—:]\s*)?(?:changing sentences?|transformation[^\n]*?)\s*(?:\[\d+\])?\s*[-–—:.\n]*',
+                  caseSensitive: false), '')
+          .replaceFirst(
+              RegExp(r'^\s*(?:marks?\s*:?\s*)?\(?\d{1,2}\)?\s*[.)\-–—:]?\s+(?=change\b)',
+                  caseSensitive: false), '')
+          .replaceAll(RegExp(r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\s*[-–—,]?\s*[A-Za-z\u0980-\u09FF.]+\s+(?:Board|বোর্ড|বো\.?)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\b', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$'), '')
+          .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+          .trim();
+      if (intro.isEmpty) {
+        intro = 'Change the following sentences according to directions.';
+      }
+      final String lined = rest.replaceAllMapped(
+          RegExp(r'\s+(\([b-j]\))\s'), (Match mm) => '\n${mm.group(1)} ');
+      return '$intro\n$lined';
+    }
+  }
   // Matching (Q6, akter 2026-12-27-aw): instruction-এর
   // আগে/পরে বসা source নম্বর, marks (5 / 1×5=5 / [5]) আর
   // board+year stem-এ থাকবে না — marks শুধু heading-এ
@@ -1919,8 +2354,7 @@ String normalizeEnglishStem(String stem,
       (low.contains('match the parts') && low.contains('column'))) {
     int tableAt = -1;
     for (final RegExp re in <RegExp>[
-      RegExp(r'(?:^|\n)\s*columns?\s*[-–—:]?\s*[abc]\b',
-          caseSensitive: false),
+      RegExp(r'(?:^|\n)\s*columns?\s*[-–—:]?\s*[abc]\b', caseSensitive: false),
       RegExp(r'(?:^|\n)\s*\|'),
       RegExp(r'\scolumns?\s*[-–—:]?\s*a\b\s*[:\-–—]\s*(?=\()',
           caseSensitive: false),
@@ -1979,8 +2413,7 @@ String normalizeEnglishStem(String stem,
         final bool hasHeader = firstCells.any((String c) =>
             RegExp(r'^column[\s\-–—]*[abc]$', caseSensitive: false)
                 .hasMatch(c));
-        if (!hasHeader &&
-            (firstCells.length == 2 || firstCells.length == 3)) {
+        if (!hasHeader && (firstCells.length == 2 || firstCells.length == 3)) {
           final String header = firstCells.length == 3
               ? '| Column A | Column B | Column C |'
               : '| Column A | Column B |';
@@ -1988,8 +2421,8 @@ String normalizeEnglishStem(String stem,
               firstCells.length == 3 ? '|---|---|---|' : '|---|---|';
           final List<String> rest = <String>[
             for (int i = firstPipe; i < lines.length; i++)
-              if (!cellsOf(lines[i]).every(
-                  (String c) => RegExp(r'^:?-+:?$').hasMatch(c)))
+              if (!cellsOf(lines[i])
+                  .every((String c) => RegExp(r'^:?-+:?$').hasMatch(c)))
                 lines[i],
           ];
           table = <String>[
@@ -2021,8 +2454,7 @@ String normalizeEnglishStem(String stem,
       .hasMatch(headLow);
   if (storyStem ||
       (storyChapter &&
-          !RegExp(r'^\s*(?:\d+\s*[.)]\s*)?write a paragraph')
-              .hasMatch(low))) {
+          !RegExp(r'^\s*(?:\d+\s*[.)]\s*)?write a paragraph').hasMatch(low))) {
     // পরের section leak বাদ (Q11 Dialogue / Paragraph…)।
     s = s
         .split(RegExp(
@@ -2046,12 +2478,10 @@ String normalizeEnglishStem(String stem,
     // Instruction ছাড়া stem: '10. Once…' নম্বর, '[15] Once…',
     // '15 Once…' marks — আসল গল্পের লেখা থেকে শুরু।
     s = s
-        .replaceFirst(
-            RegExp(r'^\s*(?:q\.?\s*)?\d{1,2}[.)]\s+(?=[A-Z"“])'), '')
+        .replaceFirst(RegExp(r'^\s*(?:q\.?\s*)?\d{1,2}[.)]\s+(?=[A-Z"“])'), '')
         .replaceFirst(RegExp(r'^\s*[\[(]\s*\d{1,2}\s*[\])]\s*'), '')
         .replaceFirst(
-            RegExp(r'^\s*(?:marks?\s*:?\s*)?(?:7|10|15)\s+(?=[A-Z"“])'),
-            '');
+            RegExp(r'^\s*(?:marks?\s*:?\s*)?(?:7|10|15)\s+(?=[A-Z"“])'), '');
     final int cut = s.length > 420 ? 420 : s.length;
     String intro = s.substring(0, cut);
     final String rest = s.substring(cut);
@@ -2072,7 +2502,8 @@ String normalizeEnglishStem(String stem,
                 caseSensitive: false),
             '')
         .replaceAllMapped(
-            RegExp(r'\b(story|ending|title)\s+(?:marks?\s*:?\s*)?\d{1,2}\s*([.:])',
+            RegExp(
+                r'\b(story|ending|title)\s+(?:marks?\s*:?\s*)?\d{1,2}\s*([.:])',
                 caseSensitive: false),
             (Match m) => '${m.group(1)}${m.group(2)}')
         .replaceAllMapped(
@@ -2093,8 +2524,7 @@ String normalizeEnglishStem(String stem,
         : (rest.isEmpty || midWord ? '$intro$rest' : '$intro $rest');
     // শেষে আলাদা marks token: '…happy life. 15'।
     s = s
-        .replaceAllMapped(
-            RegExp(r'([.!?”"])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
+        .replaceAllMapped(RegExp(r'([.!?”"])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
             (Match m) => m.group(1)!)
         .trim();
     return s;
@@ -2108,7 +2538,8 @@ String normalizeEnglishStem(String stem,
     // আগে email prompt থাকলে dialogue অংশটুকুই নাও।
     final RegExpMatch? dm = RegExp(
             r'(?:^|\n)\s*(?:q\.?\s*\d+\s*[·\-–—:]?\s*)?(?:\d{1,2}\s*[.)]\s*)?(write a dialogue\b.*)',
-            caseSensitive: false, dotAll: true)
+            caseSensitive: false,
+            dotAll: true)
         .firstMatch(s);
     if (dm != null) s = dm.group(1)!.trim();
     // পরে leak: email/paragraph/story/part heading বাদ।
@@ -2140,15 +2571,104 @@ String normalizeEnglishStem(String stem,
                 caseSensitive: false),
             '')
         .replaceAll(RegExp(r'\s*[\[(]\s*\d{1,2}\s*[\])]\s*$'), '')
-        .replaceAllMapped(
-            RegExp(r'([.!?])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
+        .replaceAllMapped(RegExp(r'([.!?])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
             (Match m) => m.group(1)!)
         .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
         .trim();
     return s;
   }
+  // Application/Formal Letter/E-mail (Q11, 2026-12-27-bm):
+  // Part B/Q10 আগে, Q12 পরে leak বাদ; Q-label/marks/board
+  // bracket বাদ; prompt body হুবহু (class 10 ইত্যাদি অক্ষত)।
+  if (ch.contains('formal letter') || ch.contains('application')) {
+    String t = s;
+    final RegExpMatch? anchor = RegExp(
+            r'(suppose\b|imagine\b|on behalf\b|write an application\b|write a (?:formal |complaint )?letter\b|write an? e-?mail\b)',
+            caseSensitive: false)
+        .firstMatch(t);
+    if (anchor != null && anchor.start > 0) t = t.substring(anchor.start);
+    final RegExpMatch? leak = RegExp(
+            r'\n\s*(?:part\s*[bc]\b|\d{1,2}\s*[.)]\s*write a (?:composition|paragraph)\b|write a composition\b)',
+            caseSensitive: false)
+        .firstMatch(t);
+    if (leak != null) t = t.substring(0, leak.start);
+    t = t
+        .replaceAll(
+            RegExp(r'^\s*(?:q\.?\s*)?\d{1,2}\s*[.)·:-]\s*',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'^\s*marks?\s*:?\s*\d{1,2}\s*[-–—:]?\s*',
+            caseSensitive: false), '')
+        .replaceAll(
+            RegExp(
+                r'\s*[\[(][^\])]{0,60}?(?:board|বোর্ড|school|model)[^\])]{0,60}?[\])]\s*$',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'\s*[\[(]\s*\d{1,2}\s*[\])]\s*$'), '')
+        .replaceAllMapped(RegExp(r'([.!?])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
+            (Match m) => m.group(1)!)
+        .trim();
+    return t;
+  }
+  // Composition (Q12, 2026-12-27-bn): Part B/Q10/Q11 আগে leak বাদ;
+  // Q-label/marks/board bracket বাদ; topic/hints body হুবহু।
+  if (ch.contains('composition')) {
+    String t = s;
+    final RegExpMatch? anchor = RegExp(
+            r'write\s+a\s+(?:short\s+)?composition\b',
+            caseSensitive: false)
+        .firstMatch(t);
+    if (anchor != null && anchor.start > 0) t = t.substring(anchor.start);
+    t = t
+        .replaceAll(
+            RegExp(r'^\s*(?:q\.?\s*)?\d{1,2}\s*[.)·:-]\s*',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'^\s*marks?\s*:?\s*\d{1,2}\s*[-–—:]?\s*',
+            caseSensitive: false), '')
+        .replaceAll(
+            RegExp(
+                r'\s*[\[(][^\])]{0,60}?(?:board|বোর্ড|school|model)[^\])]{0,60}?[\])]\s*$',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'\s*[\[(]\s*\d{1,2}\s*[\])]\s*$'), '')
+        .replaceAllMapped(RegExp(r'([.!?])\s*(?:marks?\s*:?\s*)?\d{1,2}\s*$'),
+            (Match m) => m.group(1)!)
+        .trim();
+    return t;
+  }
   // Paragraph sub-questions বাদ।
   if (ch.contains('paragraph') || low.contains('write a paragraph')) {
+    // Q10 Paragraph (2026-12-27-bl): dirty stem থেকেও শুধু
+    // title-only canonical — source নম্বর/Q10 label/marks/
+    // board/Part B prefix আর Q11/Q12 leak বাদ, title-এর
+    // ভেতরের সংখ্যা (1971) অক্ষত।
+    final RegExpMatch? anchor = RegExp(
+            r'write\s+a\s+paragraph\s+(?:on|about)\s+(\x27[^\x27\n]+\x27|\x22[^\x22\n]+\x22|[^\n:.]+)',
+            caseSensitive: false)
+        .firstMatch(s);
+    if (anchor != null &&
+        !RegExp(r'(?:answering|answers?)\b[^:\n]*questions?',
+                caseSensitive: false)
+            .hasMatch(s.substring(0, anchor.start))) {
+      String topic = anchor.group(1)!.trim();
+      topic = topic
+          .replaceAll(
+              RegExp(
+                  r'\s*[\[(][^\])]*?(?:board|বোর্ড)[^\])]*?[\])]\s*$',
+                  caseSensitive: false),
+              '')
+          .replaceAll(RegExp(r'\s+(?:marks?\s*:?\s*)?\d{1,2}\s*$'), '')
+          .replaceAll(RegExp(r'[.\s]+$'), '')
+          .trim();
+      topic = topic
+          .split(RegExp(
+              r'\s+(?:based on|on the basis of|by answering|by answers|in the light of|with the help of)\b',
+              caseSensitive: false))
+          .first
+          .trim();
+      if (topic.isNotEmpty) return 'Write a paragraph on $topic.';
+    }
     // 'Answer the following questions to write a paragraph
     // on X' / 'By answering …, write a paragraph on X' —
     // শুধু main প্রশ্নটাই থাকবে, topic হুবহু।
@@ -2156,8 +2676,7 @@ String normalizeEnglishStem(String stem,
             r'(?:answering|answers?)\b[^:\n]*?\bquestions?\b[^:\n]*?\bwrite\s+a\s+paragraph\s+(?:on|about)\s+([^:\n]+)',
             caseSensitive: false)
         .firstMatch(s);
-    if (writeAfter != null &&
-        !low.startsWith('write a paragraph')) {
+    if (writeAfter != null && !low.startsWith('write a paragraph')) {
       final String topic = writeAfter
           .group(1)!
           .split(RegExp(r'\.\s+\(?[a-j]\)\s'))
@@ -2200,22 +2719,20 @@ String normalizeEnglishStem(String stem,
           low.contains('sentences are jumbled')) &&
       !low.contains('following words')) {
     // পরের section leak বাদ: Part B/Writing/Paragraph/Q10+
-    s = s.split(RegExp(
+    s = s
+        .split(RegExp(
             r'\n\s*(?:part\s*b\b|writing test|write a paragraph|q\.?\s*1[01]\b|completing story|dialogue\b)',
             caseSensitive: false))
         .first
         .trim();
     // প্রথম item (a)/(i)/a. থেকে intro আলাদা — শুধু
     // intro পরিষ্কার হয়, item বাক্যে হাত নয়।
-    final RegExpMatch? firstItem = RegExp(
-            r'(?:^|\s)(\((?:a|i)\)|a[.)])\s',
-            caseSensitive: false)
-        .firstMatch(s);
+    final RegExpMatch? firstItem =
+        RegExp(r'(?:^|\s)(\((?:a|i)\)|a[.)])\s', caseSensitive: false)
+            .firstMatch(s);
     String intro =
         (firstItem == null ? s : s.substring(0, firstItem.start)).trim();
-    String items = firstItem == null
-        ? ''
-        : s.substring(firstItem.start).trim();
+    String items = firstItem == null ? '' : s.substring(firstItem.start).trim();
     intro = intro
         .replaceFirst(
             RegExp(
@@ -2254,8 +2771,7 @@ String normalizeEnglishStem(String stem,
             r'([^\n])\s*(?=\((?:[a-lA-L]|x|ix|viii|vii|vi|iv|v|iii|ii|i)\)\s)'),
         (Match m) => '${m.group(1)}\n');
     // 'a. … b. …' / 'a) … b) …' রূপ।
-    items = items.replaceAllMapped(
-        RegExp(r'([^\n])\s+(?=[b-l][.)]\s+[A-Z])'),
+    items = items.replaceAllMapped(RegExp(r'([^\n])\s+(?=[b-l][.)]\s+[A-Z])'),
         (Match m) => '${m.group(1)}\n');
     return <String>[if (intro.isNotEmpty) intro, if (items.isNotEmpty) items]
         .join('\n')
@@ -2356,8 +2872,7 @@ String resolveEnglishTopicChapter(
   if (exact != null && RegExp(r'\(Q\d+\)$').hasMatch(want)) {
     return exact;
   }
-  if (prefix != null &&
-      prefix.trim().toLowerCase() != want.toLowerCase()) {
+  if (prefix != null && prefix.trim().toLowerCase() != want.toLowerCase()) {
     return prefix;
   }
   if (exact != null) return exact;
@@ -2374,10 +2889,17 @@ String resolveEnglishTopicChapter(
     ...topic.keywords.map(norm),
     if (wantNorm.contains('matching')) ...<String>['matching', 'q6'],
     if (wantNorm.contains('rearrang')) ...<String>['rearrang', 'q7'],
-    if (wantNorm.contains('cloze') && wantNorm.contains('without'))
-      ...<String>['clozewithout', 'gapfillingwithout', 'withoutclues'],
-    if (wantNorm.contains('cloze') && !wantNorm.contains('without'))
-      ...<String>['clozewith', 'gapfillingwith', 'withclues'],
+    if (wantNorm.contains('cloze') && wantNorm.contains('without')) ...<String>[
+      'clozewithout',
+      'gapfillingwithout',
+      'withoutclues'
+    ],
+    if (wantNorm.contains('cloze') &&
+        !wantNorm.contains('without')) ...<String>[
+      'clozewith',
+      'gapfillingwith',
+      'withclues'
+    ],
     if (wantNorm.contains('poem')) ...<String>['poems', 'q8'],
     // শুধু SSC 'Stories' topic-ই Q9 alias পাবে —
     // 'Completing Story' (HSC Q8) যেন Q9 E-mail-এ না যায়
@@ -2385,8 +2907,11 @@ String resolveEnglishTopicChapter(
     if (wantNorm == 'stories') ...<String>['stories', 'q9'],
     if (wantNorm.contains('dialogue')) ...<String>['dialogue', 'q11'],
     if (wantNorm.contains('stories')) ...<String>['stories', 'storyquestions'],
-    if (wantNorm.contains('completing') && wantNorm.contains('story'))
-      ...<String>['completingastory', 'completingstory'],
+    if (wantNorm.contains('completing') &&
+        wantNorm.contains('story')) ...<String>[
+      'completingastory',
+      'completingstory'
+    ],
   ].where((String a) => a.length >= 2).toList();
   String? aliasHit;
   for (final String ch in availableChapters) {
@@ -2513,11 +3038,10 @@ String resolveEnglishTopicChapter(
   }
   // Generic হলেও আসল detail code-এ থাকবে, যাতে screenshot
   // দেখেই কারণ বোঝা যায় (শুধু PERR নয়)।
-  final String detail = msg
-      .replaceAll(RegExp(r'[^A-Za-z0-9:_./-]'), '')
-      .trim();
-  final String suffix =
-      detail.isEmpty ? '' : '-${detail.length > 40 ? detail.substring(0, 40) : detail}';
+  final String detail = msg.replaceAll(RegExp(r'[^A-Za-z0-9:_./-]'), '').trim();
+  final String suffix = detail.isEmpty
+      ? ''
+      : '-${detail.length > 40 ? detail.substring(0, 40) : detail}';
   return (
     'PERR$suffix',
     'Passage load হয়নি (PERR$suffix) — আবার চেষ্টা করো; বারবার হলে code-টা জানাও।',

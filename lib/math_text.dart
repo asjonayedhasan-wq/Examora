@@ -199,21 +199,17 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
   // and C" heading নয় (colon/item নেই বলে মিলবে না)।
   final String flat = text
       .replaceAllMapped(
-          RegExp(
-              r'\s+(columns?\s*[-–—:]?\s*[abc123]\b\s*[:\-–—]\s*(?=\())',
+          RegExp(r'\s+(columns?\s*[-–—:]?\s*[abc123]\b\s*[:\-–—]\s*(?=\())',
               caseSensitive: false),
           (Match m) => '\n${m.group(1)}')
       .replaceAllMapped(
-          RegExp(
-              r'\s+(columns?\s+[-–—:]?\s*[abc]\b\s+(?=\((?:a|i)\)))',
+          RegExp(r'\s+(columns?\s+[-–—:]?\s*[abc]\b\s+(?=\((?:a|i)\)))',
               caseSensitive: false),
           (Match m) => '\n${m.group(1)}');
   final List<String> rawLines = <String>[];
-  final RegExp flatMarkerRe =
-      RegExp(r'\((?:[a-e]|i{1,3}|iv|v)\)\s');
+  final RegExp flatMarkerRe = RegExp(r'\((?:[a-e]|i{1,3}|iv|v)\)\s');
   for (final String rawLine in flat.split('\n')) {
-    final List<RegExpMatch> ms =
-        flatMarkerRe.allMatches(rawLine).toList();
+    final List<RegExpMatch> ms = flatMarkerRe.allMatches(rawLine).toList();
     if (ms.length < 2) {
       rawLines.add(rawLine);
       continue;
@@ -239,10 +235,9 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     final String line = raw.trim();
     if (line.isEmpty) continue;
     if (multiHeadingRe.hasMatch(line)) {
-      for (final RegExpMatch m in RegExp(
-              r'columns?\s*[-–—:]?\s*([abc123])\b',
-              caseSensitive: false)
-          .allMatches(line)) {
+      for (final RegExpMatch m
+          in RegExp(r'columns?\s*[-–—:]?\s*([abc123])\b', caseSensitive: false)
+              .allMatches(line)) {
         final int idx = headingIndex(m.group(1)!);
         lines.add('Column ${'ABC'[idx]}:');
         if (!headers.contains('Column ${'ABC'[idx]}')) {
@@ -291,8 +286,8 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     // Sample/board রূপ: heading পরপর, তারপর row ধরে cell।
     List<String> cells = lines.sublist(firstHeading + hCount);
     // পরের প্রশ্ন শুরু হলে টেবিল সেখানেই শেষ।
-    final int tailAt = cells.indexWhere((String e) =>
-        nextQuestionRe.hasMatch(e) && !itemRe.hasMatch(e));
+    final int tailAt = cells.indexWhere(
+        (String e) => nextQuestionRe.hasMatch(e) && !itemRe.hasMatch(e));
     if (tailAt >= 0) cells = cells.sublist(0, tailAt);
     // Cell-এর লেখা পরের লাইনে গড়ালে (label ছাড়া
     // continuation) আগের cell-এর সঙ্গেই থাকবে — আলাদা
@@ -322,8 +317,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     // পাশাপাশি row এক লাইনে থাকলে marker ধরে ভাঙা।
     if (cells.length < hCount * 3) {
       final List<String> split = <String>[];
-      final RegExp markerRe =
-          RegExp(r'(\((?:[a-e]|i{1,3}|iv|v)\))\s*');
+      final RegExp markerRe = RegExp(r'(\((?:[a-e]|i{1,3}|iv|v)\))\s*');
       for (final String cell in cells) {
         final List<RegExpMatch> ms = markerRe.allMatches(cell).toList();
         if (ms.length < 2) {
@@ -408,10 +402,8 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       c.add('');
     }
   }
-  return MatchingColumns(intro.join('\n').trim(), columns,
-      headers: headers);
+  return MatchingColumns(intro.join('\n').trim(), columns, headers: headers);
 }
-
 
 /// Substitution Table / Matching / Information Transfer-এর
 /// pipe টেবিল (akter, 2026-12-26): stem-এ
@@ -421,8 +413,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
 /// আগে এগুলো একটানা লাইনে ভেঙে যেত। Paper height মাপও
 /// এই parser ব্যবহার করে।
 class PipeTable {
-  const PipeTable(this.before, this.rows, this.after,
-      {this.header = false});
+  const PipeTable(this.before, this.rows, this.after, {this.header = false});
   final String before;
   final List<List<String>> rows;
   final String after;
@@ -564,8 +555,8 @@ PipeTable? parsePipeTable(String text) {
     }
     final List<int> keep = <int>[
       for (int c = 0; c < maxW; c++)
-        if (rows.any((List<String> r) =>
-            c < r.length && r[c].trim().isNotEmpty))
+        if (rows
+            .any((List<String> r) => c < r.length && r[c].trim().isNotEmpty))
           c,
     ];
     if (keep.length >= 2 && keep.length < maxW) {
@@ -618,8 +609,7 @@ PipeTable? parsePipeTable(String text) {
   ];
   // এক লাইনে প্রতি cell-এ / দিয়ে কলামের সব item
   // (Substitution Table-এর database রূপ)।
-  if (rows.length == 1 &&
-      rows.first.every((String c) => c.contains(' / '))) {
+  if (rows.length == 1 && rows.first.every((String c) => c.contains(' / '))) {
     final List<List<String>> columns = <List<String>>[
       for (final String c in rows.first)
         c
@@ -665,8 +655,8 @@ PipeTable? parsePipeTable(String text) {
     }
     // Duplicate row বাদ শুধু No./Information টেবিলে —
     // Matching/Substitution-এ বৈধ repeat row থাকতে পারে।
-    final bool infoTable = rows.first
-        .any((String c) => c.toLowerCase().contains('information'));
+    final bool infoTable =
+        rows.first.any((String c) => c.toLowerCase().contains('information'));
     if (infoTable) {
       final Set<String> seenRows = <String>{};
       rows = <List<String>>[
@@ -683,13 +673,17 @@ PipeTable? parsePipeTable(String text) {
   final bool header = hadSeparator ||
       rows.first.every((String c) =>
           RegExp(r'^(column|part)[\s\-–—]*[abc]?$', caseSensitive: false)
-                  .hasMatch(c) ||
-              c.toLowerCase().contains('information') ||
-              c.toLowerCase() == 'topic');
+              .hasMatch(c) ||
+          c.toLowerCase().contains('information') ||
+          c.toLowerCase() == 'topic');
   return PipeTable(
     lines.sublist(0, start).join('\n').trim(),
     rows,
-    lines.sublist(end + 1).where((String l) => !RegExp(r'^[|\s]*$').hasMatch(l.trim())).join('\n').trim(),
+    lines
+        .sublist(end + 1)
+        .where((String l) => !RegExp(r'^[|\s]*$').hasMatch(l.trim()))
+        .join('\n')
+        .trim(),
     header: header,
   );
 }
@@ -711,13 +705,18 @@ const double clozeTableCellHPadding = 6;
 const double clozeTableCellVPadding = 5;
 const double clozeTableVerticalMargin = 6;
 
-int clozeTableColumns(double width) =>
-    width >= 700 ? 6 : width >= 480 ? 4 : 3;
+int clozeTableColumns(double width) => width >= 700
+    ? 6
+    : width >= 480
+        ? 4
+        : 3;
 
 final Map<int, ClozeBox?> _clozeCache = <int, ClozeBox?>{};
 
 ClozeBox? parseClozeBox(String text) {
-  if (!text.contains('[') && !text.toLowerCase().contains('box:')) {
+  if (!text.contains('[') &&
+      !text.contains('|') &&
+      !text.toLowerCase().contains('box:')) {
     return null;
   }
   final int key = Object.hash(text.length, text.hashCode);
@@ -735,6 +734,109 @@ bool _clozeWordsOk(List<String> words) =>
         w.isNotEmpty && w.length <= 32 && !w.contains('—') && !w.contains('('));
 
 ClozeBox? _parseClozeBoxUncached(String text) {
+  // Pipe-row clue box (2026-12-27-bc): board-এর আসল রূপ
+  // '| of | out | ... |' এক সারিতে ৯/১০ শব্দ, বা ২ সারিতে
+  // ৫+৫। আগে parsePipeTable ৭ কলামের বেশি/এক সারি নিত না
+  // বলে box flatten হয়ে যেত। কড়া শর্ত: intro-তে box/clues,
+  // প্রতি cell ছোট শব্দ, পরে (a) — gap-ওয়ালা passage —
+  // Substitution/Matching/Information টেবিল এতে ধরা পড়বে না।
+  {
+    final List<String> lines = text.split('\n');
+    int start = -1;
+    for (int i = 0; i < lines.length; i++) {
+      if (lines[i].trim().startsWith('|') && lines[i].contains('|')) {
+        start = i;
+        break;
+      }
+    }
+    if (start >= 0) {
+      final String before = lines.sublist(0, start).join('\n').trim();
+      final String beforeLow = before.toLowerCase();
+      // Paper/Practice-এ instruction heading-এ গেলে main
+      // সরাসরি clue box দিয়ে শুরু হয় (before ফাঁকা)।
+      // Q3 Right Form-এর top verb box (2026-12-27-be):
+      // intro-তে box/clue না থাকলেও verb/gap নির্দেশ
+      // থাকলে box টেবিলই হবে, flatten নয়। Substitution/
+      // Matching intro-তে এই শব্দ নেই, cell-ও লম্বা।
+      if (before.isEmpty ||
+          beforeLow.contains('box') ||
+          beforeLow.contains('clue') ||
+          beforeLow.contains('verb') ||
+          beforeLow.contains('fill in the gap')) {
+        final List<String> words = <String>[];
+        int end = start;
+        bool ok = true;
+        for (int i = start; i < lines.length && i < start + 3; i++) {
+          final String t = lines[i].trim();
+          if (!t.startsWith('|')) break;
+          end = i;
+          String row = t;
+          if (row.startsWith('|')) row = row.substring(1);
+          if (row.endsWith('|')) row = row.substring(0, row.length - 1);
+          final List<String> cells =
+              row.split('|').map((String e) => e.trim()).toList();
+          if (cells.length < 3 ||
+              cells.any((String c) =>
+                  c.isEmpty ||
+                  c.length > 24 ||
+                  c.split(RegExp(r'\s+')).length > 3 ||
+                  RegExp(r'^:?-+:?$').hasMatch(c))) {
+            ok = false;
+            break;
+          }
+          words.addAll(cells);
+        }
+        final String after = lines.sublist(end + 1).join('\n').trim();
+        if (ok &&
+            !after.startsWith('|') &&
+            _clozeWordsOk(words) &&
+            after.contains('(a)')) {
+          return ClozeBox(before, words, after);
+        }
+      }
+    }
+    // Bracket-row রূপ: '[added brought later origin When'
+    // পরের লাইনে '[seeds chocolate tree vanilla produce]'
+    // (পুরোনো garbled import) — প্রতি লাইন এক সারি শব্দ।
+    int bStart = -1;
+    for (int i = 0; i < lines.length; i++) {
+      if (lines[i].trim().startsWith('[')) {
+        bStart = i;
+        break;
+      }
+    }
+    if (bStart >= 0) {
+      final String before = lines.sublist(0, bStart).join('\n').trim();
+      final String beforeLow = before.toLowerCase();
+      // Q3 Right Form-এর top verb box (2026-12-27-be):
+      // intro-তে box/clue না থাকলেও verb/gap নির্দেশ
+      // থাকলে box টেবিলই হবে, flatten নয়। Substitution/
+      // Matching intro-তে এই শব্দ নেই, cell-ও লম্বা।
+      if (before.isEmpty ||
+          beforeLow.contains('box') ||
+          beforeLow.contains('clue') ||
+          beforeLow.contains('verb') ||
+          beforeLow.contains('fill in the gap')) {
+        final List<String> words = <String>[];
+        int end = bStart;
+        for (int i = bStart; i < lines.length && i < bStart + 3; i++) {
+          final String t = lines[i].trim();
+          if (!t.startsWith('[')) break;
+          end = i;
+          words.addAll(t
+              .replaceAll('[', ' ')
+              .replaceAll(']', ' ')
+              .split(RegExp(r'[\s,]+'))
+              .map((String e) => e.trim())
+              .where((String e) => e.isNotEmpty));
+        }
+        final String after = lines.sublist(end + 1).join('\n').trim();
+        if (_clozeWordsOk(words) && after.contains('(a)')) {
+          return ClozeBox(before, words, after);
+        }
+      }
+    }
+  }
   // [word | word | ...] রূপ।
   final RegExpMatch? pipe =
       RegExp(r'\[([^\[\]]*\|[^\[\]]*)\]').firstMatch(text);
@@ -909,10 +1011,13 @@ class MathText extends StatelessWidget {
       );
     }
 
-
     // Substitution/Matching pipe টেবিল: আসল কলামে।
     if (maxLines == null && !answerSteps) {
-      final PipeTable? pipeTable = parsePipeTable(displayText);
+      // Clue box আগে: ২×৫ pipe box generic টেবিলে গেলে
+      // cell বাঁয়ে চেপে board রূপ হারাত (2026-12-27-bc)।
+      final PipeTable? pipeTable = parseClozeBox(displayText) == null
+          ? parsePipeTable(displayText)
+          : null;
       if (pipeTable != null) {
         final ColorScheme scheme = Theme.of(context).colorScheme;
         final TextStyle cellStyle = mathTextEffectiveStyle(context,
@@ -920,8 +1025,7 @@ class MathText extends StatelessWidget {
         final int cols = pipeTable.rows.first.length;
         // সব কলামই grid-এ (৩/৪/৫…), flex cap-সহ যাতে
         // টেবিল width-এর ভেতরে fit করে।
-        final Map<int, TableColumnWidth> widths =
-            <int, TableColumnWidth>{
+        final Map<int, TableColumnWidth> widths = <int, TableColumnWidth>{
           for (int c = 0; c < cols; c++)
             c: FlexColumnWidth(pipeTableColumnFlex(pipeTable.rows, c)),
         };
@@ -944,8 +1048,7 @@ class MathText extends StatelessWidget {
                   for (int r = 0; r < pipeTable.rows.length; r++)
                     TableRow(
                       decoration: pipeTable.header && r == 0
-                          ? BoxDecoration(
-                              color: scheme.surfaceContainerHighest)
+                          ? BoxDecoration(color: scheme.surfaceContainerHighest)
                           : null,
                       children: <Widget>[
                         for (int c = 0; c < cols; c++)
@@ -998,10 +1101,8 @@ class MathText extends StatelessWidget {
                   margin: const EdgeInsets.symmetric(
                       vertical: clozeTableVerticalMargin),
                   child: Table(
-                    border: TableBorder.all(
-                        color: scheme.outline, width: 1.1),
-                    defaultVerticalAlignment:
-                        TableCellVerticalAlignment.middle,
+                    border: TableBorder.all(color: scheme.outline, width: 1.1),
+                    defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                     children: <TableRow>[
                       for (int r = 0; r < rows; r++)
                         TableRow(children: <Widget>[
@@ -1068,11 +1169,15 @@ class MathText extends StatelessWidget {
                 defaultVerticalAlignment: TableCellVerticalAlignment.top,
                 children: <TableRow>[
                   TableRow(
-                      decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest),
+                      decoration:
+                          BoxDecoration(color: scheme.surfaceContainerHighest),
                       children: <Widget>[
                         for (int c = 0; c < matching.columns.length; c++)
-                          cell(c < matching.headers.length ? matching.headers[c] : 'Column ${'ABC'[c]}', header: true),
+                          cell(
+                              c < matching.headers.length
+                                  ? matching.headers[c]
+                                  : 'Column ${'ABC'[c]}',
+                              header: true),
                       ]),
                   for (int r = 0; r < matching.columns.first.length; r++)
                     TableRow(children: <Widget>[
@@ -1297,6 +1402,23 @@ String _formatRearrangeItems(String text) {
     if (run.length > best.length) best = run;
   }
   if (best.length < 4) return text;
+  // Gap passage (Q1 clue / Q3 right form, 2026-12-27-be):
+  // '(a) — (be) happy. He (b) — (can) work…' rearranging
+  // item নয় — প্রতি gap-এ লাইন ভাঙলে board passage-এর
+  // একটানা রূপ নষ্ট হয়। Marker-এর পরে dash/underscore
+  // বা (verb) থাকলে gap-ই, passage হুবহু থাকবে।
+  int gapLike = 0;
+  for (final RegExpMatch m in best) {
+    final String after = text.substring(m.end).trimLeft();
+    if (after.startsWith('—') ||
+        after.startsWith('–') ||
+        after.startsWith('___') ||
+        RegExp(r'^\([A-Za-z][^)]{0,24}\)').hasMatch(after) ||
+        RegExp(r'^-\s').hasMatch(after)) {
+      gapLike++;
+    }
+  }
+  if (gapLike >= 2) return text;
   final StringBuffer buffer = StringBuffer();
   int cursor = 0;
   for (final RegExpMatch m in best) {
@@ -1355,7 +1477,7 @@ class QuestionInstruction {
 }
 
 final RegExp _instructionStartRe = RegExp(
-    r'^(read the following|fill in the (blanks|gaps)|fill in each blank|rearrange|re-arrange|put the following parts|complete the|answer the following|choose the correct|rewrite|change the following|make sentences|use the following|write (a|an|the) following|write (a suitable|the) ending|give (the story )?a suitable (ending|title)|match the|join the following|transform the|punctuate|add (a )?(suffix|prefix)|use (a )?(suffix|prefix)|put the right form|use the right form|correct the following|identify the|underline the|translate the|write the summary|make a flow|questions? \d+\s*[-–]\s*\d+ (are|is) based)',
+    r'^(read the following|read the text|read the passage|fill in the (blanks|gaps)|fill in each blank|rearrange|re-arrange|put the following parts|complete the|answer the following|choose the correct|rewrite|change the following|make sentences|make tag questions|add tag questions|use the following|write (a|an|the) following|write (a suitable|the) ending|give (the story )?a suitable (ending|title)|match the|join the following|transform the|punctuate|use capitals|use capital letters|use punctuation|add (a )?(suffix|prefix)|use (a )?(suffix|prefix)|put the (right|correct) form|use the (right|correct) form|correct the following|identify the|underline the|translate the|write the summary|make a flow|questions? \d+\s*[-–]\s*\d+ (are|is) based)',
     caseSensitive: false);
 
 final RegExp _instructionContinueRe = RegExp(
@@ -1367,17 +1489,35 @@ QuestionInstruction? splitQuestionInstruction(String stem) {
   // শুরুর নম্বর/চিহ্ন থাকলে বাদ দিয়ে দেখা।
   t = t.replaceFirst(RegExp(r'^\s*\d+\s*[.)]\s*'), '');
   if (!_instructionStartRe.hasMatch(t)) return null;
-  // Cloze box-এর আগে instruction শেষ: [word | ...] / Box:
+  // Cloze box-এর আগে instruction শেষ: [word | ...] / Box: /
+  // pipe-row clue box ('| of | out | ...') — pipe রূপ আগে
+  // চেনা যেত না বলে instruction+marks+box একসঙ্গে body-তে
+  // যেত (2026-12-27-bc)।
   final int bracket = t.indexOf('[');
   final RegExpMatch? boxM =
       RegExp(r'\bBox\s*:', caseSensitive: false).firstMatch(t);
+  final RegExpMatch? pipeM = RegExp(r'(?:^|\n)\s*\|').firstMatch(t);
   int cut = -1;
   if (bracket > 0 && t.substring(bracket).contains('|')) cut = bracket;
   if (boxM != null && boxM.start > 0 && (cut < 0 || boxM.start < cut)) {
     cut = boxM.start;
   }
+  if (pipeM != null && pipeM.start > 0 && (cut < 0 || pipeM.start < cut)) {
+    cut = pipeM.start;
+  }
   if (cut > 0) {
-    final String ins = t.substring(0, cut).trim();
+    // Instruction-এর শেষে marks token নয় — marks heading-এ
+    // একবার ডানদিকে (0.5×10=5 / [5])।
+    final String ins = t
+        .substring(0, cut)
+        .trim()
+        .replaceAll(
+            RegExp(
+                r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?\s*$',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$'), '')
+        .trim();
     final String body = t.substring(cut).trim();
     if (ins.length <= 340 && body.length > 10) {
       return QuestionInstruction(ins, body);
@@ -1385,8 +1525,10 @@ QuestionInstruction? splitQuestionInstruction(String stem) {
   }
   // বাক্য ধরে: প্রথম বাক্য instruction, পরেরগুলো continuation
   // হলেই সঙ্গে যাবে; আসল প্রশ্ন/passage body-তে থাকে।
+  // 'context.Health' (marks/board মোছার পর জোড়া) হলেও
+  // বাক্য শেষ ধরা হবে — passage-এর প্রথম বাক্য হারাবে না।
   final List<RegExpMatch> ends =
-      RegExp(r'[.:]\s+').allMatches(t).toList();
+      RegExp(r'[.:](?:\s+|(?=[A-Z]))').allMatches(t).toList();
   int instrEnd = -1;
   for (int i = 0; i < ends.length; i++) {
     final int end = ends[i].start + 1;
@@ -1412,17 +1554,56 @@ String canonicalChapterInstruction(String chapter) {
   if (c.contains('rearrang')) {
     return 'Rearrange the following sentences in a coherent order.';
   }
+  // Q3 Right Form of Verbs (2026-12-27-be): board
+  // instruction হুবহু, Practice/paper heading-এ হারাবে
+  // না; chapter-এ box/gap শব্দ থাকলেও এটাই আগে।
+  if (c.contains('right form') || c.contains('correct form of verb')) {
+    return 'Read the text and fill in the gaps with the correct form of verbs as per subject and context.';
+  }
+  // Q4 Changing Sentences (2026-12-27-bf): board instruction হুবহু।
+  if (c.contains('changing sentence') || c.contains('transformation')) {
+    return 'Change the following sentences according to directions.';
+  }
+  // Q5 Tag Questions (2026-12-27-bg): board instruction হুবহু।
+  if (c.contains('tag question')) {
+    return 'Make tag questions of the following sentences.';
+  }
+  // Q6 Suffix/Prefix (2026-12-27-bh): board instruction হুবহু।
+  if (c.contains('suffix') || c.contains('prefix')) {
+    return 'Complete the text adding suffixes, prefixes or both with the root words given in the parentheses.';
+  }
+  // Q7 Prepositions (2026-12-27-bi): board instruction হুবহু।
+  if (c.contains('preposition')) {
+    return 'Fill in the gaps with appropriate prepositions.';
+  }
+  // Q8 Connectors (2026-12-27-bj): board instruction হুবহু।
+  if (c.contains('connector')) {
+    return 'Complete the passage using suitable connectors.';
+  }
+  // Q9 Punctuation (2026-12-27-bk): SSC board instruction
+  // হুবহু; HSC chapter-এ capitalization নেই, সেটা rewrite।
+  if (c.contains('punctuation') && c.contains('capitalization')) {
+    return 'Use capitals and punctuation marks where necessary in the following text:';
+  }
+  if (c.contains('punctuation')) {
+    return 'Rewrite the following text correcting the errors in capitalization and punctuation.';
+  }
   if (c.contains('cloze') && c.contains('without')) {
     return 'Fill in the blanks with suitable words. Use only one word for each gap.';
   }
   if (c.contains('cloze')) {
-    return 'Read the following text and fill in the blanks with suitable words from the box. There are more words than necessary. Make any grammatical change if necessary.';
+    return 'Fill in the gaps using suitable words from the box. There are more words than necessary. Make any grammatical change if necessary.';
   }
   if (c.contains('seen passage') || c.contains('unseen passage')) {
     return 'Read the following passage and answer the questions.';
   }
   if (c.contains('matching')) {
     return 'Match the parts of sentences given in the columns to write five complete sentences.';
+  }
+  // Q2 Substitution Table (2026-12-27-bd): board instruction
+  // হুবহু, Practice/paper heading-এ হারাবে না।
+  if (c.contains('substitution')) {
+    return 'Make five sentences using parts of sentences from each column of the table below.';
   }
   if (c.contains('flow chart') || c.contains('flowchart')) {
     return 'Make a flow chart showing the following.';
@@ -1437,6 +1618,20 @@ String canonicalChapterInstruction(String chapter) {
       c.contains('completing a story') ||
       c.contains('complete the story')) {
     return 'Complete the following story.';
+  }
+  // Q10 Paragraph (2026-12-27-bl): board instruction হুবহু,
+  // Practice header-এ instruction + marks 10 একবার ডানদিকে,
+  // card-এ শুধু title।
+  if (c.contains('paragraph')) {
+    return 'Write a paragraph on the following topic.';
+  }
+  // Q11 Application/Formal Letter/E-mail (2026-12-27-bm)
+  if (c.contains('formal letter') || c.contains('application')) {
+    return 'Write an application/formal letter/e-mail on the following topic.';
+  }
+  // Q12 Composition (2026-12-27-bn)
+  if (c.contains('composition')) {
+    return 'Write a composition on the following topic.';
   }
   return '';
 }
