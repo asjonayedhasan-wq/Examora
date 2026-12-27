@@ -1437,6 +1437,17 @@ class EnglishPatternSlot {
   String get heading => '$q. $instruction';
 }
 
+/// Matching/Rearranging header-এ marks নয় (akter 2026-12-27):
+/// শুধু board name+year একদম ডানদিকে।
+bool hideHeaderMarksForChapter(String chapter, {String subject = ''}) {
+  final String c = chapter.toLowerCase();
+  final String sub = subject.toLowerCase();
+  // English সব প্রশ্নে per-question marks নয় (10BB2023 / 0.5x10=5
+  // জাতীয়) — marks শুধু section-এর ওপরে একবার।
+  if (sub.contains('english') || subject.contains('ইংরেজি')) return true;
+  return c.contains('matching') || c.contains('rearrang') || c.contains('re-arrang');
+}
+
 String englishMarksText(double marks) {
   if (marks == marks.roundToDouble()) return '${marks.round()}';
   return marks.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');

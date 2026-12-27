@@ -742,7 +742,7 @@ String paperSourceTag(Question q, PaperFormat f) {
   if (q.classNo == 13) {
     return q.board.isEmpty ? '' : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
-  if (q.source != 'board' || q.board.isEmpty) return '';
+  if (q.board.isEmpty) return ''; // board field থাকলেই label (source ভুল হলেও)
   final String name = boardTitle(q.board);
   return q.year.isEmpty ? name : '$name ${q.year}';
 }
@@ -883,7 +883,7 @@ double paperQuestionHeight(Question q, PaperFormat f,
   if (cqParts.isEmpty) {
     // Short প্রশ্নে ডানদিকে নম্বর (২) বসে, stem ততটা সরু।
     h += paperTextHeight(clean, stemStyle,
-        q.type == 'short' && !answerOnly ? stemW - 28 : stemW);
+        q.type == 'short' && !answerOnly && !hideHeaderMarksForChapter(q.chapter, subject: q.subject) ? stemW - 28 : stemW);
   } else {
     if (stimulus.isNotEmpty) {
       h += paperTextHeight(stimulus, stemStyle, stemW);
@@ -1181,7 +1181,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
               serialText(),
               Expanded(child: justified(mainText)),
               // Short প্রশ্নের নম্বর ডানদিকে (বোর্ডের মতো)।
-              if (q.type == 'short' && !answerOnly)
+              if (q.type == 'short' && !answerOnly && !hideHeaderMarksForChapter(q.chapter, subject: q.subject))
                 SizedBox(
                   width: 28,
                   child: Text(
@@ -1638,7 +1638,7 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
           tp.dispose();
         }
       }
-      final bool shortMarks = b.q.type == 'short' && !answerOnly;
+      final bool shortMarks = b.q.type == 'short' && !answerOnly && !hideHeaderMarksForChapter(b.q.chapter, subject: b.q.subject);
       h += paperTextHeight(b.text, stemStyle, shortMarks ? stemW - 28 : stemW);
       // Figure-এর জায়গা main block-এই (আগের মাপের মতো)।
       if (!b.continuation) {
@@ -1978,7 +1978,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
           heading = true;
           headingText =
               '$mainSerial. ${slot.instruction.isEmpty ? slot.label : slot.instruction}';
-          headingMarks = slot.marksText;
+          headingMarks = slot.marksText; // marks শুধু section heading-এ একবার
           mainSerial++;
         }
         prevSlot = slot.key;
@@ -2229,6 +2229,7 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
             ),
             Expanded(child: justified(b.text)),
             if (b.q.type == 'short' &&
+                !hideHeaderMarksForChapter(b.q.chapter, subject: b.q.subject) &&
                 paperStandardSlot(b.q) == null &&
                 !answerOnly &&
                 !b.continuation)

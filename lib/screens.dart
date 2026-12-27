@@ -6193,7 +6193,7 @@ String questionSourceTag(Question q) {
   if (q.classNo == 13) {
     return q.board.isEmpty ? '' : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
-  if (q.source != 'board' || q.board.isEmpty) return '';
+  if (q.board.isEmpty) return ''; // board field থাকলেই label (source ভুল হলেও)
   final String name = boardTitle(q.board);
   return q.year.isEmpty ? name : '$name ${q.year}';
 }
@@ -6532,7 +6532,9 @@ class _QuestionCardState extends State<QuestionCard> {
                         subject: q.subject,
                         chapter: q.chapter,
                         stem: q.stem);
-                    final String marks = slot?.perItemMarksText ??
+                    final String marks = hideHeaderMarksForChapter(q.chapter, subject: q.subject)
+                        ? ''
+                        : slot?.perItemMarksText ??
                         (q.type == 'cq'
                             ? '10'
                             : q.type == 'short' || q.type == 'textbook'
