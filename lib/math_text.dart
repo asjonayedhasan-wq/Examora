@@ -1508,8 +1508,11 @@ class MarkupSegment {
 }
 
 List<MarkupSegment> markupSegments(String text) {
+  // Gap blank (_____ ) underline নয় (cd): __ শুধু তখনই
+  // underline markup যখন লম্বা underscore run-এর অংশ নয়,
+  // নইলে দুই gap-এর মাঝের পুরো লেখা underline হতো।
   final RegExp re =
-      RegExp(r'\*\*([^*\n]+)\*\*|__([^_\n]+)__|(?<!\*)\*([^*\n]+)\*(?!\*)');
+      RegExp(r'\*\*([^*\n]+)\*\*|(?<!_)__(?!_)([^_\n]+?)(?<!_)__(?!_)|(?<!\*)\*([^*\n]+)\*(?!\*)');
   final List<MarkupSegment> out = <MarkupSegment>[];
   int last = 0;
   for (final RegExpMatch m in re.allMatches(text)) {

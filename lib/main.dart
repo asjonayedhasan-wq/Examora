@@ -36,9 +36,17 @@ Future<void> main() async {
   await Future.wait<void>(<Future<void>>[
     () async {
       try {
+        // Settings-এ ছোট timeout নয়: update-এর পর / অনেকক্ষণ
+        // পরে secure storage পড়তে ১.২s-এর বেশি লাগলেই আগের
+        // timeout-এ default বাংলা/White দিয়ে প্রথম frame আঁকা
+        // হতো, কয়েক সেকেন্ড পরে saved English/theme-এ বদলে
+        // যেত — এটাই language flash (akter, ২০২৬-১২-২৮)।
+        // এখন saved settings পড়া শেষ না হলে runApp নয়
+        // (ততক্ষণ native splash), তাই প্রথম frame-ই saved
+        // language/theme/font। ১০s শুধু hang-এর safety।
         await Store.instance
             .loadSettingsFast()
-            .timeout(const Duration(milliseconds: 1200));
+            .timeout(const Duration(seconds: 10));
       } catch (_) {}
     }(),
     () async {

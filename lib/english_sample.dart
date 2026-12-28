@@ -565,8 +565,9 @@ class EnglishSampleEntryCard extends StatelessWidget {
         : paper == 'admission'
             ? 'Admission English'
             : 'English ${paper == '1st' ? '1st' : '2nd'} Paper';
-    // Marks Distribution + Sample চোখে পড়া gradient card
-    // (akter, 2026-12-26) — আগের সাদা ছোট card চোখে পড়ত না।
+    // Marks Distribution + Sample (akter, 2026-12-28):
+    // সাদা background, cool cyan highlight — আগের teal
+    // gradient আশপাশের রঙে মিশে চোখে পড়ত না।
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: InkWell(
@@ -581,17 +582,17 @@ class EnglishSampleEntryCard extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: <Color>[kPrimary2, kPrimary],
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
+            color: Colors.white,
+            border: Border.all(
+              color: const Color(0xFF00A6C8),
+              width: 2.5,
             ),
             borderRadius: BorderRadius.circular(18),
             boxShadow: <BoxShadow>[
               BoxShadow(
-                color: kPrimary.withValues(alpha: 0.35),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
+                color: const Color(0xFF00A6C8).withValues(alpha: 0.28),
+                blurRadius: 14,
+                offset: const Offset(0, 5),
               ),
             ],
           ),
@@ -601,11 +602,15 @@ class EnglishSampleEntryCard extends StatelessWidget {
                 width: 56,
                 height: 56,
                 decoration: BoxDecoration(
-                  color: kOnPrimary.withValues(alpha: 0.2),
+                  gradient: const LinearGradient(
+                    colors: <Color>[Color(0xFF00B4D8), Color(0xFF0077B6)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
                   borderRadius: BorderRadius.circular(16),
                 ),
-                child: Icon(Icons.assignment_turned_in,
-                    color: kOnPrimary, size: 32),
+                child: const Icon(Icons.assignment_turned_in,
+                    color: Colors.white, size: 32),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -617,23 +622,24 @@ class EnglishSampleEntryCard extends StatelessWidget {
                           ? tr('নম্বর বণ্টন + নমুনা প্রশ্ন',
                               'Marks Distribution + Sample Question')
                           : 'Marks Distribution + Sample Question',
-                      style: TextStyle(
+                      style: const TextStyle(
                           fontWeight: FontWeight.w900,
-                          color: kOnPrimary,
+                          color: Color(0xFF073B4C),
                           fontSize: 17.5,
                           height: 1.25),
                     ),
                     const SizedBox(height: 4),
                     Text(
                         '$paperLabel · ${sampleMarksFor(kind, classNo, paper).fold<int>(0, (int a, SampleMarkRow r) => a + r.marks)} Marks',
-                        style: TextStyle(
-                            color: kOnPrimary.withValues(alpha: 0.9),
+                        style: const TextStyle(
+                            color: Color(0xFF0077B6),
                             fontSize: 13,
-                            fontWeight: FontWeight.w700)),
+                            fontWeight: FontWeight.w800)),
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right, color: kOnPrimary, size: 30),
+              const Icon(Icons.chevron_right,
+                  color: Color(0xFF00A6C8), size: 32),
             ],
           ),
         ),

@@ -183,6 +183,19 @@ class PaperFormat {
   }
 }
 
+/// Class 6–Intermediate English 1st/2nd paper A4-তে
+/// default ১ কলাম (akter, 2026-12-28); অন্য subject আগের
+/// default ২ কলাম। User format থেকে বদলাতে পারবে।
+int paperDefaultColumns(List<Question> questions) {
+  final List<Question> qs =
+      questions.where((Question q) => q.type != 'passage').toList();
+  if (qs.isEmpty) return 2;
+  final bool english = qs.every((Question q) =>
+      const <int>[6, 7, 8, 9, 11].contains(normalizeClassNo(q.classNo)) &&
+      isEnglishPaperSubject(q.classNo, q.subject));
+  return english ? 1 : 2;
+}
+
 /// উত্তরমালার format: margin সবদিকে কমপক্ষে 0.5 inch
 /// (default-ও 0.5)। Paper-এ কম (0.4) বা custom ছোট margin
 /// বাছা থাকলেও উত্তরমালায় লেখা কিনারায় যাবে না/কাটবে না —
@@ -4138,6 +4151,10 @@ Future<void> downloadPaperPdf(
       await PaperFormat.load()
           .timeout(const Duration(seconds: 3), onTimeout: PaperFormat.new)
           .catchError((Object _) => PaperFormat());
+  // Preview ছাড়া সরাসরি PDF-তেও English default ১ কলাম।
+  if (formatOverride == null && paperDefaultColumns(questions) == 1) {
+    loaded.columns = 1;
+  }
   // উত্তরমালায় margin সবদিকে কমপক্ষে 0.5 inch (default-ও
   // তাই) — paper-এর ছোট বাছাই উত্তরমালায় কাটবে না।
   final PaperFormat format =

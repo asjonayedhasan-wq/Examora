@@ -217,8 +217,8 @@ class Question {
                 : rawOptions
                     .toString()
                     .split(RegExp(r'\n|\|'))
-                    .where((String e) =>
-                        e.trim().isNotEmpty && e.trim() != '[]')
+                    .where(
+                        (String e) => e.trim().isNotEmpty && e.trim() != '[]')
                     .toList();
     int parseClass(dynamic v) {
       if (v is num) return v.toInt();
@@ -1316,7 +1316,7 @@ class Store extends ChangeNotifier {
   /// Settings: theme 'white' / 'dark' / 'amoled', font ছোট-বড়,
   /// ভাষা 'bn' (বাংলা) / 'en' (English)।
   String themeName = 'white';
-  double fontScale = 1.15; // default Small; বড় scale আগের মতোই আছে
+  double fontScale = 0.95; // default Very Small; saved choice থাকলে সেটাই আসবে
   // Passage fullscreen reading-এর নিজের font মাপ (15–28):
   // global fontScale দিয়ে গুণ হয় না, বাছা মাপটাই থাকে আর
   // app বন্ধ/খুললেও সেভ থাকে (akter, ২০২৬-১২-২৬)।
@@ -1360,12 +1360,18 @@ class Store extends ChangeNotifier {
     if (_settingsLoaded) return;
     // ১) Secure ফাইল আগে — এটাই সবশেষ বদল।
     try {
-      final String? secureRaw =
-          await _settingsSecure.read(key: _settingsSecureKey);
+      // Settings + counts পাশাপাশি পড়া — পরপর পড়ায় প্রথম
+      // frame দেরি হতো; দুটোই শেষ হলে একবারে apply+notify,
+      // মাঝখানে default মানের কোনো frame নয়।
+      final List<String?> secureBoth =
+          await Future.wait<String?>(<Future<String?>>[
+        _settingsSecure.read(key: _settingsSecureKey),
+        _settingsSecure.read(key: _countsSecureKey),
+      ]);
+      final String? secureRaw = secureBoth[0];
       if (secureRaw != null && secureRaw.isNotEmpty) {
         _applySettingsJson(jsonDecode(secureRaw) as Map<String, dynamic>);
-        final String? countsRaw =
-            await _settingsSecure.read(key: _countsSecureKey);
+        final String? countsRaw = secureBoth[1];
         if (countsRaw != null && countsRaw.isNotEmpty) {
           final Object? d = jsonDecode(countsRaw);
           if (d is Map) {

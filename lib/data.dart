@@ -3468,7 +3468,21 @@ String resolveEnglishTopicChapter(
     // আসল লম্বা DB নাম ('Rearranging Sentences') exact
     // synthetic নামের ('Rearranging') পরেও থাকতে পারে —
     // break না করে পুরো তালিকা দেখা হয়।
-    if (prefix == null && chapterMatches(ch, want)) prefix = ch;
+    // Singular decoy ('Changing Sentence') prefix নয় (cd):
+    // server regex boundary চায়, plural stored chapter
+    // মিলত না বলে Practice blank হতো। Prefix শুধু
+    // boundary-সহ শুরুতে মিললে।
+    if (prefix == null &&
+        chapterMatches(ch, want) &&
+        (ch.trim().toLowerCase().startsWith(want.toLowerCase()) ||
+            want.toLowerCase().startsWith(ch.trim().toLowerCase()))) {
+      final String cl = ch.trim().toLowerCase();
+      final String wl = want.toLowerCase();
+      final bool boundaryOk = cl == wl ||
+          (cl.length > wl.length && ': -–—।('.contains(cl[wl.length])) ||
+          (wl.length > cl.length && ': -–—।('.contains(wl[cl.length]));
+      if (boundaryOk) prefix = ch;
+    }
   }
   // তালিকায় section-এর নিজের নামও থাকে (filter-এ option
   // দেখানোর জন্য) — কিন্তু DB-তে আসল লম্বা নাম থাকলে
@@ -3536,7 +3550,19 @@ String resolveEnglishTopicChapter(
       }
     }
     if (aliases.any((String a) => chNorm.contains(a))) {
-      if (aliasHit == null || ch.length < aliasHit.length) aliasHit = ch;
+      // Exact plural নাম ('Changing Sentences') singular
+      // decoy-র ('Changing Sentence') আগে (cd)।
+      int score(String x) {
+        final String xn = norm(x);
+        if (xn == wantNorm) return 3;
+        if (xn.contains(wantNorm)) return 2;
+        return 1;
+      }
+      if (aliasHit == null ||
+          score(ch) > score(aliasHit) ||
+          (score(ch) == score(aliasHit) && ch.length < aliasHit.length)) {
+        aliasHit = ch;
+      }
     }
   }
   if (aliasHit != null &&
