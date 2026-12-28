@@ -24406,86 +24406,48 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                     )
                   : const SizedBox.shrink(),
         ),
-        // সূত্রের পরিচয় layout (akter, ২০২৬-১২-২৮): মাঝখানে
-        // vertical divider, বামে সূত্র, ডানে divider-এর পর
-        // থেকে সূত্রের পরিচয়। পরিচয় না থাকলে সূত্র মাঝখানে।
-        if (symbols.isEmpty)
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: MathText('${f['formula'] ?? ''}',
-                formula: true,
-                style: TextStyle(
-                    color: kInk,
-                    fontSize: 36,
-                    fontWeight: FontWeight.w700,
-                    height: 1.25)),
-          )
-        else
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(
-                  child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: MathText('${f['formula'] ?? ''}',
-                          formula: true,
-                          style: TextStyle(
-                              color: kInk,
-                              fontSize: 30,
-                              fontWeight: FontWeight.w700,
-                              height: 1.25)),
-                    ),
-                  ),
-                ),
-                VerticalDivider(
-                    width: 24,
-                    thickness: 1.4,
-                    color: kInk.withValues(alpha: 0.35)),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      Text(tr('সূত্রের পরিচয়', 'Symbol meanings'),
-                          style: TextStyle(
-                              color: kPrimary,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w900)),
-                      const SizedBox(height: 6),
-                      for (final dynamic sym in symbols)
-                        if (sym is Map)
-                          Padding(
-                            padding:
-                                const EdgeInsets.symmetric(vertical: 2.5),
-                            child: Text.rich(
-                              TextSpan(
-                                children: <InlineSpan>[
-                                  TextSpan(
-                                    text: '${sym['symbol'] ?? ''}',
-                                    style: TextStyle(
-                                        color: kInk,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700),
-                                  ),
-                                  TextSpan(
-                                    text: ' = ${sym['meaning'] ?? ''}',
-                                    style: TextStyle(
-                                        color: kInk,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w500),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
+        // App card layout (akter correction ২০২৬-১২-২৮ ২২:৫৯):
+        // সূত্র মাঝখানে বড় করে, নিচে পরিচয় এক লাইন করে।
+        // ডান পাশে পরিচয় শুধু PDF-এ (paper_pdf.dart)।
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: MathText('${f['formula'] ?? ''}',
+              formula: true,
+              style: TextStyle(
+                  color: kInk,
+                  fontSize: 36,
+                  fontWeight: FontWeight.w700,
+                  height: 1.25)),
+        ),
+        if (symbols.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          for (final dynamic sym in symbols)
+            if (sym is Map)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2.5),
+                child: Text.rich(
+                  TextSpan(
+                    children: <InlineSpan>[
+                      TextSpan(
+                        text: '${sym['symbol'] ?? ''}',
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700),
+                      ),
+                      TextSpan(
+                        text: ' = ${sym['meaning'] ?? ''}',
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500),
+                      ),
                     ],
                   ),
+                  textAlign: TextAlign.center,
                 ),
-              ],
-            ),
-          ),
+              ),
+        ],
         // শর্টকাটের note/example থাকলে কার্ডের নিচে।
         if ('${f['note'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
           const SizedBox(height: 14),
