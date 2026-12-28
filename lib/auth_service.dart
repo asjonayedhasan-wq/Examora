@@ -274,9 +274,7 @@ bool packSessionUsable(
     // মেয়াদ শেষের ৫ মিনিট আগেই refresh (2026-12-28-bv):
     // query চলার মধ্যে expire হয়ে RLS 0 row দিত, HSC slot
     // 0 দেখাত logout/login ছাড়া ঠিক হতো না।
-    (expiresAtSec == null ||
-        nowSec == null ||
-        expiresAtSec - nowSec > 300);
+    (expiresAtSec == null || nowSec == null || expiresAtSec - nowSec > 300);
 
 /// Pack RPC প্রথম page-এ খালি list দিলে সেটা "বিষয় ফাঁকা"
 /// প্রমাণ নয় (akter, ২০২৬-১২-২৫: author পুরো-class download-এ
@@ -3270,8 +3268,7 @@ class AuthController extends ChangeNotifier {
     if (total == 0) {
       // Server-rejected session-এ RLS 0 row (bv): একবার
       // force refresh করে আবার — logout/login লাগবে না।
-      if (!sessionRetried &&
-          await _ensurePackSession(forceRefresh: true)) {
+      if (!sessionRetried && await _ensurePackSession(forceRefresh: true)) {
         return fetchQuestionPage(
           classNo: classNo,
           division: division,
@@ -7312,8 +7309,7 @@ class AuthController extends ChangeNotifier {
     if (!await _ensurePackSession()) {
       throw StateError('DL-FORMULA-SESSION');
     }
-    final Uint8List bytes =
-        Uint8List.fromList(utf8.encode(jsonEncode(pack)));
+    final Uint8List bytes = Uint8List.fromList(utf8.encode(jsonEncode(pack)));
     Future<void> upload() => _db.storage
         .from(formulasBucket)
         .uploadBinary(
@@ -7790,26 +7786,70 @@ String friendlyAuthError(Object e) {
   if (msg.contains('jwt') ||
       msg.contains('token has expired') ||
       msg.contains('exp claim')) {
-    return t('লগইন session-এর মেয়াদ শেষ — আবার চেষ্টা করো, '
-        'না হলে একবার লগআউট করে লগইন করো',
+    return t(
+        'লগইন session-এর মেয়াদ শেষ — আবার চেষ্টা করো, '
+            'না হলে একবার লগআউট করে লগইন করো',
         'Login session expired — try again, or log out and back in');
   }
   if (msg.contains('dl-formula-session')) {
-    return t('লগইন session-এর মেয়াদ শেষ — একবার লগআউট করে '
-        'আবার লগইন করে Publish চাপো (DL-FORMULA-SESSION)',
+    return t(
+        'লগইন session-এর মেয়াদ শেষ — একবার লগআউট করে '
+            'আবার লগইন করে Publish চাপো (DL-FORMULA-SESSION)',
         'Login session expired — log out, log in again, then '
-        'tap Publish (DL-FORMULA-SESSION)');
+            'tap Publish (DL-FORMULA-SESSION)');
+  }
+  if (msg.contains('dl-formula-notauthor')) {
+    return t(
+        'সূত্র save হয়নি — এই account-এ পরিচালনা permission নেই '
+            '(DL-FORMULA-NOTAUTHOR)',
+        'Formula not saved — this account has no management '
+            'permission (DL-FORMULA-NOTAUTHOR)');
+  }
+  // সূত্র mutate-এর প্রতিটা ব্যর্থতার নিজের DL code —
+  // generic "Something went wrong" নয় (akter, ২০২৬-১২-২৯
+  // ০১:৩৩: cache/chapter mismatch-এ generic আসত, কারণ
+  // বোঝা যেত না)।
+  if (msg.contains('dl-formula-download')) {
+    return t(
+        'সূত্র save হয়নি — server থেকে নতুন pack আনা যায়নি, '
+            'ইন্টারনেট দেখে আবার Publish চাপো (DL-FORMULA-DOWNLOAD)',
+        'Formula not saved — could not fetch the latest pack '
+            'from the server, check internet and tap Publish again '
+            '(DL-FORMULA-DOWNLOAD)');
+  }
+  if (msg.contains('dl-formula-nopack')) {
+    return t(
+        'সূত্র save হয়নি — এই বিষয়ের pack পাওয়া যায়নি '
+            '(DL-FORMULA-NOPACK)',
+        'Formula not saved — no pack found for this subject '
+            '(DL-FORMULA-NOPACK)');
+  }
+  if (msg.contains('dl-formula-notfound')) {
+    return t(
+        'সূত্র save হয়নি — সূত্রটা pack-এ খুঁজে পাওয়া যায়নি, '
+            'অধ্যায় থেকে বেরিয়ে আবার ঢুকে চেষ্টা করো '
+            '(DL-FORMULA-NOTFOUND)',
+        'Formula not saved — this formula was not found in the '
+            'pack, reopen the chapter and try again '
+            '(DL-FORMULA-NOTFOUND)');
+  }
+  if (msg.contains('dl-formula-ambiguous')) {
+    return t(
+        'সূত্র save হয়নি — একই সূত্র pack-এ একাধিক জায়গায় '
+            'আছে (DL-FORMULA-AMBIGUOUS)',
+        'Formula not saved — the same formula exists in more '
+            'than one place in the pack (DL-FORMULA-AMBIGUOUS)');
   }
   if (msg.contains('dl-formula-save') ||
-      msg.contains('dl-formula-notauthor') ||
       msg.contains('storageexception') ||
       msg.contains('row-level security') ||
       msg.contains('storage') && msg.contains('403') ||
       msg.contains('unauthorized')) {
-    return t('সূত্র save হয়নি — পরিচালনা permission/server সমস্যা, '
-        'আবার Publish চাপো (DL-FORMULA-SAVE)',
+    return t(
+        'সূত্র save হয়নি — পরিচালনা permission/server সমস্যা, '
+            'আবার Publish চাপো (DL-FORMULA-SAVE)',
         'Formula not saved — permission/server problem, '
-        'tap Publish again (DL-FORMULA-SAVE)');
+            'tap Publish again (DL-FORMULA-SAVE)');
   }
   // 'otp' শুধু আলাদা শব্দ/code হিসেবে — অন্য error-এর
   // ভেতরের অক্ষর মিলে সূত্র save-এ এই বার্তা আসবে না।
