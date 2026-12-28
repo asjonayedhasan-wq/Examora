@@ -1203,7 +1203,7 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               EnglishTopic('Theme of Poem',
                   marks: 'Q11 · 8',
                   chapter: 'Theme',
-                  keywords: <String>['theme']),
+                  keywords: <String>['theme', 'appreciating']),
             ],
             peach: true),
       ];
@@ -1403,17 +1403,17 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
                   keywords: <String>['question no 13', 'formal letter']),
               EnglishTopic('Q14 Report Writing',
                   marks: '8',
-                  chapter: 'Report Writing',
-                  keywords: <String>['report writing', 'report']),
+                  chapter: 'Question No 14: Writing Report',
+                  keywords: <String>['writing report', 'report writing', 'report']),
               EnglishTopic('Q15 Paragraph Writing',
                   subtitle: '150 words',
                   marks: '10',
-                  chapter: 'Paragraph Writing',
-                  keywords: <String>['paragraph']),
+                  chapter: 'Question No 15: Writing Paragraph',
+                  keywords: <String>['writing paragraph', 'paragraph']),
               EnglishTopic('Q16 Composition',
                   subtitle: '200 words',
                   marks: '14',
-                  chapter: 'Composition',
+                  chapter: 'Question No 16: Writing Composition',
                   keywords: <String>['composition']),
             ],
             peach: true),
@@ -1477,6 +1477,10 @@ class EnglishPatternSlot {
   String subLabel(int indexInSlot) =>
       count > 1 ? '(${String.fromCharCode(97 + indexInSlot % 26)})' : '';
   String get key => '$q|$label';
+  // Marks গোনার canonical key (2026-12-28-bv): একই Q-এর
+  // label রূপ বদলালেও (Poems / Answering Questions from
+  // Poems) cap একবারই; HSC Q1A/Q1B আলাদা থাকে।
+  String get countKey => passageSection.isNotEmpty ? passageSection : q;
   double get perItemMarks =>
       effectiveAnswerCount <= 1 ? marks : marks / effectiveAnswerCount;
   String get marksText =>
@@ -2137,9 +2141,13 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
 String englishWritingChapterForStem(String chapter, String stem) {
   final String low = stem.trim().toLowerCase();
   final String ch = chapter.toLowerCase();
-  bool writingChapter() => RegExp(
-          r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report')
-      .hasMatch(ch);
+  // Flow Chart (HSC Q2) writing নয়: passage-এর ভেতরে
+  // graph/describe শব্দ থাকলেই Q10 Graph হয়ে যেত।
+  bool writingChapter() =>
+      !ch.contains('flow chart') &&
+      RegExp(
+              r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report')
+          .hasMatch(ch);
   if (!writingChapter()) return chapter;
   String? want;
   // Story আগে (2026-12-27-ba): 'Complete the following
@@ -2190,6 +2198,36 @@ EnglishPatternSlot? englishPatternSlotFor({
   // HOLD/old-pattern retag করা প্রশ্ন কোনো slot পাবে না
   // (akter, 2026-12-27-br: পুরনো pattern paper-এ নয়)।
   if (chapter.trim().toLowerCase().startsWith('hold')) return null;
+  // Live data guard (2026-12-28-bv): পুরনো pattern item
+  // SQL hide-এর আগেও standard slot পাবে না।
+  // SSC Eng2 Q6/Q7 board 2026: 1×5, gap (a)-(e) — ৯/১০-gap
+  // পুরনো item (আগের SQL শুধু (j) ধরত, ৯-gap পালাত)।
+  final int gapCount =
+      RegExp(r'\(([a-j])\)').allMatches(stem).map((m) => m.group(1)).toSet().length;
+  final String chLow = chapter.toLowerCase();
+  if (normalizeClassNo(classNo) == 9 &&
+      (chLow.contains('suffix') || chLow.contains('preposition')) &&
+      gapCount > 5) {
+    return null;
+  }
+  // HSC Eng2 Q1 Articles: 0.5×10 পুরো passage — এক বাক্য/
+  // এক blank item slot পাবে না (HOLD, data audit বাকি)।
+  if (normalizeClassNo(classNo) == 11 &&
+      chLow.contains('article') &&
+      stem.isNotEmpty &&
+      gapCount < 5) {
+    return null;
+  }
+  // HSC Eng2 Q7 Narration: প্রশ্নই indirect হলে ভুল data।
+  if (normalizeClassNo(classNo) == 11 &&
+      (chLow.contains('narrative') || chLow.contains('narration')) &&
+      RegExp(r'\b(he|she|they|the teacher|the student) (told|asked|said to|replied that)\b',
+              caseSensitive: false)
+          .hasMatch(stem) &&
+      !stem.contains('"') &&
+      !stem.contains('“')) {
+    return null;
+  }
   final String stemChapter = englishWritingChapterForStem(chapter, stem);
   if (stemChapter != chapter) {
     for (final EnglishPatternSlot s in slots) {
@@ -2298,6 +2336,25 @@ String normalizeEnglishStem(String stem,
           RegExp(r'\n+\s*Gap\s*\([a-e]\)\s*[—-]\s*$', caseSensitive: false), '')
       .trim();
   final String ch = chapter.toLowerCase();
+  // Live audit bv: ভাঙা curly quote জোড়া ঠিক, stray
+  // 'i. []' sub-item বাদ, একই instruction পরপর দুবার নয়।
+  s = s
+      .replaceAll('‘', "'")
+      .replaceAll('’', "'")
+      .replaceAll('“', '"')
+      .replaceAll('”', '"');
+  {
+    final List<String> ls = s
+        .split('\n')
+        .where((l) => !RegExp(r'^\s*[ivx]+\.\s*\[\s*\]\s*$').hasMatch(l))
+        .toList();
+    if (ls.length > 1 &&
+        ls[0].trim().isNotEmpty &&
+        ls[0].trim().toLowerCase() == ls[1].trim().toLowerCase()) {
+      ls.removeAt(0);
+    }
+    s = ls.join('\n').trim();
+  }
   // OCR-এ ভাঙা marks token instruction-এর শেষে থাকলে বাদ
   // ('1x85', 'TxSe5', '05x10-5', '0.510»') — আসল
   // '1×5=5' রূপ থাকে।

@@ -32,8 +32,8 @@ Question q(String id, String chapter, String type, String stem,
     );
 
 void main() {
-  test('marker -bt, slot marks/section/instruction board হুবহু', () {
-    expect(kBuildMarker, 'build 2026.12.28-bt');
+  test('marker -bu, slot marks/section/instruction board হুবহু', () {
+    expect(kBuildMarker, 'build 2026.12.28-bv');
     final slots = englishPatternSlots(9, 'English 1st Paper');
     expect(slots.map((s) => s.q).toList(), <String>[
       'Q1',
@@ -243,13 +243,13 @@ void main() {
     expect(stimuli.any((t) => t.contains('Poem 0')), isFalse);
     // Q8/Q9 sub (a)–(h)।
     final poemSubs = blocks
-        .where((b) => b.q.id.startsWith('poem') && b.kind == 'main')
+        .where((b) => b.q.id.startsWith('poem') && b.kind == 'main' && !b.continuation)
         .map((b) => b.serialLabel)
         .toList();
     expect(poemSubs,
         <String>['(a)', '(b)', '(c)', '(d)', '(e)', '(f)', '(g)', '(h)']);
     final storySubs = blocks
-        .where((b) => b.q.id.startsWith('story') && b.kind == 'main')
+        .where((b) => b.q.id.startsWith('story') && b.kind == 'main' && !b.continuation)
         .map((b) => b.serialLabel)
         .toList();
     expect(storySubs, poemSubs);

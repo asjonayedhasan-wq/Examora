@@ -545,6 +545,12 @@ PipeTable? parsePipeTable(String text) {
   List<List<String>> rows =
       raw.where((List<String> r) => !_isPipeSeparator(r)).toList();
   if (rows.isEmpty) return null;
+  // পুরো ফাঁকা header/body row বাদ (2026-12-28-bv Q4/flow):
+  // spanning header-এর ফাঁকা cell থাকে, ফাঁকা সারি নয়।
+  rows = rows
+      .where((List<String> r) => r.any((String c) => c.trim().isNotEmpty))
+      .toList();
+  if (rows.isEmpty) return null;
   // Join-এর আগেই ফাঁকা কলাম বাদ: নইলে বাড়তি cell শেষ
   // cell-এ ' | ' দিয়ে জুড়ে merged wrong cell হতো, আর
   // leading ফাঁকা cell empty left column হয়ে থাকত।
@@ -1735,7 +1741,7 @@ class QuestionInstruction {
 }
 
 final RegExp _instructionStartRe = RegExp(
-    r'^(read the following|read the text|read the passage|based on your reading|fill in the (blanks|gaps)|fill in each blank|rearrange|re-arrange|put the following parts|complete the|answer the following|choose the correct|rewrite|change the following|make sentences|make tag questions|add tag questions|use the following|write (a|an|the) following|write (a suitable|the) ending|give (the story )?a suitable (ending|title)|match the|join the following|transform the|punctuate|use capitals|use capital letters|use punctuation|add (a )?(suffix|prefix)|use (a )?(suffix|prefix)|put the (right|correct) form|use the (right|correct) form|correct the following|identify the|underline the|translate the|write the summary|make a flow|questions? \d+\s*[-–]\s*\d+ (are|is) based)',
+    r'^(read the following|read the text|read the passage|based on your reading|fill in the (blanks|gaps)|fill in each blank|rearrange|re-arrange|put the following parts|complete the|answer the following|choose the correct|rewrite|change the following|make (five )?sentences|make tag questions|add tag questions|use the following|write (a|an|the) following|write (a suitable|the) ending|give (the story )?a suitable (ending|title)|match the|join the following|transform the|punctuate|use capitals|use capital letters|use punctuation|add (a )?(suffix|prefix)|use (a )?(suffix|prefix)|put the (right|correct) form|use the (right|correct) form|correct the following|identify the|underline the|translate the|write (the|a) summary|summarise|summarize|make a flow|questions? \d+\s*[-–]\s*\d+ (are|is) based)',
     caseSensitive: false);
 
 final RegExp _instructionContinueRe = RegExp(

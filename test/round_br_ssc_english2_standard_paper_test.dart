@@ -27,8 +27,8 @@ Question q(String id, String chapter, String stem) => Question(
     );
 
 void main() {
-  test('marker -bt, slot section/marks/instruction board হুবহু', () {
-    expect(kBuildMarker, 'build 2026.12.28-bt');
+  test('marker -bu, slot section/marks/instruction board হুবহু', () {
+    expect(kBuildMarker, 'build 2026.12.28-bv');
     final slots = englishPatternSlots(9, 'English 2nd Paper');
     expect(slots.map((s) => s.q).toList(), <String>[
       'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6',

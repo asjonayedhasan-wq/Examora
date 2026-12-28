@@ -29,8 +29,8 @@ Question q(String id, String subject, String chapter, String stem,
     );
 
 void main() {
-  test('marker -bt, HSC1/HSC2 slot section/marks/total 100', () {
-    expect(kBuildMarker, 'build 2026.12.28-bt');
+  test('marker -bu, HSC1/HSC2 slot section/marks/total 100', () {
+    expect(kBuildMarker, 'build 2026.12.28-bv');
     final s1 = englishPatternSlots(11, 'English 1st Paper');
     expect(s1.map((s) => s.q).toList(), <String>[
       'Q1', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5',
@@ -220,7 +220,7 @@ void main() {
         q(id, sub, chapter, stem);
     final List<Question> paper = <Question>[
       g('g1', 'Question No 1: Gap Filling Activities by Using Articles',
-          'Fill in the blanks with articles.\n(a) — honesty is (b) — best policy.'),
+          'Fill in the blanks with articles.\n(a) — honesty is (b) — best (c) — policy (d) — man (e) — hour (f) — university (g) — sun (h) — moon (i) — earth (j) — sky.'),
       g('g2',
           'Question No 2: Gap Filling Activities by Using Suitable Prepositions',
           'Fill in the blanks with suitable prepositions.\nHe is good (a) — English.'),

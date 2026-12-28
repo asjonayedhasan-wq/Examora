@@ -793,12 +793,14 @@ String paperSourceTag(Question q, PaperFormat f) {
         ? ''
         : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
+  if (q.board.isNotEmpty && (q.source == 'board' || q.year.isNotEmpty)) {
+    final String name = boardTitle(q.board);
+    return q.year.isEmpty ? name : '$name ${q.year}';
+  }
   if (q.source == 'extra' || q.source == 'school' || q.source == 'college') {
     return 'Extra';
   }
-  if (q.board.isEmpty) return '';
-  final String name = boardTitle(q.board);
-  return q.year.isEmpty ? name : '$name ${q.year}';
+  return '';
 }
 
 /// অপশন সারিতে কয়টা: কলাম ২+ হলে বোর্ডের মতো ২টা করে
@@ -1622,6 +1624,59 @@ List<(int, int)> paperColumnRanges(List<double> heights, int cols) {
 EnglishPatternSlot? paperSlotFor(Question q) => englishPatternSlotFor(
     classNo: q.classNo, subject: q.subject, chapter: q.chapter, stem: q.stem);
 
+/// Legacy saved set guard (akter 2026-12-28): পুরনো build-এ
+/// poem lesson থেকে manual select করা প্রশ্ন chapter=lesson
+/// নামে save হয়ে আছে, slot null — paper-এ sequential
+/// নম্বর আর poem text ছাপা হতো, half-blank page। Passage
+/// block-এর linked প্রশ্নে poem/poet চিহ্ন থাকলে পুরো
+/// group-টাই Q8 Poems (story হলে Q9 Stories) — main 8/9,
+/// sub (a)–(h), text block skip। নতুন select conversion-এই
+/// ঠিক chapter পায় (screens _passageQuestion poem flag)।
+List<Question> paperNormalizeLegacyPoemStory(List<Question> questions) {
+  final Map<String, String> retag = <String, String>{};
+  for (final Question block in questions.where((q) => q.type == 'passage')) {
+    if (block.classNo != 9 ||
+        !block.subject.toLowerCase().contains('english 1st')) {
+      continue;
+    }
+    final List<Question> linked = questions
+        .where((q) => q.type != 'passage' && q.passageId == block.id)
+        .toList();
+    if (linked.isEmpty) continue;
+    // এরই মধ্যে ঠিক slot থাকলে হাত নয়।
+    if (linked.every((q) {
+      final String? qq = paperSlotFor(q)?.q;
+      return qq == 'Q8' || qq == 'Q9';
+    })) {
+      continue;
+    }
+    final String hay = <String>[
+      block.chapter,
+      block.stem,
+      for (final Question q in linked) q.stem,
+    ].join(' ').toLowerCase();
+    final bool poem = RegExp(r'\bpoem\b|\bpoet\b|poetry').hasMatch(hay) ||
+        hay.contains('sands of dee');
+    final bool story = !poem &&
+        (block.chapter.toLowerCase().contains('stor') ||
+            linked.every(
+                (q) => q.stem.toLowerCase().contains('the story')));
+    if (!poem && !story) continue;
+    // Seen Q1/Q2 slot পাওয়া প্রশ্ন poem group-এ টানা নয়:
+    // শুধু slot-ছাড়া (legacy) প্রশ্নই retag হবে।
+    for (final Question q in linked) {
+      if (paperSlotFor(q) == null) {
+        retag[q.id] = poem ? 'Q8 · Poems' : 'Q9 · Stories';
+      }
+    }
+  }
+  if (retag.isEmpty) return questions;
+  return <Question>[
+    for (final Question q in questions)
+      retag.containsKey(q.id) ? q.copyWith(chapter: retag[q.id]) : q,
+  ];
+}
+
 (String, String, String)? paperStandardSlot(Question q) {
   final EnglishPatternSlot? slot = paperSlotFor(q);
   if (slot != null) {
@@ -1644,9 +1699,37 @@ EnglishPatternSlot? paperSlotFor(Question q) => englishPatternSlotFor(
 /// mixed set-এর ক্রম বদলায় না। Passage block তার প্রথম
 /// প্রশ্নের ঠিক আগে থাকে।
 List<Question> paperOrderedQuestions(List<Question> questions) {
-  // akter 2026-12-27: selection order-ই serial (Math-এর মতো);
-  // pattern sort নয় — প্রথম select = 1, তারপর 2, 3…
-  return questions;
+  // English pattern paper (2026-12-28-bv, live audit):
+  // preview/PDF board order Q1→Q11/Q16, selection order
+  // যাই হোক। শুধু সব প্রশ্ন একই class+subject English
+  // pattern slot পেলে sort; mixed set-এর ক্রম বদলায় না।
+  // Passage block পরে dedupe-এ প্রথম প্রশ্নের আগে বসে।
+  final List<Question> qs =
+      questions.where((q) => q.type != 'passage').toList();
+  if (qs.length < 2) return questions;
+  final bool sameScope = qs.every(
+      (q) => q.classNo == qs.first.classNo && q.subject == qs.first.subject);
+  if (!sameScope) return questions;
+  final Map<String, int> rank = <String, int>{};
+  for (final Question q in qs) {
+    final EnglishPatternSlot? s = paperSlotFor(q);
+    if (s == null || !s.section.startsWith('Part ')) return questions;
+    int r = (int.tryParse(s.q.substring(1)) ?? 99) * 10;
+    if (s.passageSection == 'Q1B') r += 1;
+    rank[q.id] = r;
+  }
+  final List<Question> sorted = List<Question>.of(questions);
+  // Stable sort: একই slot-এর ভেতরে selection order থাকে।
+  final Map<String, int> pos = <String, int>{
+    for (int i = 0; i < questions.length; i++) questions[i].id: i
+  };
+  sorted.sort((a, b) {
+    final int ra = rank[a.id] ?? -1;
+    final int rb = rank[b.id] ?? -1;
+    if (ra != rb) return ra.compareTo(rb);
+    return (pos[a.id] ?? 0).compareTo(pos[b.id] ?? 0);
+  });
+  return sorted;
 }
 
 List<Question> paperDedupePassages(List<Question> questions) {
@@ -1701,7 +1784,8 @@ List<List<Question>> paperPaginate(
     bool answerOnly = false,
     double headerHeight = 0,
     bool hasFooter = false}) {
-  final List<Question> questions = paperDedupePassages(questionsIn);
+  final List<Question> questions =
+      paperNormalizeLegacyPoemStory(paperDedupePassages(questionsIn));
   final int cols = format.columns.clamp(1, 4);
   final List<List<Question>> pages = <List<Question>>[];
   List<Question> page = <Question>[];
@@ -1817,7 +1901,8 @@ class PaperBlock {
           bool? lastOfQuestion,
           bool? showMarks,
           double? spaceBefore,
-          double? spaceAfter}) =>
+          double? spaceAfter,
+          String? serialLabel}) =>
       PaperBlock(
         qIndex: qIndex,
         serial: serial,
@@ -1834,7 +1919,7 @@ class PaperBlock {
         spaceBefore: spaceBefore ?? this.spaceBefore,
         spaceAfter: spaceAfter ?? this.spaceAfter,
         groupKey: groupKey,
-        serialLabel: serialLabel,
+        serialLabel: serialLabel ?? this.serialLabel,
         boardTag: boardTag,
         hideBoardTag: hideBoardTag,
       );
@@ -2170,6 +2255,7 @@ List<PaperBlock> paperQuestionBlocks(
         final PaperBlock tail = b.copyWith(
             text: lines.sublist(cut).join('\n'),
             continuation: true,
+            serialLabel: ' ',
             spaceBefore: 0);
         return (head, tail);
       }
@@ -2221,13 +2307,24 @@ List<PaperBlock> paperQuestionBlocks(
     }
   }
   if (best == 0) return null;
+  // Summary/passage মাঝ-বাক্যে ভাঙা নয় (2026-12-28-bv):
+  // কাছাকাছি বাক্য-শেষ থাকলে সেখানেই কাটা।
+  for (int w = best - 1; w >= best * 3 ~/ 4 && w >= 1; w--) {
+    if (RegExp(r'[.!?]["\x27)]?$').hasMatch(words[w - 1])) {
+      best = w;
+      break;
+    }
+  }
   final PaperBlock head = b.copyWith(
       text: words.sublist(0, best).join(' '),
       lastOfQuestion: false,
       showMarks: false,
       spaceAfter: 0);
   final PaperBlock tail = b.copyWith(
-      text: words.sublist(best).join(' '), continuation: true, spaceBefore: 0);
+      text: words.sublist(best).join(' '),
+      continuation: true,
+      serialLabel: ' ',
+      spaceBefore: 0);
   return (head, tail);
 }
 
@@ -2263,7 +2360,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     double headerHeight = 0,
     bool hasFooter = false,
     Map<String, List<double>> spacing = const <String, List<double>>{}}) {
-  final List<Question> dedupedRaw = paperDedupePassages(questionsIn);
+  final List<Question> dedupedRaw =
+      paperNormalizeLegacyPoemStory(paperDedupePassages(questionsIn));
   final Set<String> _gapSeen = <String>{};
   final List<Question> deduped = <Question>[
     for (final Question q in dedupedRaw)
@@ -2296,7 +2394,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   final Map<String, int> slotCounts = <String, int>{};
   for (final Question q in questions) {
     final EnglishPatternSlot? slot = paperSlotFor(q);
-    if (slot != null) slotCounts[slot.key] = (slotCounts[slot.key] ?? 0) + 1;
+    if (slot != null) slotCounts[slot.countKey] = (slotCounts[slot.countKey] ?? 0) + 1;
   }
   int qi = 0;
   int mainSerial = 1;
@@ -2360,7 +2458,9 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
         // Passage-এর আগেই Part/Reading heading (sample মতো)।
         EnglishPatternSlot? firstSlot;
         for (final Question r in questions) {
-          if (r.passageId == item.id) {
+          // Block নিজের passageId-ও নিজের id — নিজেকে first
+          // ধরলে slot null হয়ে poem text ছেপে যেত।
+          if (r.type != 'passage' && r.passageId == item.id) {
             firstSlot = paperSlotFor(r);
             if (firstSlot != null) {
               addSectionHeading(item, firstSlot.section);
@@ -2429,8 +2529,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       String groupKey = '';
       if (slot != null) {
         addSectionHeading(q, slot.section);
-        final int seen = slotSeen[slot.key] ?? 0;
-        slotSeen[slot.key] = seen + 1;
+        final int seen = slotSeen[slot.countKey] ?? 0;
+        slotSeen[slot.countKey] = seen + 1;
         // Main number heading-এ একবারই, sub-item (a)(b)(c)…;
         // পুরো টেবিল/একটাই প্রশ্ন (Q6 Matching) হলে main-এ
         // আবার একই নম্বর নয় (akter, 2026-12-27-aw)।
@@ -2560,7 +2660,13 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
         groupH += _paperBlockHeight(blocks[j], format,
             showAnswer: withAnswers, answerOnly: answerOnly);
       }
-      if (groupH <= usable() && used + groupH > usable()) {
+      // অর্ধেকের বেশি column ফাঁকা রেখে group ঠেলা নয়
+      // (2026-12-28-bv half-blank page): বাকি জায়গা
+      // usable-এর ৩৫%-এর কম হলেই পুরো group পরের column-এ,
+      // নইলে এখানেই শুরু হয়ে ভাঙবে।
+      if (groupH <= usable() &&
+          used + groupH > usable() &&
+          usable() - used < usable() * 0.35) {
         pending = b;
         nextColumn();
         continue;
@@ -2905,8 +3011,10 @@ Widget paperFlowPageBody({
 }
 
 /// Slot marks-সহ মোট পূর্ণমান (set page + header একই হিসাব)।
-double paperTotalMarks(List<Question> questions,
+double paperTotalMarks(List<Question> questionsIn,
     [Map<String, int> fallback = const <String, int>{}]) {
+  final List<Question> questions =
+      paperNormalizeLegacyPoemStory(questionsIn);
   double total = 0;
   final Map<String, int> seenCount = <String, int>{};
   final Set<String> gapStems = <String>{};
@@ -2918,8 +3026,8 @@ double paperTotalMarks(List<Question> questions,
         final String key = e.stem.trim();
         if (!gapStems.add(key)) continue;
       }
-      final int seen = seenCount[slot.key] ?? 0;
-      seenCount[slot.key] = seen + 1;
+      final int seen = seenCount[slot.countKey] ?? 0;
+      seenCount[slot.countKey] = seen + 1;
       final int cap = slot.effectiveAnswerCount;
       if (seen < cap) total += slot.perItemMarks;
     } else {

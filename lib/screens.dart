@@ -543,6 +543,16 @@ Future<bool> showPackDownloading(
     barrierDismissible: false,
     builder: (BuildContext c) {
       dialogCtx = c;
+      // Race (2026-12-28-bv): cached job dialog ওঠার আগেই
+      // শেষ হলে whenComplete pop মিস হতো, dialog checkbox
+      // আটকে রাখত নীরবে। Done থাকলে সঙ্গে সঙ্গে বন্ধ।
+      if (done) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (c.mounted && (ModalRoute.of(c)?.isCurrent ?? false)) {
+            Navigator.of(c).pop();
+          }
+        });
+      }
       return PopScope(
         canPop: false,
         child: AlertDialog(
@@ -615,8 +625,8 @@ Future<bool> showPackDownloading(
       title: Text(tr('প্রশ্ন download হয়নি', 'Questions not downloaded')),
       content: Text(kind == 'session'
           ? tr(
-              'লগইন session-এর সমস্যায় সার্ভার প্রশ্ন দেয়নি। ইন্টারনেট চালু আছে কিনা দেখে আবার চেষ্টা করো। বারবার হলে Logout করে আবার Login করো।',
-              'The server did not send questions because of a login session problem. Check your internet and try again. If it keeps happening, log out and log in again.')
+              'লগইন session-এর সমস্যায় সার্ভার প্রশ্ন দেয়নি। ইন্টারনেট চালু আছে কিনা দেখে আবার চেষ্টা করো। আবার চেষ্টা করলেই session নিজে ঠিক হয়ে যাবে।',
+              'The server did not send questions because of a login session problem. Check your internet and try again. Retrying will refresh the session automatically.')
           : tr(
               'সার্ভার থেকে প্রশ্ন নামেনি — সার্ভার ধীর বা ইন্টারনেটের সমস্যা হতে পারে। আবার চেষ্টা করলে অধ্যায় ধরে ধরে নামবে।',
               'Questions did not download — the server may be slow or the connection weak. Trying again downloads chapter by chapter.')),
@@ -667,6 +677,16 @@ Future<T> showFilePackDownloading<T>(
     barrierDismissible: false,
     builder: (BuildContext c) {
       dialogCtx = c;
+      // Race (2026-12-28-bv): cached job dialog ওঠার আগেই
+      // শেষ হলে whenComplete pop মিস হতো, dialog checkbox
+      // আটকে রাখত নীরবে। Done থাকলে সঙ্গে সঙ্গে বন্ধ।
+      if (done) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (c.mounted && (ModalRoute.of(c)?.isCurrent ?? false)) {
+            Navigator.of(c).pop();
+          }
+        });
+      }
       return PopScope(
         canPop: false,
         child: AlertDialog(
@@ -4442,8 +4462,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
             ? ''
             : e is PackDownloadException && e.kind == 'session'
                 ? tr(
-                    'লগইন session-এর সমস্যায় প্রশ্ন load হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করো; বারবার হলে Logout করে আবার Login করো।',
-                    'Questions did not load because of a login session problem. Check internet and retry; if it keeps happening, log out and log in again.')
+                    'লগইন session-এর সমস্যায় প্রশ্ন load হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করো; আবার চেষ্টা করলেই session নিজে ঠিক হয়ে যাবে।',
+                    'Questions did not load because of a login session problem. Check internet and retry; retrying refreshes the session automatically.')
                 : tr(
                     'প্রশ্ন load হয়নি — ইন্টারনেট বা সার্ভার ধীর হতে পারে। নিচে টেনে refresh করো বা আবার চেষ্টা করো।',
                     'Questions did not load — internet or server may be slow. Pull down to refresh or try again.');
@@ -4513,6 +4533,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   Future<void> _maybeShowDownloadPrompt() async {
     if (!mounted || _chapter.isEmpty || _downloadingChapter) return;
+    // প্রশ্ন বানানোতে modal নয় (2026-12-28-bv): checkbox
+    // tap-এর মাঝে dialog এসে tap খেয়ে ফেলত নীরবে।
+    // Download bar-ই non-modal offer দেখায়।
+    if (widget.makeMode ||
+        Store.instance.selectedCountFor(_classNo, _subject) > 0) {
+      return;
+    }
     if (_pageError.isNotEmpty) return; // offline-এ popup নয়
     final bool downloaded =
         Store.instance.isChapterDownloaded(_classNo, _subject, _chapter);
@@ -4655,7 +4682,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                     'Questions arrived ($have/$want) but could not be saved on the phone — please retry. ($saveCode)')
                 : e is PackDownloadException && e.kind == 'session'
                     ? tr(
-                        'লগইন session-এর সমস্যায় download হয়নি। Logout করে আবার Login করে চেষ্টা করো।',
+                        'লগইন session-এর সমস্যায় download হয়নি। আবার চেষ্টা করলেই session নিজে ঠিক হয়ে যাবে।',
                         'Download failed because of a login session problem. Log out, log in again and retry.')
                     : tr(
                         'অধ্যায় download হয়নি — আবার চেষ্টা করো। (${e is PackDownloadException ? '${e.kind} ${e.detail}' : e.runtimeType})',
@@ -5209,7 +5236,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
       _filterCountsSig = countsSig;
       _boardCountCache = <String, int>{};
       _yearCountCache = <String, int>{};
-      _chapterCountCache = <String, int>{};
+      // Taxonomy server count আগে (bv): শুধু loaded page
+      // (25টা) গুনলে count page-size অনুযায়ী বদলাত।
+      _chapterCountCache = <String, int>{
+        ...Store.instance.chapterTaxonomyCounts(_classNo, _subject),
+      };
+      unawaited(
+          AuthController.instance.ensureChapterTaxonomy(_classNo, _subject));
+      final Map<String, int> _cacheChapterCounts = <String, int>{};
       for (final Question e
           in Store.instance.questionsForSubject(_classNo, _subject)) {
         if (e.subject != _subject) continue;
@@ -5218,8 +5252,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 _classNo, e.subject, e.division, _division)) {
           continue;
         }
-        _chapterCountCache[e.chapter] =
-            (_chapterCountCache[e.chapter] ?? 0) + 1;
+        _cacheChapterCounts[e.chapter] =
+            (_cacheChapterCounts[e.chapter] ?? 0) + 1;
         if (e.source == 'board') {
           if (e.board.isNotEmpty) {
             _boardCountCache[e.board] = (_boardCountCache[e.board] ?? 0) + 1;
@@ -5229,6 +5263,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
           }
         }
       }
+      _cacheChapterCounts.forEach((String ch, int n) {
+        if (n > (_chapterCountCache[ch] ?? 0)) _chapterCountCache[ch] = n;
+      });
     }
     final Map<String, int> boardCount = _boardCountCache;
     final Map<String, int> yearCount = _yearCountCache;
@@ -6205,12 +6242,18 @@ String questionSourceTag(Question q) {
         ? ''
         : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
+  // Board+year থাকলে board label-ই (bv): source extra/
+  // school হলেও board প্রশ্ন Extra হয়ে যাবে না; board
+  // না থাকলেই Extra।
+  if (q.board.isNotEmpty &&
+      (q.source == 'board' || q.year.isNotEmpty)) {
+    final String name = boardTitle(q.board);
+    return q.year.isEmpty ? name : '$name ${q.year}';
+  }
   if (q.source == 'extra' || q.source == 'school' || q.source == 'college') {
     return 'Extra';
   }
-  if (q.board.isEmpty) return '';
-  final String name = boardTitle(q.board);
-  return q.year.isEmpty ? name : '$name ${q.year}';
+  return '';
 }
 
 /// বৃত্ত-ভরাট ধাঁচের অপশন চিহ্ন (তালিকা/Practice/Self Test):
@@ -7582,11 +7625,11 @@ class _SortScreenState extends State<SortScreen> {
           chapter: q.chapter,
           stem: q.stem);
       if (slot == null) continue;
-      final int seen = seenCount[slot.key] ?? 0;
-      seenCount[slot.key] = seen + 1;
+      final int seen = seenCount[slot.countKey] ?? 0;
+      seenCount[slot.countKey] = seen + 1;
       if (seen >= slot.effectiveAnswerCount) continue;
       out[slot.section] = (out[slot.section] ?? 0) + slot.perItemMarks;
-      seenSlots.add(slot.key);
+      seenSlots.add(slot.countKey);
     }
     return out;
   }
@@ -12733,7 +12776,12 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
             missing.add('${s.q} ${s.label} (0/1)');
           } else {
             out.add(_slotQuestion(
-                informationTransferWholeQuestion(passage, classNo, subject), s,
+                s.label.contains('Information')
+                    ? informationTransferWholeQuestion(
+                        passage, classNo, subject)
+                    : _passageQuestion(
+                        rows.first, passage, classNo, subject, text, 0),
+                s,
                 first: true));
           }
           continue;
@@ -18275,6 +18323,9 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
     }
     return null;
   }
+  if (section == 'Q9' && normalizeClassNo(classNo) == 9) {
+    return 'Q9 · Stories';
+  }
   String? bySection(String sec) {
     for (final String slot in slots) {
       if (slot.startsWith('$sec ·')) return slot;
@@ -19761,8 +19812,13 @@ String passageQuestionIdFor(
 /// পুরো টেবিল একটাই select item, প্রতি শূন্যস্থান নয়।
 bool isInformationTransferRow(
     int classNo, Map<dynamic, dynamic> passage, Map<dynamic, dynamic> q) {
-  final String? slot =
-      passageQuestionSlot(classNo, _passageIsUnseen(passage), q);
+  // Poem lesson (akter 2026-12-28 screenshot): poem flag
+  // ছাড়া Q8 section Seen slot-এ null হয়ে chapter lesson
+  // নামে যেত — paper-এ sequential নম্বর + poem text ছাপা।
+  // Manual/standard দুই select-ই এই এক conversion দিয়ে যায়।
+  final String? slot = passageQuestionSlot(
+      classNo, _passageIsUnseen(passage), q,
+      poem: passageIsPoem(passage));
   return slot != null && slot.contains('Information Transfer');
 }
 
@@ -20126,7 +20182,8 @@ Question _passageQuestion(
       ? rawOptions.map((dynamic e) => e.toString()).toList()
       : <String>[];
   final String? slot =
-      passageQuestionSlot(classNo, _passageIsUnseen(passage), q);
+      passageQuestionSlot(classNo, _passageIsUnseen(passage), q,
+          poem: passageIsPoem(passage));
   // Q5 Summary-তে board/year প্রশ্নে না থাকলে passage-এরটাই
   // (akter, 2026-12-27-av): নইলে paper-এ board tag হারাত।
   // বাকি slot-এ আগের মতোই শুধু প্রশ্নের নিজের board।
@@ -20227,6 +20284,13 @@ void togglePassageInclusion({
     // Q5 Summary শুধু (akter, 2026-12-27-av): Q3 Gap এই
     // passage-এ দেখা/select করা যাবে, কিন্তু Standard-এ নয়।
     if (normalizeClassNo(classNo) == 9 && unseen && slot.contains('Gap')) {
+      continue;
+    }
+    // HSC Seen Standard = Q1A MCQ 5 + Q1B Answering 5 শুধু
+    // (2026-12-28-bv): Q2 Flow/Q3 Summary আলাদা slot-এ
+    // একবার, Seen select-এ duplicate নয়।
+    if (normalizeClassNo(classNo) == 11 &&
+        (slot.contains('Flow Chart') || slot.contains('Summary'))) {
       continue;
     }
     int limit = 999;

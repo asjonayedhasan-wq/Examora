@@ -158,13 +158,14 @@ class Question {
     String? answer,
     String? subChapter,
     String? passageId,
+    String? chapter,
   }) {
     return Question(
       id: id,
       classNo: classNo,
       division: division,
       subject: subject,
-      chapter: chapter,
+      chapter: chapter ?? this.chapter,
       source: source,
       type: type,
       stem: stem ?? this.stem,
@@ -211,11 +212,14 @@ class Question {
         ? rawOptions
         : (rawOptions == null || rawOptions.toString().trim().isEmpty)
             ? <dynamic>[]
-            : rawOptions
-                .toString()
-                .split(RegExp(r'\n|\|'))
-                .where((String e) => e.trim().isNotEmpty)
-                .toList();
+            : rawOptions.toString().trim() == '[]'
+                ? <dynamic>[]
+                : rawOptions
+                    .toString()
+                    .split(RegExp(r'\n|\|'))
+                    .where((String e) =>
+                        e.trim().isNotEmpty && e.trim() != '[]')
+                    .toList();
     int parseClass(dynamic v) {
       if (v is num) return v.toInt();
       const Map<String, String> bn = <String, String>{

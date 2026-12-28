@@ -264,8 +264,19 @@ String? genericChapterPrefix(String chapter) {
   return m?.group(1);
 }
 
-bool packSessionUsable({required bool hasSession, required bool isExpired}) =>
-    hasSession && !isExpired;
+bool packSessionUsable(
+        {required bool hasSession,
+        required bool isExpired,
+        int? expiresAtSec,
+        int? nowSec}) =>
+    hasSession &&
+    !isExpired &&
+    // মেয়াদ শেষের ৫ মিনিট আগেই refresh (2026-12-28-bv):
+    // query চলার মধ্যে expire হয়ে RLS 0 row দিত, HSC slot
+    // 0 দেখাত logout/login ছাড়া ঠিক হতো না।
+    (expiresAtSec == null ||
+        nowSec == null ||
+        expiresAtSec - nowSec > 300);
 
 /// Pack RPC প্রথম page-এ খালি list দিলে সেটা "বিষয় ফাঁকা"
 /// প্রমাণ নয় (akter, ২০২৬-১২-২৫: author পুরো-class download-এ
@@ -3039,6 +3050,7 @@ class AuthController extends ChangeNotifier {
     // Progressive loading: প্রথম chunk ছোট (৫টা) এনে সঙ্গে
     // সঙ্গে দেখানো, বাকি পেজ পেছনে (akter, ২০২৬-১২-২৫)।
     int limit = kQuestionsPerPage,
+    bool sessionRetried = false,
   }) async {
     classNo = normalizeClassNo(classNo);
     final int wantPage = page < 1 ? 1 : page;
@@ -3256,6 +3268,27 @@ class AuthController extends ChangeNotifier {
       rethrow;
     }
     if (total == 0) {
+      // Server-rejected session-এ RLS 0 row (bv): একবার
+      // force refresh করে আবার — logout/login লাগবে না।
+      if (!sessionRetried &&
+          await _ensurePackSession(forceRefresh: true)) {
+        return fetchQuestionPage(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          chapter: chapter,
+          sources: sources,
+          type: type,
+          types: types,
+          boards: boards,
+          year: year,
+          search: search,
+          page: page,
+          subChapter: subChapter,
+          limit: limit,
+          sessionRetried: true,
+        );
+      }
       return QuestionPageResult(
           questions: const <Question>[], total: 0, page: wantPage);
     }
@@ -4271,9 +4304,15 @@ class AuthController extends ChangeNotifier {
   /// refresh token নিয়ে দুটো refresh চলত, token rotation-এ
   /// session বাতিল হয়ে 'login session problem' আসত।
   /// এখন একটাই in-flight Future সবাই share করে।
-  Future<bool> _ensurePackSession({bool forceRefresh = false}) {
+  Future<bool> _ensurePackSession({bool forceRefresh = false}) async {
     final Future<bool>? running = _packSessionInFlight;
-    if (running != null) return running;
+    if (running != null) {
+      final bool ok = await running;
+      // Force caller পুরনো non-force ফল নেবে না (bv):
+      // session error-এর পর সত্যিই refresh করে আবার দেখবে।
+      if (!forceRefresh) return ok;
+      return _ensurePackSession(forceRefresh: true);
+    }
     final Future<bool> future =
         _ensurePackSessionInner(forceRefresh: forceRefresh);
     _packSessionInFlight = future;
@@ -4301,6 +4340,8 @@ class AuthController extends ChangeNotifier {
       final bool usable = packSessionUsable(
         hasSession: session != null,
         isExpired: session?.isExpired ?? true,
+        expiresAtSec: session?.expiresAt,
+        nowSec: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
       if (!usable || forceRefresh) {
         try {
@@ -4310,6 +4351,8 @@ class AuthController extends ChangeNotifier {
         if (!packSessionUsable(
           hasSession: session != null,
           isExpired: session?.isExpired ?? true,
+          expiresAtSec: session?.expiresAt,
+          nowSec: DateTime.now().millisecondsSinceEpoch ~/ 1000,
         )) {
           // Refresh ব্যর্থ হলে stored backup session থেকে
           // recover করে আবার refresh (author login-এ cached
@@ -4331,12 +4374,16 @@ class AuthController extends ChangeNotifier {
       return packSessionUsable(
         hasSession: session != null,
         isExpired: session?.isExpired ?? true,
+        expiresAtSec: session?.expiresAt,
+        nowSec: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
     } catch (_) {
       final Session? session = _db.auth.currentSession;
       return packSessionUsable(
         hasSession: session != null,
         isExpired: session?.isExpired ?? true,
+        expiresAtSec: session?.expiresAt,
+        nowSec: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
     }
   }
