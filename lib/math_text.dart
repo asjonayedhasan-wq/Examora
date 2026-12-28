@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -1574,12 +1575,63 @@ String formatCqStem(String text) {
     _cqStemCache[text] = hit;
     return hit;
   }
-  final String out = _formatCqStemInner(_formatRearrangeItems(text));
+  final String out =
+      _formatCqStemInner(_formatRearrangeItems(_formatRomanItems(text)));
   if (_cqStemCache.length >= 300) {
     _cqStemCache.remove(_cqStemCache.keys.first);
   }
   _cqStemCache[text] = out;
   return out;
+}
+
+
+/// বহুপদী MCQ (akter, ২০২৬-১২-২৮): (i) (ii) (iii) প্রতিটা
+/// নিজের আলাদা লাইনে নিচে নিচে — root formatting-এ থাকায়
+/// Practice/প্রশ্ন বানানো/Self/Live/Sample/A4/PDF সব জায়গায়।
+/// শুধু পরপর (i)→(ii)→(iii) (বা i.→ii.→iii.) ক্রম থাকলেই
+/// ভাঙে; option-এর "i, ii" লেখা ছোঁয়া হয় না।
+String _formatRomanItems(String text) {
+  if (text.contains('```')) return text;
+  for (final List<String> marks in const <List<String>>[
+    <String>['(i)', '(ii)', '(iii)'],
+    <String>['i.', 'ii.', 'iii.'],
+    <String>['i)', 'ii)', 'iii)'],
+  ]) {
+    final List<int> at = <int>[];
+    int from = 0;
+    bool ok = true;
+    for (final String m in marks) {
+      final int i = text.indexOf(m, from);
+      if (i < 0) { ok = false; break; }
+      // marker-এর আগে space/newline/বিরাম থাকতে হবে (শব্দের
+      // মাঝখানের i. নয়), পরে space থাকতে হবে।
+      if (i > 0 && !' \n\t।:;-–—'.contains(text[i - 1])) { ok = false; break; }
+      final int after = i + m.length;
+      if (after < text.length && !' \n\t'.contains(text[after])) {
+        ok = false; break;
+      }
+      at.add(i);
+      from = after;
+    }
+    if (!ok) continue;
+    // প্রতিটা item-এ আসল লেখা থাকতে হবে।
+    if (text.substring(at[0] + marks[0].length, at[1]).trim().isEmpty ||
+        text.substring(at[1] + marks[1].length, at[2]).trim().isEmpty) {
+      continue;
+    }
+    final StringBuffer b = StringBuffer();
+    int cursor = 0;
+    for (int k = 0; k < 3; k++) {
+      final String before = text.substring(cursor, at[k]).trimRight();
+      b.write(before);
+      if (before.isNotEmpty) b.write('\n');
+      b.write(marks[k]);
+      cursor = at[k] + marks[k].length;
+    }
+    b.write(text.substring(cursor));
+    return b.toString();
+  }
+  return text;
 }
 
 /// Rearrange প্রশ্ন সাজানো (akter, 2026-12-26 — কাল বাদ
@@ -3766,7 +3818,14 @@ class _Parser {
 /// প্রশ্নের চিত্র: stem-এ [figure:...] থাকলে ছবি/আঁকা চিত্র দেখায়।
 /// [figure:https://...] ছবির link, [figure:data:image/png;base64,...]
 /// [figure:triangle] [figure:right-triangle] [figure:circle]
-/// [figure:rectangle] — label চাইলে [figure:triangle:A,B,C]
+/// [figure:rectangle] [figure:parallelogram] [figure:trapezium]
+/// [figure:rhombus] [figure:quadrilateral] [figure:venn2]/[figure:venn3]
+/// [figure:cylinder] [figure:cone] [figure:sphere] [figure:cuboid]
+/// [figure:angle] [figure:circle-chord] [figure:circle-tangent]
+/// [figure:graph:x,y,line-up] [figure:number-line:0,1,2] [figure:pie:A-45,B-55]
+/// [figure:draw:L:x1,y1,x2,y2;T:x,y:text;...] (220x160 canvas redraw)
+/// — label চাইলে [figure:triangle:A,B,C]। অজানা shape-এ triangle
+/// আঁকা হয় না, শুধু 'চিত্র' label box দেখায়।
 class QuestionFigure extends StatelessWidget {
   const QuestionFigure(this.spec, {super.key});
   final String spec;
@@ -3814,46 +3873,233 @@ class _FigurePainter extends CustomPainter {
   _FigurePainter(this.spec);
   final String spec;
 
+
   @override
   void paint(Canvas canvas, Size size) {
     final Paint line = Paint()
       ..color = Colors.black87
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
-    final List<String> parts = spec.split(':');
-    final String kind = parts.first.trim().toLowerCase();
-    final List<String> labels = parts.length > 1
-        ? parts[1].split(',').map((String e) => e.trim()).toList()
-        : <String>[];
+    final Paint thin = Paint()
+      ..color = Colors.black87
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    final Paint fill = Paint()..color = Colors.black87;
+    final int colon = spec.indexOf(':');
+    final String kind =
+        (colon < 0 ? spec : spec.substring(0, colon)).trim().toLowerCase();
+    final String rest = colon < 0 ? '' : spec.substring(colon + 1).trim();
+    final List<String> labels = rest.isEmpty
+        ? <String>[]
+        : rest.split(',').map((String e) => e.trim()).toList();
     String label(int i, String fallback) =>
         i < labels.length && labels[i].isNotEmpty ? labels[i] : fallback;
-    void drawLabel(String text, Offset at) {
+    void drawLabel(String text, Offset at, [double fontSize = 15]) {
+      if (text.isEmpty) return;
       final TextPainter tp = TextPainter(
         text: TextSpan(
           text: text,
-          style: const TextStyle(
+          style: TextStyle(
             color: Colors.black87,
-            fontSize: 15,
+            fontSize: fontSize,
             fontFamily: 'LiberationSerif',
-            fontFamilyFallback: <String>['SolaimanLipi'],
+            fontFamilyFallback: const <String>['SolaimanLipi'],
           ),
         ),
         textDirection: TextDirection.ltr,
-      )..layout();
+      )..layout(maxWidth: 210);
       tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
+      tp.dispose();
     }
 
-    if (kind == 'circle') {
+    void poly(List<Offset> pts, List<String> names,
+        {bool close = true, List<Offset>? labelAt}) {
+      final Path path = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (final Offset p in pts.skip(1)) {
+        path.lineTo(p.dx, p.dy);
+      }
+      if (close) path.close();
+      canvas.drawPath(path, line);
+      final Offset centre = pts.fold<Offset>(
+              Offset.zero, (Offset a, Offset b) => a + b) /
+          pts.length.toDouble();
+      for (int i = 0; i < pts.length && i < names.length; i++) {
+        final Offset at = labelAt != null && i < labelAt.length
+            ? labelAt[i]
+            : pts[i] + (pts[i] - centre) * 0.16 + const Offset(0, -2);
+        drawLabel(names[i], at);
+      }
+    }
+
+    void arrow(Offset from, Offset to, [Paint? paint]) {
+      canvas.drawLine(from, to, paint ?? line);
+      final double ang = math.atan2(to.dy - from.dy, to.dx - from.dx);
+      for (final double d in <double>[2.65, -2.65]) {
+        canvas.drawLine(
+            to,
+            to + Offset(11 * math.cos(ang + d), 11 * math.sin(ang + d)),
+            paint ?? line);
+      }
+    }
+
+    void dashed(Offset from, Offset to) {
+      final double len = (to - from).distance;
+      if (len == 0) return;
+      final Offset step = (to - from) / len * 7;
+      Offset p = from;
+      while ((p - from).distance < len) {
+        final Offset q = (p + step - from).distance > len ? to : p + step;
+        canvas.drawLine(p, q, thin);
+        p = p + step * 1.8;
+      }
+    }
+
+    // ---- generic redraw canvas -------------------------------------------
+    // [figure:draw:L:x1,y1,x2,y2;LA:...;LD:...;PL:x,y,x,y...;PG:...;
+    //  C:cx,cy,r;E:cx,cy,w,h;R:x,y,w,h;A:cx,cy,r,startDeg,endDeg;
+    //  D:x,y;T:x,y:text;S:x,y,w,h:text]
+    // Coordinates are on the 220x160 canvas. LA = arrow line,
+    // LD = dashed line, PL = polyline, PG = closed polygon,
+    // D = dot, T = centred text, S = shaded rect + text.
+    if (kind == 'draw') {
+      for (final String raw in rest.split(';')) {
+        final String el = raw.trim();
+        if (el.isEmpty) continue;
+        final int c = el.indexOf(':');
+        if (c < 0) continue;
+        final String tag = el.substring(0, c).trim().toUpperCase();
+        final String body = el.substring(c + 1);
+        List<double> nums(String s) => s
+            .split(',')
+            .map((String e) => double.tryParse(e.trim()) ?? 0)
+            .toList();
+        switch (tag) {
+          case 'L':
+          case 'LA':
+          case 'LD':
+            final List<double> n = nums(body);
+            if (n.length >= 4) {
+              final Offset a = Offset(n[0], n[1]);
+              final Offset b = Offset(n[2], n[3]);
+              if (tag == 'LA') {
+                arrow(a, b, thin);
+              } else if (tag == 'LD') {
+                dashed(a, b);
+              } else {
+                canvas.drawLine(a, b, thin);
+              }
+            }
+          case 'PL':
+          case 'PG':
+            final List<double> n = nums(body);
+            final List<Offset> pts = <Offset>[
+              for (int i = 0; i + 1 < n.length; i += 2) Offset(n[i], n[i + 1]),
+            ];
+            if (pts.length >= 2) {
+              final Path path = Path()..moveTo(pts.first.dx, pts.first.dy);
+              for (final Offset p in pts.skip(1)) {
+                path.lineTo(p.dx, p.dy);
+              }
+              if (tag == 'PG') path.close();
+              canvas.drawPath(path, thin);
+            }
+          case 'C':
+            final List<double> n = nums(body);
+            if (n.length >= 3) {
+              canvas.drawCircle(Offset(n[0], n[1]), n[2], thin);
+            }
+          case 'E':
+            final List<double> n = nums(body);
+            if (n.length >= 4) {
+              canvas.drawOval(
+                  Rect.fromCenter(
+                      center: Offset(n[0], n[1]), width: n[2], height: n[3]),
+                  thin);
+            }
+          case 'R':
+            final List<double> n = nums(body);
+            if (n.length >= 4) {
+              canvas.drawRect(Rect.fromLTWH(n[0], n[1], n[2], n[3]), thin);
+            }
+          case 'A':
+            final List<double> n = nums(body);
+            if (n.length >= 5) {
+              canvas.drawArc(
+                  Rect.fromCircle(center: Offset(n[0], n[1]), radius: n[2]),
+                  n[3] * math.pi / 180,
+                  (n[4] - n[3]) * math.pi / 180,
+                  false,
+                  thin);
+            }
+          case 'D':
+            final List<double> n = nums(body);
+            if (n.length >= 2) {
+              canvas.drawCircle(Offset(n[0], n[1]), 2.6, fill);
+            }
+          case 'T':
+            final int c2 = body.indexOf(':');
+            if (c2 > 0) {
+              final List<double> n = nums(body.substring(0, c2));
+              if (n.length >= 2) {
+                drawLabel(body.substring(c2 + 1), Offset(n[0], n[1]),
+                    n.length >= 3 && n[2] > 0 ? n[2] : 14);
+              }
+            }
+          case 'S':
+            final int c2 = body.indexOf(':');
+            if (c2 > 0) {
+              final List<double> n = nums(body.substring(0, c2));
+              if (n.length >= 4) {
+                final Rect r = Rect.fromLTWH(n[0], n[1], n[2], n[3]);
+                canvas.drawRect(
+                    r, Paint()..color = Colors.black.withValues(alpha: 0.14));
+                canvas.drawRect(r, thin);
+                drawLabel(body.substring(c2 + 1), r.center, 13);
+              }
+            }
+        }
+      }
+      return;
+    }
+
+    if (kind == 'circle' || kind == 'circle-chord' || kind == 'circle-tangent') {
       final Offset c = Offset(size.width / 2, size.height / 2);
       canvas.drawCircle(c, 62, line);
-      canvas.drawLine(c, c + const Offset(62, 0), line);
-      canvas.drawCircle(c, 2.5, Paint()..color = Colors.black87);
-      drawLabel(label(0, 'O'), c + const Offset(-12, -12));
-      drawLabel(label(1, 'r'), c + const Offset(31, -12));
+      canvas.drawCircle(c, 2.5, fill);
+      drawLabel(label(0, 'O'), c + const Offset(-13, -12));
+      if (kind == 'circle') {
+        canvas.drawLine(c, c + const Offset(62, 0), line);
+        drawLabel(label(1, 'r'), c + const Offset(31, -12));
+      } else if (kind == 'circle-chord') {
+        final Offset a = c + const Offset(-44, -44);
+        final Offset b = c + const Offset(44, -44);
+        final Offset d = c + const Offset(54, 31);
+        final Offset e = c + const Offset(-54, 31);
+        canvas.drawLine(a, d, line);
+        canvas.drawLine(b, e, line);
+        canvas.drawCircle(c + const Offset(0, -6), 2.5, fill);
+        drawLabel(label(1, 'A'), a + const Offset(-10, -8));
+        drawLabel(label(2, 'B'), b + const Offset(10, -8));
+        drawLabel(label(3, 'C'), d + const Offset(12, 4));
+        drawLabel(label(4, 'D'), e + const Offset(-12, 4));
+        drawLabel(label(5, 'M'), c + const Offset(12, -14));
+      } else {
+        final Offset t = c + const Offset(0, 62);
+        canvas.drawLine(c, t, line);
+        canvas.drawLine(t + const Offset(-78, 0), t + const Offset(78, 0), line);
+        canvas.drawRect(Rect.fromLTWH(t.dx, t.dy - 14, 14, 14), thin);
+        drawLabel(label(1, 'T'), t + const Offset(-12, 12));
+        drawLabel(label(2, ''), t + const Offset(84, 0));
+      }
       return;
     }
     if (kind == 'rectangle' || kind == 'square') {
-      final Rect r = Rect.fromLTWH(35, 25, size.width - 70, size.height - 50);
+      final Rect r = kind == 'square'
+          ? Rect.fromCenter(
+              center: Offset(size.width / 2, size.height / 2),
+              width: 104,
+              height: 104)
+          : Rect.fromLTWH(35, 25, size.width - 70, size.height - 50);
       canvas.drawRect(r, line);
       drawLabel(label(0, 'A'), r.topLeft + const Offset(-10, -10));
       drawLabel(label(1, 'B'), r.topRight + const Offset(10, -10));
@@ -3861,23 +4107,257 @@ class _FigurePainter extends CustomPainter {
       drawLabel(label(3, 'D'), r.bottomLeft + const Offset(-10, 10));
       return;
     }
-    // triangle / right-triangle (default)
-    final bool right = kind.contains('right');
-    final Offset a = right ? const Offset(45, 25) : Offset(size.width / 2, 22);
-    final Offset b = const Offset(45, 135);
-    final Offset c = Offset(size.width - 45, 135);
-    final Path path = Path()
-      ..moveTo(a.dx, a.dy)
-      ..lineTo(b.dx, b.dy)
-      ..lineTo(c.dx, c.dy)
-      ..close();
-    canvas.drawPath(path, line);
-    if (right) {
-      canvas.drawRect(Rect.fromLTWH(b.dx, b.dy - 16, 16, 16), line);
+    if (kind == 'parallelogram' || kind == 'rhombus') {
+      final List<Offset> pts = kind == 'rhombus'
+          ? const <Offset>[
+              Offset(110, 18), Offset(178, 80),
+              Offset(110, 142), Offset(42, 80),
+            ]
+          : const <Offset>[
+              Offset(62, 30), Offset(182, 30),
+              Offset(158, 130), Offset(38, 130),
+            ];
+      poly(pts, <String>[
+        label(0, 'A'), label(1, 'B'), label(2, 'C'), label(3, 'D'),
+      ]);
+      return;
     }
-    drawLabel(label(0, 'A'), a + const Offset(0, -13));
-    drawLabel(label(1, 'B'), b + const Offset(-13, 8));
-    drawLabel(label(2, 'C'), c + const Offset(13, 8));
+    if (kind == 'trapezium' || kind == 'trapezoid' || kind == 'quadrilateral') {
+      final List<Offset> pts = kind == 'quadrilateral'
+          ? const <Offset>[
+              Offset(58, 32), Offset(168, 24),
+              Offset(188, 128), Offset(40, 136),
+            ]
+          : const <Offset>[
+              Offset(72, 32), Offset(150, 32),
+              Offset(190, 130), Offset(32, 130),
+            ];
+      poly(pts, <String>[
+        label(0, 'A'), label(1, 'B'), label(2, 'C'), label(3, 'D'),
+      ]);
+      return;
+    }
+    if (kind == 'pentagon' || kind == 'hexagon' || kind == 'polygon') {
+      final int n = kind == 'pentagon'
+          ? 5
+          : kind == 'hexagon'
+              ? 6
+              : math.max(3, labels.length);
+      final Offset c = Offset(size.width / 2, size.height / 2);
+      final List<Offset> pts = <Offset>[
+        for (int i = 0; i < n; i++)
+          c +
+              Offset(62 * math.cos(-math.pi / 2 + 2 * math.pi * i / n),
+                  62 * math.sin(-math.pi / 2 + 2 * math.pi * i / n)),
+      ];
+      poly(pts, <String>[
+        for (int i = 0; i < n; i++)
+          label(i, String.fromCharCode(65 + i)),
+      ]);
+      return;
+    }
+    if (kind == 'venn' || kind == 'venn2' || kind == 'venn3') {
+      canvas.drawRect(Rect.fromLTWH(18, 14, size.width - 36, size.height - 28), thin);
+      if (kind == 'venn3') {
+        canvas.drawCircle(const Offset(88, 66), 42, line);
+        canvas.drawCircle(const Offset(132, 66), 42, line);
+        canvas.drawCircle(const Offset(110, 100), 42, line);
+        drawLabel(label(0, 'A'), const Offset(66, 44));
+        drawLabel(label(1, 'B'), const Offset(154, 44));
+        drawLabel(label(2, 'C'), const Offset(110, 132));
+        drawLabel(label(3, 'U'), const Offset(32, 28));
+      } else {
+        canvas.drawCircle(const Offset(84, 80), 48, line);
+        canvas.drawCircle(const Offset(136, 80), 48, line);
+        drawLabel(label(0, 'A'), const Offset(62, 52));
+        drawLabel(label(1, 'B'), const Offset(158, 52));
+        drawLabel(label(2, 'U'), const Offset(32, 28));
+      }
+      return;
+    }
+    if (kind == 'cylinder') {
+      canvas.drawOval(
+          Rect.fromCenter(center: const Offset(110, 34), width: 104, height: 34),
+          line);
+      canvas.drawLine(const Offset(58, 34), const Offset(58, 126), line);
+      canvas.drawLine(const Offset(162, 34), const Offset(162, 126), line);
+      canvas.drawArc(
+          Rect.fromCenter(center: const Offset(110, 126), width: 104, height: 34),
+          0, math.pi, false, line);
+      dashed(const Offset(58, 126), const Offset(162, 126));
+      drawLabel(label(0, 'r'), const Offset(136, 22));
+      drawLabel(label(1, 'h'), const Offset(176, 82));
+      return;
+    }
+    if (kind == 'cone') {
+      canvas.drawLine(const Offset(110, 18), const Offset(58, 126), line);
+      canvas.drawLine(const Offset(110, 18), const Offset(162, 126), line);
+      canvas.drawOval(
+          Rect.fromCenter(center: const Offset(110, 126), width: 104, height: 34),
+          line);
+      dashed(const Offset(110, 18), const Offset(110, 126));
+      drawLabel(label(0, 'h'), const Offset(124, 74));
+      drawLabel(label(1, 'r'), const Offset(136, 140));
+      return;
+    }
+    if (kind == 'sphere') {
+      const Offset c = Offset(110, 80);
+      canvas.drawCircle(c, 62, line);
+      canvas.drawOval(
+          Rect.fromCenter(center: c, width: 124, height: 36), thin);
+      canvas.drawCircle(c, 2.5, fill);
+      canvas.drawLine(c, c + const Offset(62, 0), thin);
+      drawLabel(label(0, 'O'), c + const Offset(-13, -12));
+      drawLabel(label(1, 'r'), c + const Offset(31, -12));
+      return;
+    }
+    if (kind == 'cuboid' || kind == 'cube') {
+      const Offset f = Offset(48, 52);
+      final double w = kind == 'cube' ? 76 : 104;
+      const double h = 76;
+      const Offset d = Offset(34, -30);
+      final Rect front = Rect.fromLTWH(f.dx, f.dy, w, h);
+      canvas.drawRect(front, line);
+      canvas.drawRect(front.shift(d), line);
+      for (final Offset p in <Offset>[
+        front.topLeft, front.topRight, front.bottomLeft, front.bottomRight,
+      ]) {
+        canvas.drawLine(p, p + d, line);
+      }
+      drawLabel(label(0, ''), Offset(f.dx + w / 2, f.dy + h + 14));
+      drawLabel(label(1, ''), Offset(f.dx + w + 30, f.dy + h / 2 - 14));
+      drawLabel(label(2, ''), Offset(f.dx - 14, f.dy + h / 2));
+      return;
+    }
+    if (kind == 'angle') {
+      const Offset o = Offset(62, 128);
+      final Offset a = o + const Offset(128, 0);
+      final Offset b = o + const Offset(78, -96);
+      arrow(o, a);
+      arrow(o, b);
+      canvas.drawArc(Rect.fromCircle(center: o, radius: 42),
+          -math.atan2(96, 78), math.atan2(96, 78), false, thin);
+      drawLabel(label(0, 'O'), o + const Offset(-14, 8));
+      drawLabel(label(1, 'A'), a + const Offset(12, 6));
+      drawLabel(label(2, 'B'), b + const Offset(4, -14));
+      drawLabel(label(3, 'θ'), o + const Offset(56, -20));
+      return;
+    }
+    if (kind == 'axes' || kind == 'graph') {
+      // graph:xLabel,yLabel,curve[,pointLabel]
+      // curve: line-up|line-down|horizontal|curve-up|curve-down|sine|
+      //        decay|parabola|vshape|cycle
+      const Offset o = Offset(44, 132);
+      arrow(o, const Offset(204, 132), thin);
+      arrow(o, const Offset(44, 16), thin);
+      drawLabel(label(0, 'x'), const Offset(210, 146));
+      drawLabel(label(1, 'y'), const Offset(32, 18));
+      final String curve = label(2, 'line-up').toLowerCase();
+      final Path path = Path();
+      switch (curve) {
+        case 'line-down':
+          path.moveTo(52, 34);
+          path.lineTo(196, 124);
+        case 'horizontal':
+          path.moveTo(52, 72);
+          path.lineTo(196, 72);
+        case 'curve-down':
+          path.moveTo(52, 30);
+          path.quadraticBezierTo(96, 118, 196, 126);
+        case 'sine':
+          path.moveTo(44, 82);
+          for (int i = 0; i <= 40; i++) {
+            final double x = 44 + i * 3.9;
+            path.lineTo(x, 82 - 42 * math.sin(i / 40 * 2 * math.pi));
+          }
+        case 'decay':
+          path.moveTo(52, 28);
+          path.quadraticBezierTo(84, 112, 196, 126);
+        case 'parabola':
+          path.moveTo(62, 28);
+          path.quadraticBezierTo(124, 170, 188, 28);
+        case 'vshape':
+          path.moveTo(58, 30);
+          path.lineTo(124, 124);
+          path.lineTo(192, 30);
+        case 'cycle':
+          path.addOval(Rect.fromLTWH(76, 38, 104, 78));
+        default: // line-up / curve-up
+          if (curve == 'curve-up') {
+            path.moveTo(52, 126);
+            path.quadraticBezierTo(150, 118, 194, 30);
+          } else {
+            path.moveTo(52, 126);
+            path.lineTo(194, 32);
+          }
+      }
+      canvas.drawPath(path, line);
+      if (labels.length > 3) drawLabel(labels[3], const Offset(150, 52));
+      return;
+    }
+    if (kind == 'number-line') {
+      arrow(const Offset(16, 84), const Offset(206, 84), thin);
+      final int n = labels.isEmpty ? 6 : labels.length;
+      for (int i = 0; i < n; i++) {
+        final double x = 30 + i * (160 / math.max(1, n - 1));
+        canvas.drawLine(Offset(x, 76), Offset(x, 92), thin);
+        drawLabel(label(i, '$i'), Offset(x, 108), 13);
+      }
+      return;
+    }
+    if (kind == 'pie') {
+      // pie:label-percent,label-percent,... (percent may be omitted)
+      const Offset c = Offset(96, 80);
+      const double r = 60;
+      final List<double> pct = <double>[];
+      final List<String> names = <String>[];
+      for (final String e in labels) {
+        final int dash = e.lastIndexOf('-');
+        final double? v =
+            dash > 0 ? double.tryParse(e.substring(dash + 1)) : null;
+        names.add(v == null ? e : e.substring(0, dash));
+        pct.add(v ?? 0);
+      }
+      final double total = pct.fold<double>(0, (double a, double b) => a + b);
+      double start = -math.pi / 2;
+      canvas.drawCircle(c, r, line);
+      for (int i = 0; i < names.length; i++) {
+        final double sweep =
+            total > 0 ? pct[i] / total * 2 * math.pi : 2 * math.pi / names.length;
+        final double mid = start + sweep / 2;
+        canvas.drawLine(
+            c, c + Offset(r * math.cos(start), r * math.sin(start)), thin);
+        drawLabel(names[i],
+            c + Offset(96 * math.cos(mid), 78 * math.sin(mid)), 12);
+        start += sweep;
+      }
+      return;
+    }
+    if (kind == 'triangle' || kind == 'right-triangle') {
+      final bool right = kind == 'right-triangle';
+      final Offset a = right ? const Offset(45, 25) : Offset(size.width / 2, 22);
+      const Offset b = Offset(45, 135);
+      final Offset c = Offset(size.width - 45, 135);
+      poly(<Offset>[a, b, c],
+          <String>[label(0, 'A'), label(1, 'B'), label(2, 'C')],
+          labelAt: <Offset>[
+            a + const Offset(0, -13),
+            b + const Offset(-13, 8),
+            c + const Offset(13, 8),
+          ]);
+      if (right) {
+        canvas.drawRect(Rect.fromLTWH(b.dx, b.dy - 16, 16, 16), thin);
+      }
+      return;
+    }
+    // Unknown shape: never silently draw a triangle — show a label box.
+    final Rect box = Rect.fromCenter(
+        center: Offset(size.width / 2, size.height / 2), width: 150, height: 84);
+    dashed(box.topLeft, box.topRight);
+    dashed(box.topRight, box.bottomRight);
+    dashed(box.bottomRight, box.bottomLeft);
+    dashed(box.bottomLeft, box.topLeft);
+    drawLabel('চিত্র', box.center, 16);
   }
 
   @override
@@ -3909,8 +4389,32 @@ String? figureSpecFromDescription(String desc) {
   final RegExpMatch? tm = tri.firstMatch(desc);
   final String labels =
       tm == null ? '' : ':${tm.group(1)},${tm.group(2)},${tm.group(3)}';
+  final RegExpMatch? qm = RegExp(r'([A-Z])([A-Z])([A-Z])([A-Z])').firstMatch(desc);
+  final String quad = qm == null
+      ? ''
+      : ':${qm.group(1)},${qm.group(2)},${qm.group(3)},${qm.group(4)}';
   if (desc.contains('সমকোণী ত্রিভুজ')) return 'right-triangle$labels';
   if (desc.contains('ত্রিভুজ')) return 'triangle$labels';
+  // নতুন shape: শুধু ছোট/সরল বর্ণনায় auto-draw — লম্বা বর্ণনায়
+  // অতিরিক্ত বিন্দু/মান থাকতে পারে, সেটা [figure:draw:...] দিয়ে
+  // data-তে ঠিক করে দেওয়া হয়, অনুমানে আঁকা হয় না।
+  final bool simple = desc.length <= 60 && !desc.contains(';');
+  if (!simple) {
+    if (desc.contains('বৃত্ত')) return 'circle';
+    return null;
+  }
+  if (desc.contains('সামান্তরিক')) return 'parallelogram$quad';
+  if (desc.contains('ট্রাপিজিয়াম')) return 'trapezium$quad';
+  if (desc.contains('রম্বস')) return 'rhombus$quad';
+  if (desc.contains('চতুর্ভুজ')) return 'quadrilateral$quad';
+  if (desc.contains('ষড়ভুজ')) return 'hexagon';
+  if (desc.contains('পঞ্চভুজ')) return 'pentagon';
+  if (desc.contains('ভেন')) return 'venn2';
+  if (desc.contains('বেলন') || desc.contains('সিলিন্ডার')) return 'cylinder';
+  if (desc.contains('শঙ্কু')) return 'cone';
+  if (desc.contains('গোলক')) return 'sphere';
+  if (desc.contains('আয়তঘন')) return 'cuboid';
+  if (desc.contains('ঘনক')) return 'cube';
   if (desc.contains('বৃত্ত')) return 'circle';
   if (desc.contains('আয়ত') || desc.contains('বর্গ')) {
     return 'rectangle$labels';

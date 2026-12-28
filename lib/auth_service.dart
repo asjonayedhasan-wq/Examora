@@ -6528,6 +6528,11 @@ class AuthController extends ChangeNotifier {
       // সূত্র pack-এ উপ-অধ্যায় tag থাকলে হারাবে না (গণিত/
       // উচ্চতর গণিতের সূত্র অধ্যায়ের ভেতরে ভাগ করা যাবে)।
       if (subChapter.isNotEmpty) 'subChapter': subChapter,
+      // Topic/category (akter, ২০২৬-১২-২৮): অধ্যায়ের ভেতরে
+      // topic অনুযায়ী serial + এক topic এক রঙ — import-এ
+      // হারালে grouping হবে না, তাই preserve।
+      if ('${f['topic'] ?? f['category'] ?? ''}'.trim().isNotEmpty)
+        'topic': '${f['topic'] ?? f['category'] ?? ''}'.trim(),
       if (symbols.isNotEmpty) 'symbols': symbols,
     };
   }

@@ -774,6 +774,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             // author দেখবে (JSON import/file storage-এর জন্য),
             // সাধারণ user কখনো নয়। Drawer-এও একই tile আছে।
             managementButton(context),
+            // Notification menu সবার জন্য (akter, ২০২৬-১২-২৮)।
+            const NotificationMenuButton(),
             if (wide)
               ...List<Widget>.generate(
                 labels.length,

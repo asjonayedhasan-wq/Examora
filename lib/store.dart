@@ -300,8 +300,12 @@ class StimulusMcqGroup {
   final List<String> questionTexts;
 }
 
+// Heading-এর নানা রূপ (akter, ২০২৬-১২-২৮): "উদ্দীপকটি পড়ে
+// ৫ ও ৬ নম্বর প্রশ্নের উত্তর দাও", "নিচের উদ্দীপক/অনুচ্ছেদ/চিত্র/
+// তথ্যের আলোকে … উত্তর দাও", serial-সহ, English stimulus-ও।
 final RegExp _stimulusHeadingRe = RegExp(
-    r'^\s*[^।:\n]{0,90}?(?:উদ্দীপক|অনুচ্ছেদ|চিত্র|গ্রাফ|সারণি|তথ্য)[^।:\n]{0,70}?উত্তর\s*দাও\s*[।:]?\s*');
+    r'^\s*(?:[০-৯0-9]{1,3}\s*[।.)]\s*)?[^।:\n]{0,110}?(?:উদ্দীপক|অনুচ্ছেদ|চিত্র|গ্রাফ|সারণি|তথ্য|stimulus|passage)[^।:\n]{0,90}?(?:উত্তর\s*দাও|answer)[^।:\n]{0,40}?[।:]\s*',
+    caseSensitive: false);
 
 bool isStimulusMcq(Question q) =>
     q.type == 'mcq' && _stimulusHeadingRe.hasMatch(q.stem.trim());
@@ -326,7 +330,7 @@ List<Object> groupStimulusItems(List<Question> questions) {
     final Question q = questions[i];
     if (!isStimulusMcq(q)) continue;
     final String scope =
-        '${q.classNo}|${q.subject}|${q.chapter}|${q.source}|${q.board}|${q.year}|${q.institution}';
+        '${q.classNo}|${q.subject}|${q.chapter}|${q.source}';
     final String norm = _normStem(q.stem);
     final String head = norm.length > 60 ? norm.substring(0, 60) : norm;
     buckets.putIfAbsent('$scope#$head', () => <int>[]).add(i);
@@ -345,7 +349,7 @@ List<Object> groupStimulusItems(List<Question> questions) {
       int prefixLen = firstStem.length;
       for (final int i in rest.skip(1)) {
         final int c = _commonPrefixLen(firstStem, questions[i].stem.trim());
-        if (c >= 70) {
+        if (c >= 50) {
           members.add(i);
           if (c < prefixLen) prefixLen = c;
         }
@@ -358,7 +362,7 @@ List<Object> groupStimulusItems(List<Question> questions) {
       // অর্ধেক শব্দে না থামে আর প্রশ্নের অংশ উদ্দীপকে না ঢোকে।
       String prefix = firstStem.substring(0, prefixLen);
       final int cut = prefix.lastIndexOf(RegExp(r'[\n।]'));
-      if (cut >= 60) prefix = prefix.substring(0, cut + 1);
+      if (cut >= 40) prefix = prefix.substring(0, cut + 1);
       final String stimulus =
           prefix.replaceFirst(_stimulusHeadingRe, '').trim();
       final List<String> texts = <String>[];

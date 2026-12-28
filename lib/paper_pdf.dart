@@ -3626,6 +3626,8 @@ List<NotePdfItem> grammarNoteItems(List<dynamic> topics) {
 List<NotePdfItem> formulaNoteItems(
     List<(String, List<Map<dynamic, dynamic>>)> chapters) {
   final List<NotePdfItem> out = <NotePdfItem>[];
+  // মূল serial একটাই সব সূত্র জুড়ে, sub-number নয়
+  // (akter, ২০২৬-১২-২৮)।
   int serial = 0;
   for (final (String chapter, List<Map<dynamic, dynamic>> formulas)
       in chapters) {
@@ -3641,7 +3643,33 @@ List<NotePdfItem> formulaNoteItems(
                       color: Color(0xFF0B4F45),
                       fontFamily: 'HindSiliguri')),
             )));
+    String lastTopic = '\u0000';
     for (final Map<dynamic, dynamic> f in formulas) {
+      final String topic =
+          '${f['topic'] ?? f['category'] ?? ''}'.trim();
+      if (topic.isNotEmpty && topic != lastTopic) {
+        out.add(NotePdfItem(
+            40,
+            () => Padding(
+                  padding: const EdgeInsets.only(top: 14, bottom: 8),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.bookmark,
+                          size: 19, color: Color(0xFF0E7569)),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(topic,
+                            style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF0B4F45),
+                                fontFamily: 'HindSiliguri')),
+                      ),
+                    ],
+                  ),
+                )));
+      }
+      lastTopic = topic;
       serial++;
       final int no = serial;
       final String title = '${f['title'] ?? ''}'.trim();
@@ -3661,27 +3689,72 @@ List<NotePdfItem> formulaNoteItems(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text('$no. $title',
+                      Text(title.isEmpty ? '$no.' : '$no. $title',
                           style:
                               _noteBody.copyWith(fontWeight: FontWeight.w800)),
-                      Center(
-                        child: MathText(formula,
-                            formula: true,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF0B4F45),
-                                fontFamily: 'HindSiliguri')),
-                      ),
-                      for (final dynamic sym in symbols)
-                        if (sym is Map &&
-                            '${sym['meaning'] ?? ''}'.trim().isNotEmpty)
-                          Padding(
-                              padding: const EdgeInsets.only(left: 20),
-                              child: Text(
-                                  '${sym['symbol'] ?? ''} = ${sym['meaning']}',
-                                  style: _noteSmall)),
+                      const SizedBox(height: 4),
+                      // পরিচয় layout: মাঝখানে vertical divider,
+                      // বামে সূত্র, ডানে সূত্রের পরিচয়।
+                      if (symbols.isEmpty)
+                        Center(
+                          child: MathText(formula,
+                              formula: true,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  fontSize: 21,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0B4F45),
+                                  fontFamily: 'HindSiliguri')),
+                        )
+                      else
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              Expanded(
+                                child: Center(
+                                  child: MathText(formula,
+                                      formula: true,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0B4F45),
+                                          fontFamily: 'HindSiliguri')),
+                                ),
+                              ),
+                              const VerticalDivider(
+                                  width: 26,
+                                  thickness: 1.3,
+                                  color: Color(0xFF9DB8B2)),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.center,
+                                  children: <Widget>[
+                                    const Text('সূত্রের পরিচয়',
+                                        style: TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: Color(0xFF0E7569),
+                                            fontFamily: 'HindSiliguri')),
+                                    const SizedBox(height: 4),
+                                    for (final dynamic sym in symbols)
+                                      if (sym is Map &&
+                                          '${sym['meaning'] ?? ''}'
+                                              .trim()
+                                              .isNotEmpty)
+                                        Text(
+                                            '${sym['symbol'] ?? ''} = ${sym['meaning']}',
+                                            style: _noteSmall),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       if (note.isNotEmpty)
                         Padding(
                             padding: const EdgeInsets.only(left: 20, top: 2),
