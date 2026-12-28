@@ -2301,8 +2301,13 @@ int? homeCountToShow({
   required int? fresh,
   required int? cached,
   required int? localFallback,
-}) =>
-    fresh ?? cached ?? localFallback;
+}) {
+  // Fresh 0 cached-এর বড় সংখ্যাকে হারাবে না (flip নয়)।
+  if (fresh != null && fresh > 0) return fresh;
+  if (cached != null && cached > 0) return cached;
+  if (localFallback != null && localFallback > 0) return localFallback;
+  return fresh ?? cached ?? localFallback;
+}
 
 class HomeTab extends StatefulWidget {
   const HomeTab({super.key});
@@ -5477,7 +5482,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 _subChapter = '';
               }),
               ...chapters.map((String ch) =>
-                  checkRow(ch, chapterCount[ch], _chapter == ch, () {
+                  checkRow(ch, chapterCount.entries.where((e) => chapterMatches(e.key, ch)).fold<int>(0, (a, e) => a + e.value), _chapter == ch, () {
                     _chapter = ch;
                     _subChapter = '';
                   })),
@@ -6245,8 +6250,7 @@ String questionSourceTag(Question q) {
   // Board+year থাকলে board label-ই (bv): source extra/
   // school হলেও board প্রশ্ন Extra হয়ে যাবে না; board
   // না থাকলেই Extra।
-  if (q.board.isNotEmpty &&
-      (q.source == 'board' || q.year.isNotEmpty)) {
+  if (q.board.trim().isNotEmpty) {
     final String name = boardTitle(q.board);
     return q.year.isEmpty ? name : '$name ${q.year}';
   }
@@ -12548,7 +12552,7 @@ typedef StandardEnglishSlot = ({
 @visibleForTesting
 bool isStandardEnglishAuto(int classNo, String subject) {
   final int c = normalizeClassNo(classNo);
-  return (c == 9 || c == 11) &&
+  return (c >= 6 && c <= 8 || c == 9 || c == 11) &&
       (isEnglishFirstPaperName(c, subject) ||
           isEnglishSecondPaperName(c, subject));
 }
@@ -18318,7 +18322,10 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
         section == 'Q1' ||
         section == 'Q2' ||
         section == 'Q1A' ||
-        section == 'Q1B') {
+        section == 'Q1B' ||
+        section == 'Q8' ||
+        section == 'Q10' ||
+        section == 'Q11') {
       return slots.first;
     }
     return null;
@@ -18357,6 +18364,19 @@ String? passageQuestionSlot(int classNo, bool unseen, Map<dynamic, dynamic> q,
         (head.contains('gap') || head.contains('blank'));
   }
 
+  // Stem-এর স্পষ্ট ধরন section নম্বরের আগে (bw): Q2 label-এ
+  // True/False item Answering নয়, Vocabulary Q4-এই।
+  if (stem.contains('true') && stem.contains('false')) {
+    for (final String slot in slots) {
+      if (slot.contains('True/False')) return slot;
+    }
+    if (c >= 6 && c <= 8 && !unseen) return null;
+  }
+  if (stem.contains('synonym') || stem.contains('antonym')) {
+    for (final String slot in slots) {
+      if (slot.contains('Vocabulary')) return slot;
+    }
+  }
   if (section.isNotEmpty) {
     if (c == 11 && (section == 'Q1A' || section == 'Q1B')) {
       return section == 'Q1A' ? 'Q1 · MCQ' : 'Q1 · Answering Questions';

@@ -221,7 +221,14 @@ bool chapterMatches(String stored, String filter) {
       longer.length > shorter.length &&
       longer.startsWith(shorter) &&
       ': -–—।('.contains(longer[shorter.length]);
-  return boundary(a, b) || boundary(b, a);
+  if (boundary(a, b) || boundary(b, a)) return true;
+  // English pattern chapter variant (bw): stored
+  // 'Q1 · Fill in the Blanks with Clues [5]' vs filter
+  // 'Fill in the Blanks with Clues' — prefix নয়, মাঝখানে।
+  // শুধু লম্বা English phrase-এ contains, ছোট নামে নয়।
+  String flat(String x) => x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+  final String fa = flat(a), fb = flat(b);
+  return fb.length >= 8 && (fa.contains(fb) || fb.contains(fa));
 }
 
 /// ---------- উপ-অধ্যায় (sub-chapter) ----------
@@ -840,6 +847,11 @@ bool sourceFilterDisabled(int classNo, String source) =>
 List<String> sourcesForSubject(int classNo, String subject) {
   classNo = normalizeClassNo(classNo);
   if (isEnglishPaperSubject(classNo, subject)) {
+    // Class 6-8 pool textbook/general/school-এ থাকে —
+    // board+extra only হলে সব slot 0 (bw live audit)।
+    if (classNo <= 8) {
+      return const <String>['textbook', 'general', 'school', 'extra', 'board'];
+    }
     return kEnglishPaperSources;
   }
   if (classNo >= 11 &&
@@ -1712,7 +1724,16 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
             ? instruction
             : englishSlotInstruction(label, chapter),
         chapter: chapter.isEmpty ? label : chapter,
-        keywords: keywords,
+        keywords: keywords.isNotEmpty
+            ? keywords
+            : <String>[
+                label.split('·').last.trim().toLowerCase(),
+                if (label.contains('MCQ')) 'mcq',
+                if (label.contains('Vocabulary')) ...<String>['vocabulary', 'synonym', 'antonym'],
+                if (label.contains('True/False')) 'true/false',
+                if (label.contains('Gap')) 'gap filling',
+                if (label.contains('Poem')) 'poem',
+              ],
         passageKind: passageKind,
         passageSection: passageSection,
         wholeTable: wholeTable,
@@ -2034,7 +2055,7 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
               ? ssc1Marks
               : (hsc1 || hsc2)
                   ? hscMarks
-                  : '',
+                  : c68Marks,
           // Poem/Story: 8টা প্রশ্ন, any 5-এর উত্তর (marks
           // 10, 16 নয়)। MCQ 7-এর উত্তর 7টাই — আগে count 7
           // মানেই cap 5 ধরা হতো (2026-12-27-bq root fix)।
@@ -2228,6 +2249,30 @@ EnglishPatternSlot? englishPatternSlotFor({
       !stem.contains('“')) {
     return null;
   }
+  // Shape guards (bw live audit): chapter নাম মিললেও ভুল
+  // আকারের item slot পাবে না — SSC2 Q1 9-word/10-gap,
+  // Q5 7-tag, HSC2 Q5 5-sentence, Q10 gap-এ blank নেই।
+  final int blankCount = RegExp(r'_{2,}|\(\s*[a-j]\s*\)\s*[—–-]').allMatches(stem).length;
+  if (normalizeClassNo(classNo) == 9 && chLow.contains('cloze') && gapCount > 0 && gapCount > 10) return null;
+  if (normalizeClassNo(classNo) == 9 && chLow.contains('tag') && gapCount > 5) return null;
+  if (normalizeClassNo(classNo) == 11 && chLow.contains('right form') && stem.isNotEmpty && gapCount > 0 && gapCount < 10 && !chLow.contains('question no 5')) return null;
+  // HSC Q4 with-clues vs Q5 without-clues আলাদা (marks 5/10)।
+  if (normalizeClassNo(classNo) == 11 && chLow.contains('cloze')) {
+    final bool without = chLow.contains('without');
+    for (final EnglishPatternSlot s in slots) {
+      if (s.chapter.toLowerCase().contains('cloze') &&
+          s.chapter.toLowerCase().contains('without') == without) return s;
+    }
+  }
+  // HSC Q11 Theme: chapter 'Poem/Appreciating/Theme' যাই হোক,
+  // stem-এ theme নির্দেশ থাকলেই Q11 (numbered 12 নয়)।
+  if (normalizeClassNo(classNo) == 11 &&
+      (chLow.contains('theme') || chLow.contains('appreciating') ||
+       RegExp(r'theme of (the|this) poem', caseSensitive: false).hasMatch(stem))) {
+    for (final EnglishPatternSlot s in slots) {
+      if (s.q == 'Q11') return s;
+    }
+  }
   final String stemChapter = englishWritingChapterForStem(chapter, stem);
   if (stemChapter != chapter) {
     for (final EnglishPatternSlot s in slots) {
@@ -2294,8 +2339,8 @@ EnglishPatternSlot? englishPatternSlotFor({
     ];
     for (final String name in names) {
       final String n = norm(name);
-      if (n.length < 5) continue;
-      if (chNorm == n || chNorm.contains(n)) {
+      if (n.length < 4) continue;
+      if (chNorm == n || chNorm.contains(n) || (n.length >= 8 && n.contains(chNorm) && chNorm.length >= 6)) {
         if (n.length > bestLen) {
           bestLen = n.length;
           best = s;
@@ -2346,7 +2391,8 @@ String normalizeEnglishStem(String stem,
   {
     final List<String> ls = s
         .split('\n')
-        .where((l) => !RegExp(r'^\s*[ivx]+\.\s*\[\s*\]\s*$').hasMatch(l))
+        .map((l) => l.replaceAll(RegExp(r'\s*[ivx]+\.\s*\[\s*\]\s*$'), ''))
+        .where((l) => l.trim().isNotEmpty)
         .toList();
     if (ls.length > 1 &&
         ls[0].trim().isNotEmpty &&
@@ -2380,6 +2426,10 @@ String normalizeEnglishStem(String stem,
           .trimRight();
       s = ls.join('\n');
     }
+  }
+  if (ch.contains('connector')) {
+    s = s.replaceAllMapped(RegExp(r'\(([a-j])\)(?!\s*[—–_])'),
+        (Match m) => '(${m.group(1)}) ______');
   }
   final String low = s.toLowerCase();
   // Punctuation (SSC English 2nd Q9, akter 2026-12-27-bk):
@@ -3445,8 +3495,8 @@ String resolveEnglishTopicChapter(
   final List<String> aliases = <String>[
     wantNorm,
     ...topic.keywords.map(norm),
-    if (wantNorm.contains('matching')) ...<String>['matching', 'q6'],
-    if (wantNorm.contains('rearrang')) ...<String>['rearrang', 'q7'],
+    if (wantNorm.contains('matching')) ...<String>['matching'],
+    if (wantNorm.contains('rearrang')) ...<String>['rearrang'],
     if (wantNorm.contains('cloze') && wantNorm.contains('without')) ...<String>[
       'clozewithout',
       'gapfillingwithout',
@@ -3458,12 +3508,12 @@ String resolveEnglishTopicChapter(
       'gapfillingwith',
       'withclues'
     ],
-    if (wantNorm.contains('poem')) ...<String>['poems', 'q8'],
+    if (wantNorm.contains('poem')) ...<String>['poems'],
     // শুধু SSC 'Stories' topic-ই Q9 alias পাবে —
     // 'Completing Story' (HSC Q8) যেন Q9 E-mail-এ না যায়
     // (আগে 'stor' মিললেই stories/q9 alias চলত)।
     if (wantNorm == 'stories') ...<String>['stories', 'q9'],
-    if (wantNorm.contains('dialogue')) ...<String>['dialogue', 'q11'],
+    if (wantNorm.contains('dialogue')) ...<String>['dialogue'],
     if (wantNorm.contains('stories')) ...<String>['stories', 'storyquestions'],
     if (wantNorm.contains('completing') &&
         wantNorm.contains('story')) ...<String>[

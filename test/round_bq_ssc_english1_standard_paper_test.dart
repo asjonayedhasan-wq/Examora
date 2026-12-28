@@ -33,7 +33,7 @@ Question q(String id, String chapter, String type, String stem,
 
 void main() {
   test('marker -bu, slot marks/section/instruction board হুবহু', () {
-    expect(kBuildMarker, 'build 2026.12.28-bv');
+    expect(kBuildMarker, 'build 2026.12.28-bw');
     final slots = englishPatternSlots(9, 'English 1st Paper');
     expect(slots.map((s) => s.q).toList(), <String>[
       'Q1',

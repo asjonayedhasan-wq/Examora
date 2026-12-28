@@ -793,7 +793,7 @@ String paperSourceTag(Question q, PaperFormat f) {
         ? ''
         : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
-  if (q.board.isNotEmpty && (q.source == 'board' || q.year.isNotEmpty)) {
+  if (q.board.trim().isNotEmpty) {
     final String name = boardTitle(q.board);
     return q.year.isEmpty ? name : '$name ${q.year}';
   }
@@ -1732,7 +1732,21 @@ List<Question> paperOrderedQuestions(List<Question> questions) {
   return sorted;
 }
 
-List<Question> paperDedupePassages(List<Question> questions) {
+List<Question> paperDedupePassages(List<Question> questionsIn) {
+  // SSC Q8/Q9: poem/story text paper-এ নয় (checkbox আগে
+  // select থাকলেও) — block বাদ, প্রশ্ন (a)-(h) থাকে।
+  // Class 6-8 Q10 poem+questions pattern, block থাকে।
+  final List<Question> questions = questionsIn.where((Question q) {
+    if (q.type != 'passage' || q.classNo != 9) return true;
+    final List<Question> linked = questionsIn
+        .where((Question e) => e.type != 'passage' && e.passageId == q.id)
+        .toList();
+    if (linked.isEmpty) return true;
+    return !linked.every((Question e) {
+      final String? qq = paperSlotFor(e)?.q;
+      return qq == 'Q8' || qq == 'Q9';
+    });
+  }).toList();
   // Passage block (type='passage') তার প্রশ্নগুলোর ঠিক আগে
   // বসবে, যেখানেই select করা হোক। Passage select না থাকলে
   // কোনো block-ই নেই — শুধু প্রশ্ন যাবে (akter, 2026-12-26)।
@@ -2403,16 +2417,11 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     prevSection = section;
     // SSC Eng1 Part A/B (2026-12-27-bq): মাঝখানে Part,
     // ডানদিকে Marks—70/30 একবার।
-    final String secMarks = switch (section) {
-      // SSC Reading 70, HSC Reading 60 (2026-12-27-bs)।
-      'Part A—Reading Test' => q.classNo == 11 ? 'Marks—60' : 'Marks—70',
-      'Part B—Writing Test' => 'Marks—30',
-      'Part B—Guided Writing' => 'Marks—40',
-      'Part A—Grammar' => q.classNo <= 8 ? 'Marks—30' : 'Marks—60',
-      'Part B—Composition' => 'Marks—40',
-      'Part B—Writing' => 'Marks—20',
-      _ => '',
-    };
+    final double secTotal = englishPatternSlots(q.classNo, q.subject)
+        .where((EnglishPatternSlot s) => s.section == section)
+        .fold<double>(0, (double a, EnglishPatternSlot s) => a + s.marks);
+    final String secMarks =
+        secTotal > 0 ? 'Marks—${englishMarksText(secTotal)}' : '';
     blocks.add(PaperBlock(
         qIndex: qi,
         serial: qi + 1,
