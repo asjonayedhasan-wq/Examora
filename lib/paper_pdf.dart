@@ -797,8 +797,11 @@ String paperSourceTag(Question q, PaperFormat f) {
     final String name = boardTitle(q.board);
     return q.year.isEmpty ? name : '$name ${q.year}';
   }
+  // Internal Extra/lesson/Unit tag paper-এ নয়; শুধু
+  // board+year (toggle ON থাকলে)।
+  // Extra/internal tag paper-এ নয় (bx)।
   if (q.source == 'extra' || q.source == 'school' || q.source == 'college') {
-    return 'Extra';
+    return '';
   }
   return '';
 }
@@ -1164,10 +1167,9 @@ Widget paperHeaderWidget(Map<String, String> h,
           ],
         ),
         Text(
-            // Class 6-8 2nd sample total 50, বাকি 100।
-            _isClass68EnglishHeader(h) && secondPaper
-                ? 'Full marks: 50'
-                : 'Full marks: 100',
+            // আসল selected marks (header defaults থেকে);
+            // incomplete paper-এ ভুয়া 100 নয় (bx)।
+            'Full marks: ${RegExp(r'[0-9০-৯]+(?:\.[0-9]+)?').firstMatch(h['marks'] ?? '')?.group(0)?.replaceAllMapped(RegExp(r'[০-৯]'), (m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}') ?? (_isClass68EnglishHeader(h) && secondPaper ? '50' : '100')}',
             textAlign: TextAlign.right,
             style: black.copyWith(fontSize: 14)),
         Text('N.B. The figures in the right margin indicate full marks.',
@@ -2417,9 +2419,18 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     prevSection = section;
     // SSC Eng1 Part A/B (2026-12-27-bq): মাঝখানে Part,
     // ডানদিকে Marks—70/30 একবার।
-    final double secTotal = englishPatternSlots(q.classNo, q.subject)
-        .where((EnglishPatternSlot s) => s.section == section)
-        .fold<double>(0, (double a, EnglishPatternSlot s) => a + s.marks);
+    // Section marks আসল selected slot থেকে (incomplete-এ
+    // hardcoded 70/30 নয়, bx)।
+    final Map<String, int> secSeen = <String, int>{};
+    double secTotal = 0;
+    for (final Question e in questions) {
+      if (e.type == 'passage') continue;
+      final EnglishPatternSlot? es = paperSlotFor(e);
+      if (es == null || es.section != section) continue;
+      final int seen = secSeen[es.countKey] ?? 0;
+      secSeen[es.countKey] = seen + 1;
+      if (seen < es.effectiveAnswerCount) secTotal += es.perItemMarks;
+    }
     final String secMarks =
         secTotal > 0 ? 'Marks—${englishMarksText(secTotal)}' : '';
     blocks.add(PaperBlock(
@@ -2572,7 +2583,13 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
                   ? slot.instruction
                   : '$headingNo. ${slot.instruction.trim().isEmpty ? slot.label : slot.instruction}';
           if (promptHeading) suppressMain = true;
-          headingMarks = slot.marksText; // marks শুধু section heading-এ একবার
+          final int slotReal = slotCounts[slot.countKey] ?? 1;
+          headingMarks = slotReal >= slot.count
+              ? slot.marksText
+              : englishMarksText(slot.perItemMarks *
+                  (slotReal < slot.effectiveAnswerCount
+                      ? slotReal
+                      : slot.effectiveAnswerCount));
           mainSerial++;
           if (wholeItem || slot.section.startsWith('Part ')) {
             // Whole table (Q6 Matching/Q4) + SSC Eng1 সব slot:
@@ -2742,8 +2759,9 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     pages.add(page);
   }
   // পুরো ফাঁকা শেষ page নয় (2026-12-27-br)।
-  while (
-      pages.length > 1 && pages.last.every((List<PaperBlock> c) => c.isEmpty)) {
+  while (pages.length > 1 &&
+      pages.last.every((List<PaperBlock> c) =>
+          c.isEmpty)) {
     pages.removeLast();
   }
   return pages;

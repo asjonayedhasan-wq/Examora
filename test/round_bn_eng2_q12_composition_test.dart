@@ -18,7 +18,7 @@ Question q(String id, String s, {String source = 'board'}) => Question(
     year: source == 'board' ? '2025' : '', source: source);
 
 void main() {
-  test('marker bn', () => expect(kBuildMarker, 'build 2026.12.27-bn'));
+  test('marker bn', () => expect(kBuildMarker, 'build 2026.12.28-bx'));
   test('Q12 slot marks20 whole total100 sample instruction', () {
     final slots = englishPatternSlots(9, 'English 2nd Paper');
     final q12 = slots.firstWhere((s) => s.q == 'Q12');
@@ -43,7 +43,7 @@ void main() {
     expect(e?.q, 'Q12');
     expect(questionSourceTag(q('a', stem)), contains('2025'));
     expect(questionSourceTag(q('b', stem, source: 'extra')), 'Extra');
-    expect(paperSourceTag(q('b', stem, source: 'school'), PaperFormat()), 'Extra');
+    expect(paperSourceTag(q('b', stem, source: 'school'), PaperFormat()), '');
   });
   test('paper heading marks20 board dedupe', () {
     final blocks = paperFlowPaginate([q('a', stem), q('b', stem)], PaperFormat())

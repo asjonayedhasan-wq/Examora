@@ -29,7 +29,7 @@ Question q(String id, String chapter, String stem,
 
 void main() {
   test('marker -bu, poem passage slot Q8', () {
-    expect(kBuildMarker, 'build 2026.12.28-bw');
+    expect(kBuildMarker, 'build 2026.12.28-bx');
     expect(
         passageQuestionSlot(9, false,
             <String, dynamic>{'section': 'Q8', 'type': 'short'},

@@ -30,7 +30,7 @@ Question q(String id, String subject, String chapter, String stem,
 
 void main() {
   test('marker -bu, HSC1/HSC2 slot section/marks/total 100', () {
-    expect(kBuildMarker, 'build 2026.12.28-bw');
+    expect(kBuildMarker, 'build 2026.12.28-bx');
     final s1 = englishPatternSlots(11, 'English 1st Paper');
     expect(s1.map((s) => s.q).toList(), <String>[
       'Q1', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5',

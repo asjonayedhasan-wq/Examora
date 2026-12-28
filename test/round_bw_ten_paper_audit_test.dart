@@ -9,7 +9,7 @@ Question q(String id,int c,String sub,String ch,String stem,{String type='short'
 
 void main(){
  test('bw marker + 10 standard pattern totals',(){
-  expect(kBuildMarker,'build 2026.12.28-bw');
+  expect(kBuildMarker,'build 2026.12.28-bx');
   for(final c in [6,7,8]){
    expect(englishPatternSlots(c,'English 1st Paper').fold<double>(0,(a,s)=>a+s.marks),100,reason:'c$c 1st');
    final s2=englishPatternSlots(c,'English 2nd Paper');

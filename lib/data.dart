@@ -3483,8 +3483,9 @@ String resolveEnglishTopicChapter(
   if (prefix != null && prefix.trim().toLowerCase() != want.toLowerCase()) {
     return prefix;
   }
-  if (exact != null) return exact;
-  if (prefix != null) return prefix;
+  // exact synthetic নাম থাকলেও alias stored নাম আগে
+  // (C6 'Gap Filling with Clues (Q1)', bx) — নিচে alias
+  // খোঁজা হয়, exact শেষ fallback।
   // Alias: import-এ chapter নাম ভিন্ন আকারে থাকলেও section
   // item-এ প্রশ্ন আসবে (akter ২০২৬-১২-২৫: 'Poems (Q.8)',
   // 'Stories (Q.9)', 'Matching (Q.6)' জাতীয় নাম)। চিহ্ন/space
@@ -3497,12 +3498,13 @@ String resolveEnglishTopicChapter(
     ...topic.keywords.map(norm),
     if (wantNorm.contains('matching')) ...<String>['matching'],
     if (wantNorm.contains('rearrang')) ...<String>['rearrang'],
-    if (wantNorm.contains('cloze') && wantNorm.contains('without')) ...<String>[
+    if ((wantNorm.contains('cloze') || wantNorm.contains('fillintheblanks')) && wantNorm.contains('without')) ...<String>[
       'clozewithout',
       'gapfillingwithout',
       'withoutclues'
     ],
-    if (wantNorm.contains('cloze') &&
+    if ((wantNorm.contains('cloze') ||
+            wantNorm.contains('fillintheblanks')) &&
         !wantNorm.contains('without')) ...<String>[
       'clozewith',
       'gapfillingwith',
@@ -3537,6 +3539,12 @@ String resolveEnglishTopicChapter(
       if (aliasHit == null || ch.length < aliasHit.length) aliasHit = ch;
     }
   }
+  if (aliasHit != null &&
+      aliasHit.trim().toLowerCase() != want.toLowerCase()) {
+    return aliasHit;
+  }
+  if (exact != null) return exact;
+  if (prefix != null) return prefix;
   if (aliasHit != null) return aliasHit;
   final List<String> kws = <String>[
     ...topic.keywords,

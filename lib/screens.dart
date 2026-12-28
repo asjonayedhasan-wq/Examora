@@ -7767,6 +7767,14 @@ class _SortScreenState extends State<SortScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
+              if (_list.isNotEmpty &&
+                  isStandardEnglishAuto(
+                      _list.first.classNo, _list.first.subject))
+                Text(
+                    tr('Standard paper-এর ঘাটতি slot-গুলো পূরণ হবে',
+                        'Missing standard slots will be filled'),
+                    style: const TextStyle(fontWeight: FontWeight.w700))
+              else
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
@@ -7835,6 +7843,42 @@ class _SortScreenState extends State<SortScreen> {
     );
     if (ok != true) return;
     await Future<void>.delayed(Duration.zero);
+    // English standard subject-এ +Auto random নয়: ঘাটতি
+    // slot পূরণ করে board order (2026-12-28-bx)।
+    if (_list.isNotEmpty &&
+        isStandardEnglishAuto(_list.first.classNo, _list.first.subject)) {
+      final result = standardAutoPick(
+        pool: _pool(),
+        classNo: _list.first.classNo,
+        subject: _list.first.subject,
+        existing: _list,
+        accept: (Question q) => autoSourcesMatch(sources, q.source),
+      );
+      if (result.picked.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(tr(
+                  result.missing.isEmpty
+                      ? 'Standard paper ইতিমধ্যে পূর্ণ'
+                      : 'এই slot-গুলোতে প্রশ্ন নেই: ${result.missing.join(', ')}',
+                  result.missing.isEmpty
+                      ? 'Standard paper already complete'
+                      : 'No questions for: ${result.missing.join(', ')}'))));
+        }
+        return;
+      }
+      _addQuestions(result.picked);
+      setState(() => _list = sortEnglishBoardOrder(
+          _list, _list.first.classNo, _list.first.subject));
+      _syncOrder();
+      if (result.missing.isNotEmpty && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'এই slot-গুলোতে প্রশ্ন নেই: ${result.missing.join(', ')}',
+                'No questions for: ${result.missing.join(', ')}'))));
+      }
+      return;
+    }
     // পুরো pool shuffle নয়: reservoir-এ শুধু দরকারি কয়টা।
     final Random rnd = Random();
     final List<Question> pool = <Question>[];
@@ -12585,6 +12629,122 @@ List<StandardEnglishSlot> standardEnglishSlots(int classNo, String subject) {
   ];
 }
 
+
+/// Standard Auto root pick (2026-12-28-bx): pool থেকে
+/// প্রতিটি pattern slot-এ ঠিক count-টা valid item, exact
+/// slot match ছাড়া নয় (keyword fallback-এ অন্য slot-এর
+/// প্রশ্ন ঢুকে duplicate/order/total ভাঙত)। একই id/stem
+/// দুই slot-এ নয়, candidate মাঝখান থেকে (প্রথম page
+/// bias নয়), ফল board order-এ। existing থাকলে শুধু
+/// ঘাটতি slot ভরে (+Auto), পূর্ণ slot ছোঁয় না।
+@visibleForTesting
+({List<Question> picked, List<String> missing}) standardAutoPick({
+  required List<Question> pool,
+  required int classNo,
+  required String subject,
+  List<Question> existing = const <Question>[],
+  bool Function(Question)? accept,
+}) {
+  final List<EnglishPatternSlot> slots =
+      englishPatternSlots(classNo, subject);
+  final Set<String> usedIds = existing.map((Question q) => q.id).toSet();
+  String stemKey(Question q) =>
+      q.stem.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  final Set<String> usedStems = existing.map(stemKey).toSet();
+  final Map<String, int> have = <String, int>{};
+  for (final Question q in existing) {
+    if (q.type == 'passage') continue;
+    final EnglishPatternSlot? slot = englishPatternSlotFor(
+        classNo: classNo, subject: subject, chapter: q.chapter, stem: q.stem);
+    if (slot != null) have[slot.key] = (have[slot.key] ?? 0) + 1;
+  }
+  final Map<String, List<Question>> bySlot = <String, List<Question>>{};
+  for (final Question q in pool) {
+    if (q.type == 'passage' || q.stem.trim().isEmpty) continue;
+    if (accept != null && !accept(q)) continue;
+    final EnglishPatternSlot? slot = englishPatternSlotFor(
+        classNo: classNo, subject: subject, chapter: q.chapter, stem: q.stem);
+    if (slot == null) continue;
+    bySlot.putIfAbsent(slot.key, () => <Question>[]).add(q);
+  }
+  final List<Question> picked = <Question>[];
+  final List<String> missing = <String>[];
+  for (final EnglishPatternSlot slot in slots) {
+    int need = slot.count - (have[slot.key] ?? 0);
+    if (need <= 0) continue;
+    final List<Question> cands = <Question>[...?bySlot[slot.key]]
+      ..sort((Question a, Question b) => a.id.compareTo(b.id));
+    // মাঝখান থেকে শুরু, তারপর দুই দিকে — প্রথম item bias নয়।
+    final List<Question> ordered = <Question>[];
+    if (cands.isNotEmpty) {
+      final int mid = cands.length ~/ 2;
+      for (int d = 0; ordered.length < cands.length; d++) {
+        if (mid + d < cands.length) ordered.add(cands[mid + d]);
+        if (d > 0 && mid - d >= 0) ordered.add(cands[mid - d]);
+      }
+    }
+    final Set<String> sourceSeen = <String>{};
+    for (final int pass in <int>[0, 1]) {
+      for (final Question q in ordered) {
+        if (need <= 0) break;
+        if (usedIds.contains(q.id) || usedStems.contains(stemKey(q))) {
+          continue;
+        }
+        // Poems/Stories: আলাদা poem/story থেকে।
+        final String src =
+            RegExp(r'"([^"]{3,})"').firstMatch(q.stem)?.group(1)?.toLowerCase() ??
+                '';
+        if (pass == 0 &&
+            (slot.label.contains('Poem') || slot.label.contains('Stories')) &&
+            src.isNotEmpty &&
+            sourceSeen.contains(src)) {
+          continue;
+        }
+        if (src.isNotEmpty) sourceSeen.add(src);
+        usedIds.add(q.id);
+        usedStems.add(stemKey(q));
+        picked.add(q.copyWith(chapter: '${slot.q} · ${slot.label}'));
+        need--;
+      }
+    }
+    if (need > 0) missing.add('${slot.q} ${slot.label}');
+  }
+  return (picked: picked, missing: missing);
+}
+
+/// Board order sort: slot ক্রম, slot-হীন শেষে আগের ক্রমে।
+@visibleForTesting
+List<Question> sortEnglishBoardOrder(
+    List<Question> qs, int classNo, String subject) {
+  final List<EnglishPatternSlot> slots =
+      englishPatternSlots(classNo, subject);
+  int rank(Question q) {
+    if (q.type == 'passage') {
+      // Passage তার প্রথম প্রশ্নের slot-এর আগে।
+      for (final Question r in qs) {
+        if (r.passageId == q.id && r.type != 'passage') {
+          final EnglishPatternSlot? s = englishPatternSlotFor(
+              classNo: classNo,
+              subject: subject,
+              chapter: r.chapter,
+              stem: r.stem);
+          if (s != null) return slots.indexWhere((e) => e.key == s.key) * 100 - 1;
+        }
+      }
+      return -1;
+    }
+    final EnglishPatternSlot? s = englishPatternSlotFor(
+        classNo: classNo, subject: subject, chapter: q.chapter, stem: q.stem);
+    if (s == null) return 1 << 20;
+    return slots.indexWhere((e) => e.key == s.key) * 100;
+  }
+
+  final List<(int, int, Question)> tagged = <(int, int, Question)>[
+    for (int i = 0; i < qs.length; i++) (rank(qs[i]), i, qs[i]),
+  ]..sort((a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2));
+  return tagged.map((e) => e.$3).toList();
+}
+
 /// Auto প্রশ্ন — ধরন অনুযায়ী সংখ্যা দিলে এলোমেলো প্রশ্নে সেট বানায়।
 class AutoQuestionScreen extends StatefulWidget {
   const AutoQuestionScreen({super.key, this.pickForExam = false});
@@ -12861,10 +13021,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                         chapter: q.chapter,
                         stem: q.stem)
                     ?.key ==
-                '${slot.q}|${slot.label}' ||
-            chapterMatches(q.chapter, slot.chapter) ||
-            slot.keywords
-                .any((String k) => q.chapter.toLowerCase().contains(k)));
+                '${slot.q}|${slot.label}');
     final Map<String, Question> byId = <String, Question>{};
     void addAll(Iterable<Question> qs) {
       for (final Question q in qs) {
@@ -12906,8 +13063,12 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       final int pages =
           (first.total + kQuestionsPerPage - 1) ~/ kQuestionsPerPage;
       if (pages > 1) {
-        final int pg = 1 + rnd.nextInt(pages);
-        if (pg != 1) addAll((await page(pg)).questions);
+        // মাঝের page (প্রথম page bias নয়) + শেষ page।
+        final int mid = (pages ~/ 2) + 1;
+        if (mid != 1) addAll((await page(mid)).questions);
+        if (pages != mid && pages != 1) {
+          addAll((await page(pages)).questions);
+        }
       }
       if (byId.isEmpty) {
         // Chapter নামের variant ধরে আবার (Matching /
@@ -12941,7 +13102,16 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     } catch (_) {
       // Offline/server ধীর হলে local cache দিয়েই slot ভরবে।
     }
-    final List<Question> candidates = byId.values.toList()..shuffle(rnd);
+    final List<Question> sortedCands = byId.values.toList()
+      ..sort((Question a, Question b) => a.id.compareTo(b.id));
+    final List<Question> candidates = <Question>[];
+    if (sortedCands.isNotEmpty) {
+      final int mid = sortedCands.length ~/ 2;
+      for (int d = 0; candidates.length < sortedCands.length; d++) {
+        if (mid + d < sortedCands.length) candidates.add(sortedCands[mid + d]);
+        if (d > 0 && mid - d >= 0) candidates.add(sortedCands[mid - d]);
+      }
+    }
     final Set<String> stems = <String>{};
     final List<Question> picked = <Question>[];
     // Q8 Poems/Q9 Stories (2026-12-27-bq): 8টা প্রশ্ন
@@ -13014,14 +13184,17 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                   (Question q) => q.chapter.startsWith('${s.q} · ${s.label}'))
               .toList();
         }
-        // Passage block-গুলো প্রথম passage slot-এর আগে যাবে।
-        final List<Question> blocks =
-            pq.where((Question q) => q.type == 'passage').toList();
-        if (blocks.isNotEmpty && passageSlots.isNotEmpty) {
-          bySlot[passageSlots.first] = <Question>[
-            ...blocks,
-            ...?bySlot[passageSlots.first],
-          ];
+        // Passage block নিজের slot-এর আগে (Seen/Unseen
+        // আলাদা, bx)।
+        for (final Question block
+            in pq.where((Question q) => q.type == 'passage')) {
+          for (final StandardEnglishSlot s in passageSlots) {
+            if ((bySlot[s] ?? const <Question>[])
+                .any((Question q) => q.passageId == block.id)) {
+              bySlot[s] = <Question>[block, ...bySlot[s]!];
+              break;
+            }
+          }
         }
         if (mounted && token == _genToken) {
           setState(() => _standardProgress =
@@ -13041,9 +13214,26 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
             );
             if (!mounted || token != _genToken) return;
             if (fill.isNotEmpty) {
-              bySlot[s] = fill;
-              missing
-                  .removeWhere((String m) => m.startsWith('${s.q} ${s.label}'));
+              // Supplement, replace নয় (bx)।
+              final List<Question> cur = bySlot[s] ?? <Question>[];
+              final Set<String> haveIds =
+                  cur.map((Question q) => q.id).toSet();
+              final int realCur =
+                  cur.where((Question q) => q.type != 'passage').length;
+              int add = s.count - realCur;
+              for (final Question q in fill) {
+                if (add <= 0) break;
+                if (haveIds.add(q.id)) {
+                  cur.add(q);
+                  add--;
+                }
+              }
+              bySlot[s] = cur;
+              if (cur.where((Question q) => q.type != 'passage').length >=
+                  s.count) {
+                missing.removeWhere(
+                    (String m) => m.startsWith('${s.q} ${s.label}'));
+              }
             }
           }
         }
@@ -13084,28 +13274,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           marks += (s.marks * (real < cap ? real : cap) / cap).round();
         }
         for (final Question q in qs) {
-          if (usedIds.add(q.id)) {
-            out.add(q);
-          } else {
-            out.add(Question(
-              id: '${q.id}#${s.q}',
-              classNo: q.classNo,
-              division: q.division,
-              subject: q.subject,
-              chapter: q.chapter,
-              source: q.source,
-              type: q.type,
-              stem: q.stem,
-              options: q.options,
-              board: q.board,
-              year: q.year,
-              institution: q.institution,
-              answer: q.answer,
-              explanation: q.explanation,
-              sourceLabel: q.sourceLabel,
-              subChapter: q.subChapter,
-            ));
-          }
+          // একই প্রশ্ন দুই slot-এ নয় (আগে id#Q clone হতো)।
+          if (usedIds.add(q.id)) out.add(q);
         }
       }
       if (!mounted || token != _genToken) return;
@@ -13640,8 +13810,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                               _clearGenerated();
                             }),
                             title: Text(
-                                tr('Full Standard Question · পূর্ণমান ১০০',
-                                    'Full Standard Question · 100 marks'),
+                                tr('Full Standard Question · পূর্ণমান ${numStr(standardEnglishSlots(_classNo, _subject).fold(0, (int a, StandardEnglishSlot e) => a + e.marks))}',
+                                    'Full Standard Question · ${standardEnglishSlots(_classNo, _subject).fold(0, (int a, StandardEnglishSlot e) => a + e.marks)} marks'),
                                 style: TextStyle(
                                     fontWeight: FontWeight.w900, color: kInk)),
                             subtitle: Text(tr(
@@ -13821,8 +13991,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                       if (_generated.isNotEmpty)
                         SectionTitle(_standard
                             ? tr(
-                                'Standard প্রশ্ন · পূর্ণমান ${numStr(_standardMarks)}/১০০',
-                                'Standard question · Full marks $_standardMarks/100')
+                                'Standard প্রশ্ন · পূর্ণমান ${numStr(_standardMarks)}/${numStr(standardEnglishSlots(_classNo, _subject).fold(0, (int a, StandardEnglishSlot e) => a + e.marks))}',
+                                'Standard question · Full marks $_standardMarks/${standardEnglishSlots(_classNo, _subject).fold(0, (int a, StandardEnglishSlot e) => a + e.marks)}')
                             : tr(
                                 'বানানো প্রশ্ন (${numStr(_generated.length)}টি) · পূর্ণমান ${numStr(_generated.fold(0, (int a, Question q) => a + (q.type == 'cq' ? 10 : q.type == 'short' ? 2 : 1)))}',
                                 'Generated questions (${numStr(_generated.length)}) · Full marks ${_generated.fold(0, (int a, Question q) => a + (q.type == 'cq' ? 10 : q.type == 'short' ? 2 : 1))}')),
