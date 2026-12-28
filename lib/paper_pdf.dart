@@ -266,7 +266,7 @@ double paperPreviewScale({
 /// ছাপায় আগেরটা প্রায় দেখা যেত না — আরেকটু গাঢ়, তবু
 /// লেখা পড়তে বাধা নয়)। Preview/PDF/note/OMR/periodic
 /// সব জায়গায় একই মান।
-const double kExameliaWatermarkAlpha = 0.19;
+const double kExameliaWatermarkAlpha = 0.10;
 
 Widget paperWatermark(String text) {
   return Center(
@@ -646,7 +646,7 @@ double paperTextHeight(String text, TextStyle style, double width) {
       if (cloze.before.isNotEmpty) {
         h += paperTextHeight(cloze.before, style, width);
       }
-      final int cols = clozeTableColumns(width);
+      final int cols = clozeBoxColumns(width, cloze.words);
       final double cellW = width / cols - clozeTableCellHPadding * 2 - 1;
       h += clozeTableVerticalMargin * 2;
       final int rows = (cloze.words.length + cols - 1) ~/ cols;
@@ -666,6 +666,36 @@ double paperTextHeight(String text, TextStyle style, double width) {
       }
       continue;
     }
+    // Flow Chart বাক্সের height (HSC Q2, 2026-12-27-bp):
+    // widget-এর 3 কলাম টেবিল হুবহু — preview/PDF-এ কাটে না।
+    final FlowChartBoxes? flow = parseFlowChartBoxes(part.trim());
+    if (flow != null) {
+      if (flow.before.isNotEmpty) {
+        h += paperTextHeight(flow.before, style, width);
+      }
+      const int cols = 3;
+      final double cellW = width / cols - matchingTableCellHPadding * 2 - 1;
+      h += matchingTableVerticalMargin * 2;
+      final int rows = (flow.boxes.length + cols - 1) ~/ cols;
+      for (int r = 0; r < rows; r++) {
+        double rowH = 0;
+        for (int c = 0; c < cols; c++) {
+          final int idx = r * cols + c;
+          if (idx >= flow.boxes.length) break;
+          final String cell = idx == flow.boxes.length - 1
+              ? flow.boxes[idx]
+              : '${flow.boxes[idx]} →';
+          final double ch = paperTextHeight(
+              cell, style.copyWith(fontWeight: FontWeight.w600), cellW);
+          if (ch > rowH) rowH = ch;
+        }
+        h += rowH + (matchingTableCellVPadding + 4) * 2 + 1;
+      }
+      if (flow.after.isNotEmpty) {
+        h += paperTextHeight(flow.after, style, width);
+      }
+      continue;
+    }
     // Matching টেবিলের height: intro + header + প্রতি row-তে
     // সবচেয়ে উঁচু cell (widget-এর padding/border হুবহু)।
     final MatchingColumns? matching = parseMatchingColumns(part.trim());
@@ -680,14 +710,36 @@ double paperTextHeight(String text, TextStyle style, double width) {
               'Column A', style.copyWith(fontWeight: FontWeight.w700), cellW) +
           matchingTableCellVPadding * 2 +
           1;
-      for (int r = 0; r < matching.columns.first.length; r++) {
-        double rowH = 0;
-        for (int c = 0; c < matching.columns.length; c++) {
-          final double ch =
-              paperTextHeight(matching.columns[c][r], style, cellW);
-          if (ch > rowH) rowH = ch;
+      // Merged-cell substitution (2026-12-27-br): উচ্চতা =
+      // সবচেয়ে লম্বা কলামের item-গুলোর যোগফল।
+      final bool unequal = matching.columns.any((List<String> c) =>
+          c.where((String e) => e.trim().isNotEmpty).length !=
+          matching.columns.first
+              .where((String e) => e.trim().isNotEmpty)
+              .length);
+      if (unequal) {
+        double colMax = 0;
+        for (final List<String> col in matching.columns) {
+          double sum = 0;
+          for (final String item
+              in col.where((String e) => e.trim().isNotEmpty)) {
+            sum += paperTextHeight(item, style, cellW) +
+                matchingTableCellVPadding * 2 +
+                1;
+          }
+          if (sum > colMax) colMax = sum;
         }
-        h += rowH + matchingTableCellVPadding * 2 + 1;
+        h += colMax;
+      } else {
+        for (int r = 0; r < matching.columns.first.length; r++) {
+          double rowH = 0;
+          for (int c = 0; c < matching.columns.length; c++) {
+            final double ch =
+                paperTextHeight(matching.columns[c][r], style, cellW);
+            if (ch > rowH) rowH = ch;
+          }
+          h += rowH + matchingTableCellVPadding * 2 + 1;
+        }
       }
       continue;
     }
@@ -877,7 +929,8 @@ double paperQuestionHeight(Question q, PaperFormat f,
     tp.dispose();
   }
   final (String clean, List<String> figs) = splitFigures(cleanPaperStem(
-      normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter),
+      normalizeEnglishStem(q.stem,
+          subject: q.subject, chapter: q.chapter, classNo: q.classNo),
       classNo: q.classNo));
   final (String stimulus, List<(String, String, String)> cqParts) =
       q.type == 'cq' && !answerOnly
@@ -940,12 +993,80 @@ double paperQuestionHeight(Question q, PaperFormat f,
 
 /// Header কতটা উঁচু — preview আর PDF একই হিসাব ব্যবহার করে,
 /// তাই প্রথম পৃষ্ঠায় কয়টা প্রশ্ন ধরবে দুটোতেই একই।
+/// SSC English 1st Paper board header (akter, 2026-12-27-bq):
+/// institution placeholder মাঝখানে (editable আগের মতোই),
+/// ENGLISH / FIRST PAPER, Subject Code 1|0|7, Time 3 hours,
+/// Full marks 100, N.B. figures in the right margin।
+bool _isBoardEnglishClassLine(String s) =>
+    s.contains('ssc') ||
+    s.contains('hsc') ||
+    s.contains('class: 6') ||
+    s.contains('class: 7') ||
+    s.contains('class: 8') ||
+    s.contains('class: 9') ||
+    s.contains('class: 11') ||
+    s.contains('শ্রেণি: ৬') ||
+    s.contains('শ্রেণি: ৭') ||
+    s.contains('শ্রেণি: ৮') ||
+    s.contains('শ্রেণি: ৯') ||
+    s.contains('শ্রেণি: ১১');
+
+/// Class 6-8-এ board subject code নেই — code box নয়,
+/// শুধু ENGLISH/FIRST-SECOND PAPER header (2026-12-27-bs)।
+bool _isClass68EnglishHeader(Map<String, String> h) {
+  final String s =
+      '${h['subject'] ?? ''} ${h['classLine'] ?? ''}'.toLowerCase();
+  return s.contains('class: 6') ||
+      s.contains('class: 7') ||
+      s.contains('class: 8') ||
+      s.contains('শ্রেণি: ৬') ||
+      s.contains('শ্রেণি: ৭') ||
+      s.contains('শ্রেণি: ৮');
+}
+
+/// SSC/HSC English 1st board header (HSC code-ও 107,
+/// যাচাই: Dhaka Board HSC subject list, 2026-12-27-bs)।
+bool isSscEnglishFirstHeader(Map<String, String> h) {
+  final String s =
+      '${h['subject'] ?? ''} ${h['classLine'] ?? ''}'.toLowerCase();
+  return s.contains('english 1st') && _isBoardEnglishClassLine(s);
+}
+
+/// SSC English 2nd Paper board header (akter, 2026-12-27-br,
+/// Dhaka Board 2026): ENGLISH / SECOND PAPER,
+/// [According to the Syllabus of 2026], Subject Code 1|0|8।
+bool isSscEnglishSecondHeader(Map<String, String> h) {
+  final String s =
+      '${h['subject'] ?? ''} ${h['classLine'] ?? ''}'.toLowerCase();
+  return s.contains('english 2nd') && _isBoardEnglishClassLine(s);
+}
+
+/// Syllabus line SSC 2nd + HSC 2nd board ছবিতে যাচাই
+/// করা (2026-12-27-bs); 1st Paper-এ অনুমান নয়।
+bool _isSscOnlySecondHeader(Map<String, String> h) =>
+    isSscEnglishSecondHeader(h);
+
+bool isSscEnglishBoardHeader(Map<String, String> h) =>
+    isSscEnglishFirstHeader(h) || isSscEnglishSecondHeader(h);
+
 double paperHeaderHeight(Map<String, String> h,
     {Map<String, bool>? show,
     String setLabel = '',
     bool answerKeyOnly = false}) {
   bool visible(String k) =>
       (show == null || show[k] != false) && (h[k] ?? '').isNotEmpty;
+  if (isSscEnglishBoardHeader(h)) {
+    return (visible('institution') ? 34 : 0) +
+        (_isSscOnlySecondHeader(h) ? 22 : 0) + // syllabus line
+        (setLabel.isNotEmpty ? 20 : 0) +
+        30 + // ENGLISH
+        24 + // FIRST PAPER
+        28 + // Time + Subject Code
+        24 + // Full marks
+        22 + // N.B.
+        15 + // divider
+        8;
+  }
   double height = 8; // divider-এর পরের ফাঁক
   if (visible('institution')) height += 34;
   if (setLabel.isNotEmpty) height += 20;
@@ -983,6 +1104,77 @@ Widget paperHeaderWidget(Map<String, String> h,
     if (visible('subject')) h['subject']!,
     if (visible('classLine')) h['classLine']!,
   ].join('  ·  ');
+  if (isSscEnglishBoardHeader(h)) {
+    final bool secondPaper = isSscEnglishSecondHeader(h);
+    Widget codeBox(String d) => Container(
+          width: 22,
+          height: 24,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+              border: Border.all(color: Colors.black, width: 1.1)),
+          child: Text(d,
+              style: black.copyWith(fontSize: 14, fontWeight: FontWeight.w700)),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (visible('institution'))
+          Text(
+              // English board paper-এ Bengali placeholder নয়
+              // (2026-12-27-br); আসল নাম editable হুবহু থাকে।
+              (h['institution'] == 'প্রতিষ্ঠানের নাম' ||
+                      h['institution'] == 'Institution name')
+                  ? '[Institution Name]'
+                  : h['institution']!,
+              textAlign: TextAlign.center,
+              style: black.copyWith(fontSize: 20, fontWeight: FontWeight.w800)),
+        if (setLabel.isNotEmpty)
+          Text(setLabel,
+              textAlign: TextAlign.center,
+              style: black.copyWith(fontSize: 14, fontWeight: FontWeight.w800)),
+        Text('ENGLISH',
+            textAlign: TextAlign.center,
+            style: black.copyWith(
+                fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 2)),
+        Text(
+            answerKeyOnly
+                ? '${secondPaper ? 'SECOND' : 'FIRST'} PAPER · Answer key'
+                : '${secondPaper ? 'SECOND' : 'FIRST'} PAPER',
+            textAlign: TextAlign.center,
+            style: black.copyWith(
+                fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 1)),
+        if (_isSscOnlySecondHeader(h))
+          Text('[According to the Syllabus of 2026]',
+              textAlign: TextAlign.center,
+              style: black.copyWith(fontSize: 13, fontStyle: FontStyle.italic)),
+        const SizedBox(height: 4),
+        Row(
+          children: <Widget>[
+            Expanded(
+                child:
+                    Text('Time: 3 hours', style: black.copyWith(fontSize: 14))),
+            if (!_isClass68EnglishHeader(h)) ...<Widget>[
+              Text('Subject Code: ', style: black.copyWith(fontSize: 14)),
+              codeBox('1'),
+              codeBox('0'),
+              codeBox(secondPaper ? '8' : '7'),
+            ],
+          ],
+        ),
+        Text(
+            // Class 6-8 2nd sample total 50, বাকি 100।
+            _isClass68EnglishHeader(h) && secondPaper
+                ? 'Full marks: 50'
+                : 'Full marks: 100',
+            textAlign: TextAlign.right,
+            style: black.copyWith(fontSize: 14)),
+        Text('N.B. The figures in the right margin indicate full marks.',
+            style: black.copyWith(fontSize: 13, fontStyle: FontStyle.italic)),
+        const Divider(color: Colors.black, thickness: 1.2, height: 15),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
@@ -1782,12 +1974,37 @@ List<PaperBlock> paperQuestionBlocks(
         groupKey: groupKey,
         boardTag: headingBoardTag));
   }
-  String stemNorm =
-      normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter);
+  String stemNorm = normalizeEnglishStem(q.stem,
+      subject: q.subject, chapter: q.chapter, classNo: q.classNo);
   // Slot heading-এ instruction থাকলে stem-এ আবার নয়।
   if (headingText.isNotEmpty) {
     final QuestionInstruction? split = splitQuestionInstruction(stemNorm);
-    if (split != null) stemNorm = split.body;
+    if (split != null) {
+      stemNorm = split.body;
+    } else {
+      // Duplicate instruction safeguard (2026-12-27-br,
+      // Q4 live-এ দুইবার): split চিনতে না পারলেও stem-এর
+      // প্রথম instruction বাক্য heading-এর সঙ্গে মিললে বাদ।
+      final RegExpMatch? first = RegExp(
+              r'^\s*((?:change|fill in|complete|make|use|read|write|match|rearrange|put|answer|choose)[^\n.:]{0,180}[.:])\s+',
+              caseSensitive: false)
+          .firstMatch(stemNorm);
+      if (first != null) {
+        String flat(String x) =>
+            x.toLowerCase().replaceAll(RegExp(r'[^a-z ]'), ' ');
+        final Set<String> headWords =
+            flat(headingText).split(RegExp(r'\s+')).toSet();
+        final List<String> firstWords = flat(first.group(1)!)
+            .split(RegExp(r'\s+'))
+            .where((String w) => w.length > 2)
+            .toList();
+        final int common =
+            firstWords.where((String w) => headWords.contains(w)).length;
+        if (firstWords.isNotEmpty && common / firstWords.length >= 0.6) {
+          stemNorm = stemNorm.substring(first.end).trim();
+        }
+      }
+    }
   }
   final (String clean, List<String> _) =
       splitFigures(cleanPaperStem(stemNorm, classNo: q.classNo));
@@ -1929,6 +2146,9 @@ List<PaperBlock> paperQuestionBlocks(
   // শব্দ ধরে কাটলে row ভেঙে flattened হতো — পুরো
   // টেবিল একসঙ্গে পরের column-এ যাবে।
   if (parseMatchingColumns(b.text) != null) return null;
+  // Flow Chart বাক্স (HSC Q2, 2026-12-27-bp): শব্দ ধরে
+  // কাটলে বাক্সের সারি ভেঙে যেত — পুরো item একসঙ্গে যাবে।
+  if (parseFlowChartBoxes(b.text) != null) return null;
   // Q7 Rearranging item লাইন (akter, 2026-12-27-ax):
   // শব্দ ধরে কাটলে newline হারিয়ে (a)–(j) একটানা হয়ে
   // যেত — item লাইন ধরে কাটা, প্রতিটা item অক্ষত।
@@ -1972,10 +2192,10 @@ List<PaperBlock> paperQuestionBlocks(
       if (c == ')' || c == ']' || c == '}') depth--;
       if (c == '|') inBar = !inBar;
     }
-    // Gap pair ভাঙা নয় (Q3, 2026-12-27-be): '(a) — (be)'
+    // Gap pair ভাঙা নয় (SSC Q3 be / HSC Q5 bo, (a)–(n)):
     // column-এর দুই পাশে ছিঁড়ে যাবে না — marker-এর ঠিক
     // পরে, dash-এর আগে/পরে cut নয়।
-    final bool gapCut = RegExp(r'^\([a-jA-J]\)$').hasMatch(words[w]) ||
+    final bool gapCut = RegExp(r'^\([a-nA-N]\)$').hasMatch(words[w]) ||
         words[w] == '—' ||
         words[w] == '–' ||
         words[w + 1] == '—' ||
@@ -2019,7 +2239,8 @@ List<PaperBlock> paperQuestionBlocks(
 /// block-এ body যাবে, কিছু হারাবে না)।
 String? paperSummaryRemainder(Question q) {
   final String s = cleanPaperStem(
-          normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter),
+          normalizeEnglishStem(q.stem,
+              subject: q.subject, chapter: q.chapter, classNo: q.classNo),
           classNo: q.classNo)
       .trim();
   if (s.isEmpty) return '';
@@ -2082,8 +2303,25 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   void addSectionHeading(Question q, String section) {
     if (section.isEmpty || section == prevSection) return;
     prevSection = section;
+    // SSC Eng1 Part A/B (2026-12-27-bq): মাঝখানে Part,
+    // ডানদিকে Marks—70/30 একবার।
+    final String secMarks = switch (section) {
+      // SSC Reading 70, HSC Reading 60 (2026-12-27-bs)।
+      'Part A—Reading Test' => q.classNo == 11 ? 'Marks—60' : 'Marks—70',
+      'Part B—Writing Test' => 'Marks—30',
+      'Part B—Guided Writing' => 'Marks—40',
+      'Part A—Grammar' => q.classNo <= 8 ? 'Marks—30' : 'Marks—60',
+      'Part B—Composition' => 'Marks—40',
+      'Part B—Writing' => 'Marks—20',
+      _ => '',
+    };
     blocks.add(PaperBlock(
-        qIndex: qi, serial: qi + 1, kind: 'heading', q: q, text: section));
+        qIndex: qi,
+        serial: qi + 1,
+        kind: 'heading',
+        q: q,
+        text: section,
+        marks: secMarks));
   }
 
   final Map<String, int> slotSeen = <String, int>{};
@@ -2119,21 +2357,64 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       // Passage block: নম্বর/marks নেই, শুধু নির্দেশনা + passage।
       // উত্তরমালায় (answerOnly) passage আবার ছাপা নয়।
       if (!answerOnly) {
-        // Passage-এর আগেই Reading Test heading (sample মতো)।
+        // Passage-এর আগেই Part/Reading heading (sample মতো)।
+        EnglishPatternSlot? firstSlot;
         for (final Question r in questions) {
           if (r.passageId == item.id) {
-            final EnglishPatternSlot? slot = paperSlotFor(r);
-            if (slot != null) addSectionHeading(item, slot.section);
+            firstSlot = paperSlotFor(r);
+            if (firstSlot != null) {
+              addSectionHeading(item, firstSlot.section);
+            }
             break;
           }
         }
-        blocks.add(PaperBlock(
-          qIndex: qi,
-          serial: qi + 1,
-          kind: 'stimulus',
-          q: item,
-          text: item.stem,
-        ));
+        // Q8 Poems/Q9 Stories: poem/story text paper-এ নয়,
+        // শুধু প্রশ্ন (board format, 2026-12-27-bq)।
+        final bool poemStory = firstSlot != null &&
+            item.classNo == 9 &&
+            (firstSlot.q == 'Q8' || firstSlot.q == 'Q9') &&
+            firstSlot.section.startsWith('Part A');
+        if (!poemStory) {
+          // Seen/Unseen instruction passage-এর আগে একবার:
+          // Seen শুধু Q1+Q2 (Q3 নিজের text), Unseen Q4+Q5।
+          final String passageInstruction = firstSlot == null
+              ? ''
+              : item.classNo >= 6 &&
+                      item.classNo <= 8 &&
+                      <String>['Q1', 'Q2', 'Q3', 'Q4'].contains(firstSlot.q)
+                  ? 'Read the passage carefully and answer the questions no. 1, 2, 3 and 4.'
+                  : item.classNo >= 6 &&
+                          item.classNo <= 8 &&
+                          <String>['Q5', 'Q6', 'Q7'].contains(firstSlot.q)
+                      ? 'Read the passage carefully and answer the questions no. 5, 6 and 7.'
+                      : item.classNo == 11 && firstSlot.q == 'Q1'
+                          ? '1. Read the following passage and answer the questions no. A and B:'
+                          : item.classNo == 9 &&
+                                  (firstSlot.q == 'Q1' || firstSlot.q == 'Q2')
+                              ? 'Read the passage carefully and answer the questions no. 1 and 2.'
+                              : item.classNo == 9 &&
+                                      (firstSlot.q == 'Q4' ||
+                                          firstSlot.q == 'Q5')
+                                  ? 'Read the passage carefully and answer the questions no. 4 and 5.'
+                                  : '';
+          if (passageInstruction.isNotEmpty &&
+              firstSlot!.section.startsWith('Part A')) {
+            blocks.add(PaperBlock(
+              qIndex: qi,
+              serial: qi + 1,
+              kind: 'heading',
+              q: item,
+              text: passageInstruction,
+            ));
+          }
+          blocks.add(PaperBlock(
+            qIndex: qi,
+            serial: qi + 1,
+            kind: 'stimulus',
+            q: item,
+            text: item.stem,
+          ));
+        }
       }
     } else {
       Question q = item as Question;
@@ -2153,8 +2434,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
         // Main number heading-এ একবারই, sub-item (a)(b)(c)…;
         // পুরো টেবিল/একটাই প্রশ্ন (Q6 Matching) হলে main-এ
         // আবার একই নম্বর নয় (akter, 2026-12-27-aw)।
-        serialLabel =
-            slot.count > 1 ? '(${String.fromCharCode(97 + seen)})' : ' ';
+        serialLabel = slot.count > 1 ? slot.subLabel(seen) : ' ';
         // Q7 Rearranging-ও পুরো একটাই item (Q6 Matching-এর
         // মতো): board+year heading-এর ডানদিকে একবার
         // (marks-এর বাঁয়ে), (a) লাইনের পাশে চেপে নয়;
@@ -2163,17 +2443,39 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
             slot.wholeTable || slot.label.contains('Rearrang');
         if (slot.key != prevSlot) {
           heading = true;
-          headingText =
-              '$mainSerial. ${slot.instruction.isEmpty ? slot.label : slot.instruction}';
+          // SSC Eng2 Q10–Q12 (2026-12-27-br): board-এ
+          // numbered prompt-টাই heading (lead + Write a
+          // paragraph / Suppose… application / composition),
+          // generic instruction + একই prompt আবার নয়।
+          final bool promptHeading = slot.section == 'Part B—Composition' ||
+              slot.section == 'Part B—Guided Writing' ||
+              slot.section == 'Part B—Writing';
+          // Board pattern-এ main number slot-এর Q নম্বরই
+          // (HSC Q1 A+B দুটো slot-ই 1, তারপর Q2…Q11;
+          // আগে sequential-এ সব সরে যেত, 2026-12-27-bs)।
+          final int headingNo = slot.section.startsWith('Part ')
+              ? (int.tryParse(slot.q.substring(1)) ?? mainSerial)
+              : mainSerial;
+          headingText = promptHeading
+              ? '$headingNo. ${cleanPaperStem(normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter, classNo: q.classNo), classNo: q.classNo)}'
+              : slot.instruction.startsWith('A. ') ||
+                      slot.instruction.startsWith('B. ')
+                  ? slot.instruction
+                  : '$headingNo. ${slot.instruction.trim().isEmpty ? slot.label : slot.instruction}';
+          if (promptHeading) suppressMain = true;
           headingMarks = slot.marksText; // marks শুধু section heading-এ একবার
           mainSerial++;
-          if (wholeItem) {
-            // Whole table (Q6 Matching/Q4): board+year
-            // heading-এর ডানদিকে একবার (marks-এর বাঁয়ে),
-            // টেবিলের পাশে চেপে নয়।
+          if (wholeItem || slot.section.startsWith('Part ')) {
+            // Whole table (Q6 Matching/Q4) + SSC Eng1 সব slot:
+            // board+year heading-এর ডানদিকে একবার (marks-এর
+            // বাঁয়ে), প্রতি sub-item-এ নয়; toggle বন্ধ হলে
+            // paperSourceTag ফাঁকা (2026-12-27-bq)।
             headingBoardTag = paperSourceTag(q, format);
             hideMainBoardTag = headingBoardTag.isNotEmpty;
           }
+        }
+        if (slot.section.startsWith('Part ')) {
+          hideMainBoardTag = true;
         }
         if (wholeItem) {
           // Heading + পুরো টেবিল (+উত্তর) এক column-এই
@@ -2267,6 +2569,19 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     final double h = _paperBlockHeight(b, format,
         showAnswer: withAnswers, answerOnly: answerOnly);
     final double limit = usable();
+    // Heading orphan নয় (2026-12-27-br): Part/section
+    // heading column-এর নিচে একা ঝুলবে না — পরের block-এর
+    // অন্তত কিছুটা জায়গা না থাকলে heading পরের column-এ।
+    if (b.kind == 'heading' && column.isNotEmpty && bi < blocks.length) {
+      final double nextH = _paperBlockHeight(blocks[bi], format,
+          showAnswer: withAnswers, answerOnly: answerOnly);
+      final double need = h + (nextH < 90 ? nextH : 90);
+      if (used + need > limit) {
+        pending = b;
+        nextColumn();
+        continue;
+      }
+    }
     if (used + h <= limit || column.isEmpty && h <= limit) {
       // Heading একা column-এর নিচে ঝুলবে না।
       column.add(b);
@@ -2311,6 +2626,11 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     }
     pages.add(page);
   }
+  // পুরো ফাঁকা শেষ page নয় (2026-12-27-br)।
+  while (
+      pages.length > 1 && pages.last.every((List<PaperBlock> c) => c.isEmpty)) {
+    pages.removeLast();
+  }
   return pages;
 }
 
@@ -2336,57 +2656,81 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
         // Slot heading '4. Complete the table…' রূপে আসে,
         // 'Q' দিয়ে শুরু নয় — আগে marks ডানদিকে দেখাতই না
         // (Q4 marks box missing)। Marks থাকলেই Row।
-        child: b.marks.isNotEmpty ||
-                b.boardTag.isNotEmpty ||
-                b.text.startsWith('Q')
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: b.text.startsWith('Part A') || b.text.startsWith('Part B')
+            ? Stack(
                 children: <Widget>[
-                  Expanded(
+                  Center(
                     child: Text(b.text,
                         style: TextStyle(
-                          fontSize: f.fontSize,
+                          fontSize: f.fontSize + 1,
                           fontWeight: FontWeight.w800,
                           color: Colors.black,
                           fontFamily: 'LiberationSerif',
                           fontFamilyFallback: const <String>['SolaimanLipi'],
                         )),
                   ),
-                  // Q5 Summary: board+year ডানদিকে একবার,
-                  // marks তারও ডানদিকে (একদম শেষে)।
-                  if (b.boardTag.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 10, top: 3),
-                      child: Text(b.boardTag,
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(
-                              fontSize: 11,
-                              letterSpacing: 0.25,
-                              color: Colors.black54,
-                              fontFamily: 'LiberationSerif',
-                              fontFamilyFallback: <String>['SolaimanLipi'])),
-                    ),
                   if (b.marks.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 10),
-                      child: Text(b.marks,
-                          textAlign: TextAlign.right, style: marksStyle),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(b.marks, style: marksStyle),
                     ),
                 ],
               )
-            : Text(
-                paperSectionHeading(b.text).isEmpty
-                    ? b.text
-                    : paperSectionHeading(b.text),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: f.fontSize + 1,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.black,
-                  fontFamily: 'LiberationSerif',
-                  fontFamilyFallback: const <String>['SolaimanLipi'],
-                ),
-              ),
+            : b.marks.isNotEmpty ||
+                    b.boardTag.isNotEmpty ||
+                    b.text.startsWith('Q')
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(b.text,
+                            style: TextStyle(
+                              fontSize: f.fontSize,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.black,
+                              fontFamily: 'LiberationSerif',
+                              fontFamilyFallback: const <String>[
+                                'SolaimanLipi'
+                              ],
+                            )),
+                      ),
+                      // Q5 Summary: board+year ডানদিকে একবার,
+                      // marks তারও ডানদিকে (একদম শেষে)।
+                      if (b.boardTag.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 10, top: 3),
+                          child: Text(b.boardTag,
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  letterSpacing: 0.25,
+                                  color: Colors.black54,
+                                  fontFamily: 'LiberationSerif',
+                                  fontFamilyFallback: <String>[
+                                    'SolaimanLipi'
+                                  ])),
+                        ),
+                      if (b.marks.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 10),
+                          child: Text(b.marks,
+                              textAlign: TextAlign.right, style: marksStyle),
+                        ),
+                    ],
+                  )
+                : Text(
+                    paperSectionHeading(b.text).isEmpty
+                        ? b.text
+                        : paperSectionHeading(b.text),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: f.fontSize + 1,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.black,
+                      fontFamily: 'LiberationSerif',
+                      fontFamilyFallback: const <String>['SolaimanLipi'],
+                    ),
+                  ),
       ),
     'cq' => Padding(
         padding: const EdgeInsets.only(left: serialW, top: 3),
@@ -2427,8 +2771,13 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
       ),
     'stimulus' => Padding(
         padding: const EdgeInsets.only(top: 4, bottom: 2),
+        // Passage normal, bold নয় (SSC Eng1 board preview);
+        // justified আগের মতোই।
         child: justified(b.text,
-            style: stemStyle.copyWith(fontWeight: FontWeight.w600)),
+            style: stemStyle.copyWith(
+                fontWeight: b.q.subject.toLowerCase().contains('english')
+                    ? paperNormalWeight
+                    : FontWeight.w600)),
       ),
     'answer' => Padding(
         padding: const EdgeInsets.only(top: 6, left: serialW),
@@ -4521,8 +4870,13 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                           fontSize: 12, color: Colors.black)),
                                 if (!widget.omr && widget.format.pageNumber)
                                   Text(
-                                    tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(_pageCount)}',
-                                        'Page ${numStr(pi + 1)} / ${numStr(_pageCount)}'),
+                                    (widget.header['subject'] ?? '')
+                                            .toLowerCase()
+                                            .contains('english')
+                                        ? 'Page ${pi + 1} / $_pageCount'
+                                        : tr(
+                                            'পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(_pageCount)}',
+                                            'Page ${numStr(pi + 1)} / ${numStr(_pageCount)}'),
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
                                         fontSize: 11, color: Colors.black54),

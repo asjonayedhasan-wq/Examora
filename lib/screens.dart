@@ -6205,9 +6205,7 @@ String questionSourceTag(Question q) {
         ? ''
         : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
   }
-  if (q.source == 'extra' ||
-      q.source == 'school' ||
-      q.source == 'college') {
+  if (q.source == 'extra' || q.source == 'school' || q.source == 'college') {
     return 'Extra';
   }
   if (q.board.isEmpty) return '';
@@ -6326,8 +6324,8 @@ Widget questionStemBlock(int number, Question q, TextStyle style,
     bool hideInstruction = false}) {
   // Matching-এর marks/board prefix এখানেও বাদ (root
   // normalize, 2026-12-27-aw) — board+year ডানদিকে একবার।
-  final String stem =
-      normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter);
+  final String stem = normalizeEnglishStem(q.stem,
+      subject: q.subject, chapter: q.chapter, classNo: q.classNo);
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: <Widget>[
@@ -6413,6 +6411,18 @@ Widget instructionHeaderCard(String instruction, {String marks = ''}) {
 /// Practice list-এর header instruction: প্রথম প্রশ্নের stem
 /// থেকে তোলা, না পেলে chapter-এর canonical।
 String practiceInstructionFor(String chapter, List<Question> list) {
+  // Root slot instruction (2026-12-27-br): Practice header,
+  // প্রশ্ন বানানো, Sample, paper একই board instruction।
+  if (list.isNotEmpty) {
+    final EnglishPatternSlot? slot = englishPatternSlotFor(
+        classNo: list.first.classNo,
+        subject: list.first.subject,
+        chapter: chapter,
+        stem: list.first.stem);
+    if (slot != null && slot.instruction.trim().isNotEmpty) {
+      return slot.instruction;
+    }
+  }
   // Cloze with Clues (Q1, 2026-12-27-bc): Practice header,
   // প্রশ্ন বানানো আর paper-এ একই canonical instruction —
   // board ভেদে stem-এর variant নয়।
@@ -6453,9 +6463,20 @@ String practiceInstructionFor(String chapter, List<Question> list) {
   if (chLow.contains('composition')) {
     return canonicalChapterInstruction(chapter);
   }
+  // HSC table sections (2026-12-27-bp): Practice header-এ
+  // canonical instruction + marks একবার ডানে; Flow Chart-এর
+  // topic প্রতি card-এর stem-এই থাকে (split হয় না)।
+  if (chLow.contains('special phrase') ||
+      chLow.contains('synonym') ||
+      chLow.contains('antonym') ||
+      chLow.contains('flow chart') ||
+      RegExp(r'\bgraph\b|\bchart\b').hasMatch(chLow)) {
+    return canonicalChapterInstruction(chapter);
+  }
   for (final Question q in list) {
     final QuestionInstruction? split = splitQuestionInstruction(
-        normalizeEnglishStem(q.stem, subject: q.subject, chapter: q.chapter));
+        normalizeEnglishStem(q.stem,
+            subject: q.subject, chapter: q.chapter, classNo: q.classNo));
     if (split != null) return split.instruction;
   }
   return canonicalChapterInstruction(chapter);
@@ -6597,7 +6618,20 @@ class _QuestionCardState extends State<QuestionCard> {
                       },
                     ),
                   Text(
-                    '${numStr(number)}.',
+                    // Sub-number root (2026-12-27-bs): Practice/
+                    // প্রশ্ন বানানো card-এও (a)(b)(c), সরাসরি
+                    // নম্বর নয় — slot count অনুযায়ী cycle।
+                    () {
+                      final EnglishPatternSlot? slot = englishPatternSlotFor(
+                          classNo: q.classNo,
+                          subject: q.subject,
+                          chapter: q.chapter,
+                          stem: q.stem);
+                      if (slot != null && slot.count > 1) {
+                        return slot.subLabel((number - 1) % slot.count);
+                      }
+                      return '${numStr(number)}.';
+                    }(),
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
@@ -7533,6 +7567,30 @@ class _SortScreenState extends State<SortScreen> {
 
   int get _totalMarks => paperTotalMarks(_list, _marks).round();
 
+  /// English pattern section অনুযায়ী marks (slot একবারই
+  /// গোনা, sub-item যতই থাকুক) — chips-এর যোগফল
+  /// পূর্ণমানের সমান থাকবে (2026-12-27-br)।
+  Map<String, double> _englishSectionMarks() {
+    final Map<String, double> out = <String, double>{};
+    final Set<String> seenSlots = <String>{};
+    final Map<String, int> seenCount = <String, int>{};
+    for (final Question q in _list) {
+      if (q.type == 'passage') continue;
+      final EnglishPatternSlot? slot = englishPatternSlotFor(
+          classNo: q.classNo,
+          subject: q.subject,
+          chapter: q.chapter,
+          stem: q.stem);
+      if (slot == null) continue;
+      final int seen = seenCount[slot.key] ?? 0;
+      seenCount[slot.key] = seen + 1;
+      if (seen >= slot.effectiveAnswerCount) continue;
+      out[slot.section] = (out[slot.section] ?? 0) + slot.perItemMarks;
+      seenSlots.add(slot.key);
+    }
+    return out;
+  }
+
   String get _title => _name.text.trim().isEmpty
       ? tr('প্রশ্নপত্র', 'Question paper')
       : _name.text.trim();
@@ -8293,16 +8351,31 @@ class _SortScreenState extends State<SortScreen> {
                   label: Text(tr('পূর্ণমান ${numStr(_totalMarks)}',
                       'Full marks $_totalMarks')),
                 ),
-                for (final String t in <String>[
-                  'mcq',
-                  'cq',
-                  'short',
-                  'textbook'
-                ])
-                  Chip(
-                    label: Text(
-                        '${typeLabel(t)} ${numStr(_list.where((Question q) => q.type == t).length)} × ${numStr(_marks[t]!)}'),
-                  ),
+                // English pattern paper-এ type chips-এর হিসাব
+                // (Short 12×2=24) পূর্ণমানের সঙ্গে মিলত না
+                // (2026-12-27-br): section অনুযায়ী আসল marks
+                // chip (Grammar 60 / Composition 40 জাতীয়)।
+                if (_list.any((Question q) =>
+                    englishPatternSlotFor(
+                        classNo: q.classNo,
+                        subject: q.subject,
+                        chapter: q.chapter,
+                        stem: q.stem) !=
+                    null))
+                  for (final MapEntry<String, double> e
+                      in _englishSectionMarks().entries)
+                    Chip(label: Text('${e.key} ${numStr(e.value.round())}'))
+                else
+                  for (final String t in <String>[
+                    'mcq',
+                    'cq',
+                    'short',
+                    'textbook'
+                  ])
+                    Chip(
+                      label: Text(
+                          '${typeLabel(t)} ${numStr(_list.where((Question q) => q.type == t).length)} × ${numStr(_marks[t]!)}'),
+                    ),
                 OutlinedButton.icon(
                     onPressed: _list.isEmpty ? null : _autoAdd,
                     icon: const Icon(Icons.auto_awesome, size: 17),
@@ -10678,8 +10751,16 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                                   fontSize: 12)),
                                         if (_fmt.pageNumber)
                                           Text(
-                                              tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',
-                                                  'Page ${numStr(pi + 1)} / ${numStr(pages.length)}'),
+                                              // English paper-এর footer
+                                              // English-এই (2026-12-27-br),
+                                              // UI ভাষা যাই হোক।
+                                              (_header['subject'] ?? '')
+                                                      .toLowerCase()
+                                                      .contains('english')
+                                                  ? 'Page ${pi + 1} / ${pages.length}'
+                                                  : tr(
+                                                      'পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(pages.length)}',
+                                                      'Page ${numStr(pi + 1)} / ${numStr(pages.length)}'),
                                               textAlign: TextAlign.center,
                                               style: TextStyle(
                                                   fontSize: 11, color: kMuted)),
@@ -12811,10 +12892,27 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     final List<Question> candidates = byId.values.toList()..shuffle(rnd);
     final Set<String> stems = <String>{};
     final List<Question> picked = <Question>[];
-    for (final Question q in candidates) {
-      if (!stems.add(q.stem.trim().toLowerCase())) continue;
-      picked.add(_slotQuestion(q, slot, first: picked.isEmpty));
-      if (picked.length >= slot.count) break;
+    // Q8 Poems/Q9 Stories (2026-12-27-bq): 8টা প্রশ্ন
+    // আলাদা আলাদা poem/story থেকে — একই poem থেকে সব নয়।
+    // Quoted title দিয়ে চেনা যায়; title না থাকলে বাধা নয়।
+    final bool distinctSource =
+        slot.label.contains('Poem') || slot.label.contains('Stories');
+    String sourceKey(Question q) =>
+        RegExp(r'"([^"]{3,})"').firstMatch(q.stem)?.group(1)?.toLowerCase() ??
+        '';
+    final Set<String> sourcesSeen = <String>{};
+    for (final int pass in <int>[0, 1]) {
+      for (final Question q in candidates) {
+        if (picked.length >= slot.count) break;
+        if (picked.any((Question e) => e.id == q.id)) continue;
+        if (!stems.add(q.stem.trim().toLowerCase())) continue;
+        final String key = distinctSource ? sourceKey(q) : '';
+        if (pass == 0 && key.isNotEmpty && !sourcesSeen.add(key)) {
+          stems.remove(q.stem.trim().toLowerCase());
+          continue;
+        }
+        picked.add(_slotQuestion(q, slot, first: picked.isEmpty));
+      }
     }
     return picked;
   }

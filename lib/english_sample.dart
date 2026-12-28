@@ -75,44 +75,64 @@ String samplePackPath(String kind, int classNo, String paper) =>
 typedef SampleMarkRow = ({String q, String item, String section, int marks});
 
 const List<SampleMarkRow> _first68 = <SampleMarkRow>[
-  (q: '1', item: 'Seen Passage · MCQ (1×7)', section: 'Reading', marks: 7),
+  (
+    q: '1',
+    item: 'Seen Passage · MCQ (1×7)',
+    section: 'Part A—Reading Test',
+    marks: 7
+  ),
   (
     q: '2',
     item: 'Seen Passage · Answering Questions (2×5)',
-    section: 'Reading',
+    section: 'Part A—Reading Test',
     marks: 10
   ),
-  (q: '3', item: 'Gap Filling (1×5)', section: 'Reading', marks: 5),
+  (q: '3', item: 'Gap Filling (1×5)', section: 'Part A—Reading Test', marks: 5),
   (
     q: '4',
     item: 'Vocabulary · Synonym/Antonym (1×5)',
-    section: 'Reading',
+    section: 'Part A—Reading Test',
     marks: 5
   ),
   (
     q: '5',
     item: 'Unseen Passage · Information Transfer (1×5)',
-    section: 'Reading',
+    section: 'Part A—Reading Test',
     marks: 5
   ),
   (
     q: '6',
     item: 'Unseen Passage · True/False (1×5)',
-    section: 'Reading',
+    section: 'Part A—Reading Test',
     marks: 5
   ),
-  (q: '7', item: 'Unseen Passage · Summary', section: 'Reading', marks: 10),
-  (q: '8', item: 'Matching (1×5)', section: 'Reading', marks: 5),
-  (q: '9', item: 'Re-arranging Sentences (1×8)', section: 'Reading', marks: 8),
+  (
+    q: '7',
+    item: 'Unseen Passage · Summary',
+    section: 'Part A—Reading Test',
+    marks: 10
+  ),
+  (q: '8', item: 'Matching (1×5)', section: 'Part A—Reading Test', marks: 5),
+  (
+    q: '9',
+    item: 'Re-arranging Sentences (1×8)',
+    section: 'Part A—Reading Test',
+    marks: 8
+  ),
   (
     q: '10',
     item: 'Questions from Poems (any 5, 2×5)',
-    section: 'Reading',
+    section: 'Part A—Reading Test',
     marks: 10
   ),
-  (q: '11', item: 'Completing Story', section: 'Writing', marks: 10),
-  (q: '12', item: 'Paragraph', section: 'Writing', marks: 10),
-  (q: '13', item: 'Dialogue', section: 'Writing', marks: 10),
+  (
+    q: '11',
+    item: 'Completing Story',
+    section: 'Part B—Writing Test',
+    marks: 10
+  ),
+  (q: '12', item: 'Paragraph', section: 'Part B—Writing Test', marks: 10),
+  (q: '13', item: 'Dialogue', section: 'Part B—Writing Test', marks: 10),
 ];
 
 List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
@@ -121,83 +141,128 @@ List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
   if (paper == '1st' && c == 9) {
     // SSC নতুন pattern (Reading 70 + Writing 30)।
     return const <SampleMarkRow>[
-      (q: '1', item: 'Seen Passage · MCQ (1×7)', section: 'Reading', marks: 7),
+      (
+        q: '1',
+        item: 'Seen Passage · MCQ (1×7)',
+        section: 'Part A—Reading Test',
+        marks: 7
+      ),
       (
         q: '2',
         item: 'Seen Passage · Answering Questions (2×5)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 10
       ),
       (
         q: '3',
         item: 'Seen Passage · Gap Filling (1×5)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 5
       ),
       (
         q: '4',
         item: 'Unseen Passage · Information Transfer (1×5)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 5
       ),
-      (q: '5', item: 'Unseen Passage · Summary', section: 'Reading', marks: 10),
-      (q: '6', item: 'Matching (1×5)', section: 'Reading', marks: 5),
+      (
+        q: '5',
+        item: 'Unseen Passage · Summary',
+        section: 'Part A—Reading Test',
+        marks: 10
+      ),
+      (
+        q: '6',
+        item: 'Matching (1×5)',
+        section: 'Part A—Reading Test',
+        marks: 5
+      ),
       (
         q: '7',
         item: 'Re-arranging Sentences (1×8)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 8
       ),
       (
         q: '8',
         item: 'Questions from Poems (any 5, 2×5)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 10
       ),
       (
         q: '9',
         item: 'Questions from Stories (any 5, 2×5)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 10
       ),
-      (q: '10', item: 'Completing Story', section: 'Writing', marks: 15),
-      (q: '11', item: 'Dialogue', section: 'Writing', marks: 15),
+      (
+        q: '10',
+        item: 'Completing Story',
+        section: 'Part B—Writing Test',
+        marks: 15
+      ),
+      (q: '11', item: 'Dialogue', section: 'Part B—Writing Test', marks: 15),
     ];
   }
   if (paper == '1st' && c == 11) {
     return const <SampleMarkRow>[
-      (q: '1', item: 'Seen Passage · MCQ (1×5)', section: 'Reading', marks: 5),
+      (
+        q: '1',
+        item: 'Seen Passage · MCQ (1×5)',
+        section: 'Part A—Reading Test',
+        marks: 5
+      ),
       (
         q: '1',
         item: 'Seen Passage · Answering Questions (2×5)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 10
       ),
-      (q: '2', item: 'Flow Chart (2×5)', section: 'Reading', marks: 10),
-      (q: '3', item: 'Summary', section: 'Reading', marks: 10),
-      (q: '4', item: 'Cloze with Clues (0.5×10)', section: 'Reading', marks: 5),
+      (
+        q: '2',
+        item: 'Flow Chart (2×5)',
+        section: 'Part A—Reading Test',
+        marks: 10
+      ),
+      (q: '3', item: 'Summary', section: 'Part A—Reading Test', marks: 10),
+      (
+        q: '4',
+        item: 'Cloze with Clues (0.5×10)',
+        section: 'Part A—Reading Test',
+        marks: 5
+      ),
       (
         q: '5',
         item: 'Cloze without Clues (1×10)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 10
       ),
       (
         q: '6',
         item: 'Re-arranging Sentences (1×10)',
-        section: 'Reading',
+        section: 'Part A—Reading Test',
         marks: 10
       ),
-      (q: '7', item: 'Paragraph', section: 'Guided Writing', marks: 10),
-      (q: '8', item: 'Completing Story', section: 'Guided Writing', marks: 7),
-      (q: '9', item: 'E-mail', section: 'Guided Writing', marks: 5),
+      (q: '7', item: 'Paragraph', section: 'Part B—Guided Writing', marks: 10),
+      (
+        q: '8',
+        item: 'Completing Story',
+        section: 'Part B—Guided Writing',
+        marks: 7
+      ),
+      (q: '9', item: 'E-mail', section: 'Part B—Guided Writing', marks: 5),
       (
         q: '10',
         item: 'Graph/Chart Description',
-        section: 'Guided Writing',
+        section: 'Part B—Guided Writing',
         marks: 10
       ),
-      (q: '11', item: 'Theme of Poem', section: 'Guided Writing', marks: 8),
+      (
+        q: '11',
+        item: 'Theme of Poem',
+        section: 'Part B—Guided Writing',
+        marks: 8
+      ),
     ];
   }
   if (paper == '2nd' && c >= 6 && c <= 8) {
@@ -205,26 +270,41 @@ List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
       (
         q: '1',
         item: 'Gap Filling with Box (0.5×10)',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 5
       ),
-      (q: '2', item: 'Substitution Table (1×5)', section: 'Grammar', marks: 5),
-      (q: '3', item: 'Right Form of Verbs', section: 'Grammar', marks: 5),
+      (
+        q: '2',
+        item: 'Substitution Table (1×5)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (
+        q: '3',
+        item: 'Right Form of Verbs',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
       (
         q: '4',
         item: 'Changing / Reported Speech',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 5
       ),
-      (q: '5', item: 'Changing Sentences (1×5)', section: 'Grammar', marks: 5),
-      (q: '6', item: 'Punctuation', section: 'Grammar', marks: 5),
+      (
+        q: '5',
+        item: 'Changing Sentences (1×5)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (q: '6', item: 'Punctuation', section: 'Part A—Grammar', marks: 5),
       (
         q: '7',
         item: 'Letter / Application / E-mail',
-        section: 'Writing',
+        section: 'Part B—Writing',
         marks: 8
       ),
-      (q: '8', item: 'Composition', section: 'Writing', marks: 12),
+      (q: '8', item: 'Composition', section: 'Part B—Writing', marks: 12),
     ];
   }
   if (paper == '2nd' && c == 9) {
@@ -232,65 +312,110 @@ List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
       (
         q: '1',
         item: 'Fill in the Blanks with Box (1×10)',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 10
       ),
-      (q: '2', item: 'Substitution Table (1×5)', section: 'Grammar', marks: 5),
+      (
+        q: '2',
+        item: 'Substitution Table (1×5)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
       (
         q: '3',
         item: 'Right Form of Verbs (1×10)',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 10
       ),
       (
         q: '4',
         item: 'Changing Sentences (1×10)',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 10
       ),
-      (q: '5', item: 'Tag Questions (1×5)', section: 'Grammar', marks: 5),
-      (q: '6', item: 'Suffix/Prefix (0.5×10)', section: 'Grammar', marks: 5),
-      (q: '7', item: 'Prepositions (1×5)', section: 'Grammar', marks: 5),
-      (q: '8', item: 'Connectors (1×5)', section: 'Grammar', marks: 5),
-      (q: '9', item: 'Punctuation (0.5×10)', section: 'Grammar', marks: 5),
-      (q: '10', item: 'Paragraph', section: 'Composition', marks: 10),
-      (q: '11', item: 'Application', section: 'Composition', marks: 10),
-      (q: '12', item: 'Composition', section: 'Composition', marks: 20),
+      (
+        q: '5',
+        item: 'Tag Questions (1×5)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (
+        q: '6',
+        item: 'Suffix/Prefix (1×5)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (q: '7', item: 'Prepositions (1×5)', section: 'Part A—Grammar', marks: 5),
+      (q: '8', item: 'Connectors (1×5)', section: 'Part A—Grammar', marks: 5),
+      (q: '9', item: 'Punctuation', section: 'Part A—Grammar', marks: 5),
+      (q: '10', item: 'Paragraph', section: 'Part B—Composition', marks: 10),
+      (q: '11', item: 'Application', section: 'Part B—Composition', marks: 10),
+      (q: '12', item: 'Composition', section: 'Part B—Composition', marks: 20),
     ];
   }
   if (paper == '2nd' && c == 11) {
     return const <SampleMarkRow>[
-      (q: '1', item: 'Articles (0.5×10)', section: 'Grammar', marks: 5),
-      (q: '2', item: 'Prepositions (0.5×10)', section: 'Grammar', marks: 5),
+      (q: '1', item: 'Articles (0.5×10)', section: 'Part A—Grammar', marks: 5),
+      (
+        q: '2',
+        item: 'Prepositions (0.5×10)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
       (
         q: '3',
         item: 'Words/Phrases in Box (0.5×10)',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 5
       ),
       (
         q: '4',
         item: 'Completing Sentences (0.5×10)',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 5
       ),
       (
         q: '5',
         item: 'Right Form of Verbs (0.5×10)',
-        section: 'Grammar',
+        section: 'Part A—Grammar',
         marks: 5
       ),
-      (q: '6', item: 'Changing Sentences (1×5)', section: 'Grammar', marks: 5),
-      (q: '7', item: 'Narrative Style', section: 'Grammar', marks: 5),
-      (q: '8', item: 'Pronoun Reference (1×5)', section: 'Grammar', marks: 5),
-      (q: '9', item: 'Modifiers (0.5×10)', section: 'Grammar', marks: 5),
-      (q: '10', item: 'Connectors (0.5×10)', section: 'Grammar', marks: 5),
-      (q: '11', item: 'Synonym/Antonym (0.5×10)', section: 'Grammar', marks: 5),
-      (q: '12', item: 'Punctuation (0.5×10)', section: 'Grammar', marks: 5),
-      (q: '13', item: 'Application', section: 'Composition', marks: 8),
-      (q: '14', item: 'Report', section: 'Composition', marks: 8),
-      (q: '15', item: 'Paragraph', section: 'Composition', marks: 10),
-      (q: '16', item: 'Composition', section: 'Composition', marks: 14),
+      (
+        q: '6',
+        item: 'Changing Sentences (1×5)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (q: '7', item: 'Narrative Style', section: 'Part A—Grammar', marks: 5),
+      (
+        q: '8',
+        item: 'Pronoun Reference (1×5)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (q: '9', item: 'Modifiers (0.5×10)', section: 'Part A—Grammar', marks: 5),
+      (
+        q: '10',
+        item: 'Connectors (0.5×10)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (
+        q: '11',
+        item: 'Synonym/Antonym (0.5×10)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (
+        q: '12',
+        item: 'Punctuation (0.5×10)',
+        section: 'Part A—Grammar',
+        marks: 5
+      ),
+      (q: '13', item: 'Application', section: 'Part B—Composition', marks: 8),
+      (q: '14', item: 'Report', section: 'Part B—Composition', marks: 8),
+      (q: '15', item: 'Paragraph', section: 'Part B—Composition', marks: 10),
+      (q: '16', item: 'Composition', section: 'Part B—Composition', marks: 14),
     ];
   }
   // Admission: sample-এ marks লেখা নেই — বানানো নয়।
@@ -731,7 +856,12 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     }
 
     // Pipe টেবিল (Substitution/Matching/Information/word box)।
+    // HSC Q5 top verb box 'Box: reign | speak | …'
+    // (2026-12-27-bo): 'Box:' label cell নয়, প্রথম verb-এর
+    // গায়ে লেগে থাকবে না।
     if (line.contains('|') && !line.startsWith('[')) {
+      line =
+          line.replaceFirst(RegExp(r'^Box\s*:\s*', caseSensitive: false), '');
       final List<List<String>> rawRows = <List<String>>[];
       String cur = line;
       while (true) {
@@ -881,6 +1011,8 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           final List<List<String>> rows = <List<String>>[
             for (final String e in chunk)
               e
+                  .replaceFirst(
+                      RegExp(r'^Box\s*:\s*', caseSensitive: false), '')
                   .replaceAll(RegExp(r'^\||\|$'), '')
                   .split('|')
                   .map((String c) => c.trim())
@@ -1022,13 +1154,44 @@ List<SampleBlock> parseSampleBlocks(String raw) {
       continue;
     }
 
-    // Flow Chart arrow লাইন: "text -> 2 -> 3 -> 4" —
-    // বাক্সের টেবিলে (প্রথমটা করা, বাকি ফাঁকা)।
-    if (line.contains('->') && line.split('->').length >= 3) {
-      final List<String> parts = line
-          .split('->')
-          .map((String e) => e.trim())
+    // Box: phrase; phrase; … (HSC Q3 Special Phrases,
+    // 2026-12-27-bp): sample-এও phrase box টেবিলে,
+    // raw semicolon লাইন নয়। লম্বা phrase বলে 2 কলাম।
+    if (RegExp(r'^Box\s*:', caseSensitive: false).hasMatch(line) &&
+        line.contains(';')) {
+      final List<String> words = line
+          .replaceFirst(RegExp(r'^Box\s*:\s*', caseSensitive: false), '')
+          .split(';')
+          .map((String e) => e.trim().replaceAll(RegExp(r'\.$'), '').trim())
           .where((String e) => e.isNotEmpty)
+          .toList();
+      if (words.length >= 5) {
+        final int cols = words.any((String w) => w.length > 16) ? 2 : 5;
+        out.add(SampleBlock('', rows: <List<String>>[
+          for (int r = 0; r < words.length; r += cols)
+            <String>[
+              for (int c = 0; c < cols; c++)
+                r + c < words.length ? words[r + c] : '',
+            ],
+        ]));
+        continue;
+      }
+    }
+
+    // Flow Chart arrow লাইন: "1. text → 2 → 3 → 4" /
+    // "text -> 2 -> 3" — বাক্সের টেবিলে (প্রথমটা করা,
+    // বাকি ফাঁকা, HSC Q2 2026-12-27-bp)।
+    if ((line.contains('->') || line.contains('→')) &&
+        line.split(RegExp(r'->|→')).length >= 3) {
+      final List<String> parts = line
+          .replaceFirst(
+              RegExp(r'^flow\s*chart\s*:\s*', caseSensitive: false), '')
+          .split(RegExp(r'->|→'))
+          .map((String e) => e
+              .trim()
+              .replaceFirst(RegExp(r'^\d+\s*[.)]\s*'), '')
+              .replaceAll(RegExp(r'^\d+$'), '')
+              .trim())
           .toList();
       if (parts.length >= 3) {
         out.add(SampleBlock('', bold: true, rows: <List<String>>[
