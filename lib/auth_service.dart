@@ -7310,8 +7310,7 @@ class AuthController extends ChangeNotifier {
       throw StateError('DL-FORMULA-NOTAUTHOR');
     }
     if (!await _ensurePackSession()) {
-      throw StateError('লগইন session refresh হয়নি — ইন্টারনেট দেখে '
-          'আবার Publish চাপো।');
+      throw StateError('DL-FORMULA-SESSION');
     }
     final Uint8List bytes =
         Uint8List.fromList(utf8.encode(jsonEncode(pack)));
@@ -7337,10 +7336,18 @@ class AuthController extends ChangeNotifier {
         throw StateError('DL-FORMULA-SAVE: $e');
       }
       if (!await _ensurePackSession(forceRefresh: true)) {
-        throw StateError('লগইন session refresh হয়নি — ইন্টারনেট দেখে '
-            'আবার Publish চাপো।');
+        throw StateError('DL-FORMULA-SESSION');
       }
-      await upload();
+      try {
+        await upload();
+      } catch (e2) {
+        // দ্বিতীয় চেষ্টার raw StorageException সরাসরি UI-তে
+        // গেলে friendlyAuthError ভুল শাখায় পড়তে পারে
+        // (akter, ২০২৬-১২-২৯: ck-তেও "Wrong or expired
+        // code") — সবসময় DL-FORMULA-SAVE মোড়কে, আসল
+        // status-সহ, যাতে screenshot-এই কারণ বোঝা যায়।
+        throw StateError('DL-FORMULA-SAVE: $e2');
+      }
     }
   }
 
@@ -7787,7 +7794,15 @@ String friendlyAuthError(Object e) {
         'না হলে একবার লগআউট করে লগইন করো',
         'Login session expired — try again, or log out and back in');
   }
+  if (msg.contains('dl-formula-session')) {
+    return t('লগইন session-এর মেয়াদ শেষ — একবার লগআউট করে '
+        'আবার লগইন করে Publish চাপো (DL-FORMULA-SESSION)',
+        'Login session expired — log out, log in again, then '
+        'tap Publish (DL-FORMULA-SESSION)');
+  }
   if (msg.contains('dl-formula-save') ||
+      msg.contains('dl-formula-notauthor') ||
+      msg.contains('storageexception') ||
       msg.contains('row-level security') ||
       msg.contains('storage') && msg.contains('403') ||
       msg.contains('unauthorized')) {
@@ -7796,7 +7811,9 @@ String friendlyAuthError(Object e) {
         'Formula not saved — permission/server problem, '
         'tap Publish again (DL-FORMULA-SAVE)');
   }
-  if (msg.contains('otp') &&
+  // 'otp' শুধু আলাদা শব্দ/code হিসেবে — অন্য error-এর
+  // ভেতরের অক্ষর মিলে সূত্র save-এ এই বার্তা আসবে না।
+  if (RegExp(r'(^|[^a-z])otp([^a-z]|$)').hasMatch(msg) &&
       !msg.contains('oauth') &&
       !msg.contains('pkce') &&
       !msg.contains('code verifier')) {
