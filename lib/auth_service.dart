@@ -7303,6 +7303,22 @@ class AuthController extends ChangeNotifier {
     // periodic edit-এর মতোই আগে session নিশ্চিত/refresh,
     // auth error হলে একবার force-refresh করে আবার চেষ্টা।
     // Author-এর কোনো code লাগে না; server policy-ই যাচাই।
+    try {
+      await _authorSaveFormulaPackInner(classNo, subject, pack);
+    } catch (e) {
+      // DL code থাকলে সেটাই; নাহলে type-সহ UNEXPECTED —
+      // pre-upload ধাপ (session/encode/path) থেকেও generic
+      // error বেরোবে না (cn, ২০২৬-১২-২৯)।
+      if ('$e'.contains('DL-FORMULA-')) rethrow;
+      String snippet =
+          '${e.runtimeType}: $e'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (snippet.length > 140) snippet = '${snippet.substring(0, 140)}…';
+      throw StateError('DL-FORMULA-UNEXPECTED: $snippet');
+    }
+  }
+
+  Future<void> _authorSaveFormulaPackInner(
+      int classNo, String subject, Map<String, dynamic> pack) async {
     if (!isAuthor) {
       throw StateError('DL-FORMULA-NOTAUTHOR');
     }
@@ -7696,6 +7712,75 @@ String friendlyAuthError(Object e) {
   final bool en = Store.instance.language == 'en';
   String t(String bn, String english) => en ? english : bn;
   final String msg = e.toString().toLowerCase();
+  // সূত্র DL code সবার আগে (cn): embedded server message-এ
+  // timeout/duplicate/jwt জাতীয় শব্দ থাকলেও DL branch-ই
+  // জিতবে, generic বা ভুল বার্তা নয়।
+  if (msg.contains('dl-formula-session')) {
+    return t(
+        'লগইন session-এর মেয়াদ শেষ — একবার লগআউট করে '
+            'আবার লগইন করে Publish চাপো (DL-FORMULA-SESSION)',
+        'Login session expired — log out, log in again, then '
+            'tap Publish (DL-FORMULA-SESSION)');
+  }
+  if (msg.contains('dl-formula-notauthor')) {
+    return t(
+        'সূত্র save হয়নি — এই account-এ পরিচালনা permission নেই '
+            '(DL-FORMULA-NOTAUTHOR)',
+        'Formula not saved — this account has no management '
+            'permission (DL-FORMULA-NOTAUTHOR)');
+  }
+  // সূত্র mutate-এর প্রতিটা ব্যর্থতার নিজের DL code —
+  // generic "Something went wrong" নয় (akter, ২০২৬-১২-২৯
+  // ০১:৩৩: cache/chapter mismatch-এ generic আসত, কারণ
+  // বোঝা যেত না)।
+  if (msg.contains('dl-formula-download')) {
+    return t(
+        'সূত্র save হয়নি — server থেকে নতুন pack আনা যায়নি, '
+            'ইন্টারনেট দেখে আবার Publish চাপো (DL-FORMULA-DOWNLOAD)',
+        'Formula not saved — could not fetch the latest pack '
+            'from the server, check internet and tap Publish again '
+            '(DL-FORMULA-DOWNLOAD)');
+  }
+  if (msg.contains('dl-formula-nopack')) {
+    return t(
+        'সূত্র save হয়নি — এই বিষয়ের pack পাওয়া যায়নি '
+            '(DL-FORMULA-NOPACK)',
+        'Formula not saved — no pack found for this subject '
+            '(DL-FORMULA-NOPACK)');
+  }
+  if (msg.contains('dl-formula-notfound')) {
+    return t(
+        'সূত্র save হয়নি — সূত্রটা pack-এ খুঁজে পাওয়া যায়নি, '
+            'অধ্যায় থেকে বেরিয়ে আবার ঢুকে চেষ্টা করো '
+            '(DL-FORMULA-NOTFOUND)',
+        'Formula not saved — this formula was not found in the '
+            'pack, reopen the chapter and try again '
+            '(DL-FORMULA-NOTFOUND)');
+  }
+  if (msg.contains('dl-formula-ambiguous')) {
+    return t(
+        'সূত্র save হয়নি — একই সূত্র pack-এ একাধিক জায়গায় '
+            'আছে (DL-FORMULA-AMBIGUOUS)',
+        'Formula not saved — the same formula exists in more '
+            'than one place in the pack (DL-FORMULA-AMBIGUOUS)');
+  }
+  if (msg.contains('dl-formula-unexpected')) {
+    final int at = '$e'.indexOf(': ');
+    final String rest = at >= 0 ? '$e'.substring(at + 2).trim() : '$e';
+    return t('সূত্র save হয়নি — অজানা সমস্যা (DL-FORMULA-UNEXPECTED: $rest)',
+        'Formula not saved — unexpected problem (DL-FORMULA-UNEXPECTED: $rest)');
+  }
+  if (msg.contains('dl-formula-save') ||
+      msg.contains('storageexception') ||
+      msg.contains('row-level security') ||
+      msg.contains('storage') && msg.contains('403') ||
+      msg.contains('unauthorized')) {
+    return t(
+        'সূত্র save হয়নি — পরিচালনা permission/server সমস্যা, '
+            'আবার Publish চাপো (DL-FORMULA-SAVE)',
+        'Formula not saved — permission/server problem, '
+            'tap Publish again (DL-FORMULA-SAVE)');
+  }
   if (msg.contains('google-cancelled')) {
     return t('Google login বাতিল করা হয়েছে', 'Google sign-in was cancelled');
   }
@@ -7790,66 +7875,6 @@ String friendlyAuthError(Object e) {
         'লগইন session-এর মেয়াদ শেষ — আবার চেষ্টা করো, '
             'না হলে একবার লগআউট করে লগইন করো',
         'Login session expired — try again, or log out and back in');
-  }
-  if (msg.contains('dl-formula-session')) {
-    return t(
-        'লগইন session-এর মেয়াদ শেষ — একবার লগআউট করে '
-            'আবার লগইন করে Publish চাপো (DL-FORMULA-SESSION)',
-        'Login session expired — log out, log in again, then '
-            'tap Publish (DL-FORMULA-SESSION)');
-  }
-  if (msg.contains('dl-formula-notauthor')) {
-    return t(
-        'সূত্র save হয়নি — এই account-এ পরিচালনা permission নেই '
-            '(DL-FORMULA-NOTAUTHOR)',
-        'Formula not saved — this account has no management '
-            'permission (DL-FORMULA-NOTAUTHOR)');
-  }
-  // সূত্র mutate-এর প্রতিটা ব্যর্থতার নিজের DL code —
-  // generic "Something went wrong" নয় (akter, ২০২৬-১২-২৯
-  // ০১:৩৩: cache/chapter mismatch-এ generic আসত, কারণ
-  // বোঝা যেত না)।
-  if (msg.contains('dl-formula-download')) {
-    return t(
-        'সূত্র save হয়নি — server থেকে নতুন pack আনা যায়নি, '
-            'ইন্টারনেট দেখে আবার Publish চাপো (DL-FORMULA-DOWNLOAD)',
-        'Formula not saved — could not fetch the latest pack '
-            'from the server, check internet and tap Publish again '
-            '(DL-FORMULA-DOWNLOAD)');
-  }
-  if (msg.contains('dl-formula-nopack')) {
-    return t(
-        'সূত্র save হয়নি — এই বিষয়ের pack পাওয়া যায়নি '
-            '(DL-FORMULA-NOPACK)',
-        'Formula not saved — no pack found for this subject '
-            '(DL-FORMULA-NOPACK)');
-  }
-  if (msg.contains('dl-formula-notfound')) {
-    return t(
-        'সূত্র save হয়নি — সূত্রটা pack-এ খুঁজে পাওয়া যায়নি, '
-            'অধ্যায় থেকে বেরিয়ে আবার ঢুকে চেষ্টা করো '
-            '(DL-FORMULA-NOTFOUND)',
-        'Formula not saved — this formula was not found in the '
-            'pack, reopen the chapter and try again '
-            '(DL-FORMULA-NOTFOUND)');
-  }
-  if (msg.contains('dl-formula-ambiguous')) {
-    return t(
-        'সূত্র save হয়নি — একই সূত্র pack-এ একাধিক জায়গায় '
-            'আছে (DL-FORMULA-AMBIGUOUS)',
-        'Formula not saved — the same formula exists in more '
-            'than one place in the pack (DL-FORMULA-AMBIGUOUS)');
-  }
-  if (msg.contains('dl-formula-save') ||
-      msg.contains('storageexception') ||
-      msg.contains('row-level security') ||
-      msg.contains('storage') && msg.contains('403') ||
-      msg.contains('unauthorized')) {
-    return t(
-        'সূত্র save হয়নি — পরিচালনা permission/server সমস্যা, '
-            'আবার Publish চাপো (DL-FORMULA-SAVE)',
-        'Formula not saved — permission/server problem, '
-            'tap Publish again (DL-FORMULA-SAVE)');
   }
   // 'otp' শুধু আলাদা শব্দ/code হিসেবে — অন্য error-এর
   // ভেতরের অক্ষর মিলে সূত্র save-এ এই বার্তা আসবে না।

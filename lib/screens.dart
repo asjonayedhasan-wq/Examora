@@ -24068,12 +24068,18 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   @override
   void initState() {
     super.initState();
+    // Role দেরিতে load হলে Edit/Delete/Recycle Bin তিনটাই
+    // AnimatedBuilder-এ নিজে থেকে আসবে; এখানে refresh-ও
+    // চেয়ে রাখো যাতে author flag আটকে না থাকে।
+    AuthController.instance.ensureAuthorRoleRefresh();
     SharedPreferences.getInstance().then((SharedPreferences prefs) {
       if (!mounted) return;
       // Filter restore: background/process মরলেও topic/
       // উপ-অধ্যায় যেখানে ছিল সেখানেই (akter, ২০২৬-১২-২৯)।
-      final String topic = prefs.getString('$_chapterKey-topic') ?? '';
-      final String sub = prefs.getString('$_chapterKey-sub') ?? '';
+      final Object? topicRaw = prefs.get('$_chapterKey-topic');
+      final Object? subRaw = prefs.get('$_chapterKey-sub');
+      final String topic = topicRaw is String ? topicRaw : '';
+      final String sub = subRaw is String ? subRaw : '';
       setState(() {
         _downloaded = prefs.containsKey(_chapterKey) ||
             prefs.containsKey(formulaChapterKey(
@@ -24237,16 +24243,24 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
         actions: <Widget>[
           authorEditToggleButton(context),
           // Recycle Bin শুধু পরিচালনা (author) — সাধারণ user
-          // কখনো দেখবে না (akter, ২০২৬-১২-২৮)।
-          if (AuthController.instance.isAuthor)
-            IconButton(
-              tooltip: tr('Recycle Bin (পরিচালনা)', 'Recycle Bin'),
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () => _openFormulaRecycleBin(context,
-                  classNo: classNo,
-                  subject: subject,
-                  shortcutMode: widget.shortcutMode),
-            ),
+          // কখনো দেখবে না (akter, ২০২৬-১২-২৮)। AnimatedBuilder:
+          // role দেরিতে load হলে AppBar একবারের build-এ আটকে
+          // থেকে Edit/Delete দেখা গেলেও Recycle Bin হারিয়ে
+          // যেত (akter, ২০২৬-১২-২৯ ০১:৫৭ screenshot)।
+          AnimatedBuilder(
+            animation: AuthController.instance,
+            builder: (BuildContext context, Widget? child) =>
+                AuthController.instance.isAuthor
+                    ? IconButton(
+                        tooltip: tr('Recycle Bin (পরিচালনা)', 'Recycle Bin'),
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () => _openFormulaRecycleBin(context,
+                            classNo: classNo,
+                            subject: subject,
+                            shortcutMode: widget.shortcutMode),
+                      )
+                    : const SizedBox.shrink(),
+          ),
           themeModeTopButton(),
           fontSizeTopButton(),
         ],
@@ -24566,7 +24580,8 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     bool shortcutMode = false,
     int? colorIndex}) {
   final String title = '${f['title'] ?? ''}'.trim();
-  final List<dynamic> symbols = (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
+  final Object? symbolsRaw = f['symbols'];
+  final List<dynamic> symbols = symbolsRaw is List ? symbolsRaw : <dynamic>[];
   // ছবির pastel রঙগুলো; Dark/AMOLED-এ একই রঙের গাঢ় রূপ,
   // যাতে চোখে না লাগে আর লেখা পড়া যায়।
   final Color cardColor = formulaTopicColor(colorIndex ?? index);
@@ -24628,41 +24643,44 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
         // পরিচালনা: বামে লাল Delete, ডানে Edit
         // (akter, ২০২৬-১২-২৯ অদলবদল)। সাধারণ user
         // কখনো দেখবে না।
-        if (!AuthController.instance.isAuthor)
-          const SizedBox.shrink()
-        else
-          ValueListenableBuilder<bool>(
-            valueListenable: authorEditMode,
-            builder: (BuildContext context, bool on, Widget? child) => on
-                ? Row(
-                    // akter ২০২৬-১২-২৯: Delete বামে, Edit ডানে।
-                    children: <Widget>[
-                      IconButton(
-                        tooltip: tr('Delete', 'Delete'),
-                        onPressed: () => _deleteFormula(context, f,
-                            classNo: classNo,
-                            subject: subject,
-                            chapter: chapter,
-                            index: index,
-                            shortcutMode: shortcutMode),
-                        icon: const Icon(Icons.delete_forever,
-                            size: 24, color: Color(0xFFD32F2F)),
-                      ),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: () => _editFormula(context, f,
-                            classNo: classNo,
-                            subject: subject,
-                            chapter: chapter,
-                            index: index,
-                            shortcutMode: shortcutMode),
-                        icon: const Icon(Icons.edit_outlined, size: 17),
-                        label: Text(tr('Edit', 'Edit')),
-                      ),
-                    ],
-                  )
-                : const SizedBox.shrink(),
-          ),
+        AnimatedBuilder(
+          animation: AuthController.instance,
+          builder: (BuildContext context, Widget? child) => !AuthController
+                  .instance.isAuthor
+              ? const SizedBox.shrink()
+              : ValueListenableBuilder<bool>(
+                  valueListenable: authorEditMode,
+                  builder: (BuildContext context, bool on, Widget? child) => on
+                      ? Row(
+                          // akter ২০২৬-১২-২৯: Delete বামে, Edit ডানে।
+                          children: <Widget>[
+                            IconButton(
+                              tooltip: tr('Delete', 'Delete'),
+                              onPressed: () => _deleteFormula(context, f,
+                                  classNo: classNo,
+                                  subject: subject,
+                                  chapter: chapter,
+                                  index: index,
+                                  shortcutMode: shortcutMode),
+                              icon: const Icon(Icons.delete_forever,
+                                  size: 24, color: Color(0xFFD32F2F)),
+                            ),
+                            const Spacer(),
+                            TextButton.icon(
+                              onPressed: () => _editFormula(context, f,
+                                  classNo: classNo,
+                                  subject: subject,
+                                  chapter: chapter,
+                                  index: index,
+                                  shortcutMode: shortcutMode),
+                              icon: const Icon(Icons.edit_outlined, size: 17),
+                              label: Text(tr('Edit', 'Edit')),
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
+        ),
         // App card layout (akter correction ২০২৬-১২-২৮ ২২:৫৯):
         // সূত্র মাঝখানে বড় করে, নিচে পরিচয় এক লাইন করে।
         // ডান পাশে পরিচয় শুধু PDF-এ (paper_pdf.dart)।
@@ -24785,6 +24803,9 @@ bool _formulaChapterMatches(String packChapter, String wanted) {
 /// সেই index, নাহলে নয়; topic filter-এর index দিয়ে ভুল
 /// সূত্র edit/delete হবে না। একই title+formula একাধিক
 /// জায়গায় থাকলে অনুমান নয়, DL-FORMULA-AMBIGUOUS।
+/// কোনো cast-ই throw করবে না: chapters/formulas List না
+/// হলে সেই অধ্যায় বাদ (cn, ২০২৬-১২-২৯: cast TypeError
+/// generic "Something went wrong" হয়ে যেত)।
 ({List<dynamic> list, int at, String chapter})? _locateFormula(
   Map<String, dynamic> pack, {
   required String chapter,
@@ -24797,16 +24818,24 @@ bool _formulaChapterMatches(String packChapter, String wanted) {
       e is Map &&
       '${e['title'] ?? ''}'.trim() == title &&
       '${e['formula'] ?? ''}'.trim() == formula;
+  final Object? chaptersRaw = pack['chapters'];
   final List<dynamic> chapters =
-      (pack['chapters'] as List<dynamic>?) ?? <dynamic>[];
+      chaptersRaw is List ? chaptersRaw : <dynamic>[];
+  List<dynamic>? formulasOf(dynamic ch) {
+    if (ch is! Map) return null;
+    final Object? raw = ch['formulas'];
+    return raw is List ? raw : null;
+  }
+
+  String nameOf(dynamic ch) =>
+      ch is Map ? '${ch['chapter'] ?? ch['name'] ?? ''}' : '';
   // ১) মেলা অধ্যায়ের ভেতরে: index hint আগে যাচাই করে,
   //    নাহলে title+formula দিয়ে।
   for (final dynamic ch in chapters) {
-    if (ch is! Map) continue;
-    final String name = '${ch['chapter'] ?? ch['name'] ?? ''}';
+    final List<dynamic>? list = formulasOf(ch);
+    if (list == null) continue;
+    final String name = nameOf(ch);
     if (!_formulaChapterMatches(name, chapter)) continue;
-    final List<dynamic> list =
-        (ch['formulas'] as List<dynamic>?) ?? <dynamic>[];
     if (indexHint >= 0 && indexHint < list.length && same(list[indexHint])) {
       return (list: list, at: indexHint, chapter: name);
     }
@@ -24822,16 +24851,11 @@ bool _formulaChapterMatches(String packChapter, String wanted) {
   final List<({List<dynamic> list, int at, String chapter})> all =
       <({List<dynamic> list, int at, String chapter})>[];
   for (final dynamic ch in chapters) {
-    if (ch is! Map) continue;
-    final List<dynamic> list =
-        (ch['formulas'] as List<dynamic>?) ?? <dynamic>[];
+    final List<dynamic>? list = formulasOf(ch);
+    if (list == null) continue;
     for (int i = 0; i < list.length; i++) {
       if (same(list[i])) {
-        all.add((
-          list: list,
-          at: i,
-          chapter: '${ch['chapter'] ?? ch['name'] ?? ''}'
-        ));
+        all.add((list: list, at: i, chapter: nameOf(ch)));
       }
     }
   }
@@ -24840,13 +24864,82 @@ bool _formulaChapterMatches(String packChapter, String wanted) {
   return null;
 }
 
-/// Mutate-এর জন্য সবচেয়ে নতুন pack: আগে server থেকে fresh
-/// download (পুরনো cache দিয়ে server-এর নতুন pack — যেমন
-/// v20 import — overwrite হবে না)। Download ব্যর্থ হলে
-/// cache দিয়ে save নয়: upload চললেও পুরনো pack নতুনটার
-/// ওপর উঠে যেত। শুধু server-এ pack-ই না থাকলে (404)
-/// session/cache pack দিয়ে নতুন করে তৈরি হবে, কারণ তখন
-/// overwrite করার মতো কিছু server-এ নেই।
+/// Error-এর ছোট diagnostic: type + message-এর প্রথম অংশ,
+/// secret ছাড়া, এক লাইনে। Screenshot দেখেই কারণ বোঝা যাবে।
+String _formulaErrorSnippet(Object e) {
+  String s = '${e.runtimeType}: $e'.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (s.length > 140) s = '${s.substring(0, 140)}…';
+  return s;
+}
+
+/// সূত্র mutate-এর বার্তা এই file-এর ভেতরেই (cn): DL code
+/// সবার আগে, অন্য কোনো branch-এ ঢুকবে না, আর
+/// auth_service.dart-এর পুরনো copy ফোনে থাকলেও generic
+/// "Something went wrong" আসবে না (akter, ২০২৬-১২-২৯
+/// ০১:৫৭: Saving-এর পর generic, DL code নেই)।
+String _formulaDlMessage(Object e) {
+  final String msg = '$e'.toLowerCase();
+  String diag() {
+    final int at = '$e'.indexOf(': ');
+    final String rest =
+        at >= 0 ? '$e'.substring(at + 2).trim() : _formulaErrorSnippet(e);
+    return rest.length > 140 ? '${rest.substring(0, 140)}…' : rest;
+  }
+
+  if (msg.contains('dl-formula-session')) {
+    return tr(
+        'লগইন session-এর মেয়াদ শেষ — একবার লগআউট করে আবার লগইন করে Publish চাপো (DL-FORMULA-SESSION)',
+        'Login session expired — log out, log in again, then tap Publish (DL-FORMULA-SESSION)');
+  }
+  if (msg.contains('dl-formula-notauthor')) {
+    return tr(
+        'সূত্র save হয়নি — এই account-এ পরিচালনা permission নেই (DL-FORMULA-NOTAUTHOR)',
+        'Formula not saved — this account has no management permission (DL-FORMULA-NOTAUTHOR)');
+  }
+  if (msg.contains('dl-formula-download')) {
+    return tr(
+        'সূত্র save হয়নি — server থেকে নতুন pack আনা যায়নি, ইন্টারনেট দেখে আবার Publish চাপো (DL-FORMULA-DOWNLOAD: ${diag()})',
+        'Formula not saved — could not fetch the latest pack from the server, check internet and tap Publish again (DL-FORMULA-DOWNLOAD: ${diag()})');
+  }
+  if (msg.contains('dl-formula-nopack')) {
+    return tr(
+        'সূত্র save হয়নি — এই বিষয়ের pack পাওয়া যায়নি (DL-FORMULA-NOPACK)',
+        'Formula not saved — no pack found for this subject (DL-FORMULA-NOPACK)');
+  }
+  if (msg.contains('dl-formula-notfound')) {
+    return tr(
+        'সূত্র save হয়নি — সূত্রটা pack-এ খুঁজে পাওয়া যায়নি, অধ্যায় থেকে বেরিয়ে আবার ঢুকে চেষ্টা করো (DL-FORMULA-NOTFOUND)',
+        'Formula not saved — this formula was not found in the pack, reopen the chapter and try again (DL-FORMULA-NOTFOUND)');
+  }
+  if (msg.contains('dl-formula-ambiguous')) {
+    return tr(
+        'সূত্র save হয়নি — একই সূত্র pack-এ একাধিক জায়গায় আছে (DL-FORMULA-AMBIGUOUS)',
+        'Formula not saved — the same formula exists in more than one place in the pack (DL-FORMULA-AMBIGUOUS)');
+  }
+  if (msg.contains('dl-formula-save')) {
+    return tr(
+        'সূত্র save হয়নি — পরিচালনা permission/server সমস্যা, আবার Publish চাপো (DL-FORMULA-SAVE: ${diag()})',
+        'Formula not saved — permission/server problem, tap Publish again (DL-FORMULA-SAVE: ${diag()})');
+  }
+  if (msg.contains('dl-formula-unexpected')) {
+    return tr(
+        'সূত্র save হয়নি — অজানা সমস্যা (DL-FORMULA-UNEXPECTED: ${diag()})',
+        'Formula not saved — unexpected problem (DL-FORMULA-UNEXPECTED: ${diag()})');
+  }
+  // DL code ছাড়া যেকোনো error-ও generic নয় — type-সহ
+  // DL-FORMULA-UNEXPECTED, যাতে screenshot-এই কারণ থাকে।
+  return tr(
+      'সূত্র save হয়নি — অজানা সমস্যা (DL-FORMULA-UNEXPECTED: ${_formulaErrorSnippet(e)})',
+      'Formula not saved — unexpected problem (DL-FORMULA-UNEXPECTED: ${_formulaErrorSnippet(e)})');
+}
+
+/// Mutate-এর জন্য সবচেয়ে নতুন pack: সরাসরি server থেকে
+/// fresh download, cache-bust সহ (cn: download engine-এর
+/// queue/.part resume-এর ওপর নির্ভর নয় — queue আটকে থাকলে
+/// বা পুরনো .part থাকলে mutate পুরনো pack পেত/আটকাত)।
+/// পুরনো cache দিয়ে server-এর নতুন pack overwrite হবে না।
+/// শুধু server-এ pack-ই না থাকলে (404) session/cache pack
+/// দিয়ে নতুন করে তৈরি হবে।
 Future<Map<String, dynamic>> _loadFreshestFormulaPack(
   SharedPreferences prefs, {
   required int packClassNo,
@@ -24864,33 +24957,57 @@ Future<Map<String, dynamic>> _loadFreshestFormulaPack(
     return null;
   }
 
-  String? fresh;
+  final String path = formulaPackPath(packClassNo, subject);
   Object? downloadError;
+  bool notOnServer = false;
+  // ১) সরাসরি public pack, cache-bust দিয়ে।
   try {
-    fresh = await downloadFormulaPack(packClassNo, subject)
-        .timeout(const Duration(seconds: 35));
+    final http.Response res = await http.get(
+      Uri.parse('$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path'
+          '?v=${DateTime.now().millisecondsSinceEpoch}'),
+      headers: <String, String>{'apikey': kSupabaseAnonKey},
+    ).timeout(const Duration(seconds: 20));
+    if (res.statusCode == 200) {
+      final Map<String, dynamic>? pack = decode(utf8.decode(res.bodyBytes));
+      if (pack != null) return pack;
+      downloadError = StateError('pack decode failed');
+    } else if (res.statusCode == 404) {
+      notOnServer = true;
+    } else {
+      downloadError = StateError('pack download HTTP ${res.statusCode}');
+    }
   } catch (e) {
     downloadError = e;
   }
-  final Map<String, dynamic>? freshPack = decode(fresh);
-  if (freshPack != null) return freshPack;
-  final bool notOnServer =
-      downloadError != null && '$downloadError'.contains('404');
+  // ২) সরাসরি পথ ব্যর্থ হলে engine পথে একবার (404 ছাড়া)।
   if (!notOnServer) {
-    throw StateError('DL-FORMULA-DOWNLOAD');
+    try {
+      final String? fresh = await downloadFormulaPack(packClassNo, subject)
+          .timeout(const Duration(seconds: 15));
+      final Map<String, dynamic>? pack = decode(fresh);
+      if (pack != null) return pack;
+    } catch (e) {
+      downloadError ??= e;
+      if ('$e'.contains('404')) notOnServer = true;
+    }
   }
+  if (!notOnServer) {
+    throw StateError(
+        'DL-FORMULA-DOWNLOAD: ${_formulaErrorSnippet(downloadError ?? StateError('no pack'))}');
+  }
+  final Object? cachedRaw = prefs.get(key);
   final Map<String, dynamic>? cached =
       decode(_FormulaHomeScreenState._sessionPacks[key]) ??
-          decode(prefs.getString(key));
+          decode(cachedRaw is String ? cachedRaw : null);
   if (cached == null) throw StateError('DL-FORMULA-NOPACK');
   return cached;
 }
 
 /// সূত্র pack mutate helper (edit/delete/restore একই পথ):
 /// fresh server pack → বদল → version একবার বাড়িয়ে publish →
-/// prefs cache + session pack দুটোই update, যাতে আবার
-/// ঢুকলেই নতুনটা দেখায় আর পেছনের refresh পুরনোটা ফেরত
-/// না আনে। প্রতিটা ব্যর্থতায় DL code — generic error নয়।
+/// prefs cache + session pack দুটোই update। "Saving…" সবসময়
+/// success বা DL code-সহ বার্তায় শেষ হবে — generic নয়,
+/// hang নয় (cn)।
 Future<void> _mutateFormulaPack(
   BuildContext context, {
   required int classNo,
@@ -24900,12 +25017,26 @@ Future<void> _mutateFormulaPack(
   required String doneText,
 }) async {
   final int packClassNo = _formulaPackClassNo(classNo, shortcutMode);
-  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-  messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(SnackBar(
-    content: Text(tr('Save হচ্ছে…', 'Saving…')),
-    duration: const Duration(seconds: 40),
-  ));
+  ScaffoldMessengerState? messenger;
+  try {
+    messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text(tr('Save হচ্ছে…', 'Saving…')),
+      duration: const Duration(seconds: 45),
+    ));
+  } catch (_) {
+    messenger = null;
+  }
+  void show(String text) {
+    try {
+      messenger?.hideCurrentSnackBar();
+      if (context.mounted) {
+        messenger?.showSnackBar(SnackBar(content: Text(text)));
+      }
+    } catch (_) {}
+  }
+
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String key = 'formula_pack_${packClassNo}_$subject';
@@ -24914,9 +25045,11 @@ Future<void> _mutateFormulaPack(
       packClassNo: packClassNo,
       subject: subject,
     );
-    // ১৫ দিনের বেশি পুরনো Recycle Bin item পুরোপুরি মুছে যাবে।
+    // Recycle Bin: List না হলে খালি তালিকা, cast throw নয়।
+    // Copy নেওয়া — পুরনো list unmodifiable হলেও চলবে।
+    final Object? binRaw = pack['recycleBin'];
     final List<dynamic> bin =
-        (pack['recycleBin'] as List<dynamic>?) ?? <dynamic>[];
+        binRaw is List ? List<dynamic>.from(binRaw) : <dynamic>[];
     final DateTime cutoff = DateTime.now().subtract(const Duration(days: 15));
     bin.removeWhere((dynamic e) {
       if (e is! Map) return true;
@@ -24927,7 +25060,11 @@ Future<void> _mutateFormulaPack(
     if (!mutate(pack)) {
       throw StateError('DL-FORMULA-NOTFOUND');
     }
-    pack['version'] = ((pack['version'] as num?)?.toInt() ?? 1) + 1;
+    final Object? versionRaw = pack['version'];
+    final int version = versionRaw is num
+        ? versionRaw.toInt()
+        : int.tryParse('${versionRaw ?? ''}') ?? 1;
+    pack['version'] = version + 1;
     await AuthController.instance
         .authorSaveFormulaPack(packClassNo, subject, pack);
     final String encoded = jsonEncode(pack);
@@ -24936,11 +25073,9 @@ Future<void> _mutateFormulaPack(
     try {
       await prefs.setString(key, encoded);
       await prefs.setInt('${key}_at', DateTime.now().millisecondsSinceEpoch);
-      // Download করা অধ্যায়ের offline copy থাকলে সেটাও
-      // নতুন pack থেকে বদলে দাও — নাহলে মুছে ফেলা সূত্র
-      // offline copy থেকে ফিরে আসতে পারে।
+      final Object? chaptersRaw = pack['chapters'];
       for (final dynamic ch
-          in (pack['chapters'] as List<dynamic>? ?? <dynamic>[])) {
+          in (chaptersRaw is List ? chaptersRaw : <dynamic>[])) {
         if (ch is! Map) continue;
         final String name = '${ch['chapter'] ?? ch['name'] ?? ''}';
         if (name.isEmpty) continue;
@@ -24964,15 +25099,9 @@ Future<void> _mutateFormulaPack(
     _formulaCache.clear();
     _formulaLastJson = null;
     _formulaLastChapters = null;
-    messenger.hideCurrentSnackBar();
-    if (context.mounted) {
-      messenger.showSnackBar(SnackBar(content: Text(doneText)));
-    }
+    show(doneText);
   } catch (e) {
-    messenger.hideCurrentSnackBar();
-    if (context.mounted) {
-      messenger.showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
-    }
+    show(_formulaDlMessage(e));
   }
 }
 
@@ -25023,7 +25152,10 @@ Future<void> _deleteFormula(
           _locateFormula(pack, chapter: chapter, f: f, indexHint: index);
       if (hit == null) return false;
       final dynamic removed = hit.list.removeAt(hit.at);
-      (pack['recycleBin'] as List<dynamic>).add(<String, dynamic>{
+      final Object? binRaw = pack['recycleBin'];
+      final List<dynamic> bin = binRaw is List ? binRaw : <dynamic>[];
+      pack['recycleBin'] = bin;
+      bin.add(<String, dynamic>{
         // Pack-এর আসল অধ্যায়ের নামই থাকবে, যাতে Restore
         // exact জায়গাতেই ফেরত যায়।
         'chapter': hit.chapter,
@@ -25054,19 +25186,23 @@ Future<void> _openFormulaRecycleBin(
       packClassNo: packClassNo,
       subject: subject,
     );
-    bin = (pack['recycleBin'] as List<dynamic>?) ?? <dynamic>[];
+    final Object? binRaw = pack['recycleBin'];
+    bin = binRaw is List ? binRaw : <dynamic>[];
   } catch (_) {
     // Fresh pack আনা না গেলে session/cache-এর bin-ই দেখাও;
     // Restore চাপলে mutate আবার fresh pack আনবে, ব্যর্থ হলে
     // DL code-সহ বার্তা আসবে।
     final String key = 'formula_pack_${packClassNo}_$subject';
-    final String? raw =
-        _FormulaHomeScreenState._sessionPacks[key] ?? prefs.getString(key);
+    final Object? rawObj = prefs.get(key);
+    final String? raw = _FormulaHomeScreenState._sessionPacks[key] ??
+        (rawObj is String ? rawObj : null);
     if (raw != null) {
       try {
-        final Map<String, dynamic> pack =
-            Map<String, dynamic>.from(jsonDecode(raw) as Map);
-        bin = (pack['recycleBin'] as List<dynamic>?) ?? <dynamic>[];
+        final dynamic decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final Object? binRaw = decoded['recycleBin'];
+          bin = binRaw is List ? binRaw : <dynamic>[];
+        }
       } catch (_) {}
     }
   }
@@ -25110,16 +25246,20 @@ Future<void> _openFormulaRecycleBin(
                                     'Restore হয়েছে ✓ আবার ঢুকলে মূল জায়গায় দেখাবে',
                                     'Restored ✓ reopen to see it back'),
                                 mutate: (Map<String, dynamic> pack) {
+                                  final Object? bRaw = pack['recycleBin'];
                                   final List<dynamic> b =
-                                      pack['recycleBin'] as List<dynamic>;
+                                      bRaw is List ? bRaw : <dynamic>[];
+                                  pack['recycleBin'] = b;
                                   bool sameEntry(dynamic e) {
                                     if (e is! Map) return false;
                                     final Map<dynamic, dynamic> ef =
-                                        (e['formula'] as Map?) ??
-                                            <dynamic, dynamic>{};
+                                        e['formula'] is Map
+                                            ? e['formula'] as Map
+                                            : <dynamic, dynamic>{};
                                     final Map<dynamic, dynamic> wf =
-                                        (wanted['formula'] as Map?) ??
-                                            <dynamic, dynamic>{};
+                                        wanted['formula'] is Map
+                                            ? wanted['formula'] as Map
+                                            : <dynamic, dynamic>{};
                                     return '${e['deletedAt'] ?? ''}' ==
                                             '${wanted['deletedAt'] ?? ''}' &&
                                         '${ef['title'] ?? ''}'.trim() ==
@@ -25136,21 +25276,24 @@ Future<void> _openFormulaRecycleBin(
                                     at = i;
                                   }
                                   if (at < 0) return false;
-                                  final Map<dynamic, dynamic> entry =
-                                      b.removeAt(at) as Map;
+                                  final dynamic entryRaw = b.removeAt(at);
+                                  if (entryRaw is! Map) return false;
+                                  final Map<dynamic, dynamic> entry = entryRaw;
                                   final String entryChapter =
                                       '${entry['chapter'] ?? ''}';
-                                  for (final dynamic ch
-                                      in (pack['chapters'] as List<dynamic>? ??
-                                          <dynamic>[])) {
+                                  final Object? chaptersRaw = pack['chapters'];
+                                  for (final dynamic ch in (chaptersRaw is List
+                                      ? chaptersRaw
+                                      : <dynamic>[])) {
                                     if (ch is Map &&
                                         _formulaChapterMatches(
                                             '${ch['chapter'] ?? ch['name'] ?? ''}',
                                             entryChapter)) {
-                                      ((ch['formulas'] as List<dynamic>?) ??
-                                              <dynamic>[])
-                                          .add(entry['formula']);
-                                      if (ch['formulas'] == null) {
+                                      final Object? formulasRaw =
+                                          ch['formulas'];
+                                      if (formulasRaw is List) {
+                                        formulasRaw.add(entry['formula']);
+                                      } else {
                                         ch['formulas'] = <dynamic>[
                                           entry['formula']
                                         ];
@@ -25163,9 +25306,11 @@ Future<void> _openFormulaRecycleBin(
                                   // একই নামে অধ্যায় বানিয়ে
                                   // সূত্রটা সেখানেই ফেরত দাও,
                                   // Restore ব্যর্থ নয়।
+                                  final Object? chaptersRaw2 = pack['chapters'];
                                   final List<dynamic> chapters =
-                                      (pack['chapters'] as List<dynamic>?) ??
-                                          <dynamic>[];
+                                      chaptersRaw2 is List
+                                          ? chaptersRaw2
+                                          : <dynamic>[];
                                   chapters.add(<String, dynamic>{
                                     'chapter': entryChapter,
                                     'formulas': <dynamic>[entry['formula']],
@@ -25205,7 +25350,8 @@ Future<void> _editFormula(
       TextEditingController(text: '${f['title'] ?? ''}');
   final TextEditingController formula =
       TextEditingController(text: '${f['formula'] ?? ''}');
-  final List<dynamic> symbols = (f['symbols'] as List<dynamic>? ?? <dynamic>[]);
+  final Object? symbolsRaw = f['symbols'];
+  final List<dynamic> symbols = symbolsRaw is List ? symbolsRaw : <dynamic>[];
   final TextEditingController symbolText = TextEditingController(
     text: symbols
         .whereType<Map>()
