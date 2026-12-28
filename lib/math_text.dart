@@ -2315,7 +2315,7 @@ List<String> _answerStepLines(String line) {
 /// সীমিত আকার (LRU-ধাঁচে পুরনো বাদ), তাই memory বাড়ে না।
 final Map<String, List<InlineSpan>> _mathSpanCache =
     <String, List<InlineSpan>>{};
-const int _mathSpanCacheMax = 400;
+const int _mathSpanCacheMax = 1500;
 
 List<InlineSpan> mathSpans(String text, TextStyle style,
     {bool? equationContext, double? mathMaxWidth}) {

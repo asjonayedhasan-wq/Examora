@@ -2199,6 +2199,7 @@ class ShelfHome extends StatelessWidget {
             accent: kPrimary,
             slim: true,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                settings: const RouteSettings(name: 'formula-home'),
                 builder: (_) => const FormulaHomeScreen())),
           ),
         ],
@@ -2533,6 +2534,23 @@ class _HomeTabState extends State<HomeTab> {
         // cacheExtent 600-এ off-screen card-ও। এখন visible+
         // ছোট cache-ই build হয়, scroll-এ rebuild আটকায় না।
         final List<Widget> homeItems = <Widget>[
+          // Notification menu Welcome card-এর ঠিক ওপরে,
+          // second line-এ (akter, ২০২৬-১২-২৯) — AppBar-এ নয়,
+          // তাই Tt/Examelia-র ওপর overlap-ও নেই।
+          Row(
+            children: <Widget>[
+              Icon(Icons.forum_outlined, size: 19, color: kPrimary),
+              const SizedBox(width: 7),
+              Text(tr('Notification', 'Notifications'),
+                  style: TextStyle(
+                      color: kInk,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900)),
+              const Spacer(),
+              const NotificationMenuButton(),
+            ],
+          ),
+          const SizedBox(height: 6),
           // স্বাগতম কার্ড
           Container(
             padding: const EdgeInsets.all(18),
@@ -5124,7 +5142,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   List<Question> get _filtered {
     final String sig =
-        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_types.toList()..sort()).join(',')}|$_search|${_sources.join(',')}|${_boardsSel.join(',')}|$_year|$_reaction|$_priority|$_minRating|${Store.instance.dataVersion.value}';
+        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_types.toList()..sort()).join(',')}|$_search|${_sources.join(',')}|${_boardsSel.join(',')}|$_year|$_reaction|$_priority|$_minRating|${Store.instance.dataVersion.value}|${(_reaction.isNotEmpty || _priority.isNotEmpty || _minRating > 0) ? Store.instance.marksVersion.value : 0}';
     if (_cachedFiltered != null && sig == _cachedFilteredSig) {
       return _cachedFiltered!;
     }
@@ -11481,7 +11499,10 @@ class QuickActions extends StatelessWidget {
 /// করলে ভেতরের setting-গুলো খোলে। আগের সব item-ই আছে,
 /// শুধু category-র ভেতরে গোছানো।
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.embedded = false});
+  // Bottom tab-এ বসলে নিজের AppBar/back নয় (akter,
+  // ২০২৬-১২-২৯: Settings নিচের tab bar-এ)।
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
@@ -11505,10 +11526,12 @@ class SettingsScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(
-          leading: exameliaBackButton(context),
-          title: const Text('Settings'),
-          actions: <Widget>[fontSizeTopButton()]),
+      appBar: embedded
+          ? null
+          : AppBar(
+              leading: exameliaBackButton(context),
+              title: const Text('Settings'),
+              actions: <Widget>[fontSizeTopButton()]),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -22634,6 +22657,135 @@ bool isShortcutEntry(Map<dynamic, dynamic> f) {
   return k == 'shortcut' || k == 'trick' || k == 'shortcuts' || k == 'tricks';
 }
 
+
+/// Navigation restore (akter, ২০২৬-১২-২৯ regression):
+/// background-এ process মরে গেলে pushed screen হারিয়ে
+/// Home-এ ফিরত। Named route-এর stack ফোনে save থাকে;
+/// cold start-এ ২ ঘণ্টার মধ্যে হলে একই screen আবার খোলে।
+/// Tab restore Shell-এ আগেই ছিল, এটা তার ওপরের স্তর।
+class ExameliaNavObserver extends NavigatorObserver {
+  final List<Route<dynamic>> _stack = <Route<dynamic>>[];
+  void _save() {
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[
+      for (final Route<dynamic> r in _stack)
+        if (r.settings.name != null &&
+            r.settings.name!.startsWith('formula-'))
+          <String, dynamic>{
+            'name': r.settings.name,
+            'args': r.settings.arguments is Map
+                ? Map<String, dynamic>.from(
+                    r.settings.arguments! as Map<dynamic, dynamic>)
+                : <String, dynamic>{},
+          },
+    ];
+    unawaited(SharedPreferences.getInstance().then(
+        (SharedPreferences prefs) => prefs.setString(
+            'examelia_nav_stack_v1',
+            jsonEncode(<String, dynamic>{
+              'routes': out,
+              'at': DateTime.now().millisecondsSinceEpoch,
+            }))));
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _stack.add(route);
+    _save();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _stack.remove(route);
+    _save();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _stack.remove(route);
+    _save();
+  }
+
+  @override
+  void didReplace(
+      {Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute != null) _stack.remove(oldRoute);
+    if (newRoute != null) _stack.add(newRoute);
+    _save();
+  }
+}
+
+bool _navRestoredOnce = false;
+
+/// Cold start-এ একবার: save করা formula stack আবার push।
+/// Pack cache না থাকলে সেই স্তর বাদ — ভুল screen নয়।
+Future<void> restoreExameliaNavStack(NavigatorState nav) async {
+  if (_navRestoredOnce) return;
+  _navRestoredOnce = true;
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? raw = prefs.getString('examelia_nav_stack_v1');
+    if (raw == null) return;
+    final dynamic m = jsonDecode(raw);
+    if (m is! Map) return;
+    final int at = (m['at'] as num?)?.toInt() ?? 0;
+    final int age = DateTime.now().millisecondsSinceEpoch - at;
+    if (age < 0 || age > const Duration(hours: 2).inMilliseconds) return;
+    final List<dynamic> routes =
+        (m['routes'] as List<dynamic>?) ?? <dynamic>[];
+    for (final dynamic r in routes) {
+      if (r is! Map) continue;
+      final String name = '${r['name'] ?? ''}';
+      final Map<dynamic, dynamic> args =
+          (r['args'] as Map<dynamic, dynamic>?) ?? <dynamic, dynamic>{};
+      if (name == 'formula-home') {
+        unawaited(nav.push(MaterialPageRoute<void>(
+            settings: const RouteSettings(name: 'formula-home'),
+            builder: (_) => const FormulaHomeScreen())));
+      } else if (name == 'formula-pack' || name == 'formula-chapter') {
+        final int classNo = (args['classNo'] as num?)?.toInt() ?? 11;
+        final String subject = '${args['subject'] ?? ''}';
+        final bool shortcut = args['shortcutMode'] == true;
+        final String? json =
+            prefs.getString('formula_pack_${classNo}_$subject');
+        if (json == null || json.isEmpty) return;
+        if (name == 'formula-pack') {
+          unawaited(nav.push(MaterialPageRoute<void>(
+              settings: RouteSettings(
+                  name: name,
+                  arguments: Map<String, dynamic>.from(args)),
+              builder: (_) => FormulaPackScreen(
+                  classNo: classNo,
+                  subject: subject,
+                  json: json,
+                  shortcutMode: shortcut))));
+        } else {
+          final String chapter = '${args['chapter'] ?? ''}';
+          final int idx = (args['chapterIndex'] as num?)?.toInt() ?? 0;
+          final List<_FormulaChapter> chapters =
+              _formulaChapters(json, shortcutMode: shortcut);
+          _FormulaChapter? mine;
+          for (final _FormulaChapter ch in chapters) {
+            if (ch.name == chapter) mine = ch;
+          }
+          if (mine == null) return;
+          final _FormulaChapter found = mine;
+          unawaited(nav.push(MaterialPageRoute<void>(
+              settings: RouteSettings(
+                  name: name,
+                  arguments: Map<String, dynamic>.from(args)),
+              builder: (_) => FormulaChapterScreen(
+                  classNo: classNo,
+                  subject: subject,
+                  chapter: chapter,
+                  chapterIndex: idx,
+                  formulas: found.formulas,
+                  shortcutMode: shortcut))));
+        }
+      }
+    }
+  } catch (_) {}
+}
+
 class FormulaHomeScreen extends StatefulWidget {
   const FormulaHomeScreen({super.key});
   @override
@@ -22747,7 +22899,20 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       }
       return;
     }
-    await _refreshUploaded();
+    // Cache-এর তালিকা থাকলে সঙ্গে সঙ্গে দেখাও, network
+    // refresh পেছনে — সূত্রে ঢুকলেই spinner-এ আটকাবে না
+    // (akter, ২০২৬-১২-২৯ slowness)।
+    if (_uploaded.isNotEmpty || _cached.isNotEmpty) {
+      if (mounted) {
+        setState(() {
+          _loadingList = false;
+          _pickVisibleClass();
+        });
+      }
+      unawaited(_refreshUploaded(background: true));
+    } else {
+      await _refreshUploaded();
+    }
   }
 
   Future<void> _loadCached() async {
@@ -22786,8 +22951,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     }
   }
 
-  Future<void> _refreshUploaded() async {
-    if (mounted) {
+  Future<void> _refreshUploaded({bool background = false}) async {
+    if (mounted && !background) {
       setState(() {
         _loadingList = true;
         _listFailed = false;
@@ -22822,7 +22987,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       if (mounted) {
         setState(() {
           _loadingList = false;
-          _listFailed = !anyOk;
+          _listFailed = !anyOk && _uploaded.isEmpty && _cached.isEmpty;
           _pickVisibleClass();
         });
       }
@@ -22923,6 +23088,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     _sessionPacks[key] = json;
     try {
       await prefs.setString(key, json);
+      await prefs.setInt(
+          '${key}_at', DateTime.now().millisecondsSinceEpoch);
     } catch (_) {
       // Cache লেখা ব্যর্থ হলেও এই session-এ memory-তে আছে।
     }
@@ -22936,6 +23103,16 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     // এক session-এ একবারই পেছনে refresh, আর খোলার animation
     // শেষ হওয়ার পর — প্রতি tap-এ download/parse নয়।
     if (!_sessionRefreshed.add(key)) return;
+    // ck: প্রতি session-এ পুরো pack আবার download নয় —
+    // ২৪ ঘণ্টার মধ্যে refresh হয়ে থাকলে cache-ই চলবে।
+    try {
+      final SharedPreferences p0 = await SharedPreferences.getInstance();
+      final int at = p0.getInt('${key}_at') ?? 0;
+      if (DateTime.now().millisecondsSinceEpoch - at <
+          const Duration(hours: 24).inMilliseconds) {
+        return;
+      }
+    } catch (_) {}
     await Future<void>.delayed(const Duration(seconds: 2));
     try {
       final String? fresh = await downloadFormulaPack(_packClassNo, subject)
@@ -22977,6 +23154,13 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
 
   void _open(String subject, String json) {
     Navigator.of(context).push(MaterialPageRoute<void>(
+        settings: RouteSettings(
+            name: 'formula-pack',
+            arguments: <String, dynamic>{
+              'classNo': _packClassNo,
+              'subject': subject,
+              'shortcutMode': _classNo == 13 && _shortcutMode,
+            }),
         builder: (_) => FormulaPackScreen(
             classNo: _classNo,
             subject: subject,
@@ -23564,6 +23748,15 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
     return InkWell(
       borderRadius: BorderRadius.circular(18),
       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          settings: RouteSettings(
+              name: 'formula-chapter',
+              arguments: <String, dynamic>{
+                'classNo': classNo,
+                'subject': subject,
+                'chapter': ch.name,
+                'chapterIndex': index,
+                'shortcutMode': shortcutMode,
+              }),
           builder: (_) => FormulaChapterScreen(
                 classNo: classNo,
                 subject: subject,
@@ -23879,10 +24072,28 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((SharedPreferences prefs) {
-      if (mounted && prefs.containsKey(_chapterKey)) {
-        setState(() => _downloaded = true);
-      }
+      if (!mounted) return;
+      // Filter restore: background/process মরলেও topic/
+      // উপ-অধ্যায় যেখানে ছিল সেখানেই (akter, ২০২৬-১২-২৯)।
+      final String topic = prefs.getString('$_chapterKey-topic') ?? '';
+      final String sub = prefs.getString('$_chapterKey-sub') ?? '';
+      setState(() {
+        _downloaded = prefs.containsKey(_chapterKey);
+        if (topic.isNotEmpty) _topic = topic;
+        if (sub.isNotEmpty) _subChapter = sub;
+      });
     });
+    // ck: formula pre-warm বন্ধ — warm-এর cache key card-এর
+    // formula:true parse-এর সঙ্গে মিলত না, শুধু scroll-এর
+    // সঙ্গে প্রতিযোগিতা করে slow করত। Lazy builder-ই যথেষ্ট।
+  }
+
+
+  void _saveFilter() {
+    unawaited(SharedPreferences.getInstance().then((SharedPreferences prefs) {
+      unawaited(prefs.setString('$_chapterKey-topic', _topic));
+      unawaited(prefs.setString('$_chapterKey-sub', _subChapter));
+    }));
   }
 
   /// অধ্যায় download (akter, ২০২৬-১২-২২): প্রশ্নের অধ্যায়ের
@@ -24048,6 +24259,9 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
           // ঢুকলেই আটকাত। এখন শুধু পর্দায় দেখা card-ই
           // তৈরি হয়, scroll-এ পরেরগুলো আসে।
           child: ListView.builder(
+            key: PageStorageKey<String>(
+                'formula-chapter-$classNo-$subject-$chapter'),
+            addAutomaticKeepAlives: false,
             scrollCacheExtent: const ScrollCacheExtent.pixels(250),
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
             itemCount: 1 + displayItems.length,
@@ -24134,6 +24348,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                         selected: _subChapter,
                         onSelected: (String v) => setState(() {
                           _subChapter = v;
+                          _saveFilter();
                         }),
                       ),
                     // Topic filter (akter, ২০২৬-১২-২৮): সাদা
@@ -24180,7 +24395,10 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                   count: allFormulas.length,
                                   selected: _topic.isEmpty,
                                   colorIndex: null,
-                                  onTap: () => setState(() => _topic = ''),
+                                  onTap: () => setState(() {
+                                    _topic = '';
+                                    _saveFilter();
+                                  }),
                                 ),
                                 for (final (String t, int count, int ci)
                                     in topicOptions)
@@ -24189,7 +24407,10 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                     count: count,
                                     selected: _topic == t,
                                     colorIndex: ci,
-                                    onTap: () => setState(() => _topic = t),
+                                    onTap: () => setState(() {
+                                    _topic = t;
+                                    _saveFilter();
+                                  }),
                                   ),
                               ]),
                             ),
@@ -24402,25 +24623,19 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
         const SizedBox(height: 12),
         // Edit pencil শুধু top bar-এর pencil toggle চালু
         // থাকলে (Practice/Make-এর মতোই); default লুকানো।
-        // পরিচালনা (akter, ২০২৬-১২-২৮): বামে Edit, ডানে
-        // লাল Delete (alert-এর মতো স্পষ্ট)। সাধারণ user
+        // পরিচালনা: বামে লাল Delete, ডানে Edit
+        // (akter, ২০২৬-১২-২৯ অদলবদল)। সাধারণ user
         // কখনো দেখবে না।
-        ValueListenableBuilder<bool>(
+        if (!AuthController.instance.isAuthor)
+          const SizedBox.shrink()
+        else
+          ValueListenableBuilder<bool>(
           valueListenable: authorEditMode,
           builder: (BuildContext context, bool on, Widget? child) =>
-              on && AuthController.instance.isAuthor
+              on
                   ? Row(
+                      // akter ২০২৬-১২-২৯: Delete বামে, Edit ডানে।
                       children: <Widget>[
-                        TextButton.icon(
-                          onPressed: () => _editFormula(context, f,
-                              classNo: classNo,
-                              subject: subject,
-                              chapter: chapter,
-                              index: index),
-                          icon: const Icon(Icons.edit_outlined, size: 17),
-                          label: Text(tr('Edit', 'Edit')),
-                        ),
-                        const Spacer(),
                         IconButton(
                           tooltip: tr('Delete', 'Delete'),
                           onPressed: () => _deleteFormula(context, f,
@@ -24430,6 +24645,16 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                               index: index),
                           icon: const Icon(Icons.delete_forever,
                               size: 24, color: Color(0xFFD32F2F)),
+                        ),
+                        const Spacer(),
+                        TextButton.icon(
+                          onPressed: () => _editFormula(context, f,
+                              classNo: classNo,
+                              subject: subject,
+                              chapter: chapter,
+                              index: index),
+                          icon: const Icon(Icons.edit_outlined, size: 17),
+                          label: Text(tr('Edit', 'Edit')),
                         ),
                       ],
                     )

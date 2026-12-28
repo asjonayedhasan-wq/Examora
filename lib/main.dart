@@ -196,6 +196,7 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
           // (akter, ২০২৬-১২-২৬ regression)।
           restorationScopeId: 'examelia',
           navigatorKey: exameliaNavKey,
+          navigatorObservers: <NavigatorObserver>[ExameliaNavObserver()],
           title: 'Examelia',
           debugShowCheckedModeBanner: false,
           theme: ThemeData(
@@ -562,19 +563,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         return;
       }
       final int tab = (m['tab'] as num?)?.toInt() ?? 0;
-      if (tab < 0 || tab > 3 || !mounted) return;
+      if (tab < 0 || tab > 4 || !mounted) return;
       setState(() {
         _tab = tab;
         _visitedTabs
           ..add(tab)
           ..addAll(((m['visited'] as List<dynamic>?) ?? <dynamic>[])
               .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 3));
+              .where((int i) => i >= 0 && i <= 4));
         _tabHistory
           ..clear()
           ..addAll(((m['history'] as List<dynamic>?) ?? <dynamic>[])
               .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 3));
+              .where((int i) => i >= 0 && i <= 4));
       });
       if (exameliaTab.value != tab) {
         _syncingTab = true;
@@ -610,6 +611,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     exameliaTab.addListener(_onTabRequest);
     unawaited(_restoreNav());
+    // Pushed screen restore (formula stack) — প্রথম frame-এর
+    // পর, login shell তৈরি হলে।
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final NavigatorState? nav = exameliaNavKey.currentState;
+      if (nav != null) unawaited(restoreExameliaNavStack(nav));
+    });
   }
 
   @override
@@ -666,6 +673,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         try {
           final SharedPreferences prefs = await SharedPreferences.getInstance();
           await prefs.remove(_navKey);
+          await prefs.remove('examelia_nav_stack_v1');
         } catch (_) {}
       }());
       SystemNavigator.pop();
@@ -692,12 +700,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       tr('সেট বানাও', 'Make set'),
       tr('প্র্যাকটিস', 'Practice'),
       tr('সেভ করা', 'Saved'),
+      'Settings',
     ];
     const List<IconData> icons = <IconData>[
       Icons.home,
       Icons.playlist_add_check,
       Icons.school,
       Icons.folder_special,
+      Icons.settings,
     ];
     return PopScope<void>(
       canPop: false,
@@ -774,8 +784,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             // author দেখবে (JSON import/file storage-এর জন্য),
             // সাধারণ user কখনো নয়। Drawer-এও একই tile আছে।
             managementButton(context),
-            // Notification menu সবার জন্য (akter, ২০২৬-১২-২৮)।
-            const NotificationMenuButton(),
             if (wide)
               ...List<Widget>.generate(
                 labels.length,
@@ -805,17 +813,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 );
               },
             ),
-            IconButton(
-              tooltip: 'Settings',
-              icon: const Icon(Icons.settings),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const SettingsScreen(),
-                  ),
-                );
-              },
-            ),
           ],
         ),
         // Lazy tab: খোলা হয়নি এমন tab build হবে না (আগে চারটাই
@@ -823,14 +820,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         body: IndexedStack(
           index: _tab,
           children: <Widget>[
-            HomeTab(),
-            if (_visitedTabs.contains(1)) SetTab() else const SizedBox.shrink(),
+            const HomeTab(),
+            if (_visitedTabs.contains(1)) const SetTab() else const SizedBox.shrink(),
             if (_visitedTabs.contains(2))
-              PracticeTab()
+              const PracticeTab()
             else
               const SizedBox.shrink(),
             if (_visitedTabs.contains(3))
-              SavedTab()
+              const SavedTab()
+            else
+              const SizedBox.shrink(),
+            if (_visitedTabs.contains(4))
+              const SettingsScreen(embedded: true)
             else
               const SizedBox.shrink(),
           ],
@@ -865,6 +866,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     icon: const Icon(Icons.folder_outlined),
                     selectedIcon: Icon(Icons.folder_special, color: kPrimary),
                     label: tr('সেভ করা', 'Saved'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.settings_outlined),
+                    selectedIcon: Icon(Icons.settings, color: kPrimary),
+                    label: 'Settings',
                   ),
                 ],
               ),

@@ -3277,9 +3277,10 @@ class Store extends ChangeNotifier {
   }
 
   void _marksChanged() {
-    dataVersion.value++;
+    // ck slow audit: প্রতি marks tap-এ dataVersion/notify
+    // পুরো app rebuild + subject scan করত। এখন শুধু
+    // marksVersion — marks filter চালু থাকলেই refilter।
     marksVersion.value++;
-    notifyListeners();
     _scheduleSaveMarks();
   }
 

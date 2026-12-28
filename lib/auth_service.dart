@@ -7298,12 +7298,50 @@ class AuthController extends ChangeNotifier {
   /// আবার তোলে (upsert)। শুধু author policy-তে চলবে।
   Future<void> authorSaveFormulaPack(
       int classNo, String subject, Map<String, dynamic> pack) async {
-    await _db.storage.from(formulasBucket).uploadBinary(
+    // Edit/Delete/Restore save (akter, ২০২৬-১২-২৯): আগে
+    // session refresh না করে সরাসরি upload হতো — access
+    // token-এর মেয়াদ শেষ থাকলে storage JWT expired দিয়ে
+    // reject করত, আর friendlyAuthError সেটাকে ভুল করে
+    // "Wrong or expired code" দেখাত, save হতো না। এখন
+    // periodic edit-এর মতোই আগে session নিশ্চিত/refresh,
+    // auth error হলে একবার force-refresh করে আবার চেষ্টা।
+    // Author-এর কোনো code লাগে না; server policy-ই যাচাই।
+    if (!isAuthor) {
+      throw StateError('DL-FORMULA-NOTAUTHOR');
+    }
+    if (!await _ensurePackSession()) {
+      throw StateError('লগইন session refresh হয়নি — ইন্টারনেট দেখে '
+          'আবার Publish চাপো।');
+    }
+    final Uint8List bytes =
+        Uint8List.fromList(utf8.encode(jsonEncode(pack)));
+    Future<void> upload() => _db.storage
+        .from(formulasBucket)
+        .uploadBinary(
           formulaPackPath(classNo, subject),
-          Uint8List.fromList(utf8.encode(jsonEncode(pack))),
+          bytes,
           fileOptions:
               const FileOptions(upsert: true, contentType: 'application/json'),
-        );
+        )
+        .timeout(const Duration(seconds: 30));
+    try {
+      await upload();
+    } catch (e) {
+      final String msg = e.toString().toLowerCase();
+      final bool authish = msg.contains('jwt') ||
+          msg.contains('token') ||
+          msg.contains('unauthorized') ||
+          msg.contains('401') ||
+          msg.contains('403');
+      if (!authish) {
+        throw StateError('DL-FORMULA-SAVE: $e');
+      }
+      if (!await _ensurePackSession(forceRefresh: true)) {
+        throw StateError('লগইন session refresh হয়নি — ইন্টারনেট দেখে '
+            'আবার Publish চাপো।');
+      }
+      await upload();
+    }
   }
 
   /// Supabase storage ব্যবহার (database + file storage)।
@@ -7739,7 +7777,26 @@ String friendlyAuthError(Object e) {
       msg.contains('clientexception')) {
     return t('ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না', 'No internet connection');
   }
-  if ((msg.contains('otp') || msg.contains('token has expired')) &&
+  // JWT/session token-এর মেয়াদ শেষ আর verification code
+  // এক নয় (akter, ২০২৬-১২-২৯: সূত্র edit save-এ "Wrong
+  // or expired code" আসত) — session-এর বার্তা আলাদা।
+  if (msg.contains('jwt') ||
+      msg.contains('token has expired') ||
+      msg.contains('exp claim')) {
+    return t('লগইন session-এর মেয়াদ শেষ — আবার চেষ্টা করো, '
+        'না হলে একবার লগআউট করে লগইন করো',
+        'Login session expired — try again, or log out and back in');
+  }
+  if (msg.contains('dl-formula-save') ||
+      msg.contains('row-level security') ||
+      msg.contains('storage') && msg.contains('403') ||
+      msg.contains('unauthorized')) {
+    return t('সূত্র save হয়নি — পরিচালনা permission/server সমস্যা, '
+        'আবার Publish চাপো (DL-FORMULA-SAVE)',
+        'Formula not saved — permission/server problem, '
+        'tap Publish again (DL-FORMULA-SAVE)');
+  }
+  if (msg.contains('otp') &&
       !msg.contains('oauth') &&
       !msg.contains('pkce') &&
       !msg.contains('code verifier')) {
