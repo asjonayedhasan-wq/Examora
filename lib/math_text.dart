@@ -1094,6 +1094,7 @@ class MathText extends StatelessWidget {
                 style: style,
                 textAlign: textAlign,
                 exactStyle: exactStyle,
+                formula: formula,
                 answerSteps: answerSteps,
                 mathMaxWidth: mathMaxWidth),
           for (final String f in figs) QuestionFigure(f),
@@ -1150,6 +1151,7 @@ class MathText extends StatelessWidget {
               style: style,
               textAlign: textAlign,
               exactStyle: exactStyle,
+              formula: formula,
               answerSteps: answerSteps,
               mathMaxWidth: mathMaxWidth));
         }
@@ -1185,7 +1187,10 @@ class MathText extends StatelessWidget {
           children: <Widget>[
             if (pipeTable.before.isNotEmpty)
               MathText(pipeTable.before,
-                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
             Container(
               width: double.infinity,
               margin: const EdgeInsets.symmetric(
@@ -1214,7 +1219,8 @@ class MathText extends StatelessWidget {
                                 : MathText(pipeTable.rows[r][c],
                                     style: style,
                                     textAlign: TextAlign.start,
-                                    exactStyle: exactStyle),
+                                    exactStyle: exactStyle,
+                                    formula: formula),
                           ),
                       ],
                     ),
@@ -1223,7 +1229,10 @@ class MathText extends StatelessWidget {
             ),
             if (pipeTable.after.isNotEmpty)
               MathText(pipeTable.after,
-                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
           ],
         );
       }
@@ -1241,7 +1250,10 @@ class MathText extends StatelessWidget {
           children: <Widget>[
             if (cloze.before.isNotEmpty)
               MathText(cloze.before,
-                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
             LayoutBuilder(
               builder: (BuildContext context, BoxConstraints box) {
                 final int cols = clozeBoxColumns(box.maxWidth, cloze.words);
@@ -1278,7 +1290,10 @@ class MathText extends StatelessWidget {
             ),
             if (cloze.after.isNotEmpty)
               MathText(cloze.after,
-                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
           ],
         );
       }
@@ -1299,7 +1314,10 @@ class MathText extends StatelessWidget {
           children: <Widget>[
             if (flow.before.isNotEmpty)
               MathText(flow.before,
-                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
             Container(
               width: double.infinity,
               margin: const EdgeInsets.symmetric(
@@ -1332,7 +1350,10 @@ class MathText extends StatelessWidget {
             ),
             if (flow.after.isNotEmpty)
               MathText(flow.after,
-                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
           ],
         );
       }
@@ -1355,7 +1376,8 @@ class MathText extends StatelessWidget {
                   : MathText(value,
                       style: style,
                       textAlign: TextAlign.start,
-                      exactStyle: exactStyle),
+                      exactStyle: exactStyle,
+                      formula: formula),
             );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1363,7 +1385,10 @@ class MathText extends StatelessWidget {
           children: <Widget>[
             if (matching.intro.isNotEmpty)
               MathText(matching.intro,
-                  style: style, textAlign: textAlign, exactStyle: exactStyle),
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
             Container(
               width: double.infinity,
               margin: const EdgeInsets.symmetric(
@@ -1373,12 +1398,11 @@ class MathText extends StatelessWidget {
               // কম item-এর কলামে খালি cell নয়, item পুরো
               // উচ্চতা জুড়ে ছড়িয়ে থাকে। Matching সমান
               // সংখ্যায় আগের Table-ই।
-              child: matching.columns
-                      .any((List<String> c) =>
-                          c.where((String e) => e.trim().isNotEmpty).length !=
-                          matching.columns.first
-                              .where((String e) => e.trim().isNotEmpty)
-                              .length)
+              child: matching.columns.any((List<String> c) =>
+                      c.where((String e) => e.trim().isNotEmpty).length !=
+                      matching.columns.first
+                          .where((String e) => e.trim().isNotEmpty)
+                          .length)
                   ? IntrinsicHeight(
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1401,10 +1425,9 @@ class MathText extends StatelessWidget {
                                               : 'Column ${'ABC'[c]}',
                                           header: true),
                                     ),
-                                    for (final String item in matching
-                                        .columns[c]
-                                        .where((String e) =>
-                                            e.trim().isNotEmpty))
+                                    for (final String item
+                                        in matching.columns[c].where(
+                                            (String e) => e.trim().isNotEmpty))
                                       Expanded(
                                         child: Container(
                                           decoration: BoxDecoration(
@@ -1431,22 +1454,16 @@ class MathText extends StatelessWidget {
                             decoration: BoxDecoration(
                                 color: scheme.surfaceContainerHighest),
                             children: <Widget>[
-                              for (int c = 0;
-                                  c < matching.columns.length;
-                                  c++)
+                              for (int c = 0; c < matching.columns.length; c++)
                                 cell(
                                     c < matching.headers.length
                                         ? matching.headers[c]
                                         : 'Column ${'ABC'[c]}',
                                     header: true),
                             ]),
-                        for (int r = 0;
-                            r < matching.columns.first.length;
-                            r++)
+                        for (int r = 0; r < matching.columns.first.length; r++)
                           TableRow(children: <Widget>[
-                            for (int c = 0;
-                                c < matching.columns.length;
-                                c++)
+                            for (int c = 0; c < matching.columns.length; c++)
                               cell(matching.columns[c][r]),
                           ]),
                       ],
@@ -1512,8 +1529,8 @@ List<MarkupSegment> markupSegments(String text) {
   // Gap blank (_____ ) underline নয় (cd): __ শুধু তখনই
   // underline markup যখন লম্বা underscore run-এর অংশ নয়,
   // নইলে দুই gap-এর মাঝের পুরো লেখা underline হতো।
-  final RegExp re =
-      RegExp(r'\*\*([^*\n]+)\*\*|(?<!_)__(?!_)([^_\n]+?)(?<!_)__(?!_)|(?<!\*)\*([^*\n]+)\*(?!\*)');
+  final RegExp re = RegExp(
+      r'\*\*([^*\n]+)\*\*|(?<!_)__(?!_)([^_\n]+?)(?<!_)__(?!_)|(?<!\*)\*([^*\n]+)\*(?!\*)');
   final List<MarkupSegment> out = <MarkupSegment>[];
   int last = 0;
   for (final RegExpMatch m in re.allMatches(text)) {
@@ -1584,7 +1601,6 @@ String formatCqStem(String text) {
   return out;
 }
 
-
 /// বহুপদী MCQ (akter, ২০২৬-১২-২৮): (i) (ii) (iii) প্রতিটা
 /// নিজের আলাদা লাইনে নিচে নিচে — root formatting-এ থাকায়
 /// Practice/প্রশ্ন বানানো/Self/Live/Sample/A4/PDF সব জায়গায়।
@@ -1602,13 +1618,20 @@ String _formatRomanItems(String text) {
     bool ok = true;
     for (final String m in marks) {
       final int i = text.indexOf(m, from);
-      if (i < 0) { ok = false; break; }
+      if (i < 0) {
+        ok = false;
+        break;
+      }
       // marker-এর আগে space/newline/বিরাম থাকতে হবে (শব্দের
       // মাঝখানের i. নয়), পরে space থাকতে হবে।
-      if (i > 0 && !' \n\t।:;-–—'.contains(text[i - 1])) { ok = false; break; }
+      if (i > 0 && !' \n\t।:;-–—'.contains(text[i - 1])) {
+        ok = false;
+        break;
+      }
       final int after = i + m.length;
       if (after < text.length && !' \n\t'.contains(text[after])) {
-        ok = false; break;
+        ok = false;
+        break;
       }
       at.add(i);
       from = after;
@@ -2391,7 +2414,10 @@ class _Parser {
     while (i < s.length) {
       final c = s[i];
       if (c == '/' || c == '⁄' || c == '∕') {
-        if (!_tryFraction(items) && !_tryBengaliFraction(items)) {
+        // বাংলা phrase আগে: BMI=ভর (kg)/[উচ্চতা (m)]²-এ
+        // numerator পুরো 'ভর (kg)', শুধু kg নয়। বাংলা না
+        // থাকলে _tryBengaliFraction নিজেই ফিরে আসে।
+        if (!_tryBengaliFraction(items) && !_tryFraction(items)) {
           items.add(_Item(
             TextSpan(text: c, style: plainStyle),
             _Kind.operator,
@@ -2436,6 +2462,23 @@ class _Parser {
     }
 
     if (_isDigit(c)) return _numberItem();
+
+    if (_vulgarFractions.containsKey(c)) {
+      i++;
+      final (String num, String den) = _vulgarFractions[c]!;
+      // T½: অক্ষরের গায়ে লেগে থাকা ½ subscript-ধাঁচে glyph-ই
+      // থাকবে; আলাদা দাঁড়ালে (½×ভূমি, =½mv²) stacked হবে।
+      final bool gluedToLetter = previous.isNotEmpty &&
+          previous.last.kind == _Kind.operand &&
+          previous.last.raw.isNotEmpty &&
+          (_isLatin(previous.last.raw[previous.last.raw.length - 1]) ||
+              _greekAndSymbols
+                  .contains(previous.last.raw[previous.last.raw.length - 1]));
+      if (!equationContext || gluedToLetter) {
+        return _Item(TextSpan(text: c, style: mathStyle), _Kind.operand, c);
+      }
+      return _Item(_fractionSpan(num, den), _Kind.operand, c);
+    }
 
     if (_isLatin(c)) return _letterItem();
 
@@ -2709,8 +2752,17 @@ class _Parser {
       if (close == null) return false;
       denominatorRaw = s.substring(j + 1, close).trim();
       k = close + 1;
+      // [উচ্চতা (m)]² — বন্ধনীর গায়ের ঘাত denominator-এরই।
+      final int scriptStart = k;
+      while (k < s.length &&
+          (_superscripts.containsKey(s[k]) || _subscripts.containsKey(s[k]))) {
+        k++;
+      }
+      if (k > scriptStart) {
+        denominatorRaw = '($denominatorRaw)${s.substring(scriptStart, k)}';
+      }
     } else {
-      while (k < s.length && !')×=,;—÷+'.contains(s[k])) {
+      while (k < s.length && !')]}\u00d7=,;—÷+−<>≤≥:\n'.contains(s[k])) {
         k++;
       }
       denominatorRaw = s.substring(j, k).trim();
@@ -2733,15 +2785,37 @@ class _Parser {
     final bool numBn = _hasBengali(numeratorRaw);
     final bool denBn = _hasBengali(denominatorRaw);
     if (!numBn && !denBn) return false;
+    // Greek অক্ষরকে Latin ধরে যাচাই: উচ্চতা/sinθ, σ/প্রত্যাশিত আয়,
+    // 360°/সর্বনিম্ন ঘূর্ণন কোণ — আগে এই তিন ধরনই slash থেকে যেত।
+    String mathy(String t) => t.replaceAll(RegExp(r'[\u0370-\u03FF]'), 'x');
     if (!denBn &&
         denominatorRaw.length > 2 &&
         !RegExp(r'^[0-9০-৯]+$').hasMatch(denominatorRaw) &&
-        !RegExp(r'^[A-Za-z]+$').hasMatch(denominatorRaw)) {
+        !RegExp(r'^[A-Za-z]+$').hasMatch(denominatorRaw) &&
+        !RegExp(r'^[0-9০-৯A-Za-z°%().\-−+×½¼¾⅓⅔ ]+$')
+            .hasMatch(mathy(denominatorRaw))) {
       return false;
     }
     // 365/প্রাপ্য আবর্তন, EBIT/সুদ ব্যয় — numerator সংখ্যা/Latin
     // হলেও denominator বাংলা হলে ভগ্নাংশ।
-    if (!numBn && !RegExp(r'^[0-9০-৯A-Za-z().\-− ]+$').hasMatch(numeratorRaw)) {
+    if (!numBn &&
+        !RegExp(r'^[0-9০-৯A-Za-z°%().\-−½¼¾⅓⅔ ]+$')
+            .hasMatch(mathy(numeratorRaw))) {
+      return false;
+    }
+    // 'a/b=c/d হলে b/a' — numerator phrase-এ আগের গণিত আর
+    // বাংলা prose মিশে গেলে (d হলে b) সেটা শব্দ-সূত্র নয়;
+    // সাধারণ fraction parser-ই শুধু b নেবে।
+    if (numBn &&
+        RegExp(r'^[0-9০-৯A-Za-z]').hasMatch(numeratorRaw.trim()) &&
+        numeratorRaw.contains(' ')) {
+      return false;
+    }
+    // Denominator-ও একই: 'c/d হলে (a+b)/b'-তে denominator
+    // 'd হলে (a' গিলে ফেলত।
+    if (denBn &&
+        RegExp(r'^[0-9০-৯A-Za-z]').hasMatch(denominatorRaw.trim()) &&
+        denominatorRaw.contains(' ')) {
       return false;
     }
     // Denominator-এর শেষে বন্ধনীর ব্যাখ্যা থাকলে (সময় (মিনিট))
@@ -2749,8 +2823,12 @@ class _Parser {
     i = k;
     final InlineSpan fraction =
         _fractionSpan(numeratorRaw.trim(), denominatorRaw);
+    // raw ঠিক numerator-এর শুরু থেকে: আগে substring(0, i)
+    // ছিল বলে পরের slash-এ offset হিসাব ভেঙে পুরো লেখাটাই
+    // plain হয়ে যেত (a/b=c/d হলে b/a=d/c)।
+    final int rawStart = _rawStartOf(items, begin).clamp(0, slash);
     items.removeRange(begin, items.length);
-    items.add(_Item(fraction, _Kind.operand, s.substring(0, i)));
+    items.add(_Item(fraction, _Kind.operand, s.substring(rawStart, i)));
     return true;
   }
 
@@ -3374,6 +3452,16 @@ class _Parser {
       }
     }
 
+    // সংখ্যা + unit/unit: 332 m/s, 11.2 km/s — numerator-এ
+    // সংখ্যাটাও টেনে নেওয়া হয় বলে আলাদা করে plain রাখা।
+    final RegExpMatch? numUnit = RegExp(r'^[0-9০-৯][0-9০-৯.,]*\s+([A-Za-z]+)$')
+        .firstMatch(numeratorRaw.trim());
+    if (numUnit != null &&
+        _units.contains(numUnit.group(1)) &&
+        _units.contains(denominatorWord)) {
+      return true;
+    }
+
     // Word / acronym pairs: MCQ/CQ, and/or stay plain, while short
     // variable pairs (ab/cd, xy/zw) and function pairs (cos/sin,
     // cos A/sin A) still become fractions.
@@ -3390,11 +3478,16 @@ class _Parser {
           denominatorWord == denominatorWord.toUpperCase();
       final wordPair = numeratorRaw.length >= 3 && denominatorWord.length >= 2;
       if (bothAcronyms || wordPair) return true;
-      // Units: km/h, m/s, kg/m …
-      if (!equationContext &&
-          _units.contains(numeratorRaw) &&
-          _units.contains(denominatorWord)) {
-        return true;
+      // Units: km/h, m/s, kg/m … সাধারণ লেখায় সবসময় plain;
+      // সূত্রেও সংখ্যার পরের unit (332 m/s, 11.2 km/s) plain,
+      // কিন্তু l/g, h/g জাতীয় চলক-ভগ্নাংশ stacked-ই থাকবে।
+      if (_units.contains(numeratorRaw) && _units.contains(denominatorWord)) {
+        if (!equationContext) return true;
+        var p = numeratorStart - 1;
+        while (p >= 0 && s[p] == ' ') {
+          p--;
+        }
+        if (p >= 0 && _isDigit(s[p])) return true;
       }
     }
     return false;
@@ -3479,6 +3572,7 @@ class _Parser {
         c,
       );
     }
+    if (_vulgarFractions.containsKey(c)) return _nextItem(const <_Item>[]);
     if (c == '.' && i + 1 < s.length && _isDigit(s[i + 1])) {
       // .5 style decimal
       i++;
@@ -3530,6 +3624,7 @@ class _Parser {
       c == '-' ||
       c == '−' ||
       _greekAndSymbols.contains(c) ||
+      _vulgarFractions.containsKey(c) ||
       (c == '.' && index + 1 < s.length && _isDigit(s[index + 1]));
 
   bool _isSpecial(String c) =>
@@ -3557,6 +3652,7 @@ class _Parser {
       _operators.contains(c) ||
       _punctuation.contains(c) ||
       _greekAndSymbols.contains(c) ||
+      _vulgarFractions.containsKey(c) ||
       _superscripts.containsKey(c) ||
       _subscripts.containsKey(c);
 
@@ -3628,9 +3724,30 @@ class _Parser {
 
   static const _punctuation = {'.', ',', ':', ';', '?', '°', '%'};
 
+  /// ½ জাতীয় glyph: সূত্রে তির্যক glyph নয়, ওপরে-নিচে
+  /// stacked ভগ্নাংশ (akter, ২০২৬-১২-২৮)। T½-এর মতো
+  /// অক্ষরের গায়ে লেগে থাকলে subscript-ধাঁচে glyph-ই থাকে।
+  static const _vulgarFractions = <String, (String, String)>{
+    '½': ('1', '2'),
+    '¼': ('1', '4'),
+    '¾': ('3', '4'),
+    '⅓': ('1', '3'),
+    '⅔': ('2', '3'),
+    '⅕': ('1', '5'),
+    '⅖': ('2', '5'),
+    '⅗': ('3', '5'),
+    '⅘': ('4', '5'),
+    '⅙': ('1', '6'),
+    '⅚': ('5', '6'),
+    '⅛': ('1', '8'),
+    '⅜': ('3', '8'),
+    '⅝': ('5', '8'),
+    '⅞': ('7', '8'),
+  };
+
+  // পুরো Greek বর্ণমালা (κ/ι/ο/υ আগে ছিল না বলে √(I/κ)-এর
+  // slash থেকে যেত, ২০২৬-১২-২৮ v17 audit)।
   static const _greekAndSymbols = {
-    'π',
-    'θ',
     'α',
     'β',
     'γ',
@@ -3638,24 +3755,50 @@ class _Parser {
     'ε',
     'ζ',
     'η',
+    'θ',
+    'ι',
+    'κ',
     'λ',
     'μ',
     'ν',
     'ξ',
+    'ο',
+    'π',
     'ρ',
     'σ',
+    'ς',
     'τ',
+    'υ',
     'φ',
     'χ',
     'ψ',
     'ω',
+    'ϑ',
+    'ϕ',
+    'ϖ',
+    'Α',
+    'Β',
     'Γ',
     'Δ',
+    'Ε',
+    'Ζ',
+    'Η',
     'Θ',
+    'Ι',
+    'Κ',
     'Λ',
+    'Μ',
+    'Ν',
+    'Ξ',
+    'Ο',
     'Π',
+    'Ρ',
     'Σ',
+    'Τ',
+    'Υ',
     'Φ',
+    'Χ',
+    'Ψ',
     'Ω',
     '∞',
     '∠',
@@ -3873,7 +4016,6 @@ class _FigurePainter extends CustomPainter {
   _FigurePainter(this.spec);
   final String spec;
 
-
   @override
   void paint(Canvas canvas, Size size) {
     final Paint line = Paint()
@@ -3920,9 +4062,9 @@ class _FigurePainter extends CustomPainter {
       }
       if (close) path.close();
       canvas.drawPath(path, line);
-      final Offset centre = pts.fold<Offset>(
-              Offset.zero, (Offset a, Offset b) => a + b) /
-          pts.length.toDouble();
+      final Offset centre =
+          pts.fold<Offset>(Offset.zero, (Offset a, Offset b) => a + b) /
+              pts.length.toDouble();
       for (int i = 0; i < pts.length && i < names.length; i++) {
         final Offset at = labelAt != null && i < labelAt.length
             ? labelAt[i]
@@ -4062,7 +4204,9 @@ class _FigurePainter extends CustomPainter {
       return;
     }
 
-    if (kind == 'circle' || kind == 'circle-chord' || kind == 'circle-tangent') {
+    if (kind == 'circle' ||
+        kind == 'circle-chord' ||
+        kind == 'circle-tangent') {
       final Offset c = Offset(size.width / 2, size.height / 2);
       canvas.drawCircle(c, 62, line);
       canvas.drawCircle(c, 2.5, fill);
@@ -4086,7 +4230,8 @@ class _FigurePainter extends CustomPainter {
       } else {
         final Offset t = c + const Offset(0, 62);
         canvas.drawLine(c, t, line);
-        canvas.drawLine(t + const Offset(-78, 0), t + const Offset(78, 0), line);
+        canvas.drawLine(
+            t + const Offset(-78, 0), t + const Offset(78, 0), line);
         canvas.drawRect(Rect.fromLTWH(t.dx, t.dy - 14, 14, 14), thin);
         drawLabel(label(1, 'T'), t + const Offset(-12, 12));
         drawLabel(label(2, ''), t + const Offset(84, 0));
@@ -4110,30 +4255,44 @@ class _FigurePainter extends CustomPainter {
     if (kind == 'parallelogram' || kind == 'rhombus') {
       final List<Offset> pts = kind == 'rhombus'
           ? const <Offset>[
-              Offset(110, 18), Offset(178, 80),
-              Offset(110, 142), Offset(42, 80),
+              Offset(110, 18),
+              Offset(178, 80),
+              Offset(110, 142),
+              Offset(42, 80),
             ]
           : const <Offset>[
-              Offset(62, 30), Offset(182, 30),
-              Offset(158, 130), Offset(38, 130),
+              Offset(62, 30),
+              Offset(182, 30),
+              Offset(158, 130),
+              Offset(38, 130),
             ];
       poly(pts, <String>[
-        label(0, 'A'), label(1, 'B'), label(2, 'C'), label(3, 'D'),
+        label(0, 'A'),
+        label(1, 'B'),
+        label(2, 'C'),
+        label(3, 'D'),
       ]);
       return;
     }
     if (kind == 'trapezium' || kind == 'trapezoid' || kind == 'quadrilateral') {
       final List<Offset> pts = kind == 'quadrilateral'
           ? const <Offset>[
-              Offset(58, 32), Offset(168, 24),
-              Offset(188, 128), Offset(40, 136),
+              Offset(58, 32),
+              Offset(168, 24),
+              Offset(188, 128),
+              Offset(40, 136),
             ]
           : const <Offset>[
-              Offset(72, 32), Offset(150, 32),
-              Offset(190, 130), Offset(32, 130),
+              Offset(72, 32),
+              Offset(150, 32),
+              Offset(190, 130),
+              Offset(32, 130),
             ];
       poly(pts, <String>[
-        label(0, 'A'), label(1, 'B'), label(2, 'C'), label(3, 'D'),
+        label(0, 'A'),
+        label(1, 'B'),
+        label(2, 'C'),
+        label(3, 'D'),
       ]);
       return;
     }
@@ -4151,13 +4310,13 @@ class _FigurePainter extends CustomPainter {
                   62 * math.sin(-math.pi / 2 + 2 * math.pi * i / n)),
       ];
       poly(pts, <String>[
-        for (int i = 0; i < n; i++)
-          label(i, String.fromCharCode(65 + i)),
+        for (int i = 0; i < n; i++) label(i, String.fromCharCode(65 + i)),
       ]);
       return;
     }
     if (kind == 'venn' || kind == 'venn2' || kind == 'venn3') {
-      canvas.drawRect(Rect.fromLTWH(18, 14, size.width - 36, size.height - 28), thin);
+      canvas.drawRect(
+          Rect.fromLTWH(18, 14, size.width - 36, size.height - 28), thin);
       if (kind == 'venn3') {
         canvas.drawCircle(const Offset(88, 66), 42, line);
         canvas.drawCircle(const Offset(132, 66), 42, line);
@@ -4177,13 +4336,18 @@ class _FigurePainter extends CustomPainter {
     }
     if (kind == 'cylinder') {
       canvas.drawOval(
-          Rect.fromCenter(center: const Offset(110, 34), width: 104, height: 34),
+          Rect.fromCenter(
+              center: const Offset(110, 34), width: 104, height: 34),
           line);
       canvas.drawLine(const Offset(58, 34), const Offset(58, 126), line);
       canvas.drawLine(const Offset(162, 34), const Offset(162, 126), line);
       canvas.drawArc(
-          Rect.fromCenter(center: const Offset(110, 126), width: 104, height: 34),
-          0, math.pi, false, line);
+          Rect.fromCenter(
+              center: const Offset(110, 126), width: 104, height: 34),
+          0,
+          math.pi,
+          false,
+          line);
       dashed(const Offset(58, 126), const Offset(162, 126));
       drawLabel(label(0, 'r'), const Offset(136, 22));
       drawLabel(label(1, 'h'), const Offset(176, 82));
@@ -4193,7 +4357,8 @@ class _FigurePainter extends CustomPainter {
       canvas.drawLine(const Offset(110, 18), const Offset(58, 126), line);
       canvas.drawLine(const Offset(110, 18), const Offset(162, 126), line);
       canvas.drawOval(
-          Rect.fromCenter(center: const Offset(110, 126), width: 104, height: 34),
+          Rect.fromCenter(
+              center: const Offset(110, 126), width: 104, height: 34),
           line);
       dashed(const Offset(110, 18), const Offset(110, 126));
       drawLabel(label(0, 'h'), const Offset(124, 74));
@@ -4203,8 +4368,7 @@ class _FigurePainter extends CustomPainter {
     if (kind == 'sphere') {
       const Offset c = Offset(110, 80);
       canvas.drawCircle(c, 62, line);
-      canvas.drawOval(
-          Rect.fromCenter(center: c, width: 124, height: 36), thin);
+      canvas.drawOval(Rect.fromCenter(center: c, width: 124, height: 36), thin);
       canvas.drawCircle(c, 2.5, fill);
       canvas.drawLine(c, c + const Offset(62, 0), thin);
       drawLabel(label(0, 'O'), c + const Offset(-13, -12));
@@ -4220,7 +4384,10 @@ class _FigurePainter extends CustomPainter {
       canvas.drawRect(front, line);
       canvas.drawRect(front.shift(d), line);
       for (final Offset p in <Offset>[
-        front.topLeft, front.topRight, front.bottomLeft, front.bottomRight,
+        front.topLeft,
+        front.topRight,
+        front.bottomLeft,
+        front.bottomRight,
       ]) {
         canvas.drawLine(p, p + d, line);
       }
@@ -4322,29 +4489,37 @@ class _FigurePainter extends CustomPainter {
       double start = -math.pi / 2;
       canvas.drawCircle(c, r, line);
       for (int i = 0; i < names.length; i++) {
-        final double sweep =
-            total > 0 ? pct[i] / total * 2 * math.pi : 2 * math.pi / names.length;
+        final double sweep = total > 0
+            ? pct[i] / total * 2 * math.pi
+            : 2 * math.pi / names.length;
         final double mid = start + sweep / 2;
         canvas.drawLine(
             c, c + Offset(r * math.cos(start), r * math.sin(start)), thin);
-        drawLabel(names[i],
-            c + Offset(96 * math.cos(mid), 78 * math.sin(mid)), 12);
+        drawLabel(
+            names[i], c + Offset(96 * math.cos(mid), 78 * math.sin(mid)), 12);
         start += sweep;
       }
       return;
     }
     if (kind == 'triangle' || kind == 'right-triangle') {
       final bool right = kind == 'right-triangle';
-      final Offset a = right ? const Offset(45, 25) : Offset(size.width / 2, 22);
+      final Offset a =
+          right ? const Offset(45, 25) : Offset(size.width / 2, 22);
       const Offset b = Offset(45, 135);
       final Offset c = Offset(size.width - 45, 135);
-      poly(<Offset>[a, b, c],
-          <String>[label(0, 'A'), label(1, 'B'), label(2, 'C')],
-          labelAt: <Offset>[
-            a + const Offset(0, -13),
-            b + const Offset(-13, 8),
-            c + const Offset(13, 8),
-          ]);
+      poly(<Offset>[
+        a,
+        b,
+        c
+      ], <String>[
+        label(0, 'A'),
+        label(1, 'B'),
+        label(2, 'C')
+      ], labelAt: <Offset>[
+        a + const Offset(0, -13),
+        b + const Offset(-13, 8),
+        c + const Offset(13, 8),
+      ]);
       if (right) {
         canvas.drawRect(Rect.fromLTWH(b.dx, b.dy - 16, 16, 16), thin);
       }
@@ -4352,7 +4527,9 @@ class _FigurePainter extends CustomPainter {
     }
     // Unknown shape: never silently draw a triangle — show a label box.
     final Rect box = Rect.fromCenter(
-        center: Offset(size.width / 2, size.height / 2), width: 150, height: 84);
+        center: Offset(size.width / 2, size.height / 2),
+        width: 150,
+        height: 84);
     dashed(box.topLeft, box.topRight);
     dashed(box.topRight, box.bottomRight);
     dashed(box.bottomRight, box.bottomLeft);
@@ -4389,7 +4566,8 @@ String? figureSpecFromDescription(String desc) {
   final RegExpMatch? tm = tri.firstMatch(desc);
   final String labels =
       tm == null ? '' : ':${tm.group(1)},${tm.group(2)},${tm.group(3)}';
-  final RegExpMatch? qm = RegExp(r'([A-Z])([A-Z])([A-Z])([A-Z])').firstMatch(desc);
+  final RegExpMatch? qm =
+      RegExp(r'([A-Z])([A-Z])([A-Z])([A-Z])').firstMatch(desc);
   final String quad = qm == null
       ? ''
       : ':${qm.group(1)},${qm.group(2)},${qm.group(3)},${qm.group(4)}';

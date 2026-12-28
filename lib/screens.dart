@@ -4289,8 +4289,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
             for (final Question q in item.questions) q.id,
       };
       final List<Question> singles = qs
-          .where((Question q) =>
-              isStimulusMcq(q) && !groupedIds.contains(q.id))
+          .where((Question q) => isStimulusMcq(q) && !groupedIds.contains(q.id))
           .toList();
       if (singles.isEmpty) return result;
       for (final Question single in singles.take(3)) {
@@ -5340,7 +5339,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
         _boardCountCache = board;
         _yearCountCache = year;
         _chapterCountCache = chapter;
-        try { refresh(() {}); } catch (_) {}
+        try {
+          refresh(() {});
+        } catch (_) {}
       });
     }
     final Map<String, int> boardCount = _boardCountCache;
@@ -5552,10 +5553,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 _chapter = '';
                 _subChapter = '';
               }),
-              ...chapters.map((String ch) => checkRow(
-                      ch,
-                      chapterCount[ch] ?? 0,
-                      _chapter == ch, () {
+              ...chapters.map((String ch) =>
+                  checkRow(ch, chapterCount[ch] ?? 0, _chapter == ch, () {
                     _chapter = ch;
                     _subChapter = '';
                   })),
@@ -7062,7 +7061,8 @@ class _QuestionCardState extends State<QuestionCard> {
                             if (isCorrectOpt)
                               Icon(Icons.check_circle, size: 22, color: kGood),
                             if (isWrongPick)
-                              Icon(Icons.cancel, size: 22, color: const Color(0xFFD32F2F)),
+                              Icon(Icons.cancel,
+                                  size: 22, color: const Color(0xFFD32F2F)),
                           ]),
                         ),
                       );
@@ -7556,7 +7556,9 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
           TextField(
             controller: _stem,
             minLines: 2,
-            maxLines: 6,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
               hintText: tr('প্রশ্নটা এখানে লেখো', 'Write the question here'),
               helperText: tr(
@@ -7571,6 +7573,10 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
             for (int i = 0; i < 4; i++) ...<Widget>[
               TextField(
                 controller: _options[i],
+                minLines: 1,
+                maxLines: 3,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
                 decoration: InputDecoration(
                   labelText:
                       '${tr('অপশন', 'Option')} ${optionLettersForSubject(_subject)[i]}',
@@ -9747,7 +9753,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                                       size: 22, color: kGood),
                                                 if (isWrongPick)
                                                   Icon(Icons.cancel,
-                                                      size: 22, color: const Color(0xFFD32F2F)),
+                                                      size: 22,
+                                                      color: const Color(
+                                                          0xFFD32F2F)),
                                               ],
                                             ),
                                           ),
@@ -9964,6 +9972,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
       await _fmt.save();
     }
   }
+
   // Tap-spacing (প্রশ্ন ধরে আগের/পরের ফাঁক) — একবার load হয়,
   // বদলালে debounce করে সেভ হয়, pagination cache-ই ব্যবহার হয়
   // বলে প্রশ্ন বানানো slow হয় না।
@@ -10321,20 +10330,17 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                     'Legal': 'Legal',
                                   },
                                   (String v) => _fmt.pageSize = v),
-                              seg<int>(
-                                  tr('কলাম', 'Columns'),
-                                  _fmt.columns,
-                                  <int, String>{
-                                    1: tr('১ কলাম', '1 column'),
-                                    2: tr('২ কলাম', '2 columns'),
-                                    3: tr('৩ কলাম', '3 columns'),
-                                    4: tr('৪ কলাম', '4 columns'),
-                                  },
-                                  (int v) {
-                                    _columnsChosen = true;
-                                    _savedColumns = v;
-                                    _fmt.columns = v;
-                                  }),
+                              seg<int>(tr('কলাম', 'Columns'),
+                                  _fmt.columns, <int, String>{
+                                1: tr('১ কলাম', '1 column'),
+                                2: tr('২ কলাম', '2 columns'),
+                                3: tr('৩ কলাম', '3 columns'),
+                                4: tr('৪ কলাম', '4 columns'),
+                              }, (int v) {
+                                _columnsChosen = true;
+                                _savedColumns = v;
+                                _fmt.columns = v;
+                              }),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
                                 activeThumbColor: kPrimary,
@@ -10597,6 +10603,25 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                 Expanded(
                                   child: TextField(
                                     controller: _headerCtrls[k],
+                                    // নির্দেশনা/Footer লেখা ঘর:
+                                    // Enter = নতুন লাইন; নাম/তারিখ
+                                    // জাতীয় এক-মানের ঘর single-line।
+                                    minLines:
+                                        (k == 'instructions' || k == 'footer')
+                                            ? 2
+                                            : 1,
+                                    maxLines:
+                                        (k == 'instructions' || k == 'footer')
+                                            ? null
+                                            : 1,
+                                    keyboardType:
+                                        (k == 'instructions' || k == 'footer')
+                                            ? TextInputType.multiline
+                                            : null,
+                                    textInputAction:
+                                        (k == 'instructions' || k == 'footer')
+                                            ? TextInputAction.newline
+                                            : null,
                                     decoration: InputDecoration(
                                         labelText: labels[k] ?? k),
                                   ),
@@ -12104,6 +12129,24 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
                       Expanded(
                         child: TextField(
                           controller: _ctrls[e.key],
+                          // নির্দেশনা/Footer-এ Enter = নতুন লাইন;
+                          // বাকি header লাইন এক-মানের, single-line।
+                          minLines:
+                              (e.key == 'instructions' || e.key == 'footer')
+                                  ? 2
+                                  : 1,
+                          maxLines:
+                              (e.key == 'instructions' || e.key == 'footer')
+                                  ? null
+                                  : 1,
+                          keyboardType:
+                              (e.key == 'instructions' || e.key == 'footer')
+                                  ? TextInputType.multiline
+                                  : null,
+                          textInputAction:
+                              (e.key == 'instructions' || e.key == 'footer')
+                                  ? TextInputAction.newline
+                                  : null,
                           decoration: InputDecoration(labelText: e.value),
                           // নাম লিখলে পুরো screen/card rebuild নয় (hang)।
                         ),
@@ -15724,7 +15767,9 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                                       size: 22, color: kGood),
                                                 if (showWrong)
                                                   Icon(Icons.cancel,
-                                                      size: 22, color: const Color(0xFFD32F2F)),
+                                                      size: 22,
+                                                      color: const Color(
+                                                          0xFFD32F2F)),
                                               ],
                                             ),
                                           ),
@@ -16162,7 +16207,6 @@ Future<void> _clearLiveSession() async {
   } catch (_) {}
 }
 
-
 /// Live-এ বোর্ড/সোর্স label (akter, ২০২৬-১২-২৮): প্রশ্নপত্রের
 /// Show board/source-এর মতোই — teacher on রাখলে বোর্ড+সাল/
 /// সোর্স দেখাবে, off হলে Live-এও কিছুই নয়।
@@ -16171,7 +16215,9 @@ String liveBoardTag(Map<String, dynamic> q, bool show) {
   final String board = '${q['board'] ?? ''}'.trim();
   final String year = '${q['year'] ?? ''}'.trim();
   if (board.isNotEmpty) {
-    return year.isEmpty ? boardLabel(board) : '${boardLabel(board)} ${isEn ? year : bnNum(int.tryParse(year) ?? 0)}';
+    return year.isEmpty
+        ? boardLabel(board)
+        : '${boardLabel(board)} ${isEn ? year : bnNum(int.tryParse(year) ?? 0)}';
   }
   final String source = '${q['source'] ?? ''}'.trim();
   if (source.isEmpty || source == 'general') return '';
@@ -16189,8 +16235,7 @@ bool liveShowBoard(Map<String, dynamic> data) => data['show_board'] != false;
 class NotificationMenuButton extends StatefulWidget {
   const NotificationMenuButton({super.key});
   @override
-  State<NotificationMenuButton> createState() =>
-      _NotificationMenuButtonState();
+  State<NotificationMenuButton> createState() => _NotificationMenuButtonState();
 }
 
 class _NotificationMenuButtonState extends State<NotificationMenuButton> {
@@ -16204,12 +16249,11 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton> {
 
   Future<void> _loadUnread() async {
     try {
-      final dynamic r = await _liveRpc('examelia_notifications_list', null,
-          const Duration(seconds: 8));
+      final dynamic r = await _liveRpc(
+          'examelia_notifications_list', null, const Duration(seconds: 8));
       if (mounted && r is List) {
-        setState(() => _unread = r
-            .where((dynamic e) => e is Map && e['read_at'] == null)
-            .length);
+        setState(() => _unread =
+            r.where((dynamic e) => e is Map && e['read_at'] == null).length);
       }
     } catch (_) {}
   }
@@ -16286,8 +16330,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr('হয়নি — আবার চেষ্টা করো',
-                'Failed — please try again'))));
+            content: Text(
+                tr('হয়নি — আবার চেষ্টা করো', 'Failed — please try again'))));
       }
     } finally {
       if (mounted) setState(() => _deciding.remove(id));
@@ -16368,8 +16412,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             Icon(Icons.forum_outlined,
-                                size: 52,
-                                color: kMuted.withValues(alpha: 0.6)),
+                                size: 52, color: kMuted.withValues(alpha: 0.6)),
                             const SizedBox(height: 10),
                             Text(
                                 tr('এখনো কোনো notification নেই।',
@@ -16388,8 +16431,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
                         itemBuilder: (BuildContext context, int i) {
                           final dynamic raw = _items[i];
                           if (raw is! Map) return const SizedBox.shrink();
-                          final (IconData icon, Color color, String head,
-                              String sub) = _describe(raw);
+                          final (
+                            IconData icon,
+                            Color color,
+                            String head,
+                            String sub
+                          ) = _describe(raw);
                           final bool unread = raw['read_at'] == null;
                           final bool isRequest =
                               raw['kind'] == 'formula_download_request';
@@ -16416,8 +16463,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                         width: 38,
                                         height: 38,
                                         decoration: BoxDecoration(
-                                          color:
-                                              color.withValues(alpha: 0.14),
+                                          color: color.withValues(alpha: 0.14),
                                           shape: BoxShape.circle,
                                         ),
                                         child:
@@ -16462,41 +16508,37 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                   Row(children: <Widget>[
                                     Expanded(
                                       child: FilledButton.icon(
-                                        onPressed: _deciding
-                                                .contains('${raw['id']}')
-                                            ? null
-                                            : () => _decide(raw, true),
-                                        icon: const Icon(Icons.check,
-                                            size: 17),
-                                        label: Text(
-                                            tr('অনুমতি দাও', 'Approve')),
+                                        onPressed:
+                                            _deciding.contains('${raw['id']}')
+                                                ? null
+                                                : () => _decide(raw, true),
+                                        icon: const Icon(Icons.check, size: 17),
+                                        label:
+                                            Text(tr('অনুমতি দাও', 'Approve')),
                                       ),
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
                                       child: OutlinedButton.icon(
-                                        onPressed: _deciding
-                                                .contains('${raw['id']}')
-                                            ? null
-                                            : () => _decide(raw, false),
+                                        onPressed:
+                                            _deciding.contains('${raw['id']}')
+                                                ? null
+                                                : () => _decide(raw, false),
                                         icon: const Icon(Icons.close,
-                                            size: 17,
-                                            color: Color(0xFFD32F2F)),
+                                            size: 17, color: Color(0xFFD32F2F)),
                                         label: Text(tr('বাতিল', 'Reject'),
                                             style: const TextStyle(
                                                 color: Color(0xFFD32F2F))),
                                       ),
                                     ),
                                   ]),
-                                ] else if (isRequest &&
-                                    status.isNotEmpty) ...[
+                                ] else if (isRequest && status.isNotEmpty) ...[
                                   const SizedBox(height: 8),
                                   Text(
                                       status == 'approved'
                                           ? tr('অনুমতি দেওয়া হয়েছে ✓',
                                               'Approved ✓')
-                                          : tr('বাতিল করা হয়েছে',
-                                              'Rejected'),
+                                          : tr('বাতিল করা হয়েছে', 'Rejected'),
                                       style: TextStyle(
                                           color: status == 'approved'
                                               ? kGood
@@ -16740,10 +16782,7 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
     return Scaffold(
       appBar: AppBar(
           title: const Text('Live Exam'),
-          actions: <Widget>[
-            const LiveNotificationBell(),
-            fontSizeTopButton()
-          ]),
+          actions: <Widget>[const LiveNotificationBell(), fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -18026,13 +18065,13 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                                     Text(typeLabel(type),
                                         style: TextStyle(
                                             fontSize: 12, color: kMuted)),
-                                    if (liveBoardTag(q,
-                                            liveShowBoard(widget.data))
+                                    if (liveBoardTag(
+                                            q, liveShowBoard(widget.data))
                                         .isNotEmpty) ...<Widget>[
                                       const Spacer(),
                                       Text(
-                                          liveBoardTag(q,
-                                              liveShowBoard(widget.data)),
+                                          liveBoardTag(
+                                              q, liveShowBoard(widget.data)),
                                           style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w700,
@@ -18205,7 +18244,10 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                                       TextField(
                                         controller: _writtenFor(i),
                                         minLines: 1,
-                                        maxLines: 3,
+                                        maxLines: null,
+                                        keyboardType: TextInputType.multiline,
+                                        textInputAction:
+                                            TextInputAction.newline,
                                         decoration: InputDecoration(
                                           hintText: tr(
                                               'চাইলে ছোট note লেখো (optional)…',
@@ -18223,7 +18265,9 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                                   TextField(
                                     controller: _writtenFor(i),
                                     minLines: 3,
-                                    maxLines: 8,
+                                    maxLines: null,
+                                    keyboardType: TextInputType.multiline,
+                                    textInputAction: TextInputAction.newline,
                                     decoration: InputDecoration(
                                       hintText: tr('তোমার উত্তর এখানে লেখো…',
                                           'Write your answer here…'),
@@ -18465,15 +18509,12 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                       final List<Question> wrong = <Question>[];
                       for (int idx = 0; idx < questions.length; idx++) {
                         final Map<String, dynamic> q = questions[idx];
-                        final int i =
-                            (q['i'] as num?)?.toInt() ?? idx;
-                        final String type =
-                            (q['type'] ?? 'mcq').toString();
+                        final int i = (q['i'] as num?)?.toInt() ?? idx;
+                        final String type = (q['type'] ?? 'mcq').toString();
                         final dynamic given = studentAnswers['$i'];
-                        final int ci = (correct[i]?['correct_index']
-                                    as num?)
-                                ?.toInt() ??
-                            -1;
+                        final int ci =
+                            (correct[i]?['correct_index'] as num?)?.toInt() ??
+                                -1;
                         final bool isWrong = type == 'mcq'
                             ? (ci >= 0 &&
                                 !(given is num && given.toInt() == ci))
@@ -18488,10 +18529,10 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                           source: '${q['source'] ?? 'general'}',
                           type: type,
                           stem: '${q['stem'] ?? ''}',
-                          options: ((q['options'] as List<dynamic>?) ??
-                                  <dynamic>[])
-                              .map((dynamic e) => e.toString())
-                              .toList(),
+                          options:
+                              ((q['options'] as List<dynamic>?) ?? <dynamic>[])
+                                  .map((dynamic e) => e.toString())
+                                  .toList(),
                           board: '${q['board'] ?? ''}',
                           year: '${q['year'] ?? ''}',
                           answer: '${correct[i]?['answer'] ?? ''}',
@@ -18499,15 +18540,13 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                       }
                       if (wrong.isEmpty) return const SizedBox.shrink();
                       return OutlinedButton.icon(
-                        onPressed: () =>
-                            Navigator.of(context).push(
+                        onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => SelfTestScreen(
-                              title: tr('শুধু ভুলগুলো আবার',
-                                  'Wrong ones again'),
+                              title:
+                                  tr('শুধু ভুলগুলো আবার', 'Wrong ones again'),
                               questions: stimulusGroupedQuestions(wrong),
-                              minutes:
-                                  selfTestDefaultMinutes(wrong.length),
+                              minutes: selfTestDefaultMinutes(wrong.length),
                               negative: 0,
                             ),
                           ),
@@ -18595,7 +18634,8 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                         if (given is num &&
                             given.toInt() == j &&
                             j != correctIndex)
-                          Icon(Icons.cancel, size: 22, color: const Color(0xFFD32F2F)),
+                          Icon(Icons.cancel,
+                              size: 22, color: const Color(0xFFD32F2F)),
                       ],
                     ),
                   ),
@@ -22633,8 +22673,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   /// Admission-এর নিজের pack (ভবিষ্যতের আসল Admission ট্রিকস)।
   int get _packClassNo => (_classNo == 13 && !_shortcutMode) ? 11 : _classNo;
 
-  final Map<String, List<String>> _allSubjectsCache =
-      <String, List<String>>{};
+  final Map<String, List<String>> _allSubjectsCache = <String, List<String>>{};
   Set<String>? _chapterPrefixes;
 
   List<String> _allSubjects(int classNo) {
@@ -23356,8 +23395,7 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
       if (_recordAfterDownload) {
         _recordAfterDownload = false;
         try {
-          final dynamic r = await _liveRpc(
-              'examelia_formula_download_record',
+          final dynamic r = await _liveRpc('examelia_formula_download_record',
               <String, dynamic>{'p_subject': _subjectKey});
           final int used =
               r is Map ? ((r['used_count'] as num?)?.toInt() ?? 0) : 0;
@@ -23395,8 +23433,7 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
     int used = 0;
     List<dynamic> subjects = <dynamic>[];
     try {
-      final dynamic r =
-          await _liveRpc('examelia_formula_download_status');
+      final dynamic r = await _liveRpc('examelia_formula_download_status');
       if (r is Map) {
         status = '${r['status'] ?? 'none'}';
         used = (r['used_count'] as num?)?.toInt() ?? 0;
@@ -23428,8 +23465,8 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
       context: context,
       builder: (BuildContext c) => AlertDialog(
         icon: Icon(Icons.lock_outline, color: kPrimary, size: 32),
-        title: Text(tr('পরিচালনার অনুমতি লাগবে',
-            'Management permission needed')),
+        title:
+            Text(tr('পরিচালনার অনুমতি লাগবে', 'Management permission needed')),
         content: Text(tr(
             'আপনার ২টা subject-এর পুরো সূত্র download শেষ। আরও subject একসঙ্গে download করতে পরিচালনার অনুমতি লাগবে। অধ্যায় অনুযায়ী download সবার জন্যই খোলা আছে। অনুমতি চাইলে Request পাঠাও।',
             'You have used your 2 whole-subject downloads. More subjects need management permission. Chapter-wise download is open for everyone. Send a request if you want permission.')),
@@ -23475,10 +23512,8 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
       label: Text(widget.chapterOnly
           ? tr('এই অধ্যায়ের সূত্র PDF download', 'Download this chapter PDF')
           : widget.shortcutMode
-              ? tr('সব শর্টকাট PDF download করো',
-                  'Download all shortcuts PDF')
-              : tr('সব সূত্র PDF download করো',
-                  'Download all formulas PDF')),
+              ? tr('সব শর্টকাট PDF download করো', 'Download all shortcuts PDF')
+              : tr('সব সূত্র PDF download করো', 'Download all formulas PDF')),
     );
   }
 }
@@ -23935,8 +23970,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
         counts[t] = (counts[t] ?? 0) + 1;
       }
       return <(String, int, int)>[
-        for (int i = 0; i < order.length; i++)
-          (order[i], counts[order[i]]!, i),
+        for (int i = 0; i < order.length; i++) (order[i], counts[order[i]]!, i),
       ];
     }();
     final String filterKey = '$_subChapter\u0001$_topic';
@@ -23973,8 +24007,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
       String lastTopic = '\u0000';
       for (int fi = 0; fi < formulas.length; fi++) {
         final String topic =
-            '${formulas[fi]['topic'] ?? formulas[fi]['category'] ?? ''}'
-                .trim();
+            '${formulas[fi]['topic'] ?? formulas[fi]['category'] ?? ''}'.trim();
         if (topic.isNotEmpty && topic != lastTopic) {
           items.add((topic, topicOrder[topic] ?? 0));
         }
@@ -24000,10 +24033,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
             IconButton(
               tooltip: tr('Recycle Bin (পরিচালনা)', 'Recycle Bin'),
               icon: const Icon(Icons.delete_outline),
-              onPressed: () => _openFormulaRecycleBin(
-                  context,
-                  classNo: classNo,
-                  subject: subject),
+              onPressed: () => _openFormulaRecycleBin(context,
+                  classNo: classNo, subject: subject),
             ),
           themeModeTopButton(),
           fontSizeTopButton(),
@@ -24158,8 +24189,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                     count: count,
                                     selected: _topic == t,
                                     colorIndex: ci,
-                                    onTap: () =>
-                                        setState(() => _topic = t),
+                                    onTap: () => setState(() => _topic = t),
                                   ),
                               ]),
                             ),
@@ -24199,9 +24229,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                     subject: subject,
                     chapter: chapter,
                     index: fi,
-                    colorIndex: topic.isEmpty
-                        ? fi
-                        : (topicOrder[topic] ?? fi)),
+                    colorIndex: topic.isEmpty ? fi : (topicOrder[topic] ?? fi)),
               );
             },
           ),
@@ -24241,9 +24269,9 @@ const List<Color> kFormulaTopicDark = <Color>[
   Color(0xFF382A18),
 ];
 
-Color formulaTopicColor(int colorIndex) =>
-    (kDarkMode ? kFormulaTopicDark : kFormulaTopicLight)[
-        colorIndex % kFormulaTopicLight.length];
+Color formulaTopicColor(int colorIndex) => (kDarkMode
+    ? kFormulaTopicDark
+    : kFormulaTopicLight)[colorIndex % kFormulaTopicLight.length];
 
 Widget _formulaTopicChip({
   required String label,
@@ -24301,9 +24329,7 @@ Widget _formulaTopicHeading(String topic, int colorIndex) {
         Expanded(
           child: Text(topic,
               style: TextStyle(
-                  color: kInk,
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w900)),
+                  color: kInk, fontSize: 16.5, fontWeight: FontWeight.w900)),
         ),
       ],
     ),
@@ -24358,7 +24384,10 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                   ? const SizedBox.shrink()
                   : Padding(
                       padding: const EdgeInsets.only(top: 5),
-                      child: Text(title,
+                      // Title-এ sin(π/2−θ) জাতীয় ভগ্নাংশও stacked
+                      // হবে; formula:true নয়, নইলে পরমাণু/অণু
+                      // জাতীয় সাধারণ slash-ও ভগ্নাংশ হতো।
+                      child: MathText(title,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                               color: kMuted,
@@ -24409,55 +24438,74 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
         // App card layout (akter correction ২০২৬-১২-২৮ ২২:৫৯):
         // সূত্র মাঝখানে বড় করে, নিচে পরিচয় এক লাইন করে।
         // ডান পাশে পরিচয় শুধু PDF-এ (paper_pdf.dart)।
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: MathText('${f['formula'] ?? ''}',
-              formula: true,
-              style: TextStyle(
-                  color: kInk,
-                  fontSize: 36,
-                  fontWeight: FontWeight.w700,
-                  height: 1.25)),
-        ),
+        // দুই লাইনের সূত্র (শব্দের রূপ / = চিহ্নের রূপ) প্রতি
+        // লাইন আলাদা centred বড় করে — এক FittedBox-এ দুই
+        // লাইন জুড়ে ছোট হয়ে যাবে না, বামে run-on-ও নয়।
+        for (final String line in '${f['formula'] ?? ''}'
+            .split('\n')
+            .map((String e) => e.trim())
+            .where((String e) => e.isNotEmpty)) ...<Widget>[
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: MathText(line,
+                formula: true,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: kInk,
+                    fontSize: 36,
+                    fontWeight: FontWeight.w700,
+                    height: 1.25)),
+          ),
+          const SizedBox(height: 4),
+        ],
         if (symbols.isNotEmpty) ...<Widget>[
           const SizedBox(height: 14),
           for (final dynamic sym in symbols)
             if (sym is Map)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2.5),
-                child: Text.rich(
-                  TextSpan(
-                    children: <InlineSpan>[
-                      TextSpan(
-                        text: '${sym['symbol'] ?? ''}',
-                        style: TextStyle(
-                            color: kInk,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700),
-                      ),
-                      TextSpan(
-                        text: ' = ${sym['meaning'] ?? ''}',
-                        style: TextStyle(
-                            color: kInk,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500),
+                // প্রতীক ΔA/A, dΦ/dt stacked হবে; অর্থের সাধারণ
+                // slash (সুদ-আসল/ভবিষ্যৎ মূল্য) plain থাকবে —
+                // তাই দুটো আলাদা MathText, এক লেখায় '=' জুড়ে
+                // equation context বানানো নয়।
+                child: IntrinsicWidth(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      MathText('${sym['symbol'] ?? ''}',
+                          formula: true,
+                          style: TextStyle(
+                              color: kInk,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700)),
+                      Text(' = ',
+                          style: TextStyle(
+                              color: kInk,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500)),
+                      Flexible(
+                        child: MathText('${sym['meaning'] ?? ''}',
+                            style: TextStyle(
+                                color: kInk,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500)),
                       ),
                     ],
                   ),
-                  textAlign: TextAlign.center,
                 ),
               ),
         ],
         // শর্টকাটের note/example থাকলে কার্ডের নিচে।
         if ('${f['note'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
           const SizedBox(height: 14),
-          Text('${f['note']}'.trim(),
+          MathText('${f['note']}'.trim(),
               textAlign: TextAlign.center,
               style: TextStyle(color: kMuted, fontSize: 15, height: 1.45)),
         ],
         if ('${f['example'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
           const SizedBox(height: 8),
-          Text(
+          MathText(
               tr('উদাহরণ: ${'${f['example']}'.trim()}',
                   'Example: ${'${f['example']}'.trim()}'),
               textAlign: TextAlign.center,
@@ -24471,7 +24519,6 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     ),
   );
 }
-
 
 /// সূত্র pack mutate helper: cache pack পড়ে বদলে server-এ
 /// publish + cache update (edit/delete/restore একই পথ)।
@@ -24492,8 +24539,7 @@ Future<void> _mutateFormulaPack(
     // ১৫ দিনের বেশি পুরনো Recycle Bin item পুরোপুরি মুছে যাবে।
     final List<dynamic> bin =
         (pack['recycleBin'] as List<dynamic>?) ?? <dynamic>[];
-    final DateTime cutoff =
-        DateTime.now().subtract(const Duration(days: 15));
+    final DateTime cutoff = DateTime.now().subtract(const Duration(days: 15));
     bin.removeWhere((dynamic e) {
       if (e is! Map) return true;
       final DateTime? at = DateTime.tryParse('${e['deletedAt'] ?? ''}');
@@ -24535,8 +24581,7 @@ Future<void> _deleteFormula(
   final bool? ok = await showDialog<bool>(
     context: context,
     builder: (BuildContext c) => AlertDialog(
-      icon: const Icon(Icons.warning_amber,
-          color: Color(0xFFD32F2F), size: 34),
+      icon: const Icon(Icons.warning_amber, color: Color(0xFFD32F2F), size: 34),
       title: const Text('Are you sure to delete?'),
       content: Text(tr(
           'এটা Recycle Bin-এ যাবে। ১৫ দিনের মধ্যে Restore করা যাবে, তারপর পুরোপুরি মুছে যাবে।',
@@ -24648,9 +24693,9 @@ Future<void> _openFormulaRecycleBin(
                                   if (i < 0 || i >= b.length) return false;
                                   final Map<dynamic, dynamic> entry =
                                       b.removeAt(i) as Map;
-                                  for (final dynamic ch in (pack['chapters']
-                                          as List<dynamic>? ??
-                                      <dynamic>[])) {
+                                  for (final dynamic ch
+                                      in (pack['chapters'] as List<dynamic>? ??
+                                          <dynamic>[])) {
                                     if (ch is Map &&
                                         ch['chapter'] == entry['chapter']) {
                                       (ch['formulas'] as List<dynamic>)
@@ -24706,15 +24751,29 @@ Future<void> _editFormula(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            // পরিচালনা edit-এ Enter = নতুন লাইন (akter,
+            // ২০২৬-১২-২৮): সূত্র দুই লাইনে লেখা যাবে
+            // (শব্দের রূপ / = চিহ্নের রূপ)।
             TextField(
                 controller: title,
+                minLines: 1,
+                maxLines: 3,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
                 decoration: InputDecoration(labelText: tr('নাম', 'Title'))),
             TextField(
                 controller: formula,
+                minLines: 2,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
                 decoration: InputDecoration(labelText: tr('সূত্র', 'Formula'))),
             TextField(
               controller: symbolText,
-              maxLines: 6,
+              minLines: 3,
+              maxLines: null,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
               decoration: InputDecoration(
                   labelText: tr('পরিচয় (প্রতি লাইনে: v = শেষ বেগ)',
                       'Symbols (one per line: v = final velocity)')),

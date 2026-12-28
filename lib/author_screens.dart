@@ -824,6 +824,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         leading: exameliaBackButton(context),
         title: Text(tr('পরিচালনা', 'Management')),
         actions: <Widget>[
+          fontSizeTopButton(),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
         ],
       ),
@@ -1324,6 +1325,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
         leading: exameliaBackButton(context),
         title: Text(tr('ভুল / লুকানো প্রশ্ন', 'Wrong / hidden questions')),
         actions: <Widget>[
+          fontSizeTopButton(),
           IconButton(
             tooltip: 'Filter',
             icon: const Icon(Icons.filter_list),
@@ -1364,8 +1366,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                     }
                     if (i == _rows.length + 1) {
                       if (_rowsLoading && _rows.isEmpty) {
-                        return const Center(
-                            child: CircularProgressIndicator());
+                        return const Center(child: CircularProgressIndicator());
                       }
                       if (_rows.isEmpty) {
                         return Center(
@@ -1376,8 +1377,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                         return Padding(
                           padding: const EdgeInsets.all(8),
                           child: OutlinedButton(
-                            onPressed:
-                                _rowsLoading ? null : () => _loadRows(),
+                            onPressed: _rowsLoading ? null : () => _loadRows(),
                             child: Text(tr('আরো দেখাও', 'Show more')),
                           ),
                         );
@@ -1386,32 +1386,32 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                     }
                     final Map<String, dynamic> r = _rows[i - 1];
                     return Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.edit_outlined),
-                            title: Text((r['stem'] ?? '').toString(),
-                                maxLines: 3, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(
-                                '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1))}'
-                                '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
-                                ' • ${r['subject']} • ${r['chapter']}'
-                                ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
-                                ' • ${typeLabel((r['type'] ?? '').toString())}'
-                                '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
-                                '${r['_file'] == true ? tr(' • File storage', ' • File storage') : ''}'),
-                            onTap: () async {
-                              await Navigator.of(context)
-                                  .push(MaterialPageRoute<void>(
-                                builder: (_) => AuthorQuestionFormScreen(
-                                  existing: AuthController.instance
-                                      .questionFromRowPublic(r),
-                                  published: true,
-                                  confirmPublish: true,
-                                  uncertainRow: r['_file'] == true ? r : null,
-                                ),
-                              ));
-                              _loadFacets();
-                            },
-                          ),
+                      child: ListTile(
+                        leading: const Icon(Icons.edit_outlined),
+                        title: Text((r['stem'] ?? '').toString(),
+                            maxLines: 3, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                            '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1))}'
+                            '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
+                            ' • ${r['subject']} • ${r['chapter']}'
+                            ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
+                            ' • ${typeLabel((r['type'] ?? '').toString())}'
+                            '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                            '${r['_file'] == true ? tr(' • File storage', ' • File storage') : ''}'),
+                        onTap: () async {
+                          await Navigator.of(context)
+                              .push(MaterialPageRoute<void>(
+                            builder: (_) => AuthorQuestionFormScreen(
+                              existing: AuthController.instance
+                                  .questionFromRowPublic(r),
+                              published: true,
+                              confirmPublish: true,
+                              uncertainRow: r['_file'] == true ? r : null,
+                            ),
+                          ));
+                          _loadFacets();
+                        },
+                      ),
                     );
                   },
                 )),
@@ -1844,6 +1844,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
         leading: exameliaBackButton(context),
         title: Text(tr('Supabase-এর প্রশ্ন', 'Supabase questions')),
         actions: <Widget>[
+          fontSizeTopButton(),
           IconButton(
             tooltip: 'Filter',
             icon: const Icon(Icons.filter_list),
@@ -1902,68 +1903,66 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                 }
                 final Map<String, dynamic> r = _rows[i - 1];
                 return Builder(builder: (BuildContext context) {
-                      final bool published = r['is_published'] == true;
-                      final bool deleted = r['is_deleted'] == true;
-                      return Card(
-                        child: ListTile(
-                          title: Text(
-                            (r['stem'] ?? '').toString(),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 9))}'
-                            '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
-                            ' • ${r['subject']} • ${r['chapter']}'
-                            ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
-                            ' • ${typeLabel((r['type'] ?? '').toString())}'
-                            '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
-                            '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? ' • Publish' : tr(' • খসড়া', ' • Draft')}',
-                          ),
-                          trailing: PopupMenuButton<String>(
-                            onSelected: (String v) async {
-                              final AuthController auth =
-                                  AuthController.instance;
-                              try {
-                                if (v == 'edit') {
-                                  await Navigator.of(context)
-                                      .push(MaterialPageRoute<void>(
-                                    builder: (_) => AuthorQuestionFormScreen(
-                                      existing: auth.questionFromRowPublic(r),
-                                      published: published,
-                                    ),
-                                  ));
-                                } else if (v == 'toggle') {
-                                  await auth.authorSetPublished(
-                                      r['id'].toString(), !published);
-                                } else if (v == 'delete') {
-                                  await auth
-                                      .authorDeleteQuestion(r['id'].toString());
-                                }
-                              } catch (e) {
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                          content: Text(friendlyAuthError(e))));
-                                }
-                              }
-                              _loadFacets();
-                            },
-                            itemBuilder: (_) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                  value: 'edit',
-                                  child: Text(tr('বদলাও', 'Edit'))),
-                              PopupMenuItem<String>(
-                                  value: 'toggle',
-                                  child: Text(
-                                      tr('Publish / লুকাও', 'Publish / hide'))),
-                              PopupMenuItem<String>(
-                                  value: 'delete',
-                                  child: Text(tr('মুছে ফেলো', 'Delete'))),
-                            ],
-                          ),
-                        ),
-                      );
+                  final bool published = r['is_published'] == true;
+                  final bool deleted = r['is_deleted'] == true;
+                  return Card(
+                    child: ListTile(
+                      title: Text(
+                        (r['stem'] ?? '').toString(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 9))}'
+                        '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
+                        ' • ${r['subject']} • ${r['chapter']}'
+                        ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
+                        ' • ${typeLabel((r['type'] ?? '').toString())}'
+                        '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                        '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? ' • Publish' : tr(' • খসড়া', ' • Draft')}',
+                      ),
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (String v) async {
+                          final AuthController auth = AuthController.instance;
+                          try {
+                            if (v == 'edit') {
+                              await Navigator.of(context)
+                                  .push(MaterialPageRoute<void>(
+                                builder: (_) => AuthorQuestionFormScreen(
+                                  existing: auth.questionFromRowPublic(r),
+                                  published: published,
+                                ),
+                              ));
+                            } else if (v == 'toggle') {
+                              await auth.authorSetPublished(
+                                  r['id'].toString(), !published);
+                            } else if (v == 'delete') {
+                              await auth
+                                  .authorDeleteQuestion(r['id'].toString());
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                      content: Text(friendlyAuthError(e))));
+                            }
+                          }
+                          _loadFacets();
+                        },
+                        itemBuilder: (_) => <PopupMenuEntry<String>>[
+                          PopupMenuItem<String>(
+                              value: 'edit', child: Text(tr('বদলাও', 'Edit'))),
+                          PopupMenuItem<String>(
+                              value: 'toggle',
+                              child: Text(
+                                  tr('Publish / লুকাও', 'Publish / hide'))),
+                          PopupMenuItem<String>(
+                              value: 'delete',
+                              child: Text(tr('মুছে ফেলো', 'Delete'))),
+                        ],
+                      ),
+                    ),
+                  );
                 });
               },
             )),
@@ -2036,12 +2035,18 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
 
   Widget _field(TextEditingController c, String label,
       {int lines = 1, TextInputType? keyboard}) {
+    // প্রশ্ন/অপশন/উত্তর edit-এ Enter = নতুন লাইন (akter,
+    // ২০২৬-১২-২৮); বিষয়/অধ্যায়/সাল জাতীয় এক-মানের ঘর
+    // আগের মতোই single-line।
+    final bool multi = lines > 1;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: TextField(
         controller: c,
-        maxLines: lines,
-        keyboardType: keyboard,
+        minLines: multi ? lines : 1,
+        maxLines: multi ? null : 1,
+        keyboardType: keyboard ?? (multi ? TextInputType.multiline : null),
+        textInputAction: multi ? TextInputAction.newline : null,
         decoration: InputDecoration(labelText: label),
       ),
     );
@@ -2054,7 +2059,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
           leading: exameliaBackButton(context),
           title: Text(widget.existing == null
               ? tr('নতুন প্রশ্ন (Supabase)', 'New question (Supabase)')
-              : tr('প্রশ্ন বদলাও (Supabase)', 'Edit question (Supabase)'))),
+              : tr('প্রশ্ন বদলাও (Supabase)', 'Edit question (Supabase)')),
+          actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2769,7 +2775,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     return Scaffold(
       appBar: AppBar(
           leading: exameliaBackButton(context),
-          title: const Text('Bulk import (JSON)')),
+          title: const Text('Bulk import (JSON)'),
+          actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2873,7 +2880,10 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           const SizedBox(height: 18),
           TextField(
             controller: _json,
-            maxLines: 10,
+            minLines: 5,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
             decoration: const InputDecoration(
               hintText: '[{"id":"...","classNo":9,"subject":"গণিত",…}]',
             ),
@@ -3196,7 +3206,8 @@ class _AuthorFileStorageUploadScreenState
       appBar: AppBar(
           leading: exameliaBackButton(context),
           title: Text(tr('সূত্র / Passage / File storage আপলোড',
-              'Formulas / Passage / file storage upload'))),
+              'Formulas / Passage / file storage upload')),
+          actions: <Widget>[fontSizeTopButton()]),
       body: _managementColumn(ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -3256,7 +3267,10 @@ class _AuthorFileStorageUploadScreenState
           const SizedBox(height: 18),
           TextField(
             controller: _json,
-            maxLines: 8,
+            minLines: 5,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
             decoration: const InputDecoration(
               hintText:
                   '{"type":"formulas"} / {"type":"cq_answers_multi","packs":[…]}',
@@ -3316,7 +3330,8 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
     return Scaffold(
       appBar: AppBar(
           leading: exameliaBackButton(context),
-          title: Text(tr('User তালিকা', 'User list'))),
+          title: Text(tr('User তালিকা', 'User list')),
+          actions: <Widget>[fontSizeTopButton()]),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView.builder(

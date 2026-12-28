@@ -1674,8 +1674,7 @@ List<Question> paperNormalizeLegacyPoemStory(List<Question> questions) {
         hay.contains('sands of dee');
     final bool story = !poem &&
         (block.chapter.toLowerCase().contains('stor') ||
-            linked.every(
-                (q) => q.stem.toLowerCase().contains('the story')));
+            linked.every((q) => q.stem.toLowerCase().contains('the story')));
     if (!poem && !story) continue;
     // Seen Q1/Q2 slot পাওয়া প্রশ্ন poem group-এ টানা নয়:
     // শুধু slot-ছাড়া (legacy) প্রশ্নই retag হবে।
@@ -2423,7 +2422,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   final Map<String, int> slotCounts = <String, int>{};
   for (final Question q in questions) {
     final EnglishPatternSlot? slot = paperSlotFor(q);
-    if (slot != null) slotCounts[slot.countKey] = (slotCounts[slot.countKey] ?? 0) + 1;
+    if (slot != null)
+      slotCounts[slot.countKey] = (slotCounts[slot.countKey] ?? 0) + 1;
   }
   int qi = 0;
   int mainSerial = 1;
@@ -2772,9 +2772,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     pages.add(page);
   }
   // পুরো ফাঁকা শেষ page নয় (2026-12-27-br)।
-  while (pages.length > 1 &&
-      pages.last.every((List<PaperBlock> c) =>
-          c.isEmpty)) {
+  while (
+      pages.length > 1 && pages.last.every((List<PaperBlock> c) => c.isEmpty)) {
     pages.removeLast();
   }
   return pages;
@@ -3053,8 +3052,7 @@ Widget paperFlowPageBody({
 /// Slot marks-সহ মোট পূর্ণমান (set page + header একই হিসাব)।
 double paperTotalMarks(List<Question> questionsIn,
     [Map<String, int> fallback = const <String, int>{}]) {
-  final List<Question> questions =
-      paperNormalizeLegacyPoemStory(questionsIn);
+  final List<Question> questions = paperNormalizeLegacyPoemStory(questionsIn);
   double total = 0;
   final Map<String, int> seenCount = <String, int>{};
   final Set<String> gapStems = <String>{};
@@ -3645,8 +3643,7 @@ List<NotePdfItem> formulaNoteItems(
             )));
     String lastTopic = '\u0000';
     for (final Map<dynamic, dynamic> f in formulas) {
-      final String topic =
-          '${f['topic'] ?? f['category'] ?? ''}'.trim();
+      final String topic = '${f['topic'] ?? f['category'] ?? ''}'.trim();
       if (topic.isNotEmpty && topic != lastTopic) {
         out.add(NotePdfItem(
             40,
@@ -3677,11 +3674,48 @@ List<NotePdfItem> formulaNoteItems(
       final List<dynamic> symbols =
           f['symbols'] is List ? f['symbols'] as List<dynamic> : <dynamic>[];
       final String note = '${f['note'] ?? f['example'] ?? ''}'.trim();
+      // দুই লাইনের সূত্র (শব্দের রূপ / = চিহ্নের রূপ) ও stacked
+      // ভগ্নাংশের উচ্চতা pagination-এ ধরতে হবে, নইলে পৃষ্ঠা
+      // উপচে কেটে যাবে।
+      final List<String> formulaLines = formula
+          .split('\n')
+          .map((String e) => e.trim())
+          .where((String e) => e.isNotEmpty)
+          .toList();
+      double formulaH = 0;
+      for (final String line in formulaLines) {
+        final int wrap = (line.length / 20).ceil().clamp(1, 6);
+        formulaH += wrap * 32 + 4;
+      }
+      if (formulaH < 44) formulaH = 44;
+      double symbolsH = 0;
+      for (final dynamic sym in symbols) {
+        if (sym is Map) {
+          symbolsH += _noteTextHeight(
+              '${sym['symbol'] ?? ''} = ${sym['meaning'] ?? ''}', 30, 20);
+        }
+      }
       final double h = _noteTextHeight(title, 62, 22) +
-          44 +
-          symbols.length * 20 +
+          formulaH +
+          symbolsH +
           (note.isEmpty ? 0 : _noteTextHeight(note, 66, 19)) +
           14;
+      // দুই লাইনের সূত্র: প্রতি লাইন আলাদা, divider-এর বামেই;
+      // ডানে পরিচয় আগের মতোই।
+      Widget formulaWidget(double size) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final String line in formulaLines)
+                MathText(line,
+                    formula: true,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: size,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF0B4F45),
+                        fontFamily: 'HindSiliguri')),
+            ],
+          );
       out.add(NotePdfItem(
           h,
           () => Padding(
@@ -3689,39 +3723,21 @@ List<NotePdfItem> formulaNoteItems(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(title.isEmpty ? '$no.' : '$no. $title',
+                      MathText(title.isEmpty ? '$no.' : '$no. $title',
                           style:
                               _noteBody.copyWith(fontWeight: FontWeight.w800)),
                       const SizedBox(height: 4),
                       // পরিচয় layout: মাঝখানে vertical divider,
                       // বামে সূত্র, ডানে সূত্রের পরিচয়।
                       if (symbols.isEmpty)
-                        Center(
-                          child: MathText(formula,
-                              formula: true,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                  fontSize: 21,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0B4F45),
-                                  fontFamily: 'HindSiliguri')),
-                        )
+                        Center(child: formulaWidget(21))
                       else
                         IntrinsicHeight(
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
                               Expanded(
-                                child: Center(
-                                  child: MathText(formula,
-                                      formula: true,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF0B4F45),
-                                          fontFamily: 'HindSiliguri')),
-                                ),
+                                child: Center(child: formulaWidget(20)),
                               ),
                               const VerticalDivider(
                                   width: 26,
@@ -3729,10 +3745,8 @@ List<NotePdfItem> formulaNoteItems(
                                   color: Color(0xFF9DB8B2)),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
                                   children: <Widget>[
                                     const Text('সূত্রের পরিচয়',
                                         style: TextStyle(
@@ -3746,9 +3760,25 @@ List<NotePdfItem> formulaNoteItems(
                                           '${sym['meaning'] ?? ''}'
                                               .trim()
                                               .isNotEmpty)
-                                        Text(
-                                            '${sym['symbol'] ?? ''} = ${sym['meaning']}',
-                                            style: _noteSmall),
+                                        // প্রতীক stacked, অর্থের
+                                        // সাধারণ slash plain —
+                                        // আলাদা MathText।
+                                        Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            MathText('${sym['symbol'] ?? ''}',
+                                                formula: true,
+                                                style: _noteSmall),
+                                            const Text(' = ',
+                                                style: _noteSmall),
+                                            Expanded(
+                                              child: MathText(
+                                                  '${sym['meaning']}',
+                                                  style: _noteSmall),
+                                            ),
+                                          ],
+                                        ),
                                   ],
                                 ),
                               ),
@@ -3758,7 +3788,7 @@ List<NotePdfItem> formulaNoteItems(
                       if (note.isNotEmpty)
                         Padding(
                             padding: const EdgeInsets.only(left: 20, top: 2),
-                            child: Text(note, style: _noteSmall)),
+                            child: MathText(note, style: _noteSmall)),
                     ]),
               )));
     }
