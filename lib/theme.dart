@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.29-co';
+const String kBuildMarker = 'build 2026.12.29-cq';
 
 class AppPalette {
   const AppPalette({
@@ -41,14 +41,14 @@ class AppPalette {
 const AppPalette kWhitePalette = AppPalette(
   primary: Color(0xFF2F9D86),
   primary2: Color(0xFF1F8271),
-  appBar: Color(0xFFF4F8F5),
-  amber: Color(0xFF8A6D2F),
-  bg: Color(0xFFF4F8F5),
-  surface: Color(0xFFFFFFFF),
-  ink: Color(0xFF17322E),
+  appBar: Color(0xFFFFF7E8),
+  amber: Color(0xFFB97A0B),
+  bg: Color(0xFFFFF7E8),
+  surface: Color(0xFFFFFDF5),
+  ink: Color(0xFF1F1A14),
   muted: Color(0xFF4E6B63),
-  border: Color(0xFFD7E5DE),
-  soft: Color(0xFFEEF6F2),
+  border: Color(0xFFE7D9BE),
+  soft: Color(0xFFF3EAD3),
   amberSoft: Color(0xFFF3EAD3),
   brightness: Brightness.light,
 );
@@ -56,9 +56,9 @@ const AppPalette kWhitePalette = AppPalette(
 const AppPalette kDarkPalette = AppPalette(
   primary: Color(0xFF6FD3BE),
   primary2: Color(0xFF4FB7A5),
-  appBar: Color(0xFF08181D),
-  amber: Color(0xFFE3C98D),
-  bg: Color(0xFF08181D),
+  appBar: Color(0xFF04100F),
+  amber: Color(0xFFF5A400),
+  bg: Color(0xFF04100F),
   surface: Color(0xFF102228),
   ink: Color(0xFFEAF4F1),
   muted: Color(0xFFA7C0BB),
@@ -72,8 +72,8 @@ const AppPalette kAmoledPalette = AppPalette(
   primary: Color(0xFF6FD3BE),
   primary2: Color(0xFF4FB7A5),
   appBar: Color(0xFF000000),
-  amber: Color(0xFFE3C98D),
-  bg: Color(0xFF000000),
+  amber: Color(0xFFF5A400),
+  bg: Color(0xFF020A09),
   surface: Color(0xFF102228),
   ink: Color(0xFFEAF4F1),
   muted: Color(0xFFA7C0BB),
@@ -123,15 +123,19 @@ class VersionMenu extends StatelessWidget {
     super.key,
     required this.englishVersion,
     required this.onChanged,
+    this.banglaCount,
+    this.englishCount,
   });
 
   /// false = বাংলা Version (default), true = English Version।
   final bool englishVersion;
   final ValueChanged<bool> onChanged;
+  final int? banglaCount;
+  final int? englishCount;
 
   @override
   Widget build(BuildContext context) {
-    Widget tab(String label, bool value) {
+    Widget tab(String label, bool value, int? count) {
       final bool on = englishVersion == value;
       return Expanded(
         child: Material(
@@ -142,16 +146,16 @@ class VersionMenu extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 11),
               decoration: BoxDecoration(
-                color: on ? kPrimary : Colors.transparent,
+                color: on ? kAmber : Colors.transparent,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                label,
+                count == null ? label : '$label · $count',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w800,
-                  color: on ? kOnPrimary : kInk,
+                  color: on ? const Color(0xFF1F1A14) : kInk,
                 ),
               ),
             ),
@@ -169,9 +173,9 @@ class VersionMenu extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          tab('বাংলা Version', false),
+          tab('বাংলা ভার্সন', false, banglaCount),
           const SizedBox(width: 4),
-          tab('English Version', true),
+          tab('English Version', true, englishCount),
         ],
       ),
     );

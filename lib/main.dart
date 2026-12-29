@@ -697,15 +697,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final bool wide = MediaQuery.of(context).size.width >= 900;
     final List<String> labels = <String>[
       tr('হোম', 'Home'),
-      tr('সেট বানাও', 'Make set'),
-      tr('প্র্যাকটিস', 'Practice'),
-      tr('সেভ করা', 'Saved'),
+      tr('বইয়ের তাক', 'Bookshelf'),
+      tr('প্রশ্ন বানানো', 'Make'),
+      tr('সংরক্ষিত', 'Saved'),
       'Settings',
     ];
     const List<IconData> icons = <IconData>[
       Icons.home,
-      Icons.playlist_add_check,
-      Icons.school,
+      Icons.auto_stories,
+      Icons.edit_note_rounded,
       Icons.folder_special,
       Icons.settings,
     ];
@@ -821,9 +821,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           index: _tab,
           children: <Widget>[
             const HomeTab(),
-            if (_visitedTabs.contains(1)) const SetTab() else const SizedBox.shrink(),
+            if (_visitedTabs.contains(1))
+              const BookshelfScreen(embedded: true)
+            else
+              const SizedBox.shrink(),
             if (_visitedTabs.contains(2))
-              const PracticeTab()
+              const SetTab()
             else
               const SizedBox.shrink(),
             if (_visitedTabs.contains(3))
@@ -838,41 +841,85 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ),
         bottomNavigationBar: wide
             ? null
-            : NavigationBar(
-                selectedIndex: _tab,
-                backgroundColor: kSurface,
-                indicatorColor: kAmberSoft,
-                onDestinationSelected: _selectTab,
-                destinations: <NavigationDestination>[
-                  NavigationDestination(
-                    icon: const Icon(Icons.home_outlined),
-                    selectedIcon: Icon(Icons.home, color: kPrimary),
-                    label: tr('হোম', 'Home'),
+            : SafeArea(
+                top: false,
+                child: Container(
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: kSurface,
+                    border: Border(top: BorderSide(color: kBorder)),
                   ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.playlist_add_outlined),
-                    selectedIcon: Icon(
-                      Icons.playlist_add_check,
-                      color: kPrimary,
-                    ),
-                    label: tr('সেট বানাও', 'Make set'),
+                  child: Row(
+                    children: <Widget>[
+                      for (int i = 0; i < 5; i++)
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => _selectTab(i),
+                            child: i == 2
+                                ? Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: <Widget>[
+                                      Transform.translate(
+                                        offset: const Offset(0, -14),
+                                        child: Container(
+                                          width: 56,
+                                          height: 56,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF5A400),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                                color: kSurface, width: 4),
+                                            boxShadow: const <BoxShadow>[
+                                              BoxShadow(
+                                                  color: Color(0x40000000),
+                                                  blurRadius: 10,
+                                                  offset: Offset(0, 4)),
+                                            ],
+                                          ),
+                                          child: const Icon(
+                                              Icons.edit_note_rounded,
+                                              color: Color(0xFF1F1A14),
+                                              size: 28),
+                                        ),
+                                      ),
+                                      Transform.translate(
+                                        offset: const Offset(0, -12),
+                                        child: Text(labels[i],
+                                            maxLines: 1,
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w900,
+                                                color: _tab == i
+                                                    ? kPrimary
+                                                    : kMuted)),
+                                      ),
+                                    ],
+                                  )
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: <Widget>[
+                                      Icon(icons[i],
+                                          size: 24,
+                                          color: _tab == i ? kPrimary : kMuted),
+                                      const SizedBox(height: 3),
+                                      Text(labels[i],
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: _tab == i
+                                                  ? FontWeight.w900
+                                                  : FontWeight.w600,
+                                              color: _tab == i
+                                                  ? kPrimary
+                                                  : kMuted)),
+                                    ],
+                                  ),
+                          ),
+                        ),
+                    ],
                   ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.school_outlined),
-                    selectedIcon: Icon(Icons.school, color: kPrimary),
-                    label: tr('প্র্যাকটিস', 'Practice'),
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.folder_outlined),
-                    selectedIcon: Icon(Icons.folder_special, color: kPrimary),
-                    label: tr('সেভ করা', 'Saved'),
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.settings_outlined),
-                    selectedIcon: Icon(Icons.settings, color: kPrimary),
-                    label: 'Settings',
-                  ),
-                ],
+                ),
               ),
       ),
     );
