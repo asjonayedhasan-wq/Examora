@@ -6714,7 +6714,8 @@ class AuthController extends ChangeNotifier {
       // সূত্র থেকে আলাদা (Admission)। note/example হারাবে না।
       'formula':
           (f['formula'] ?? f['trick'] ?? f['shortcut'] ?? '').toString().trim(),
-      if (kind == 'shortcut' || kind == 'trick') 'kind': kind,
+      if (kind == 'shortcut' || kind == 'trick' || kind == 'corollary')
+        'kind': kind,
       if (note.isNotEmpty) 'note': note,
       if (example.isNotEmpty) 'example': example,
       // সূত্র pack-এ উপ-অধ্যায় tag থাকলে হারাবে না (গণিত/
@@ -7638,6 +7639,45 @@ class AuthController extends ChangeNotifier {
     }
     await Store.instance.removeRemoteQuestions(<String>{id});
     await Store.instance.deleteQuestion(id);
+  }
+
+  /// পরিচালনা multi-select delete (akter, ২০২৬-১২-২৯):
+  /// বাছাই করা সব প্রশ্ন একসঙ্গে server-এ is_deleted +
+  /// unpublished; built-in (row নেই) হলে tombstone upsert।
+  Future<void> authorDeleteQuestions(List<String> ids) async {
+    final List<String> all = ids.toSet().toList();
+    for (int i = 0; i < all.length; i += 100) {
+      final List<String> chunk =
+          all.sublist(i, i + 100 > all.length ? all.length : i + 100);
+      final List<dynamic> updated = await _db
+          .from('questions')
+          .update(<String, dynamic>{
+            'is_published': false,
+            'is_deleted': true,
+          })
+          .inFilter('id', chunk)
+          .select('id')
+          .timeout(const Duration(seconds: 30));
+      final Set<String> done = updated
+          .map((dynamic r) => (r as Map)['id'].toString())
+          .toSet();
+      final List<String> missing =
+          chunk.where((String id) => !done.contains(id)).toList();
+      if (missing.isNotEmpty) {
+        await _db.from('questions').upsert(<Map<String, dynamic>>[
+          for (final String id in missing)
+            <String, dynamic>{
+              'id': id,
+              'is_published': false,
+              'is_deleted': true,
+            },
+        ]).timeout(const Duration(seconds: 30));
+      }
+    }
+    await Store.instance.removeRemoteQuestions(all.toSet());
+    for (final String id in all) {
+      await Store.instance.deleteQuestion(id);
+    }
   }
 
   /// একটা chunk upsert: ৩বার retry; তবু ব্যর্থ হলে অর্ধেক অর্ধেক

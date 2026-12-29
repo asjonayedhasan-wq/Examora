@@ -30,6 +30,7 @@ flutter:
   assets:
     - assets/covers/
     - assets/ocean/
+    - assets/ocean/frames/
     - assets/assets/covers/
   fonts:
     - family: SolaimanLipi

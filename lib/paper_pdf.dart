@@ -3598,9 +3598,9 @@ List<NotePdfItem> grammarNoteItems(List<dynamic> topics) {
     final String title = '${e['title'] ?? 'Grammar'}';
     final int topicNo = ti;
     out.add(NotePdfItem(
-        52,
+        46,
         () => Padding(
-              padding: const EdgeInsets.only(top: 18, bottom: 6),
+              padding: const EdgeInsets.only(top: 14, bottom: 4),
               child: Text('$topicNo. $title',
                   style: const TextStyle(
                       fontSize: 21,
@@ -3648,16 +3648,22 @@ List<NotePdfItem> grammarNoteItems(List<dynamic> topics) {
 List<NotePdfItem> formulaNoteItems(
     List<(String, List<Map<dynamic, dynamic>>)> chapters) {
   final List<NotePdfItem> out = <NotePdfItem>[];
-  // মূল serial একটাই সব সূত্র জুড়ে, sub-number নয়
-  // (akter, ২০২৬-১২-২৮)।
-  int serial = 0;
-  for (final (String chapter, List<Map<dynamic, dynamic>> formulas)
+  for (final (String chapter, List<Map<dynamic, dynamic>> chapterFormulas)
       in chapters) {
-    if (formulas.isEmpty) continue;
+    if (chapterFormulas.isEmpty) continue;
+    // নম্বর প্রতি অধ্যায়ে ১ থেকে শুরু (akter, ২০২৬-১২-২৯);
+    // সূত্র আগে, অনুসিদ্ধান্ত আলাদা section-এ পরে।
+    int serial = 0;
+    final List<Map<dynamic, dynamic>> formulas = <Map<dynamic, dynamic>>[
+      for (final Map<dynamic, dynamic> f in chapterFormulas)
+        if ('${f['kind'] ?? ''}'.trim().toLowerCase() != 'corollary') f,
+      for (final Map<dynamic, dynamic> f in chapterFormulas)
+        if ('${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary') f,
+    ];
     out.add(NotePdfItem(
-        52,
+        46,
         () => Padding(
-              padding: const EdgeInsets.only(top: 18, bottom: 6),
+              padding: const EdgeInsets.only(top: 14, bottom: 4),
               child: Text(chapter,
                   style: const TextStyle(
                       fontSize: 21,
@@ -3666,13 +3672,44 @@ List<NotePdfItem> formulaNoteItems(
                       fontFamily: 'HindSiliguri')),
             )));
     String lastTopic = '\u0000';
+    bool? lastCorollary;
+    final bool hasCorollary = formulas.any((Map<dynamic, dynamic> f) =>
+        '${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary');
+    final bool hasFormula = formulas.any((Map<dynamic, dynamic> f) =>
+        '${f['kind'] ?? ''}'.trim().toLowerCase() != 'corollary');
     for (final Map<dynamic, dynamic> f in formulas) {
+      final bool corollary =
+          '${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary';
+      if (hasCorollary && hasFormula && corollary != lastCorollary) {
+        final String label = corollary ? 'অনুসিদ্ধান্ত' : 'সূত্র';
+        out.add(NotePdfItem(
+            38,
+            () => Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 6),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0B4F45),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(label,
+                        style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            fontFamily: 'HindSiliguri')),
+                  ),
+                )));
+        lastTopic = '\u0000';
+      }
+      lastCorollary = corollary;
       final String topic = '${f['topic'] ?? f['category'] ?? ''}'.trim();
       if (topic.isNotEmpty && topic != lastTopic) {
         out.add(NotePdfItem(
-            40,
+            34,
             () => Padding(
-                  padding: const EdgeInsets.only(top: 14, bottom: 8),
+                  padding: const EdgeInsets.only(top: 10, bottom: 5),
                   child: Row(
                     children: <Widget>[
                       const Icon(Icons.bookmark,
@@ -3708,22 +3745,24 @@ List<NotePdfItem> formulaNoteItems(
           .toList();
       double formulaH = 0;
       for (final String line in formulaLines) {
-        final int wrap = (line.length / 20).ceil().clamp(1, 6);
-        formulaH += wrap * 32 + 4;
+        final int wrap = (line.length / 34).ceil().clamp(1, 6);
+        formulaH += wrap * 23 + 1;
       }
-      if (formulaH < 44) formulaH = 44;
+      if (formulaH < 24) formulaH = 24;
       double symbolsH = 0;
       for (final dynamic sym in symbols) {
         if (sym is Map) {
           symbolsH += _noteTextHeight(
-              '${sym['symbol'] ?? ''} = ${sym['meaning'] ?? ''}', 30, 20);
+              '${sym['symbol'] ?? ''} = ${sym['meaning'] ?? ''}', 36, 16);
         }
       }
-      final double h = _noteTextHeight(title, 62, 22) +
-          formulaH +
-          symbolsH +
-          (note.isEmpty ? 0 : _noteTextHeight(note, 66, 19)) +
-          14;
+      // সূত্র বামে, পরিচয় ডানে একই সারিতে — উচ্চতা দুটোর
+      // যোগ নয়, বড়টা (আগে যোগ ধরায় অর্ধেক পৃষ্ঠা খালি
+      // থাকত, ৭২ পৃষ্ঠা হতো)।
+      final double h = _noteTextHeight(title, 70, 17) +
+          (formulaH > symbolsH ? formulaH : symbolsH) +
+          (note.isEmpty ? 0 : _noteTextHeight(note, 66, 18)) +
+          5;
       // দুই লাইনের সূত্র: প্রতি লাইন আলাদা, divider-এর বামেই;
       // ডানে পরিচয় আগের মতোই।
       Widget formulaWidget(double size) => Column(
@@ -3743,14 +3782,14 @@ List<NotePdfItem> formulaNoteItems(
       out.add(NotePdfItem(
           h,
           () => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(bottom: 5),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       MathText(title.isEmpty ? '$no.' : '$no. $title',
-                          style:
-                              _noteBody.copyWith(fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 4),
+                          style: _noteBody.copyWith(
+                              fontSize: 13.5, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
                       // পরিচয় layout: মাঝখানে vertical divider,
                       // বামে সূত্র, ডানে সূত্রের পরিচয়।
                       if (symbols.isEmpty)
@@ -3761,7 +3800,7 @@ List<NotePdfItem> formulaNoteItems(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
                               Expanded(
-                                child: Center(child: formulaWidget(20)),
+                                child: Center(child: formulaWidget(16.5)),
                               ),
                               const VerticalDivider(
                                   width: 26,
@@ -3772,13 +3811,6 @@ List<NotePdfItem> formulaNoteItems(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: <Widget>[
-                                    const Text('সূত্রের পরিচয়',
-                                        style: TextStyle(
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w900,
-                                            color: Color(0xFF0E7569),
-                                            fontFamily: 'HindSiliguri')),
-                                    const SizedBox(height: 4),
                                     for (final dynamic sym in symbols)
                                       if (sym is Map &&
                                           '${sym['meaning'] ?? ''}'
@@ -3822,7 +3854,7 @@ List<NotePdfItem> formulaNoteItems(
 
 /// অংশগুলোকে A4 পৃষ্ঠায় ভাগ (আনুমানিক উচ্চতায়)।
 List<List<NotePdfItem>> paginateNoteItems(List<NotePdfItem> items) {
-  const double usable = 960;
+  const double usable = 1030;
   final List<List<NotePdfItem>> pages = <List<NotePdfItem>>[];
   List<NotePdfItem> page = <NotePdfItem>[];
   double used = 0;

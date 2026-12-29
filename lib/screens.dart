@@ -437,6 +437,118 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
 /// প্রশ্নের page পরিষ্কার থাকে। শুধু author-এর জন্য।
 final ValueNotifier<bool> authorEditMode = ValueNotifier<bool>(false);
 
+/// পরিচালনা multi-select delete (akter, ২০২৬-১২-২৯): edit
+/// mode-এ প্রশ্নের checkbox টিক দিলে নিচে delete bar আসবে;
+/// confirmation-এর পর সব একসঙ্গে delete। শুধু author।
+final ValueNotifier<Set<String>> authorQuestionDeleteSelection =
+    ValueNotifier<Set<String>>(<String>{});
+OverlayEntry? _authorDeleteBarEntry;
+
+void _refreshAuthorDeleteBar(BuildContext context) {
+  final Set<String> sel = authorQuestionDeleteSelection.value;
+  if (sel.isEmpty || !AuthController.instance.isAuthor) {
+    _authorDeleteBarEntry?.remove();
+    _authorDeleteBarEntry = null;
+    return;
+  }
+  if (_authorDeleteBarEntry != null) {
+    _authorDeleteBarEntry!.markNeedsBuild();
+    return;
+  }
+  final OverlayState overlay = Overlay.of(context);
+  _authorDeleteBarEntry = OverlayEntry(
+    builder: (BuildContext c) => Positioned(
+      left: 14,
+      right: 14,
+      bottom: 18,
+      child: Material(
+        elevation: 8,
+        borderRadius: BorderRadius.circular(18),
+        color: const Color(0xFF263238),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  tr('${numStr(authorQuestionDeleteSelection.value.length)}টা প্রশ্ন বাছাই করা',
+                      '${authorQuestionDeleteSelection.value.length} questions selected'),
+                  style: const TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w800),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  authorQuestionDeleteSelection.value = <String>{};
+                  _refreshAuthorDeleteBar(c);
+                },
+                child: Text(tr('বাদ দাও', 'Clear'),
+                    style: const TextStyle(color: Colors.white70)),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFD32F2F),
+                    foregroundColor: Colors.white),
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: Text(tr('Delete করো', 'Delete')),
+                onPressed: () async {
+                  final List<String> ids =
+                      authorQuestionDeleteSelection.value.toList();
+                  final bool? ok = await showDialog<bool>(
+                    context: c,
+                    builder: (BuildContext d) => AlertDialog(
+                      icon: const Icon(Icons.warning_amber,
+                          color: Color(0xFFD32F2F), size: 34),
+                      title: Text(tr(
+                          '${numStr(ids.length)}টা প্রশ্ন delete করবে?',
+                          'Delete ${ids.length} questions?')),
+                      content: Text(tr(
+                          'Server থেকেই মুছে যাবে — সব user-এর তালিকা থেকে সরবে। ফেরত আনা যাবে না।',
+                          'They will be removed on the server for everyone. This cannot be undone.')),
+                      actions: <Widget>[
+                        TextButton(
+                            onPressed: () => Navigator.of(d).pop(false),
+                            child: Text(tr('না', 'No'))),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFD32F2F),
+                              foregroundColor: Colors.white),
+                          onPressed: () => Navigator.of(d).pop(true),
+                          child: Text(tr('হ্যাঁ, delete করো', 'Yes, delete')),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  try {
+                    await AuthController.instance.authorDeleteQuestions(ids);
+                    authorQuestionDeleteSelection.value = <String>{};
+                    if (c.mounted) _refreshAuthorDeleteBar(c);
+                    if (c.mounted) {
+                      ScaffoldMessenger.of(c).showSnackBar(SnackBar(
+                          content: Text(tr(
+                              '${numStr(ids.length)}টা প্রশ্ন delete হয়েছে ✓',
+                              '${ids.length} questions deleted ✓'))));
+                    }
+                  } catch (_) {
+                    if (c.mounted) {
+                      ScaffoldMessenger.of(c).showSnackBar(SnackBar(
+                          content: Text(tr(
+                              'Delete হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                              'Delete failed — check internet and retry'))));
+                    }
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+  overlay.insert(_authorDeleteBarEntry!);
+}
+
 Widget authorEditToggleButton(BuildContext context) {
   return AnimatedBuilder(
     animation: AuthController.instance,
@@ -453,7 +565,13 @@ Widget authorEditToggleButton(BuildContext context) {
                 on ? Icons.edit : Icons.edit_outlined,
                 color: on ? kAmber : null,
               ),
-              onPressed: () => authorEditMode.value = !on,
+              onPressed: () {
+                authorEditMode.value = !on;
+                if (on) {
+                  authorQuestionDeleteSelection.value = <String>{};
+                  _refreshAuthorDeleteBar(context);
+                }
+              },
             ),
           )
         : const SizedBox.shrink(),
@@ -9118,6 +9236,31 @@ class QuestionCard extends StatefulWidget {
 class _QuestionCardState extends State<QuestionCard> {
   int? _picked;
   bool _authorDeleted = false;
+  bool _wasDeleteSelected = false;
+  @override
+  void initState() {
+    super.initState();
+    authorQuestionDeleteSelection.addListener(_onDeleteSelection);
+  }
+
+  @override
+  void dispose() {
+    authorQuestionDeleteSelection.removeListener(_onDeleteSelection);
+    super.dispose();
+  }
+
+  void _onDeleteSelection() {
+    final bool now =
+        authorQuestionDeleteSelection.value.contains(widget.question.id);
+    // বাছাই করা ছিল, এখন তালিকা খালি = batch delete শেষ।
+    if (_wasDeleteSelected &&
+        !now &&
+        authorQuestionDeleteSelection.value.isEmpty &&
+        mounted) {
+      setState(() => _authorDeleted = true);
+    }
+    _wasDeleteSelected = now;
+  }
   @override
   Widget build(BuildContext context) {
     if (_authorDeleted) return const SizedBox.shrink();
@@ -9281,6 +9424,29 @@ class _QuestionCardState extends State<QuestionCard> {
                               ? Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: <Widget>[
+                                    ValueListenableBuilder<Set<String>>(
+                                      valueListenable:
+                                          authorQuestionDeleteSelection,
+                                      builder: (BuildContext c,
+                                              Set<String> sel, Widget? _) =>
+                                          Checkbox(
+                                        value: sel.contains(q.id),
+                                        activeColor:
+                                            const Color(0xFFD32F2F),
+                                        onChanged: (bool? v) {
+                                          final Set<String> next =
+                                              Set<String>.from(sel);
+                                          if (v == true) {
+                                            next.add(q.id);
+                                          } else {
+                                            next.remove(q.id);
+                                          }
+                                          authorQuestionDeleteSelection
+                                              .value = next;
+                                          _refreshAuthorDeleteBar(context);
+                                        },
+                                      ),
+                                    ),
                                     IconButton(
                                       tooltip: tr('পরিচালনা: edit করো',
                                           'Management: edit'),
@@ -25281,6 +25447,12 @@ bool isShortcutEntry(Map<dynamic, dynamic> f) {
   return k == 'shortcut' || k == 'trick' || k == 'shortcuts' || k == 'tricks';
 }
 
+/// অনুসিদ্ধান্ত (akter, ২০২৬-১২-২৯): মূল সূত্র থেকে পাওয়া
+/// রূপ/মান নির্ণয় মূল সূত্রের সঙ্গে মেশানো নয় — অধ্যায়ে
+/// আলাদা section-এ, সূত্রের পরে।
+bool isCorollaryEntry(Map<dynamic, dynamic> f) =>
+    '${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary';
+
 /// Navigation restore (akter, ২০২৬-১২-২৯ regression):
 /// background-এ process মরে গেলে pushed screen হারিয়ে
 /// Home-এ ফিরত। Named route-এর stack ফোনে save থাকে;
@@ -27024,6 +27196,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   // Topic filter (akter, ২০২৬-১২-২৮): '' = সব topic, নাহলে
   // শুধু ওই topic-এর সূত্রই দেখাবে।
   String _topic = '';
+  // পরিচালনা multi-select delete: বাছাই করা সূত্রের key।
+  final Set<String> _formulaDeleteSel = <String>{};
   // উপ-অধ্যায়/topic/filter হিসাব প্রতি rebuild-এ নয় — একবার
   // হিসাব করে cache (scroll/theme বদলে আবার scan নয়)।
   List<String>? _subOptionsCache;
@@ -27265,15 +27439,36 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
         for (final (String t, int _, int ci) in topicOptions) t: ci,
       };
       final List<Object> items = <Object>[];
+      // সূত্র আগে, অনুসিদ্ধান্ত পরে আলাদা section-এ; নম্বর
+      // অধ্যায়ের ভেতরে ১ থেকে পরপর (section বদলালেও চলবে)।
+      final List<int> ordered = <int>[
+        for (int fi = 0; fi < formulas.length; fi++)
+          if (!isCorollaryEntry(formulas[fi])) fi,
+        for (int fi = 0; fi < formulas.length; fi++)
+          if (isCorollaryEntry(formulas[fi])) fi,
+      ];
+      final bool hasCorollary =
+          formulas.any((Map<dynamic, dynamic> f) => isCorollaryEntry(f));
+      final bool hasFormula =
+          formulas.any((Map<dynamic, dynamic> f) => !isCorollaryEntry(f));
       String lastTopic = '\u0000';
-      for (int fi = 0; fi < formulas.length; fi++) {
+      bool? lastCorollary;
+      int displayNo = 0;
+      for (final int fi in ordered) {
+        final bool corollary = isCorollaryEntry(formulas[fi]);
+        if (hasCorollary && hasFormula && corollary != lastCorollary) {
+          items.add((corollary ? 'অনুসিদ্ধান্ত' : 'সূত্র', corollary ? -3 : -2));
+          lastTopic = '\u0000';
+        }
+        lastCorollary = corollary;
         final String topic =
             '${formulas[fi]['topic'] ?? formulas[fi]['category'] ?? ''}'.trim();
         if (topic.isNotEmpty && topic != lastTopic) {
           items.add((topic, topicOrder[topic] ?? 0));
         }
         lastTopic = topic;
-        items.add(fi);
+        displayNo++;
+        items.add((fi, displayNo));
       }
       _topicOrderCache = topicOrder;
       _displayCache = items;
@@ -27311,6 +27506,59 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
           fontSizeTopButton(),
         ],
       ),
+      bottomNavigationBar: _formulaDeleteSel.isEmpty ||
+              !AuthController.instance.isAuthor
+          ? null
+          : SafeArea(
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF263238),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        tr('${numStr(_formulaDeleteSel.length)}টা সূত্র বাছাই করা',
+                            '${_formulaDeleteSel.length} formulas selected'),
+                        style: const TextStyle(
+                            color: Colors.white, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          setState(() => _formulaDeleteSel.clear()),
+                      child: Text(tr('বাদ দাও', 'Clear'),
+                          style: const TextStyle(color: Colors.white70)),
+                    ),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFD32F2F),
+                          foregroundColor: Colors.white),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: Text(tr('Delete করো', 'Delete')),
+                      onPressed: () => _deleteFormulasBatch(
+                        context,
+                        formulas
+                            .where((Map<dynamic, dynamic> f) =>
+                                _formulaDeleteSel.contains(
+                                    '${f['title'] ?? ''}\u0001${f['formula'] ?? ''}'))
+                            .toList(),
+                        classNo: classNo,
+                        subject: subject,
+                        chapter: chapter,
+                        shortcutMode: widget.shortcutMode,
+                        onDone: () =>
+                            setState(() => _formulaDeleteSel.clear()),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
@@ -27525,9 +27773,10 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                 }
                 final Object item = displayItems[i - 1];
                 if (item is (String, int)) {
+                  if (item.$2 < 0) return _formulaSectionHeading(item.$1);
                   return _formulaTopicHeading(item.$1, item.$2);
                 }
-                final int fi = item as int;
+                final (int fi, int displayNo) = item as (int, int);
                 final String topic =
                     '${formulas[fi]['topic'] ?? formulas[fi]['category'] ?? ''}'
                         .trim();
@@ -27536,10 +27785,21 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                       classNo: classNo,
                       subject: subject,
                       chapter: chapter,
-                      index: fi,
+                      index: displayNo - 1,
                       shortcutMode: widget.shortcutMode,
                       colorIndex:
-                          topic.isEmpty ? fi : (topicOrder[topic] ?? fi)),
+                          topic.isEmpty ? fi : (topicOrder[topic] ?? fi),
+                      deleteSelected: _formulaDeleteSel.contains(
+                          '${formulas[fi]['title'] ?? ''}\u0001${formulas[fi]['formula'] ?? ''}'),
+                      onToggleDeleteSelect: (bool v) => setState(() {
+                        final String key =
+                            '${formulas[fi]['title'] ?? ''}\u0001${formulas[fi]['formula'] ?? ''}';
+                        if (v) {
+                          _formulaDeleteSel.add(key);
+                        } else {
+                          _formulaDeleteSel.remove(key);
+                        }
+                      })),
                 );
               },
             ),
@@ -27623,6 +27883,27 @@ Widget _formulaTopicChip({
   );
 }
 
+Widget _formulaSectionHeading(String label) {
+  return Container(
+    margin: const EdgeInsets.only(top: 10, bottom: 12),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+    decoration: BoxDecoration(
+      color: kPrimary,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Row(
+      children: <Widget>[
+        Icon(label == 'অনুসিদ্ধান্ত' ? Icons.account_tree_outlined : Icons.functions,
+            size: 19, color: kOnPrimary),
+        const SizedBox(width: 8),
+        Text(tr(label, label == 'অনুসিদ্ধান্ত' ? 'Corollaries' : 'Formulas'),
+            style: TextStyle(
+                color: kOnPrimary, fontSize: 17, fontWeight: FontWeight.w900)),
+      ],
+    ),
+  );
+}
+
 Widget _formulaTopicHeading(String topic, int colorIndex) {
   final Color bg = formulaTopicColor(colorIndex);
   return Container(
@@ -27653,7 +27934,9 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     required String chapter,
     required int index,
     bool shortcutMode = false,
-    int? colorIndex}) {
+    int? colorIndex,
+    bool deleteSelected = false,
+    void Function(bool)? onToggleDeleteSelect}) {
   final String title = '${f['title'] ?? ''}'.trim();
   final Object? symbolsRaw = f['symbols'];
   final List<dynamic> symbols = symbolsRaw is List ? symbolsRaw : <dynamic>[];
@@ -27729,6 +28012,13 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                       ? Row(
                           // akter ২০২৬-১২-২৯: Delete বামে, Edit ডানে।
                           children: <Widget>[
+                            if (onToggleDeleteSelect != null)
+                              Checkbox(
+                                value: deleteSelected,
+                                activeColor: const Color(0xFFD32F2F),
+                                onChanged: (bool? v) =>
+                                    onToggleDeleteSelect(v == true),
+                              ),
                             IconButton(
                               tooltip: tr('Delete', 'Delete'),
                               onPressed: () => _deleteFormula(context, f,
@@ -28250,6 +28540,73 @@ Future<void> _mutateFormulaPack(
 /// Delete (akter, ২০২৬-১২-২৮): আগে "Are you sure to delete"
 /// popup, OK হলেই Recycle Bin-এ যাবে (সঙ্গে সঙ্গে পুরো মুছবে
 /// না), ১৫ দিন পর total delete, তার আগে Restore করা যাবে।
+/// পরিচালনা multi-select সূত্র delete: confirmation-এর পর
+/// সব একসঙ্গে Recycle Bin-এ (১৫ দিন Restore), এক mutate-এ।
+Future<void> _deleteFormulasBatch(
+  BuildContext context,
+  List<Map<dynamic, dynamic>> selected, {
+  required int classNo,
+  required String subject,
+  required String chapter,
+  bool shortcutMode = false,
+  VoidCallback? onDone,
+}) async {
+  if (selected.isEmpty) return;
+  final bool? ok = await showDialog<bool>(
+    context: context,
+    builder: (BuildContext c) => AlertDialog(
+      icon: const Icon(Icons.warning_amber, color: Color(0xFFD32F2F), size: 34),
+      title: Text(tr('${numStr(selected.length)}টা সূত্র delete করবে?',
+          'Delete ${selected.length} formulas?')),
+      content: Text(tr(
+          'সবগুলো Recycle Bin-এ যাবে। ১৫ দিনের মধ্যে Restore করা যাবে, তারপর পুরোপুরি মুছে যাবে।',
+          'They will go to the Recycle Bin. Restore within 15 days, then deleted permanently.')),
+      actions: <Widget>[
+        TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: Text(tr('না', 'No'))),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD32F2F),
+              foregroundColor: Colors.white),
+          onPressed: () => Navigator.of(c).pop(true),
+          child: Text(tr('হ্যাঁ, delete করো', 'Yes, delete')),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await _mutateFormulaPack(
+    context,
+    classNo: classNo,
+    subject: subject,
+    shortcutMode: shortcutMode,
+    doneText: tr(
+        '${numStr(selected.length)}টা সূত্র Recycle Bin-এ গেছে ✓',
+        '${selected.length} formulas moved to Recycle Bin ✓'),
+    mutate: (Map<String, dynamic> pack) {
+      bool any = false;
+      for (final Map<dynamic, dynamic> f in selected) {
+        final ({List<dynamic> list, int at, String chapter})? hit =
+            _locateFormula(pack, chapter: chapter, f: f, indexHint: -1);
+        if (hit == null) continue;
+        final dynamic removed = hit.list.removeAt(hit.at);
+        final Object? binRaw = pack['recycleBin'];
+        final List<dynamic> bin = binRaw is List ? binRaw : <dynamic>[];
+        pack['recycleBin'] = bin;
+        bin.add(<String, dynamic>{
+          'chapter': hit.chapter,
+          'formula': removed,
+          'deletedAt': DateTime.now().toIso8601String(),
+        });
+        any = true;
+      }
+      return any;
+    },
+  );
+  onDone?.call();
+}
+
 Future<void> _deleteFormula(
   BuildContext context,
   Map<dynamic, dynamic> f, {

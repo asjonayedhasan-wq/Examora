@@ -77,13 +77,22 @@ BoxDecoration _neuInset({double radius = 999}) => BoxDecoration(
 
 const String _kBnFont = 'HindSiliguri';
 
-TextStyle _bn(double size, FontWeight weight, Color color, {double? height}) =>
+TextStyle _bn(double size, FontWeight weight, Color color,
+        {double? height, List<Shadow>? shadows}) =>
     TextStyle(
         fontFamily: _kBnFont,
         fontSize: size,
         fontWeight: weight,
         color: color,
-        height: height);
+        height: height,
+        shadows: shadows);
+
+/// Ocean-এর ফ্যাকাশে আকাশের ওপরে সাদা brand লেখা যাতে
+/// স্পষ্ট ভাসে: গাঢ় সমুদ্র-রঙের নরম ছায়া।
+const List<Shadow> _kBrandShadow = <Shadow>[
+  Shadow(color: Color(0xB3073B4C), offset: Offset(0, 2), blurRadius: 10),
+  Shadow(color: Color(0x66073B4C), offset: Offset(0, 1), blurRadius: 3),
+];
 
 // ---------------------------------------------------------------------------
 // ছোট animated অংশগুলো
@@ -759,9 +768,11 @@ Widget _textLink(String label, VoidCallback? onTap) {
 }
 
 
-/// Ocean background (akter-এর video, 2026-12-29): সমুদ্রের
-/// ছবি ধীরে pan/zoom — পানি নড়ছে মনে হয়, খরচ কম
-/// (একটাই ছবি, RepaintBoundary)। Login-এর পর থাকে না।
+/// Ocean background (akter-এর video, 2026-12-29): video-র
+/// clean পানির অংশ থেকে ১৪টা frame — crossfade-এ ঢেউ
+/// সত্যিই নড়ে/ঝিলমিল করে, সামনে-পেছনে loop তাই ঝাঁকি নেই।
+/// ছোট ছবি (340px, মোট ~124KB), RepaintBoundary, শুধু
+/// auth পর্দায় — login-এর পর থাকে না, app ধীর করে না।
 class _OceanBackground extends StatefulWidget {
   const _OceanBackground();
   @override
@@ -770,9 +781,22 @@ class _OceanBackground extends StatefulWidget {
 
 class _OceanBackgroundState extends State<_OceanBackground>
     with SingleTickerProviderStateMixin {
+  static const int _frames = 14;
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(seconds: 16))
+      vsync: this, duration: const Duration(milliseconds: 3500))
     ..repeat(reverse: true);
+
+  String _path(int i) =>
+      'assets/ocean/frames/f${(i + 1).toString().padLeft(2, '0')}.webp';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (int i = 0; i < _frames; i++) {
+      precacheImage(AssetImage(_path(i)), context);
+    }
+  }
+
   @override
   void dispose() {
     _c.dispose();
@@ -785,16 +809,20 @@ class _OceanBackgroundState extends State<_OceanBackground>
       child: AnimatedBuilder(
         animation: _c,
         builder: (BuildContext c, Widget? _) {
-          final double t = Curves.easeInOut.transform(_c.value);
-          return Transform.scale(
-            scale: 1.08 + t * 0.05,
-            child: Transform.translate(
-              offset: Offset(-14 + t * 28, -4 + t * 8),
-              child: Image.asset('assets/ocean/surface.webp',
-                  fit: BoxFit.cover,
-                  width: double.infinity,
-                  height: double.infinity),
-            ),
+          final double pos = _c.value * (_frames - 1);
+          final int i = pos.floor().clamp(0, _frames - 2);
+          final double frac = (pos - i).clamp(0, 1);
+          Widget img(int n) => Image.asset(_path(n),
+              fit: BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
+              gaplessPlayback: true);
+          return Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              img(i),
+              if (frac > 0) Opacity(opacity: frac, child: img(i + 1)),
+            ],
           );
         },
       ),
@@ -926,6 +954,30 @@ class _AuthShell extends StatelessWidget {
       body: Stack(
         children: <Widget>[
           const Positioned.fill(child: _OceanBackground()),
+          // ওপরের ফ্যাকাশে আকাশে গাঢ় সমুদ্র-রঙের scrim:
+          // brand লেখা স্পষ্ট, নিচে মিশে গিয়ে পানি আগের মতোই।
+          const Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 190,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Color(0xCC073B4C),
+                      Color(0x730B4A66),
+                      Color(0x000B4A66),
+                    ],
+                    stops: <double>[0, 0.55, 1],
+                  ),
+                ),
+              ),
+            ),
+          ),
           SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -946,18 +998,20 @@ class _AuthShell extends StatelessWidget {
                             Text.rich(TextSpan(children: <InlineSpan>[
                               TextSpan(
                                   text: 'Examelia',
-                                  style: _bn(29, FontWeight.w800, Colors.white,
-                                      height: 1.05)),
+                                  style: _bn(31, FontWeight.w800, Colors.white,
+                                      height: 1.05, shadows: _kBrandShadow)),
                               TextSpan(
                                   text: '.',
-                                  style: _bn(29, FontWeight.w800, _kTeal,
-                                      height: 1.05)),
+                                  style: _bn(31, FontWeight.w800,
+                                      const Color(0xFF7FD4F2),
+                                      height: 1.05, shadows: _kBrandShadow)),
                             ])),
                             const SizedBox(height: 3),
                             Text(
                                 tr('প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
                                     'Make questions • Practice • Save sets'),
-                                style: _bn(12.5, FontWeight.w500, const Color(0xE6FFFFFF))),
+                                style: _bn(13, FontWeight.w700, Colors.white,
+                                    shadows: _kBrandShadow)),
                           ],
                         ),
                       ),
