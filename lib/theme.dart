@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.29-dg';
+const String kBuildMarker = 'build 2026.12.29-di';
 
 class AppPalette {
   const AppPalette({
@@ -41,15 +41,15 @@ class AppPalette {
 const AppPalette kWhitePalette = AppPalette(
   primary: Color(0xFF2F9D86),
   primary2: Color(0xFF1F8271),
-  appBar: Color(0xFFFFF7E8),
+  appBar: Color(0xFFFFFFFF),
   amber: Color(0xFFB97A0B),
-  bg: Color(0xFFFFF7E8),
-  surface: Color(0xFFFFFDF5),
+  bg: Color(0xFFFFFFFF),
+  surface: Color(0xFFFFFFFF),
   ink: Color(0xFF1F1A14),
   muted: Color(0xFF4E6B63),
-  border: Color(0xFFE7D9BE),
-  soft: Color(0xFFF3EAD3),
-  amberSoft: Color(0xFFF3EAD3),
+  border: Color(0xFFE3E3E3),
+  soft: Color(0xFFF4F4F4),
+  amberSoft: Color(0xFFFFF3D6),
   brightness: Brightness.light,
 );
 

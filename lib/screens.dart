@@ -2042,7 +2042,7 @@ Widget bookCover({
                     coverPath,
                     fit: BoxFit.cover,
                     alignment: Alignment.topCenter,
-                    cacheWidth: 300,
+                    cacheWidth: 220,
                     filterQuality: FilterQuality.medium,
                     frameBuilder: (BuildContext c, Widget child, int? frame,
                         bool wasSync) {
@@ -2057,7 +2057,7 @@ Widget bookCover({
                       'assets/$coverPath',
                       fit: BoxFit.cover,
                       alignment: Alignment.topCenter,
-                      cacheWidth: 300,
+                      cacheWidth: 220,
                       filterQuality: FilterQuality.medium,
                       errorBuilder:
                           (BuildContext c2, Object e2, StackTrace? st2) =>
@@ -3338,7 +3338,7 @@ Widget classTilesGrid({
           <Color>[Color(0xFFDFF2EA), Color(0xFFCBE9DD)],
           <Color>[Color(0xFFE2EFF6), Color(0xFFD2E6F0)],
           <Color>[Color(0xFFE7F1DF), Color(0xFFDCEBD2)],
-          <Color>[Color(0xFFF3EAD3), Color(0xFFEBDFC2)],
+          <Color>[Color(0xFFFFFFFF), Color(0xFFF2F2F2)],
         ];
   String subtitle(int c) {
     if (c == 9) return tr('নবম-দশম', 'Class 9-10');
@@ -4788,7 +4788,7 @@ class _HomeTabState extends State<HomeTab> {
                   key: const PageStorageKey<String>('home-scroll'),
                   physics: const AlwaysScrollableScrollPhysics(
                       parent: ClampingScrollPhysics()),
-                  cacheExtent: 0,
+                  cacheExtent: 300,
                   addAutomaticKeepAlives: false,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   itemCount: homeItems.length,
@@ -5621,7 +5621,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: modeColor(const Color(0xFFFFFDF5), const Color(0xFF102228)),
+            color: modeColor(const Color(0xFFFFFFFF), const Color(0xFF102228)),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: kBorder),
             boxShadow: const <BoxShadow>[
@@ -25614,6 +25614,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   final Map<int, Set<String>> _uploaded = <int, Set<String>>{};
   bool _loadingList = true;
   bool _listFailed = false;
+  bool _presetFailed = false;
 
   static List<int> get _classes =>
       homeJuniorSection.value ? const <int>[6, 7, 8] : const <int>[9, 11, 13];
@@ -25911,10 +25912,14 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       unawaited(_savePackCache(key, json));
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr(
-                'সূত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
-                'Could not load formulas — check internet and retry'))));
+        if (widget.presetSubject != null) {
+          setState(() => _presetFailed = true);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(tr(
+                  'সূত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                  'Could not load formulas — check internet and retry'))));
+        }
       }
     } finally {
       if (mounted) setState(() => _busy.remove(key));
@@ -26037,8 +26042,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     // subject menu/pack নিজে থেকে আসবে না।
     if (_pushingPack) return;
     _pushingPack = true;
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(
+    final MaterialPageRoute<void> route = MaterialPageRoute<void>(
             settings: RouteSettings(
                 name: 'formula-pack',
                 arguments: <String, dynamic>{
@@ -26050,7 +26054,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                 classNo: _classNo,
                 subject: subject,
                 json: json,
-                shortcutMode: _classNo == 13 && _shortcutMode)))
+                shortcutMode: _classNo == 13 && _shortcutMode));
+    final NavigatorState nav = Navigator.of(context);
+    (widget.presetSubject != null
+            ? nav.pushReplacement(route)
+            : nav.push(route))
         .whenComplete(() => _pushingPack = false);
   }
 
@@ -26094,6 +26102,56 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   @override
   Widget build(BuildContext context) {
     SpeedMeter.instance.mark('Formula home');
+    // di: বই থেকে সূত্র বাছলে বিষয়ের তালিকা/extra menu এক
+    // মুহূর্তও নয় — সরাসরি ওই বইয়ের অধ্যায়; আনা পর্যন্ত
+    // শুধু loading, ব্যর্থ হলে retry/back (তালিকা নয়)।
+    final String? presetSubject = widget.presetSubject;
+    if (presetSubject != null && presetSubject.isNotEmpty) {
+      return Scaffold(
+        backgroundColor: kBg,
+        appBar: AppBar(
+          leading: exameliaBackButton(context),
+          title: Text(tr('সূত্র', 'Formulas')),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (!_presetFailed) ...<Widget>[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text(
+                      tr('$presetSubject-এর সূত্র আনছি…',
+                          'Loading $presetSubject formulas…'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, color: kInk)),
+                ] else ...<Widget>[
+                  Icon(Icons.cloud_off, size: 40, color: kMuted),
+                  const SizedBox(height: 12),
+                  Text(
+                      tr('সূত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                          'Could not load formulas — check internet and retry'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, color: kInk)),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () {
+                      setState(() => _presetFailed = false);
+                      unawaited(_openSubject(presetSubject));
+                    },
+                    child: Text(tr('আবার চেষ্টা করো', 'Retry')),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     // List আনা না গেলেও সব বিষয় নয় — শুধু সূত্রের বিষয়ই
     // (built-in তালিকা), বাংলা ১ম পত্র কখনো নয়।
     final List<int> visibleClasses = _visibleClasses;
