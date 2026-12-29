@@ -106,14 +106,14 @@ String cleanSourceLabel(String label) {
   // কাটে — আসল নামের অংশ হলে নয়।
   const String known =
       r'(?:Extra|Textbook|Board|School|College|University|General|Admission|'
-      r'এক্সট্রা|টেক্সটবুক|বোর্ড|স্কুল|কলেজ|বিশ্ববিদ্যালয়|সাধারণ)';
+      r'এক্সট্রা|টেক্সটবুক|বোর্ড|স্কুল|কলেজ|বিশ্ববিদ্যালয়|সাধারণ|'
+      r'DB|CTGB|CB|RB|JB|BB|SB|DinB|MB|MadB|TB|NU|DU|CU|RU|JU|KU|BUET|KUET|RUET|CUET|Dhaka|Rajshahi|Cumilla|Jashore|Chattogram|Barishal|Sylhet|Dinajpur|Mymensingh|ঢাকা|রাজশাহী|কুমিল্লা|যশোর|চট্টগ্রাম|বরিশাল|সিলেট|দিনাজপুর|ময়মনসিংহ)';
   for (int i = 0; i < 5; i++) {
     final String next = out
         .replaceFirst(RegExp(r'^[\[\(\s]+'), '')
         // digit/ordinal prefix: 2, ১, 1st, 2nd, ১ম, ২য় …
         .replaceFirst(
-            RegExp(
-                r'^[0-9\u09E6-\u09EF]+(?:st|nd|rd|th|ম|য়|য়)?[\s._\-]*',
+            RegExp(r'^[0-9\u09E6-\u09EF]+(?:st|nd|rd|th|ম|য়|য়)?[\s._\-]*',
                 caseSensitive: false),
             '')
         // সংখ্যা-শব্দ জুড়ে: oneExtra, twoTextbook, একExtra
@@ -121,7 +121,7 @@ String cleanSourceLabel(String label) {
             RegExp(
                 r'^(?:one|two|three|four|five|six|seven|eight|nine|ten|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ)(?=' +
                     known +
-                    r'\b|Extra|Textbook|Board|School|College|University)',
+                    r'\b|Extra|Textbook|Board|School|College|University|DB|CTGB|NU|DU)',
                 caseSensitive: false),
             '')
         // সংখ্যা-শব্দ + ফাঁক: two Textbook, এক বোর্ড
@@ -132,7 +132,8 @@ String cleanSourceLabel(String label) {
                     r')',
                 caseSensitive: false),
             '')
-        .replaceFirst(RegExp(r'[\]\)\s]+$'), '')
+        .replaceFirst(
+            RegExp(out.contains('(') ? r'[\]\s]+$' : r'[\]\)\s]+$'), '')
         .trim();
     if (next == out) break;
     out = next;
@@ -245,8 +246,7 @@ bool subjectUsesEnglishOptionLetters(String? subject,
   }
   if (sampleText.isNotEmpty) {
     final int latin = RegExp(r'[A-Za-z]').allMatches(sampleText).length;
-    final int bangla =
-        RegExp(r'[\u0980-\u09FF]').allMatches(sampleText).length;
+    final int bangla = RegExp(r'[\u0980-\u09FF]').allMatches(sampleText).length;
     return latin > bangla;
   }
   return false;
@@ -291,8 +291,7 @@ String displayOptionAnswer(String answer, String? subject) {
   if (rm != null && isEnglishSubjectName(subject)) {
     return '${rm.group(1)!.toLowerCase()}.';
   }
-  final RegExpMatch? m =
-      RegExp(r'^([কখগঘঙa-eA-E])([.)]?)$').firstMatch(a);
+  final RegExpMatch? m = RegExp(r'^([কখগঘঙa-eA-E])([.)]?)$').firstMatch(a);
   if (m == null) return answer;
   final String letter = m.group(1)!;
   final int idx = 'কখগঘঙ'.contains(letter)

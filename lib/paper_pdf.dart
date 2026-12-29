@@ -804,9 +804,7 @@ String paperSourceTag(Question q, PaperFormat f) {
   if (q.classNo == 13) {
     final String name = cleanBoardName(q.board);
     if (name.toLowerCase() == 'extra') return '';
-    return name.isEmpty
-        ? ''
-        : (q.year.isEmpty ? name : '$name · ${q.year}');
+    return name.isEmpty ? '' : (q.year.isEmpty ? name : '$name · ${q.year}');
   }
   if (q.board.trim().isNotEmpty) {
     // dc: board ঘরে 'Extra' internal tag — paper-এ নয়।
@@ -3753,13 +3751,13 @@ List<NotePdfItem> formulaNoteItems(
       for (final dynamic sym in symbols) {
         if (sym is Map) {
           symbolsH += _noteTextHeight(
-              '${sym['symbol'] ?? ''} = ${sym['meaning'] ?? ''}', 36, 16);
+              '${sym['symbol'] ?? ''} = ${sym['meaning'] ?? ''}', 20, 16);
         }
       }
       // সূত্র বামে, পরিচয় ডানে একই সারিতে — উচ্চতা দুটোর
       // যোগ নয়, বড়টা (আগে যোগ ধরায় অর্ধেক পৃষ্ঠা খালি
       // থাকত, ৭২ পৃষ্ঠা হতো)।
-      final double h = _noteTextHeight(title, 70, 17) +
+      final double h = _noteTextHeight(title, 22, 17) +
           (formulaH > symbolsH ? formulaH : symbolsH) +
           (note.isEmpty ? 0 : _noteTextHeight(note, 66, 18)) +
           5;
@@ -3786,61 +3784,54 @@ List<NotePdfItem> formulaNoteItems(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      MathText(title.isEmpty ? '$no.' : '$no. $title',
-                          style: _noteBody.copyWith(
-                              fontSize: 13.5, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 2),
-                      // পরিচয় layout: মাঝখানে vertical divider,
-                      // বামে সূত্র, ডানে সূত্রের পরিচয়।
-                      if (symbols.isEmpty)
-                        Center(child: formulaWidget(21))
-                      else
-                        IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Expanded(
-                                child: Center(child: formulaWidget(16.5)),
-                              ),
-                              const VerticalDivider(
-                                  width: 26,
-                                  thickness: 1.3,
-                                  color: Color(0xFF9DB8B2)),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: <Widget>[
-                                    for (final dynamic sym in symbols)
-                                      if (sym is Map &&
-                                          '${sym['meaning'] ?? ''}'
-                                              .trim()
-                                              .isNotEmpty)
-                                        // প্রতীক stacked, অর্থের
-                                        // সাধারণ slash plain —
-                                        // আলাদা MathText।
-                                        Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: <Widget>[
-                                            MathText('${sym['symbol'] ?? ''}',
-                                                formula: true,
-                                                style: _noteSmall),
-                                            const Text(' = ',
-                                                style: _noteSmall),
-                                            Expanded(
-                                              child: MathText(
-                                                  '${sym['meaning']}',
-                                                  style: _noteSmall),
-                                            ),
-                                          ],
-                                        ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                      // dj (akter): নম্বর বামে, সূত্র পৃষ্ঠার ঠিক
+                      // মাঝখানে, পরিচয় একদম ডানে — তিন কলাম
+                      // সমান পাশ-প্রস্থে, তাই সূত্র সত্যিই centre-এ।
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Expanded(
+                            flex: 1,
+                            child: MathText(
+                                title.isEmpty ? '$no.' : '$no. $title',
+                                style: _noteBody.copyWith(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800)),
                           ),
-                        ),
+                          Expanded(
+                            flex: 2,
+                            child: Center(child: formulaWidget(19)),
+                          ),
+                          Expanded(
+                            flex: 1,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: <Widget>[
+                                for (final dynamic sym in symbols)
+                                  if (sym is Map &&
+                                      '${sym['meaning'] ?? ''}'
+                                          .trim()
+                                          .isNotEmpty)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        MathText('${sym['symbol'] ?? ''}',
+                                            formula: true, style: _noteSmall),
+                                        const Text(' = ', style: _noteSmall),
+                                        Flexible(
+                                          child: MathText('${sym['meaning']}',
+                                              textAlign: TextAlign.right,
+                                              style: _noteSmall),
+                                        ),
+                                      ],
+                                    ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                       if (note.isNotEmpty)
                         Padding(
                             padding: const EdgeInsets.only(left: 20, top: 2),
@@ -3854,7 +3845,7 @@ List<NotePdfItem> formulaNoteItems(
 
 /// অংশগুলোকে A4 পৃষ্ঠায় ভাগ (আনুমানিক উচ্চতায়)।
 List<List<NotePdfItem>> paginateNoteItems(List<NotePdfItem> items) {
-  const double usable = 1030;
+  const double usable = 940;
   final List<List<NotePdfItem>> pages = <List<NotePdfItem>>[];
   List<NotePdfItem> page = <NotePdfItem>[];
   double used = 0;
@@ -3880,23 +3871,62 @@ void pushNotePdf(
   required String subtitle,
   required String filename,
   required List<NotePdfItem> items,
+  bool formulaBranding = false,
 }) {
   Navigator.of(context).push(MaterialPageRoute<void>(
     builder: (_) => _NotePdfScreen(
-        title: title, subtitle: subtitle, filename: filename, items: items),
+        title: title,
+        subtitle: subtitle,
+        filename: filename,
+        items: items,
+        formulaBranding: formulaBranding),
   ));
 }
+
+/// dj (akter): সূত্র PDF header/footer — মাঝখানে নতুন logo +
+/// 'সৌজন্যে Examelia Study App', বড় ও চোখে পড়া।
+const List<String> _formulaPdfTaglines = <String>[
+  'Examelia — শিক্ষক এখন তোমার ঘরে',
+  'Examelia — প্রশ্ন বানানো এখন হাতের মুঠোয়',
+  'Examelia — তোমার পরীক্ষার প্রস্তুতির সঙ্গী',
+];
+
+Widget _formulaPdfBrand(
+        {bool large = false, String text = 'সৌজন্যে Examelia Study App'}) =>
+    Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Image.asset('assets/logo.png',
+            width: large ? 64 : 34,
+            height: large ? 64 : 34,
+            errorBuilder: (BuildContext c, Object e, StackTrace? st) => Icon(
+                Icons.school,
+                size: large ? 56 : 30,
+                color: const Color(0xFF0E7569))),
+        const SizedBox(height: 2),
+        Text(text,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: large ? 22 : 15,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.4,
+                color: const Color(0xFF0B4F45),
+                fontFamily: 'SolaimanLipi')),
+      ],
+    );
 
 class _NotePdfScreen extends StatefulWidget {
   const _NotePdfScreen(
       {required this.title,
       required this.subtitle,
       required this.filename,
-      required this.items});
+      required this.items,
+      this.formulaBranding = false});
   final String title;
   final String subtitle;
   final String filename;
   final List<NotePdfItem> items;
+  final bool formulaBranding;
   @override
   State<_NotePdfScreen> createState() => _NotePdfScreenState();
 }
@@ -3919,13 +3949,18 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
         Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (widget.formulaBranding) ...<Widget>[
+                Center(child: _formulaPdfBrand(large: pi == 0)),
+                const SizedBox(height: 6),
+              ],
               if (pi == 0) ...<Widget>[
-                const Text('Examelia',
-                    style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF0E7569),
-                        fontFamily: 'HindSiliguri')),
+                if (!widget.formulaBranding)
+                  const Text('Examelia',
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0E7569),
+                          fontFamily: 'HindSiliguri')),
                 Text(widget.title,
                     style: const TextStyle(
                         fontSize: 30,
@@ -3952,8 +3987,36 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
                   ),
                 ),
               ),
-              Text('Examelia · ${pi + 1}/${_pages.length}',
-                  textAlign: TextAlign.center, style: _noteSmall),
+              if (widget.formulaBranding) ...<Widget>[
+                const SizedBox(height: 6),
+                Container(height: 1.5, color: const Color(0xFF0E7569)),
+                const SizedBox(height: 6),
+                Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      Image.asset('assets/logo.png',
+                          width: 34,
+                          height: 34,
+                          errorBuilder:
+                              (BuildContext c, Object e, StackTrace? st) =>
+                                  const Icon(Icons.school,
+                                      size: 30, color: Color(0xFF0E7569))),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          child: Text(
+                              _formulaPdfTaglines[
+                                  pi % _formulaPdfTaglines.length],
+                              style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.3,
+                                  color: Color(0xFF0B4F45),
+                                  fontFamily: 'SolaimanLipi'))),
+                      Text('${pi + 1}/${_pages.length}', style: _noteSmall),
+                    ]),
+              ] else
+                Text('Examelia · ${pi + 1}/${_pages.length}',
+                    textAlign: TextAlign.center, style: _noteSmall),
             ]),
       ]),
     );
