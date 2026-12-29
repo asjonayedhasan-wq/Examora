@@ -91,10 +91,21 @@ const Map<String, String> _boardEn = <String, String>{
 /// Board/university নামের আগের stray সংখ্যা/code বাদ
 /// (akter, 2026-12-29: "1DU" নয়, শুধু "DU") — সব label
 /// একই root থেকে পরিষ্কার হবে।
-String cleanBoardName(String board) => board
-    .trim()
-    .replaceFirst(RegExp(r'^[0-9\u09E6-\u09EF]+[\s._\-]*'), '')
-    .trim();
+String cleanBoardName(String board) {
+  String out = board.trim();
+  // cw: "[1NU]", "1. NU", "1NU", "১DU" — bracket/সংখ্যা/
+  // separator বারবার সরিয়ে শুধু নাম (NU/DU)।
+  for (int i = 0; i < 4; i++) {
+    final String next = out
+        .replaceFirst(RegExp(r'^[\[\(\s]+'), '')
+        .replaceFirst(RegExp(r'^[0-9\u09E6-\u09EF]+[\s._\-]*'), '')
+        .replaceFirst(RegExp(r'[\]\)\s]+$'), '')
+        .trim();
+    if (next == out) break;
+    out = next;
+  }
+  return out;
+}
 
 String boardLabel(String board) =>
     isEn ? (_boardEn[board] ?? cleanBoardName(board)) : cleanBoardName(board);
@@ -143,6 +154,11 @@ String boardShortName(String board) {
       .where((String w) => w.isNotEmpty)
       .toList();
   if (words.isEmpty) return '';
+  // cw: NU/DU-র মতো তৈরি abbreviation যেমন আছে তেমনই
+  // (আগে NU→NB, DU→DB হয়ে যেত)।
+  if (words.length == 1 && RegExp(r'^[A-Z]{2,6}$').hasMatch(words.first)) {
+    return words.first;
+  }
   return '${words.map((String w) => w[0].toUpperCase()).join()}B';
 }
 

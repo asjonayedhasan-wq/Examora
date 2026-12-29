@@ -1278,7 +1278,27 @@ String stripCqMarks(String stem) {
 /// Board+year label আলাদা ডানদিকে থাকেই। Math interval [0, 1]
 /// বা অর্থপূর্ণ অন্য bracket এতে মুছবে না।
 String stripEmbeddedBoardTag(String stem, int classNo) {
-  if (classNo < 9 || classNo > 12) return stem;
+  if (classNo < 9) return stem;
+  // cw: Admission (13)-এর stem-এ embedded "[1NU 2014-15]" /
+  // "[DU 2016-17]" tag — board label ডানদিকে আলাদা থাকেই,
+  // stem-এর ভেতরেরটা বাদ। Math interval [0, 1] মুছবে না
+  // (abbreviation + সাল দুটোই লাগবে)।
+  String adm = stem.replaceAll(
+    RegExp(
+      r'\s*[\[(]\s*[0-9\u09E6-\u09EF]*\s*[A-Za-z]{2,6}\s*[-,·]?\s*[\x27\u2019]?\s*[0-9\u09E6-\u09EF]{2,4}(?:\s*[-–/]\s*[0-9\u09E6-\u09EF]{2,4})?\s*[\])]',
+    ),
+    '',
+  );
+  adm = adm.replaceAll(
+    RegExp(
+      r'\s*[-—–]\s*[0-9\u09E6-\u09EF]*\s*[A-Za-z]{2,6}\s*[-,·]?\s*[0-9\u09E6-\u09EF]{4}(?:\s*[-–/]\s*[0-9\u09E6-\u09EF]{2,4})?\s*$',
+    ),
+    '',
+  );
+  if (classNo > 12) {
+    return adm.replaceAll(RegExp(r'[ \t]{2,}'), ' ').trim();
+  }
+  stem = adm;
   String out = stem.replaceAll(
     RegExp(
       r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',

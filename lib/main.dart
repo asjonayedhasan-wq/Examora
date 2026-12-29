@@ -14,6 +14,7 @@ import 'i18n.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
 import 'screens.dart';
+import 'speed_meter.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'web_update_stub.dart'
@@ -21,6 +22,7 @@ import 'web_update_stub.dart'
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SpeedMeter.instance.start();
   ErrorWidget.builder = (FlutterErrorDetails details) => Material(
         child: Center(
             child: Text(tr('একটু সমস্যা হয়েছে, app আবার খোলো।',
@@ -638,6 +640,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (_tabHistory.length > 30) _tabHistory.removeAt(0);
     }
     _lastHomeBackAt = null;
+    SpeedMeter.instance.mark(
+        const <String>['Home','Bookshelf','Board','Make','Saved','Settings'][i]);
     setState(() {
       _tab = i;
       _visitedTabs.add(i);

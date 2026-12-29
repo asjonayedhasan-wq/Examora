@@ -33,6 +33,7 @@ import 'math_text.dart';
 import 'pack_file_stub.dart' if (dart.library.io) 'pack_file_io.dart';
 import 'paper_pdf.dart';
 import 'periodic_table.dart';
+import 'speed_meter.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -2284,6 +2285,7 @@ class BookshelfScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Bookshelf');
     final Widget body = ValueListenableBuilder<int>(
       valueListenable: Store.instance.dataVersion,
       builder: (BuildContext context, int _, Widget? child) =>
@@ -2839,6 +2841,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
 
   @override
   void initState() {
+    SpeedMeter.instance.mark('Board paper');
     super.initState();
     _load();
   }
@@ -2902,7 +2905,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   @override
   Widget build(BuildContext context) {
     final String title =
-        '${widget.board} ${tr('বোর্ড', 'Board')} ${numStr(int.parse(widget.year))}';
+        '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')} ${numStr(int.parse(widget.year))}';
     final List<Question>? qs = _questions;
     return Scaffold(
       backgroundColor: kBg,
@@ -4227,6 +4230,7 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   void initState() {
+    SpeedMeter.instance.mark('Home');
     super.initState();
     unawaited(_loadCachedCounts());
     // Home খুললে শুধু দেখে নতুন প্রশ্ন আছে কিনা; থাকলে pill,
@@ -4893,6 +4897,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
 
   @override
   void initState() {
+    SpeedMeter.instance.mark('Subject');
     super.initState();
     // Taxonomy cache (chapter নাম+count) prefs থেকে আগেই:
     // relogin-এর পর subject count যেন local cache-এর
@@ -5032,6 +5037,90 @@ class _SubjectScreenState extends State<SubjectScreen> {
           settings: const RouteSettings(name: 'formula-home'),
           builder: (_) => FormulaHomeScreen(presetClassNo: classNo),
         ));
+        return;
+      }
+      // cw (akter): বইয়ের তাক থেকে সরাসরি বইয়ে ঢুকলে সব
+      // option — Practice, প্রশ্ন বানানো, Self Test, সূত্র
+      // (Chemistry-তে পর্যায় সারণীও)। Home mode-card entry
+      // আগের মতোই mode-specific (উপরে selfTest/formula,
+      // makeMode নিচে)। একই screen/engine, copy নয়।
+      if ((widget.shelfMode == null ||
+              widget.shelfMode == ShelfMode.browse) &&
+          !makeMode &&
+          !readMode &&
+          widget.targetSetId == null) {
+        final bool isChem = sub.contains('রসায়ন') ||
+            sub.toLowerCase().contains('chemistry');
+        await showModalBottomSheet<void>(
+          context: context,
+          showDragHandle: true,
+          builder: (BuildContext sheetContext) {
+            Widget option(IconData icon, String label, Widget page) =>
+                ListTile(
+                  leading: Icon(icon, color: kPrimary),
+                  title: Text(label,
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    Navigator.of(context).push(
+                        MaterialPageRoute<void>(builder: (_) => page));
+                  },
+                );
+            return SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(sub,
+                          style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w900,
+                              color: kInk)),
+                    ),
+                  ),
+                  option(
+                      Icons.menu_book,
+                      tr('প্র্যাকটিস', 'Practice'),
+                      ChapterShelfScreen(
+                          classNo: classNo,
+                          division: division,
+                          subject: sub)),
+                  option(
+                      Icons.edit_note,
+                      tr('প্রশ্ন বানানো', 'Make questions'),
+                      ChapterShelfScreen(
+                          classNo: classNo,
+                          division: division,
+                          subject: sub,
+                          makeMode: true)),
+                  option(
+                      Icons.timer,
+                      'Self Test',
+                      SelfTestSetupScreen(
+                        presetClassNo: classNo,
+                        presetDivision: division,
+                        presetSubject: sub,
+                        presetEnglishVersion: _englishVersion,
+                      )),
+                  option(
+                      Icons.functions,
+                      tr('সূত্র', 'Formulas'),
+                      FormulaHomeScreen(
+                          presetClassNo: classNo, presetSubject: sub)),
+                  if (isChem)
+                    option(Icons.grid_view,
+                        tr('পর্যায় সারণী', 'Periodic Table'),
+                        const PeriodicTableScreen()),
+                  const SizedBox(height: 8),
+                ],
+              ),
+            );
+          },
+        );
         return;
       }
       // বিষয় খুললেই অধ্যায়ের তালিকা — পুরো বিষয় download
@@ -7596,7 +7685,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 
   String _boardName(String b) => _classNo == 13
-      ? b
+      ? cleanBoardName(b)
       : b == 'আলিম'
           ? tr('মাদ্রাসা বোর্ড (আলিম)', 'Madrasa Board (Alim)')
           : boardTitle(b);
@@ -8129,6 +8218,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Question list');
     return ValueListenableBuilder<int>(
       valueListenable: Store.instance.dataVersion,
       builder: (BuildContext context, int _, Widget? child) {
@@ -11904,6 +11994,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Practice');
     return Scaffold(
       appBar: AppBar(
         leading: exameliaBackButton(context),
@@ -13911,6 +14002,39 @@ class SettingsScreen extends StatelessWidget {
                 () => const _SettingsCategoryScreen(
                   title: 'About',
                   children: _aboutSettings,
+                ),
+              ),
+              Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: kAmberSoft,
+                    child: Icon(Icons.speed, color: kAmber),
+                  ),
+                  title: const Text('Speed report',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(tr(
+                      'কোন screen কতটা আটকায় মেপে copy করো',
+                      'Copy measured jank per screen')),
+                  trailing: Icon(Icons.copy, color: kMuted),
+                  onTap: () async {
+                    final String report =
+                        await SpeedMeter.instance.report();
+                    await Clipboard.setData(ClipboardData(text: report));
+                    if (!context.mounted) return;
+                    showDialog<void>(
+                      context: context,
+                      builder: (BuildContext c) => AlertDialog(
+                        title: const Text('Speed report copied ✓'),
+                        content: SingleChildScrollView(
+                            child: SelectableText(report)),
+                        actions: <Widget>[
+                          TextButton(
+                              onPressed: () => Navigator.of(c).pop(),
+                              child: const Text('OK')),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ],
@@ -25126,6 +25250,7 @@ class ExameliaNavObserver extends NavigatorObserver {
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    SpeedMeter.instance.mark(route.settings.name ?? 'pushed-screen');
     _stack.add(route);
     _save();
   }
@@ -25222,8 +25347,9 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
 }
 
 class FormulaHomeScreen extends StatefulWidget {
-  const FormulaHomeScreen({super.key, this.presetClassNo});
+  const FormulaHomeScreen({super.key, this.presetClassNo, this.presetSubject});
   final int? presetClassNo;
+  final String? presetSubject;
   @override
   State<FormulaHomeScreen> createState() => _FormulaHomeScreenState();
 }
@@ -25324,6 +25450,13 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   void initState() {
     super.initState();
     _load();
+    // cw: তাকের বই থেকে সূত্র বাছলে সরাসরি ওই বইয়ের সূত্র।
+    final String? preset = widget.presetSubject;
+    if (preset != null && preset.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_openSubject(preset));
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -25661,8 +25794,14 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     }
   }
 
+  bool _pushingPack = false;
   void _open(String subject, String json) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
+    // cw: এক tap-এ দুইবার push নয় — pack খোলা থাকলে আবার
+    // subject menu/pack নিজে থেকে আসবে না।
+    if (_pushingPack) return;
+    _pushingPack = true;
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(
         settings:
             RouteSettings(name: 'formula-pack', arguments: <String, dynamic>{
           'classNo': _packClassNo,
@@ -25673,7 +25812,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
             classNo: _classNo,
             subject: subject,
             json: json,
-            shortcutMode: _classNo == 13 && _shortcutMode)));
+            shortcutMode: _classNo == 13 && _shortcutMode)))
+        .whenComplete(() => _pushingPack = false);
   }
 
   Widget _subjectCard(String sub) {
@@ -25715,6 +25855,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Formula home');
     // List আনা না গেলেও সব বিষয় নয় — শুধু সূত্রের বিষয়ই
     // (built-in তালিকা), বাংলা ১ম পত্র কখনো নয়।
     final List<int> visibleClasses = _visibleClasses;
@@ -25748,6 +25889,10 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
               children: <Widget>[
+                // cw (akter): তাক/class থেকে সরাসরি এলে extra
+                // menu (All formulas header, version, class chip)
+                // নিজে থেকে আসবে না — সরাসরি বিষয় → অধ্যায়।
+                if (widget.presetClassNo == null) ...<Widget>[
                 // সুন্দর header ব্যানার
                 Container(
                   padding: const EdgeInsets.all(18),
@@ -25812,6 +25957,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                   }),
                 ),
                 const SizedBox(height: 14),
+                ],
                 if (_classNo == 13) ...<Widget>[
                   SegmentedButton<bool>(
                     segments: <ButtonSegment<bool>>[
@@ -25885,6 +26031,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                     ),
                   )
                 else ...<Widget>[
+                  if (widget.presetClassNo == null)
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -26291,6 +26438,7 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
 
   @override
   void initState() {
+    SpeedMeter.instance.mark('Formula pack');
     super.initState();
     AuthController.instance.ensureAuthorRoleRefresh();
     _formulaPackVersion.addListener(_onPackChanged);
@@ -26859,6 +27007,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
 
   @override
   void initState() {
+    SpeedMeter.instance.mark('Formula chapter');
     super.initState();
     _formulaPackVersion.addListener(_onPackChanged);
     // Role দেরিতে load হলে Edit/Delete/Recycle Bin তিনটাই
