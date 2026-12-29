@@ -14,6 +14,7 @@ import 'i18n.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
 import 'screens.dart';
+import 'speed_meter.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'web_update_stub.dart'
@@ -21,6 +22,7 @@ import 'web_update_stub.dart'
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SpeedMeter.instance.start();
   ErrorWidget.builder = (FlutterErrorDetails details) => Material(
         child: Center(
             child: Text(tr('একটু সমস্যা হয়েছে, app আবার খোলো।',
@@ -563,7 +565,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         return;
       }
       final int tab = (m['tab'] as num?)?.toInt() ?? 0;
-      if (tab < 0 || tab > 4 || !mounted) return;
+      if (tab < 0 || tab > 5 || !mounted) return;
       setState(() {
         _tab = tab;
         _visitedTabs
@@ -638,6 +640,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (_tabHistory.length > 30) _tabHistory.removeAt(0);
     }
     _lastHomeBackAt = null;
+    SpeedMeter.instance.mark(
+        const <String>['Home','Bookshelf','Board','Make','Saved','Settings'][i]);
     setState(() {
       _tab = i;
       _visitedTabs.add(i);
@@ -697,15 +701,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final bool wide = MediaQuery.of(context).size.width >= 900;
     final List<String> labels = <String>[
       tr('হোম', 'Home'),
-      tr('সেট বানাও', 'Make set'),
-      tr('প্র্যাকটিস', 'Practice'),
-      tr('সেভ করা', 'Saved'),
+      tr('বইয়ের তাক', 'Bookshelf'),
+      tr('বোর্ড প্রশ্ন', 'Board'),
+      tr('প্রশ্ন বানানো', 'Make'),
+      tr('সংরক্ষিত', 'Saved'),
       'Settings',
     ];
     const List<IconData> icons = <IconData>[
       Icons.home,
-      Icons.playlist_add_check,
-      Icons.school,
+      Icons.auto_stories,
+      Icons.assignment_rounded,
+      Icons.edit_note_rounded,
       Icons.folder_special,
       Icons.settings,
     ];
@@ -784,26 +790,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             // author দেখবে (JSON import/file storage-এর জন্য),
             // সাধারণ user কখনো নয়। Drawer-এও একই tile আছে।
             managementButton(context),
-            if (wide)
-              ...List<Widget>.generate(
-                labels.length,
-                (int i) => TextButton.icon(
-                  onPressed: () => _selectTab(i),
-                  icon: Icon(
-                    icons[i],
-                    size: 18,
-                    color: _tab == i ? kPrimary : kMuted,
-                  ),
-                  label: Text(
-                    labels[i],
-                    style: TextStyle(
-                      color: _tab == i ? kPrimary : kMuted,
-                      fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-              ),
             IconButton(
               tooltip: tr('প্রশ্ন খুঁজো', 'Search questions'),
               icon: const Icon(Icons.search),
@@ -817,62 +803,187 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ),
         // Lazy tab: খোলা হয়নি এমন tab build হবে না (আগে চারটাই
         // একসাথে build হয়ে Home খুলতে দেরি/hang করত)।
-        body: IndexedStack(
-          index: _tab,
+        body: Row(
           children: <Widget>[
-            HomeTab(),
-            if (_visitedTabs.contains(1)) SetTab() else const SizedBox.shrink(),
-            if (_visitedTabs.contains(2))
-              PracticeTab()
-            else
-              const SizedBox.shrink(),
-            if (_visitedTabs.contains(3))
-              SavedTab()
-            else
-              const SizedBox.shrink(),
-            if (_visitedTabs.contains(4))
-              const SettingsScreen(embedded: true)
-            else
-              const SizedBox.shrink(),
+            // cv (akter): web/wide-এ tab ওপরে নয়, বাঁয়ের
+            // খালি জায়গায় সুন্দর vertical sidebar; mobile
+            // bottom tab আগের মতোই।
+            if (wide)
+              Container(
+                width: 216,
+                // de (akter): hamburger drawer (288) যেন tab sidebar
+                // ঢেকে না ফেলে — tab ভেতরের দিকে, drawer-এর পাশে।
+                margin: const EdgeInsets.fromLTRB(300, 12, 0, 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: <Color>[
+                      kPrimary.withValues(alpha: 0.14),
+                      kAmber.withValues(alpha: 0.16),
+                    ],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: kBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    for (int i = 0; i < labels.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Material(
+                          color: _tab == i
+                              ? const Color(0xFFF5A400)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => _selectTab(i),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 13),
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(icons[i],
+                                      size: 22,
+                                      color: _tab == i
+                                          ? const Color(0xFF1F1A14)
+                                          : kPrimary),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(labels[i],
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: _tab == i
+                                                ? const Color(0xFF1F1A14)
+                                                : kInk)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: IndexedStack(
+                index: _tab,
+                children: <Widget>[
+                  const HomeTab(),
+                  if (_visitedTabs.contains(1))
+                    const BookshelfScreen(embedded: true)
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(2))
+                    const BoardQuestionTab()
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(3))
+                    const SetTab()
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(4))
+                    const SavedTab()
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(5))
+                    const SettingsScreen(embedded: true)
+                  else
+                    const SizedBox.shrink(),
+                ],
+              ),
+            ),
           ],
         ),
         bottomNavigationBar: wide
             ? null
-            : NavigationBar(
-                selectedIndex: _tab,
-                backgroundColor: kSurface,
-                indicatorColor: kAmberSoft,
-                onDestinationSelected: _selectTab,
-                destinations: <NavigationDestination>[
-                  NavigationDestination(
-                    icon: const Icon(Icons.home_outlined),
-                    selectedIcon: Icon(Icons.home, color: kPrimary),
-                    label: tr('হোম', 'Home'),
+            : SafeArea(
+                top: false,
+                child: Container(
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: kSurface,
+                    border: Border(top: BorderSide(color: kBorder)),
                   ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.playlist_add_outlined),
-                    selectedIcon: Icon(
-                      Icons.playlist_add_check,
-                      color: kPrimary,
-                    ),
-                    label: tr('সেট বানাও', 'Make set'),
+                  child: Row(
+                    children: <Widget>[
+                      for (int i = 0; i < 6; i++)
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => _selectTab(i),
+                            child: i == 3
+                                ? Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: <Widget>[
+                                      Transform.translate(
+                                        offset: const Offset(0, -14),
+                                        child: Container(
+                                          width: 56,
+                                          height: 56,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF5A400),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                                color: kSurface, width: 4),
+                                            boxShadow: const <BoxShadow>[
+                                              BoxShadow(
+                                                  color: Color(0x40000000),
+                                                  blurRadius: 10,
+                                                  offset: Offset(0, 4)),
+                                            ],
+                                          ),
+                                          child: const Icon(
+                                              Icons.edit_note_rounded,
+                                              color: Color(0xFF1F1A14),
+                                              size: 28),
+                                        ),
+                                      ),
+                                      Transform.translate(
+                                        offset: const Offset(0, -12),
+                                        child: Text(labels[i],
+                                            maxLines: 1,
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w900,
+                                                color: _tab == i
+                                                    ? kPrimary
+                                                    : kMuted)),
+                                      ),
+                                    ],
+                                  )
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: <Widget>[
+                                      Icon(icons[i],
+                                          size: 24,
+                                          color: _tab == i ? kPrimary : kMuted),
+                                      const SizedBox(height: 3),
+                                      Text(labels[i],
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: _tab == i
+                                                  ? FontWeight.w900
+                                                  : FontWeight.w600,
+                                              color: _tab == i
+                                                  ? kPrimary
+                                                  : kMuted)),
+                                    ],
+                                  ),
+                          ),
+                        ),
+                    ],
                   ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.school_outlined),
-                    selectedIcon: Icon(Icons.school, color: kPrimary),
-                    label: tr('প্র্যাকটিস', 'Practice'),
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.folder_outlined),
-                    selectedIcon: Icon(Icons.folder_special, color: kPrimary),
-                    label: tr('সেভ করা', 'Saved'),
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.settings_outlined),
-                    selectedIcon: Icon(Icons.settings, color: kPrimary),
-                    label: 'Settings',
-                  ),
-                ],
+                ),
               ),
       ),
     );

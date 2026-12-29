@@ -12,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'auth_service.dart';
 import 'i18n.dart';
 import 'legal_screens.dart';
-import 'screens.dart' show SettingsScreen, exameliaTab;
+import 'screens.dart' show exameliaTab;
 import 'store.dart';
 import 'theme.dart';
 
@@ -1281,7 +1281,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         controller: _code,
         focusNode: _codeFocus,
         label: tr('Code', 'Code'),
-        hint: tr('৬ সংখ্যার code', '6-digit code'),
+        hint: tr('৮ সংখ্যার code', '8-digit code'),
         icon: Icons.key_outlined,
         keyboardType: TextInputType.number,
         autofillHints: const <String>[AutofillHints.oneTimeCode],
@@ -1415,7 +1415,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     final String subtitle = _success
         ? tr('স্বাগতম Examelia-তে', 'Welcome to Examelia')
         : (_step == 1
-            ? tr('৬ সংখ্যার code পাঠানো হয়েছে:\n${_email.text.trim()}',
+            ? tr('৮ সংখ্যার code পাঠানো হয়েছে:\n${_email.text.trim()}',
                 'We sent a code to:\n${_email.text.trim()}')
             : (_step == 2
                 ? _email.text.trim()
@@ -1698,7 +1698,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           controller: _code,
           focusNode: _codeFocus,
           label: tr('Code', 'Code'),
-          hint: tr('৬ সংখ্যার code', '6-digit code'),
+          hint: tr('৮ সংখ্যার code', '8-digit code'),
           icon: Icons.key_outlined,
           keyboardType: TextInputType.number,
           autofillHints: const <String>[AutofillHints.oneTimeCode],
@@ -2052,7 +2052,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final AuthController auth = AuthController.instance;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('আমার Profile', 'My Profile'))),
+      appBar: AppBar(title: Text(tr('আমার Profile', 'My Profile')), actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(18),
         children: <Widget>[
@@ -2157,7 +2157,7 @@ class ProgressScreen extends StatelessWidget {
 
     return Scaffold(
       appBar:
-          AppBar(title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress'))),
+          AppBar(title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress')), actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2212,7 +2212,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
     final List<String> chapters = Store.instance.downloadedChapterKeys.toList()
       ..sort();
     return Scaffold(
-      appBar: AppBar(title: const Text('Offline download')),
+      appBar: AppBar(title: const Text('Offline download'), actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2369,8 +2369,86 @@ Future<void> showLogoutDialog(BuildContext context) async {
   password.dispose();
 }
 
+/// About পরিচিতি (akter, 2026-12-25): hamburger About tap-এ
+/// Settings-এ না গিয়ে ছোট রঙিন popup card — app পরিচিতি,
+/// developer mail, version/marker।
+Future<void> showAboutIntroDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (BuildContext c) => Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Container(
+            color: kPrimary,
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(Icons.school_rounded, color: kOnPrimary, size: 34),
+                const SizedBox(height: 8),
+                Text('Examelia',
+                    style: TextStyle(
+                        color: kOnPrimary,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900)),
+                Text(tr('প্রশ্ন বানানোর সহজ সঙ্গী', 'Your question-making companion'),
+                    style: TextStyle(
+                        color: kOnPrimary.withValues(alpha: 0.88),
+                        fontSize: 13)),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  tr(
+                      'Examelia শিক্ষকদের জন্য প্রশ্ন বানানোর app — Class 1 থেকে Admission পর্যন্ত MCQ, সৃজনশীল ও সংক্ষিপ্ত প্রশ্ন, সূত্র, OMR sheet আর পরীক্ষা এক জায়গায়।',
+                      'Examelia is a question-making app for tutors — MCQ, creative and short questions, formulas, OMR sheets and exams from Class 1 to Admission, all in one place.'),
+                  style: const TextStyle(fontSize: 14, height: 1.45),
+                ),
+                const SizedBox(height: 14),
+                Row(children: <Widget>[
+                  Icon(Icons.mail_outline, size: 18, color: kPrimary),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                      child: Text('rajonayed@gmail.com',
+                          style: TextStyle(fontWeight: FontWeight.w700))),
+                ]),
+                const SizedBox(height: 6),
+                Row(children: <Widget>[
+                  Icon(Icons.info_outline, size: 18, color: kPrimary),
+                  const SizedBox(width: 8),
+                  const Text(kBuildMarker),
+                ]),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(c).pop(),
+                child: Text(tr('বন্ধ করো', 'Close')),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// Drawer-এর ভিতরের অংশ (main.dart থেকে ব্যবহার হয়)।
-Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
+Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
+    [VoidCallback? checkUpdate]) {
   final AuthController auth = AuthController.instance;
   auth.ensureAuthorRoleRefresh();
   final UserProfile? p = auth.profile;
@@ -2482,16 +2560,31 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor) {
           ),
           // কোন build চলছে চোখে দেখা যাবে — web-এ পুরনো build
           // আটকে আছে কিনা বোঝার জন্য (akter, ২০২৬-১২-২১)।
+          // Check for update (akter, 2026-12-25): automatic
+          // popup না এলে hamburger থেকে জোর করে check।
+          ListTile(
+            leading: const Icon(Icons.system_update_rounded),
+            title: Text(tr('আপডেট check করো', 'Check for update')),
+            subtitle: Text(tr('নতুন version আছে কিনা দেখো',
+                'See if a new version is available')),
+            onTap: () {
+              Navigator.of(context).pop();
+              checkUpdate?.call();
+            },
+          ),
           const ListTile(
             leading: Icon(Icons.info_outline),
-            title: Text('Build ${const int.fromEnvironment('EXAMELIA_BUILD')}'),
+            title: Text('Build ${const int.fromEnvironment('EXAMELIA_BUILD')} · $kBuildMarker'),
             subtitle: Text('Examelia'),
           ),
           ListTile(
             leading: const Icon(Icons.info_outline),
             title: const Text('About'),
-            subtitle: const Text('Developer · asjonayedhasan@gmail.com'),
-            onTap: () => go(const SettingsScreen()),
+            subtitle: const Text('Developer · rajonayed@gmail.com'),
+            onTap: () {
+              Navigator.of(context).pop();
+              showAboutIntroDialog(context);
+            },
           ),
           ListTile(
             leading: const Icon(Icons.logout),
