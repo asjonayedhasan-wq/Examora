@@ -4122,7 +4122,7 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
         final RenderRepaintBoundary boundary = _pageKey.currentContext!
             .findRenderObject()! as RenderRepaintBoundary;
         Uint8List? png;
-        for (final double ratio in <double>[1.6, 1.2, 1.0]) {
+        for (final double ratio in <double>[1.25, 1.0, 0.85]) {
           try {
             final ui.Image image = await boundary
                 .toImage(pixelRatio: ratio)
@@ -4142,6 +4142,9 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
         }
         if (png == null) throw StateError('capture-failed');
         final Uint8List pngBytes = png;
+        // dt: প্রতি পৃষ্ঠার পর yield — বড় সূত্র PDF-এ শেষের
+        // দিকে Page Unresponsive/fail হতো (akter)।
+        await Future<void>.delayed(const Duration(milliseconds: 16));
         doc.addPage(pw.Page(
           pageFormat: PdfPageFormat.a4,
           margin: pw.EdgeInsets.zero,
@@ -4151,7 +4154,9 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
               fit: pw.BoxFit.contain),
         ));
       }
-      final Uint8List bytes = await doc.save();
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+      final Uint8List bytes =
+          await doc.save().timeout(const Duration(seconds: 120));
       if (!mounted) return;
       await savePdfBytes(context, bytes: bytes, filename: widget.filename);
     } catch (_) {

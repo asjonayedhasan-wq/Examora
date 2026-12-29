@@ -2615,90 +2615,46 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
     return out;
   }
 
-  Future<int> _probe(String subject, String board, String year) async {
-    final QuestionPageResult r =
-        await AuthController.instance.fetchQuestionPage(
-      classNo: _classNo,
-      division: '',
-      subject: subject,
-      chapter: '',
-      sources: const <String>{'board'},
-      type: '',
-      boards: board.isEmpty ? const <String>{} : <String>{board},
-      year: year,
-      search: '',
-      page: 1,
-      limit: 1,
-    );
-    return r.total;
-  }
+  // ds (akter): board/সাল সঙ্গে সঙ্গে — count এক query-তে
+  // পেছনে আসে। আগে 24টা probe-এ ১.৫ মিনিট আটকে fail হতো।
+  Map<(String, String), int> _counts = const {};
 
   Future<void> _pickSubject(String subject) async {
     final int seq = ++_seq;
     setState(() {
       _subject = subject;
       _board = null;
+      _counts = const {};
       _boardCounts = <String, int>{};
       _yearCounts = <String, int>{};
       _loadingBoards = true;
       _error = '';
     });
-    try {
-      final List<int> counts = await Future.wait<int>(
-          boards.map((String b) => _probe(subject, b, '')));
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _boardCounts = <String, int>{
-          for (int i = 0; i < boards.length; i++)
-            if (counts[i] > 0) boards[i]: counts[i],
-        };
-        _loadingBoards = false;
+    final Map<(String, String), int> counts =
+        await AuthController.instance.fetchBoardCounts(_classNo, subject);
+    if (!mounted || seq != _seq) return;
+    setState(() {
+      _counts = counts;
+      _boardCounts = <String, int>{};
+      counts.forEach(((String, String) k, int n) {
+        _boardCounts[k.$1] = (_boardCounts[k.$1] ?? 0) + n;
       });
-    } catch (_) {
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _loadingBoards = false;
-        _error = tr(
-            'বোর্ডের তালিকা আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
-            'Could not load boards — check internet and retry');
-      });
-    }
+      _loadingBoards = false;
+    });
   }
 
-  Future<void> _pickBoard(String board) async {
-    final String? subject = _subject;
-    if (subject == null) return;
-    final int seq = ++_seq;
+  void _pickBoard(String board) {
     setState(() {
       _board = board;
       _yearCounts = <String, int>{};
-      _loadingYears = true;
+      _counts.forEach(((String, String) k, int n) {
+        if (k.$1 == board && k.$2.isNotEmpty) {
+          _yearCounts[k.$2] = (_yearCounts[k.$2] ?? 0) + n;
+        }
+      });
+      _loadingYears = false;
       _error = '';
     });
-    // cu: Class 8 JSC 2018 পর্যন্তই; বাকিদের 2015–2026 —
-    // অপ্রয়োজনীয় সালের probe query নয়।
-    final List<String> years = _classNo == 8
-        ? <String>[for (int y = 2018; y >= 2014; y--) '$y']
-        : <String>[for (int y = 2026; y >= 2015; y--) '$y'];
-    try {
-      final List<int> counts = await Future.wait<int>(
-          years.map((String y) => _probe(subject, board, y)));
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _yearCounts = <String, int>{
-          for (int i = 0; i < years.length; i++)
-            if (counts[i] > 0) years[i]: counts[i],
-        };
-        _loadingYears = false;
-      });
-    } catch (_) {
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _loadingYears = false;
-        _error = tr('সালের তালিকা আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
-            'Could not load years — check internet and retry');
-      });
-    }
   }
 
   void _openPaper(String year) {
@@ -2837,43 +2793,51 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                   if (_subject != null)
                     _step(
                       tr('৩. বোর্ড বেছে নাও', '3. Choose board'),
-                      _loadingBoards
-                          ? const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                              child: LinearProgressIndicator())
-                          : _boardCounts.isEmpty
-                              ? Text(
-                                  tr('এই বিষয়ে বোর্ড প্রশ্ন এখনো নেই',
-                                      'No board questions for this subject yet'),
-                                  style: TextStyle(color: kMuted))
-                              : _chips<String>(
-                                  items: _boardCounts.keys.toList(),
-                                  selected: _board,
-                                  label: (String b) =>
-                                      '$b ${tr('বোর্ড', 'Board')} · ${numStr(_boardCounts[b] ?? 0)}',
-                                  onTap: _pickBoard,
-                                ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          if (_loadingBoards)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 8),
+                              child: LinearProgressIndicator(),
+                            ),
+                          _chips<String>(
+                            items: _boardCounts.isEmpty
+                                ? boards
+                                : boards
+                                    .where((String b) =>
+                                        (_boardCounts[b] ?? 0) > 0)
+                                    .toList(),
+                            selected: _board,
+                            label: (String b) => _boardCounts[b] == null
+                                ? '$b ${tr('বোর্ড', 'Board')}'
+                                : '$b ${tr('বোর্ড', 'Board')} · ${numStr(_boardCounts[b]!)}',
+                            onTap: _pickBoard,
+                          ),
+                        ],
+                      ),
                     ),
                   if (_board != null)
                     _step(
                       tr('৪. সাল বেছে নাও — পুরো প্রশ্নপত্র খুলবে',
                           '4. Choose year — the full paper opens'),
-                      _loadingYears
-                          ? const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 8),
-                              child: LinearProgressIndicator())
-                          : _yearCounts.isEmpty
-                              ? Text(
-                                  tr('এই বোর্ডের সালভিত্তিক প্রশ্ন এখনো নেই',
-                                      'No year-wise questions for this board yet'),
-                                  style: TextStyle(color: kMuted))
-                              : _chips<String>(
-                                  items: _yearCounts.keys.toList(),
-                                  selected: null,
-                                  label: (String y) =>
-                                      '${numStr(int.parse(y))} · ${numStr(_yearCounts[y] ?? 0)} ${tr('প্রশ্ন', 'questions')}',
-                                  onTap: _openPaper,
-                                ),
+                      _chips<String>(
+                        items: _yearCounts.isEmpty
+                            ? <String>[
+                                for (int y = _classNo == 8 ? 2018 : 2026;
+                                    y >= (_classNo == 8 ? 2014 : 2015);
+                                    y--)
+                                  '$y'
+                              ]
+                            : (_yearCounts.keys.toList()
+                              ..sort((String a, String b) =>
+                                  b.compareTo(a))),
+                        selected: null,
+                        label: (String y) => _yearCounts[y] == null
+                            ? numStr(int.parse(y))
+                            : '${numStr(int.parse(y))} · ${numStr(_yearCounts[y]!)} ${tr('প্রশ্ন', 'questions')}',
+                        onTap: _openPaper,
+                      ),
                     ),
                   if (_error.isNotEmpty)
                     Text(_error,
@@ -2911,6 +2875,9 @@ class BoardPaperScreen extends StatefulWidget {
 class _BoardPaperScreenState extends State<BoardPaperScreen> {
   List<Question>? _questions;
   String _error = '';
+  // ds: assembled paper-এর label (Q1 (a)…) আর ঘাটতির note।
+  final Map<String, String> _labels = <String, String>{};
+  String _completeness = '';
 
   @override
   void initState() {
@@ -2947,31 +2914,242 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
           all.addAll(r.questions);
         }
       }
-      // Board paper ক্রম: MCQ, সৃজনশীল, সংক্ষিপ্ত; section-এর
-      // ভেতরে database ক্রমই (উদ্দীপক group ভাঙে না)।
-      // cu (akter): প্রশ্নপত্রে সৃজনশীল আগে (~৪ page),
-      // তারপর MCQ (~২ page) — Practice card নয়।
-      int rank(Question q) => switch (q.type) {
-            'cq' => 0,
-            'mcq' => 1,
-            'short' => 2,
-            _ => 3,
-          };
-      final Map<String, int> pos = <String, int>{
-        for (int i = 0; i < all.length; i++) all[i].id: i,
-      };
-      all.sort((Question a, Question b) {
-        final int r = rank(a).compareTo(rank(b));
-        return r != 0 ? r : (pos[a.id] ?? 0).compareTo(pos[b.id] ?? 0);
-      });
+      // ds (akter): test paper-এর ক্রমেই full set — Q1, Q2…
+      // English: pattern slot ক্রম + passage pack থেকে ওই
+      // board+সালের passage full একবার; বাকি বিষয়: CQ→MCQ→
+      // short, ভেতরে id-র স্বাভাবিক ক্রম (extraction serial =
+      // paper serial), উদ্দীপক group একসঙ্গে।
+      final List<Question> assembled = await _assemble(all);
       if (!mounted) return;
-      setState(() => _questions = all);
+      setState(() => _questions = assembled);
+      return;
+
     } catch (_) {
       if (!mounted) return;
       setState(() => _error = tr(
           'প্রশ্নপত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
           'Could not load the paper — check internet and retry'));
     }
+  }
+
+
+  int _naturalId(String a, String b) {
+    final RegExp re = RegExp(r'\d+|\D+');
+    final List<String> pa =
+        re.allMatches(a).map((RegExpMatch m) => m.group(0)!).toList();
+    final List<String> pb =
+        re.allMatches(b).map((RegExpMatch m) => m.group(0)!).toList();
+    for (int i = 0; i < pa.length && i < pb.length; i++) {
+      final int? na = int.tryParse(pa[i]);
+      final int? nb = int.tryParse(pb[i]);
+      final int c =
+          (na != null && nb != null) ? na.compareTo(nb) : pa[i].compareTo(pb[i]);
+      if (c != 0) return c;
+    }
+    return pa.length.compareTo(pb.length);
+  }
+
+  Question _heading(String id, String text) => Question(
+        id: id,
+        classNo: widget.classNo,
+        division: '',
+        subject: widget.subject,
+        chapter: '',
+        source: 'board',
+        type: 'heading',
+        stem: text,
+        options: const <String>[],
+        board: widget.board,
+        year: widget.year,
+      );
+
+  Future<List<Question>> _assemble(List<Question> all) async {
+    // Duplicate id/stem বাদ (একই প্রশ্ন দুইবার নয়)।
+    final Set<String> seen = <String>{};
+    final List<Question> uniq = <Question>[
+      for (final Question q in all)
+        if (seen.add('${q.id}|${q.stem.trim()}')) q,
+    ];
+    final List<EnglishPatternSlot> slots =
+        englishPatternSlots(widget.classNo, widget.subject);
+    if (slots.isEmpty) {
+      int rank(Question q) => switch (q.type) {
+            'cq' => 0,
+            'mcq' => 1,
+            'short' => 2,
+            _ => 3,
+          };
+      uniq.sort((Question a, Question b) {
+        final int r = rank(a).compareTo(rank(b));
+        return r != 0 ? r : _naturalId(a.id, b.id);
+      });
+      // উদ্দীপক একবার: group-এর প্রথমটায় heading+উদ্দীপক+
+      // প্রশ্ন, বাকিগুলোয় শুধু নিজের প্রশ্ন।
+      final List<Question> grouped = <Question>[];
+      int mcqNo = 0;
+      final Map<String, int> mcqNumbers = <String, int>{};
+      for (final Question q in uniq) {
+        if (q.type == 'mcq') mcqNumbers[q.id] = ++mcqNo;
+      }
+      for (final Object item in groupStimulusItems(uniq)) {
+        if (item is StimulusMcqGroup) {
+          final List<int> nums = <int>[
+            for (final Question q in item.questions) mcqNumbers[q.id] ?? 0
+          ];
+          for (int i = 0; i < item.questions.length; i++) {
+            grouped.add(item.questions[i].copyWith(
+                stem: i == 0
+                    ? '${stimulusHeading(nums)}\n${item.stimulus}\n${item.questionTexts[i]}'
+                    : item.questionTexts[i]));
+          }
+        } else {
+          grouped.add(item as Question);
+        }
+      }
+      final int cq = grouped.where((Question q) => q.type == 'cq').length;
+      final int mcq = grouped.where((Question q) => q.type == 'mcq').length;
+      final int sh = grouped.where((Question q) => q.type == 'short').length;
+      _completeness = tr(
+          'সৃজনশীল ${numStr(cq)}টি · MCQ ${numStr(mcq)}টি'
+              '${sh > 0 ? ' · সংক্ষিপ্ত ${numStr(sh)}টি' : ''} — paper-এর ক্রমে',
+          'CQ $cq · MCQ $mcq${sh > 0 ? ' · Short $sh' : ''} — in paper order');
+      return grouped;
+    }
+    return _assembleEnglish(uniq, slots);
+  }
+
+  Future<List<Map<dynamic, dynamic>>> _boardPassages() async {
+    try {
+      final String path = passagePackPath(widget.classNo, widget.subject);
+      final String dest = 'passage_${path.replaceAll('/', '_')}';
+      String? json;
+      try {
+        json = await AuthController.instance
+            .readDownloadedPackFile(dest)
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      if (json == null || json.isEmpty) {
+        final http.Response r = await http.get(
+          Uri.parse('$kSupabaseUrl/storage/v1/object/public/'
+              'examelia-formulas/$path?v=${DateTime.now().millisecondsSinceEpoch}'),
+          headers: <String, String>{'apikey': kSupabaseAnonKey},
+        ).timeout(const Duration(seconds: 20));
+        if (r.statusCode != 200 || r.body.isEmpty) return const [];
+        json = r.body;
+      }
+      try {
+        return await compute(parsePassagesJson, json);
+      } catch (_) {
+        return parsePassagesJson(json);
+      }
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  bool _isBoardYear(Map<dynamic, dynamic> q) =>
+      canonicalBoard(_pStr(q, <String>['board'])) ==
+          canonicalBoard(widget.board) &&
+      _pStr(q, <String>['year']) == widget.year;
+
+  Future<List<Question>> _assembleEnglish(
+      List<Question> db, List<EnglishPatternSlot> slots) async {
+    final List<Map<dynamic, dynamic>> passages =
+        slots.any((EnglishPatternSlot s) => s.passageKind.isNotEmpty)
+            ? await _boardPassages()
+            : const [];
+    final List<Question> out = <Question>[];
+    final Set<String> usedDb = <String>{};
+    final List<String> missing = <String>[];
+    String lastSection = '';
+    final Set<String> passageDone = <String>{};
+    for (final EnglishPatternSlot slot in slots) {
+      if (slot.section != lastSection) {
+        lastSection = slot.section;
+        out.add(_heading('board-section-${slot.q}', slot.section));
+      }
+      out.add(_heading('board-slot-${slot.q}-${slot.label}',
+          '${slot.q}. ${slot.instruction}    ${slot.marksText}'));
+      List<Question> items = <Question>[];
+      if (slot.passageKind.isNotEmpty && passages.isNotEmpty) {
+        // ওই board+সালের প্রশ্ন যে passage-এ সবচেয়ে বেশি,
+        // সেটাই এই set-এর passage — full text একবার।
+        Map<dynamic, dynamic>? best;
+        int bestN = 0;
+        for (final Map<dynamic, dynamic> pg in passages) {
+          final int n = passageQuestionsOf(pg)
+              .where((Map<dynamic, dynamic> q) =>
+                  _isBoardYear(q) &&
+                  _pStr(q, <String>['section', 'questionNo'])
+                          .toUpperCase()
+                          .replaceAll(RegExp(r'[\s.]'), '') ==
+                      slot.passageSection)
+              .length;
+          if (n > bestN) {
+            bestN = n;
+            best = pg;
+          }
+        }
+        if (best != null && bestN > 0) {
+          final Map<dynamic, dynamic> pg = best;
+          final String text =
+              _pStr(pg, <String>['passage', 'text', 'content']);
+          if (passageDone.add(slot.passageKind) && text.isNotEmpty) {
+            out.add(_passageBlockQuestion(pg, widget.classNo, widget.subject));
+          }
+          final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(pg)
+              .where((Map<dynamic, dynamic> q) =>
+                  _isBoardYear(q) &&
+                  _pStr(q, <String>['section', 'questionNo'])
+                          .toUpperCase()
+                          .replaceAll(RegExp(r'[\s.]'), '') ==
+                      slot.passageSection)
+              .toList();
+          for (int i = 0; i < qs.length; i++) {
+            items.add(_passageQuestion(
+                qs[i], pg, widget.classNo, widget.subject, text, i));
+          }
+        }
+      }
+      if (items.isEmpty) {
+        items = db
+            .where((Question q) =>
+                !usedDb.contains(q.id) &&
+                englishPatternSlotFor(
+                        classNo: widget.classNo,
+                        subject: widget.subject,
+                        chapter: q.chapter,
+                        stem: q.stem)
+                    ?.key ==
+                    slot.key)
+            .toList()
+          ..sort((Question a, Question b) => _naturalId(a.id, b.id));
+      }
+      if (items.length > slot.count) items = items.sublist(0, slot.count);
+      for (final Question q in items) {
+        usedDb.add(q.id);
+      }
+      if (items.isEmpty) {
+        missing.add(slot.q);
+        out.add(_heading('board-missing-${slot.q}',
+            tr('এই প্রশ্নটি এখনো যোগ হয়নি', 'This question is not added yet')));
+        continue;
+      }
+      if (items.length < slot.count) {
+        missing.add('${slot.q} (${items.length}/${slot.count})');
+      }
+      for (int i = 0; i < items.length; i++) {
+        _labels[items[i].id] =
+            slot.count > 1 ? slot.subLabel(i) : slot.q;
+        out.add(items[i]);
+      }
+    }
+    _completeness = missing.isEmpty
+        ? tr('পুরো set — Q1 থেকে শেষ পর্যন্ত ক্রমে',
+            'Full set — in order from Q1 to the end')
+        : tr('ঘাটতি: ${missing.join(', ')} — বাকি সব ক্রমে আছে',
+            'Missing: ${missing.join(', ')} — the rest is in order');
+    return out;
   }
 
   @override
@@ -3093,33 +3271,29 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   /// Page ধরে lazy build (আগে সব card একসঙ্গে বানাত —
   /// scroll আটকে যেত)।
   Widget _paperPages(List<Question> qs, String title) {
-    // page ভাগ: CQ ৩টা/page, MCQ ১৫টা/page, short ১০টা/page
-    final List<List<(Question, int)>> pages = <List<(Question, int)>>[];
-    List<(Question, int)> page = <(Question, int)>[];
-    String? pageType;
-    int number = 0;
-    String? lastType;
-    int cap(String t) => t == 'cq'
-        ? 3
-        : t == 'mcq'
-            ? 15
-            : 10;
+    final List<List<(Question, String)>> pages =
+        <List<(Question, String)>>[];
+    List<(Question, String)> page = <(Question, String)>[];
+    int cqNo = 0, mcqNo = 0, shortNo = 0;
     for (final Question q in qs) {
-      if (q.type != lastType) {
-        lastType = q.type;
-        number = 0;
+      String label = _labels[q.id] ?? '';
+      if (label.isEmpty) {
+        label = switch (q.type) {
+          'cq' => '${numStr(++cqNo)}.',
+          'mcq' => '${numStr(++mcqNo)}.',
+          'short' => '${numStr(++shortNo)}.',
+          _ => '',
+        };
       }
-      number++;
-      if (page.isNotEmpty &&
-          (q.type != pageType || page.length >= cap(q.type))) {
+      final int cap = q.type == 'cq' ? 3 : 14;
+      if (page.length >= cap ||
+          (q.type == 'heading' && page.length > 10)) {
         pages.add(page);
-        page = <(Question, int)>[];
+        page = <(Question, String)>[];
       }
-      pageType = q.type;
-      page.add((q, number));
+      page.add((q, label));
     }
     if (page.isNotEmpty) pages.add(page);
-    // cv: সবার শেষে MCQ উত্তরমালার page (CQ উত্তর নয়)।
     final bool hasMcq = qs.any((Question q) => q.type == 'mcq');
     final int total = pages.length + (hasMcq ? 1 : 0);
     return Center(
@@ -3176,15 +3350,24 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   }
 
   Widget _pageSheet(
-      List<(Question, int)> items, int pi, int total, String title) {
-    final String type = items.first.$1.type;
+      List<(Question, String)> items, int pi, int total, String title) {
+    final bool english = englishPatternSlots(widget.classNo, widget.subject)
+        .isNotEmpty;
+    final String type = items
+        .firstWhere(
+            ((Question, String) e) =>
+                e.$1.type != 'heading' && e.$1.type != 'passage',
+            orElse: () => items.first)
+        .$1
+        .type;
     final String heading = switch (type) {
       'cq' => tr('সৃজনশীল প্রশ্ন', 'Creative Questions'),
       'mcq' => tr('বহুনির্বাচনি প্রশ্ন', 'Multiple Choice Questions'),
       'short' => tr('সংক্ষিপ্ত প্রশ্ন', 'Short Questions'),
       _ => tr('প্রশ্ন', 'Questions'),
     };
-    final bool firstOfSection = items.first.$2 == 1;
+    final bool firstOfSection =
+        !english && items.any(((Question, String) e) => e.$2 == '${numStr(1)}.');
     return Container(
       margin: const EdgeInsets.only(bottom: 22),
       padding: const EdgeInsets.fromLTRB(22, 26, 22, 18),
@@ -3211,6 +3394,15 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                 textAlign: TextAlign.center,
                 style: TextStyle(
                     color: kInk, fontSize: 17, fontWeight: FontWeight.w800)),
+            if (_completeness.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 4),
+              Text(_completeness,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: kMuted,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800)),
+            ],
             const SizedBox(height: 10),
             Divider(color: kInk, thickness: 1.4),
             const SizedBox(height: 6),
@@ -3222,7 +3414,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                     color: kInk, fontSize: 17, fontWeight: FontWeight.w900)),
             const SizedBox(height: 12),
           ],
-          for (final (Question q, int n) in items) _paperQuestion(q, n),
+          for (final (Question q, String n) in items) _paperQuestion(q, n),
           const SizedBox(height: 18),
           Text(
               tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(total)}',
@@ -3234,13 +3426,30 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
     );
   }
 
-  Widget _paperQuestion(Question q, int number) {
+  Widget _paperQuestion(Question q, String label) {
+    if (q.type == 'heading' || q.type == 'passage') {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14, top: 4),
+        child: MathText(q.stem,
+            exactStyle: true,
+            style: TextStyle(
+                color: kInk,
+                fontSize: q.type == 'heading' ? 16 : 15.5,
+                fontWeight:
+                    q.type == 'heading' ? FontWeight.w900 : FontWeight.w500,
+                height: 1.55)),
+      );
+    }
     final List<String> letters = optionLettersForSubject(q.subject);
-    final String marks = q.type == 'cq'
-        ? '10'
-        : q.type == 'mcq'
-            ? '1'
-            : '2';
+    final bool english = englishPatternSlots(widget.classNo, widget.subject)
+        .isNotEmpty;
+    final String marks = english
+        ? ''
+        : q.type == 'cq'
+            ? '10'
+            : q.type == 'mcq'
+                ? '1'
+                : '2';
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
@@ -3249,7 +3458,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text('${numStr(number)}.',
+              Text(label,
                   style: TextStyle(
                       color: kInk,
                       fontSize: 15.5,
@@ -3261,10 +3470,14 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                     exactStyle: true,
                     style: TextStyle(color: kInk, fontSize: 15.5, height: 1.5)),
               ),
-              const SizedBox(width: 8),
-              Text(numStr(int.parse(marks)),
-                  style: TextStyle(
-                      color: kInk, fontSize: 14, fontWeight: FontWeight.w800)),
+              if (marks.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 8),
+                Text(numStr(int.parse(marks)),
+                    style: TextStyle(
+                        color: kInk,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800)),
+              ],
             ],
           ),
           if (q.options.isNotEmpty)
@@ -26442,6 +26655,31 @@ bool _formulaChaptersCached(String json, {bool shortcutMode = false}) =>
     _formulaLastShortcut == shortcutMode &&
     _formulaLastChapters != null;
 
+List<_FormulaChapter> _parseFormulaChaptersTop(
+        (String, bool) args) =>
+    _parseFormulaChapters(args.$1, shortcutMode: args.$2);
+
+/// dt: pack parse main thread-এ নয় — web Page Unresponsive
+/// (akter screenshot) root: বড় JSON decode+filter এক frame-এ।
+/// compute-এ parse, ফল cache-এ; ব্যর্থ হলে sync fallback।
+Future<List<_FormulaChapter>> _formulaChaptersAsync(String json,
+    {bool shortcutMode = false}) async {
+  if (_formulaChaptersCached(json, shortcutMode: shortcutMode)) {
+    return _formulaLastChapters!;
+  }
+  await Future<void>.delayed(Duration.zero);
+  List<_FormulaChapter> out;
+  try {
+    out = await compute(_parseFormulaChaptersTop, (json, shortcutMode));
+  } catch (_) {
+    out = _parseFormulaChapters(json, shortcutMode: shortcutMode);
+  }
+  _formulaLastJson = json;
+  _formulaLastShortcut = shortcutMode;
+  _formulaLastChapters = out;
+  return out;
+}
+
 List<_FormulaChapter> _formulaChapters(String json,
     {bool shortcutMode = false}) {
   if (_formulaChaptersCached(json, shortcutMode: shortcutMode)) {
@@ -27322,13 +27560,14 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   String get _chapterKey =>
       formulaChapterKey(_packClassNo, widget.subject, widget.chapter);
 
-  void _onPackChanged() {
+  Future<void> _onPackChanged() async {
     final String? fresh = _FormulaHomeScreenState
         ._sessionPacks['formula_pack_${_packClassNo}_${widget.subject}'];
     if (!mounted || fresh == null || fresh == _seenPackJson) return;
     _seenPackJson = fresh;
     final List<_FormulaChapter> chapters =
-        _formulaChapters(fresh, shortcutMode: widget.shortcutMode);
+        await _formulaChaptersAsync(fresh, shortcutMode: widget.shortcutMode);
+    if (!mounted) return;
     _FormulaChapter? mine;
     for (final _FormulaChapter ch in chapters) {
       if (_formulaChapterMatches(ch.name, widget.chapter)) mine = ch;
@@ -27863,7 +28102,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
               key: PageStorageKey<String>(
                   'formula-chapter-$classNo-$subject-$chapter'),
               addAutomaticKeepAlives: false,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(80),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(0),
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
               itemCount: 1 + displayItems.length,
               itemBuilder: (BuildContext context, int i) {

@@ -3204,6 +3204,43 @@ class AuthController extends ChangeNotifier {
     return out;
   }
 
+  // ds (akter): Board তালিকা এক query-তে — আগে 12 board +
+  // 12 সাল = 24টা count probe, SSC Islam-এ ১.৫ মিনিট আটকে
+  // fail হতো। RPC না থাকলে (SQL বাকি) খালি map: screen
+  // তখন count ছাড়াই board/সাল সঙ্গে সঙ্গে দেখায়, আটকায় না।
+  static final Map<String, Map<(String, String), int>> _boardCountsCache =
+      <String, Map<(String, String), int>>{};
+
+  Future<Map<(String, String), int>> fetchBoardCounts(
+      int classNo, String subject) async {
+    final String key = '${normalizeClassNo(classNo)}|$subject';
+    final Map<(String, String), int>? hit = _boardCountsCache[key];
+    if (hit != null) return hit;
+    try {
+      if (!await _ensurePackSession()) return const {};
+      final dynamic res = await _db.rpc<dynamic>('examelia_board_counts',
+          params: <String, dynamic>{
+            'p_class': normalizeClassNo(classNo),
+            'p_subjects': _subjectVariants(subject),
+          }).timeout(const Duration(seconds: 12));
+      final Map<(String, String), int> out = <(String, String), int>{};
+      if (res is List<dynamic>) {
+        for (final dynamic r in res) {
+          if (r is! Map) continue;
+          final String b = canonicalBoard('${r['board'] ?? ''}');
+          final String y = '${r['year'] ?? ''}'.trim();
+          final int n = (r['n'] as num?)?.toInt() ?? 0;
+          if (b.isEmpty || n <= 0) continue;
+          out[(b, y)] = (out[(b, y)] ?? 0) + n;
+        }
+      }
+      if (out.isNotEmpty) _boardCountsCache[key] = out;
+      return out;
+    } catch (_) {
+      return const {};
+    }
+  }
+
   Future<QuestionPageResult> fetchQuestionPage({
     required int classNo,
     required String division,

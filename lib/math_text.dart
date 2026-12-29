@@ -3171,23 +3171,32 @@ class _Parser {
       alignment: PlaceholderAlignment.middle,
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          Padding(
+            padding: EdgeInsets.only(top: fontSize * 0.10),
+            child: Text(
             rootChar,
             style: mathStyle.copyWith(
               fontSize: fontSize * 1.08,
               height: 1.0,
             ),
             textScaler: TextScaler.noScaling,
+            ),
           ),
-          Container(
+          // du: vinculum পুরো radicand জুড়ে, ভগ্নাংশের ওপরে
+          // যথেষ্ট ফাঁক — আগে দাগ numerator কেটে যেত, বড়
+          // radicand-এ দাগ ছোট পড়ত। IntrinsicWidth-এ দাগ
+          // সবচেয়ে চওড়া অংশ (numerator) পর্যন্ত যায়।
+          IntrinsicWidth(
+            child: Container(
             decoration: BoxDecoration(
               border: Border(
                 top: BorderSide(width: thickness, color: _barColor),
               ),
             ),
-            padding: const EdgeInsets.fromLTRB(1, 2, 2, 0),
+            padding: EdgeInsets.fromLTRB(
+                fontSize * 0.08, fontSize * 0.20, fontSize * 0.10, 0),
             child: RichText(
               text: TextSpan(
                 style: radicandStyle,
@@ -3197,6 +3206,7 @@ class _Parser {
               ),
               softWrap: false,
               textScaler: TextScaler.noScaling,
+            ),
             ),
           ),
         ],
