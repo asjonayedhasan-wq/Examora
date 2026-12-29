@@ -3225,6 +3225,13 @@ class AuthController extends ChangeNotifier {
     // সঙ্গে দেখানো, বাকি পেজ পেছনে (akter, ২০২৬-১২-২৫)।
     int limit = kQuestionsPerPage,
     bool sessionRetried = false,
+    // dc progressive: পেজের ভেতরে offset (প্রথম ৫টার পর
+    // বাকি ২০টা আলাদা fetch) আর count ছাড়া rows-only
+    // fetch — exact count first paint আটকাবে না, total
+    // পরের (background) fetch-এ আসবে। needTotal=false
+    // হলে ফেরত total = -1 (অজানা)।
+    int? offsetOverride,
+    bool needTotal = true,
   }) async {
     classNo = normalizeClassNo(classNo);
     final int wantPage = page < 1 ? 1 : page;
@@ -3252,7 +3259,7 @@ class AuthController extends ChangeNotifier {
       }
     }
     final String q = search.trim();
-    final int offset = (wantPage - 1) * kQuestionsPerPage;
+    final int offset = offsetOverride ?? (wantPage - 1) * kQuestionsPerPage;
     final Set<String> effectiveTypes = types.isNotEmpty
         ? types
         : (type.isEmpty ? const <String>{} : <String>{type});
@@ -3312,7 +3319,7 @@ class AuthController extends ChangeNotifier {
             total = (row['total_count'] as num?)?.toInt() ?? total;
             out.add(_questionFromRow(row));
           }
-          if (out.isEmpty && wantPage > 1) {
+          if (out.isEmpty && wantPage > 1 && needTotal) {
             // শেষ পেজ পেরিয়ে গেলে মোট জানতে প্রথম পেজের count।
             final QuestionPageResult first = await fetchQuestionPage(
               classNo: classNo,
@@ -3330,6 +3337,10 @@ class AuthController extends ChangeNotifier {
             );
             return QuestionPageResult(
                 questions: out, total: first.total, page: wantPage);
+          }
+          if (total == 0 && out.isNotEmpty && !needTotal) {
+            return QuestionPageResult(
+                questions: out, total: -1, page: wantPage);
           }
           if (total == 0) {
             // RPC 0 মানেই ফাঁকা নয় (chapter খালি থাকলেও):
@@ -3418,8 +3429,8 @@ class AuthController extends ChangeNotifier {
 
     // Count আর rows একসঙ্গে: আগে count শেষ, তারপর rows —
     // দুটো round-trip ধারাবাহিকভাবে অপেক্ষা করাত।
-    final Future<int> totalFuture = (buildQuery(countOnly: true) as Future<int>)
-        .timeout(const Duration(seconds: 10));
+    // dc: needTotal=false (প্রথম chunk) হলে count query-ই
+    // চলে না — rows এলেই first paint, total পরে আসে।
     final Future<List<dynamic>> rowsFuture = _fetchPage(
       () => buildQuery(countOnly: false)
           .order('id')
@@ -3430,10 +3441,18 @@ class AuthController extends ChangeNotifier {
     final int total;
     final List<dynamic> rows;
     try {
-      final List<dynamic> both = await Future.wait<dynamic>(
-          <Future<dynamic>>[totalFuture, rowsFuture]);
-      total = both[0] as int;
-      rows = both[1] as List<dynamic>;
+      if (needTotal) {
+        final Future<int> totalFuture =
+            (buildQuery(countOnly: true) as Future<int>)
+                .timeout(const Duration(seconds: 10));
+        final List<dynamic> both = await Future.wait<dynamic>(
+            <Future<dynamic>>[totalFuture, rowsFuture]);
+        total = both[0] as int;
+        rows = both[1] as List<dynamic>;
+      } else {
+        total = -1;
+        rows = await rowsFuture;
+      }
     } catch (e) {
       if (subChapter.isNotEmpty && isSubChapterColumnMissingError(e)) {
         _subColMissing = true;

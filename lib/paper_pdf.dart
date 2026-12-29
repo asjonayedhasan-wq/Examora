@@ -803,11 +803,14 @@ String paperSourceTag(Question q, PaperFormat f) {
   if (!f.boardTag) return '';
   if (q.classNo == 13) {
     final String name = cleanBoardName(q.board);
+    if (name.toLowerCase() == 'extra') return '';
     return name.isEmpty
         ? ''
         : (q.year.isEmpty ? name : '$name · ${q.year}');
   }
   if (q.board.trim().isNotEmpty) {
+    // dc: board ঘরে 'Extra' internal tag — paper-এ নয়।
+    if (cleanBoardName(q.board).toLowerCase() == 'extra') return '';
     final String name = boardTitle(q.board);
     return q.year.isEmpty ? name : '$name ${q.year}';
   }

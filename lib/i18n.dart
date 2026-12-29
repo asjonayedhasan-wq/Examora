@@ -57,10 +57,14 @@ const Map<String, String> _sourceEn = <String, String>{
   'mahbub': 'Mahbubur Rahman',
 };
 
-/// উৎসের দেখানোর নাম; অজানা source key হলে key-টাই দেখায়।
-String sourceLabelOf(String source) => isEn
-    ? (_sourceEn[source] ?? sourceNames[source] ?? source)
-    : (sourceNames[source] ?? source);
+/// উৎসের দেখানোর নাম; অজানা source key হলে পরিষ্কার
+/// করা নামটাই দেখায় (dc: '2extra'/'oneExtra' → Extra)।
+String sourceLabelOf(String source) {
+  final String cleaned = cleanSourceLabel(source);
+  final String key = cleaned.toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
+  if (isEn) return _sourceEn[key] ?? sourceNames[key] ?? cleaned;
+  return sourceNames[key] ?? cleaned;
+}
 
 const Map<String, String> _typeEn = <String, String>{
   'mcq': 'MCQ',
@@ -91,14 +95,43 @@ const Map<String, String> _boardEn = <String, String>{
 /// Board/university নামের আগের stray সংখ্যা/code বাদ
 /// (akter, 2026-12-29: "1DU" নয়, শুধু "DU") — সব label
 /// একই root থেকে পরিষ্কার হবে।
-String cleanBoardName(String board) {
-  String out = board.trim();
-  // cw: "[1NU]", "1. NU", "1NU", "১DU" — bracket/সংখ্যা/
-  // separator বারবার সরিয়ে শুধু নাম (NU/DU)।
-  for (int i = 0; i < 4; i++) {
+String cleanSourceLabel(String label) {
+  String out = label.trim();
+  // dc (akter): কোনো source/board/university label-এর
+  // আগে stray সংখ্যা থাকবে না — English/Bangla digit,
+  // ordinal (1st/2nd/১ম/২য়), সংখ্যা-শব্দ (one/two/এক/দুই)
+  // সবই। '2Extra'→'Extra', '1DU'→'DU', '১ঢাকা'→'ঢাকা',
+  // 'oneExtra'→'Extra', 'two Textbook'→'Textbook'।
+  // সংখ্যা-শব্দ শুধু পরিচিত label-শব্দের আগে/জুড়ে থাকলেই
+  // কাটে — আসল নামের অংশ হলে নয়।
+  const String known =
+      r'(?:Extra|Textbook|Board|School|College|University|General|Admission|'
+      r'এক্সট্রা|টেক্সটবুক|বোর্ড|স্কুল|কলেজ|বিশ্ববিদ্যালয়|সাধারণ)';
+  for (int i = 0; i < 5; i++) {
     final String next = out
         .replaceFirst(RegExp(r'^[\[\(\s]+'), '')
-        .replaceFirst(RegExp(r'^[0-9\u09E6-\u09EF]+[\s._\-]*'), '')
+        // digit/ordinal prefix: 2, ১, 1st, 2nd, ১ম, ২য় …
+        .replaceFirst(
+            RegExp(
+                r'^[0-9\u09E6-\u09EF]+(?:st|nd|rd|th|ম|য়|য়)?[\s._\-]*',
+                caseSensitive: false),
+            '')
+        // সংখ্যা-শব্দ জুড়ে: oneExtra, twoTextbook, একExtra
+        .replaceFirst(
+            RegExp(
+                r'^(?:one|two|three|four|five|six|seven|eight|nine|ten|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ)(?=' +
+                    known +
+                    r'\b|Extra|Textbook|Board|School|College|University)',
+                caseSensitive: false),
+            '')
+        // সংখ্যা-শব্দ + ফাঁক: two Textbook, এক বোর্ড
+        .replaceFirst(
+            RegExp(
+                r'^(?:one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ|প্রথম|দ্বিতীয়)[\s._\-]+(?=' +
+                    known +
+                    r')',
+                caseSensitive: false),
+            '')
         .replaceFirst(RegExp(r'[\]\)\s]+$'), '')
         .trim();
     if (next == out) break;
@@ -107,8 +140,12 @@ String cleanBoardName(String board) {
   return out;
 }
 
-String boardLabel(String board) =>
-    isEn ? (_boardEn[board] ?? cleanBoardName(board)) : cleanBoardName(board);
+String cleanBoardName(String board) => cleanSourceLabel(board);
+
+String boardLabel(String board) {
+  final String cleaned = cleanBoardName(board);
+  return isEn ? (_boardEn[cleaned] ?? cleaned) : cleaned;
+}
 
 /// Board নাম সব জায়গায় short form-এ (akter, 2026-12-26):
 /// DB, CTGB (Chattogram; CB নয়, CB Cumilla), RB, JB, BB,
@@ -117,6 +154,21 @@ String boardLabel(String board) =>
 String boardShortName(String board) {
   board = cleanBoardName(board);
   final String b = board.toLowerCase();
+  // dc: board ঘরে source-শব্দ ('Extra'/'2Textbook'/
+  // 'oneSchool') থাকলে সেটা board নয় — initials ('EB'/
+  // 'TB') বানানো নয়, পরিষ্কার নামটাই।
+  const Set<String> nonBoard = <String>{
+    'extra',
+    'textbook',
+    'school',
+    'college',
+    'general',
+    'admission',
+    'university',
+  };
+  if (nonBoard.contains(b)) {
+    return b[0].toUpperCase() + b.substring(1);
+  }
   if (b.contains('dhaka') || b.contains('ঢাকা')) return 'DB';
   if (b.contains('chattogram') ||
       b.contains('chittagong') ||

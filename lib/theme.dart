@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.29-cz';
+const String kBuildMarker = 'build 2026.12.29-dd';
 
 class AppPalette {
   const AppPalette({
@@ -83,12 +83,30 @@ const AppPalette kAmoledPalette = AppPalette(
   brightness: Brightness.dark,
 );
 
+/// Ocean (akter, 2026-12-29): video-র সমুদ্র theme, ভেতরে
+/// static রঙ — কোনো নড়াচড়া নেই, slow করবে না।
+const AppPalette kOceanPalette = AppPalette(
+  primary: Color(0xFF38BDF8),
+  primary2: Color(0xFF1D7FB8),
+  appBar: Color(0xFF073B4C),
+  amber: Color(0xFFF5A400),
+  bg: Color(0xFF0B3C5D),
+  surface: Color(0xFF114E6B),
+  ink: Color(0xFFF0F9FF),
+  muted: Color(0xFFBFE3F2),
+  border: Color(0xFF1D6A8A),
+  soft: Color(0xFF0E4A68),
+  amberSoft: Color(0xFF3B3320),
+  brightness: Brightness.dark,
+);
+
 /// বর্তমান palette — Store settings বদলালে এটা বদলে যায়, UI rebuild হয়।
 AppPalette currentPalette = kWhitePalette;
 
 AppPalette paletteFor(String themeName) {
   if (themeName == 'dark') return kDarkPalette;
   if (themeName == 'amoled') return kAmoledPalette;
+  if (themeName == 'ocean') return kOceanPalette;
   return kWhitePalette;
 }
 

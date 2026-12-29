@@ -1082,10 +1082,17 @@ class MathText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // চিত্র: [figure:...] থাকলে লেখার নিচে চিত্র দেখায়।
-    if ((text.contains('[figure:') || text.contains('[চিত্র:')) &&
+    if ((text.contains('[figure:') ||
+            text.contains('[চিত্র:') ||
+            text.contains('[চিত্র]')) &&
         maxLines == null) {
       final (String clean, List<String> figs) = splitFigures(text);
-      return Column(
+      // শুধু '[চিত্র]' placeholder, আসল চিত্র নেই: recursion
+      // নয়, সাধারণ লেখা হিসেবেই নিচে যাবে।
+      if (figs.isEmpty) {
+        // fall through
+      } else
+        return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -1097,9 +1104,9 @@ class MathText extends StatelessWidget {
                 formula: formula,
                 answerSteps: answerSteps,
                 mathMaxWidth: mathMaxWidth),
-          for (final String f in figs) QuestionFigure(f),
-        ],
-      );
+            for (final String f in figs) QuestionFigure(f),
+          ],
+        );
     }
     // CQ stem: উদ্দীপক first, then ক./খ./গ./ঘ. each on its own line.
     // Code fences are left alone here; the non-code parts recurse into
@@ -4557,6 +4564,19 @@ class _FigurePainter extends CustomPainter {
     figs.add(spec);
     return '';
   });
+  // dc: আসল চিত্র থাকলে খালি placeholder লেখা ('[চিত্র]',
+  // '[figure]', চেনা-না-যাওয়া '[চিত্র: …]') stem-এ দেখাবে
+  // না — চিত্রটাই থাকবে। চিত্র না থাকলে লেখা যেমন আছে
+  // (legitimate bracket text কাটা নয়)।
+  if (figs.isNotEmpty) {
+    clean = clean
+        .replaceAll(RegExp(r'\[\s*(?:চিত্র|figure)\s*\]',
+            caseSensitive: false), '')
+        .replaceAll(RegExp(r'\[(?:চিত্র|figure)\s*:[^\]]*\]',
+            caseSensitive: false), '')
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n');
+  }
   return (clean.trim(), figs);
 }
 
