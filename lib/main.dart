@@ -832,7 +832,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             if (wide)
               Container(
                 width: 216,
-                margin: const EdgeInsets.fromLTRB(12, 12, 0, 12),
+                // de (akter): hamburger drawer (288) যেন tab sidebar
+                // ঢেকে না ফেলে — tab ভেতরের দিকে, drawer-এর পাশে।
+                margin: const EdgeInsets.fromLTRB(300, 12, 0, 12),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
                 decoration: BoxDecoration(

@@ -3286,7 +3286,7 @@ class AuthController extends ChangeNotifier {
             'p_exclude_ev': excludeEv,
             'p_ev_subject': evSubject ? subject : '',
             'p_type': effectiveTypes.isEmpty ? '' : effectiveTypes.first,
-            'p_boards': boards.toList(),
+            'p_boards': expandBoards(boards),
             'p_year': year,
             'p_search': q,
             'p_offset': offset,
@@ -3417,7 +3417,7 @@ class AuthController extends ChangeNotifier {
         query = query.inFilter('type', effectiveTypes.toList());
       }
       if (boards.isNotEmpty) {
-        query = query.eq('source', 'board').inFilter('board', boards.toList());
+        query = query.eq('source', 'board').inFilter('board', expandBoards(boards));
       }
       if (year.isNotEmpty) query = query.eq('year', year);
       if (q.isNotEmpty) {

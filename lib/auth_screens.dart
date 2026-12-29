@@ -2775,6 +2775,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
   }
 
   return Drawer(
+    width: 288,
     child: SafeArea(
       child: ListView(
         padding: EdgeInsets.zero,

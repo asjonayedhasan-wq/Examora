@@ -744,8 +744,44 @@ const List<String> boards = <String>[
   'সিলেট',
   'দিনাজপুর',
   'ময়মনসিংহ',
+  'মাদ্রাসা',
   'আলিম',
+  'কারিগরি',
 ];
+
+/// Database-এ board নাম নানা রূপে আছে ('ঢাকা', 'ঢাকা বোর্ড',
+/// 'Dhaka Board', 'মাদ্রাসা বোর্ড', 'আলিম পরীক্ষা') — exact match-এ
+/// কিছু board-এর প্রশ্ন বাদ পড়ত/ board-ই আসত না (akter de)।
+/// সব রূপ এক canonical নামে মিলবে, filter-এ সব রূপ যাবে।
+const Map<String, List<String>> boardVariants = <String, List<String>>{
+  'ঢাকা': <String>['ঢাকা', 'ঢাকা বোর্ড', 'Dhaka', 'Dhaka Board', 'DB'],
+  'রাজশাহী': <String>['রাজশাহী', 'রাজশাহী বোর্ড', 'Rajshahi', 'Rajshahi Board', 'RB'],
+  'কুমিল্লা': <String>['কুমিল্লা', 'কুমিল্লা বোর্ড', 'Cumilla', 'Comilla', 'Cumilla Board', 'Comilla Board', 'CB'],
+  'যশোর': <String>['যশোর', 'যশোর বোর্ড', 'Jashore', 'Jessore', 'Jashore Board', 'Jessore Board', 'JB'],
+  'চট্টগ্রাম': <String>['চট্টগ্রাম', 'চট্টগ্রাম বোর্ড', 'Chattogram', 'Chittagong', 'Chattogram Board', 'Chittagong Board', 'CTGB'],
+  'বরিশাল': <String>['বরিশাল', 'বরিশাল বোর্ড', 'Barishal', 'Barisal', 'Barishal Board', 'Barisal Board', 'BB'],
+  'সিলেট': <String>['সিলেট', 'সিলেট বোর্ড', 'Sylhet', 'Sylhet Board', 'SB'],
+  'দিনাজপুর': <String>['দিনাজপুর', 'দিনাজপুর বোর্ড', 'Dinajpur', 'Dinajpur Board', 'DinB'],
+  'ময়মনসিংহ': <String>['ময়মনসিংহ', 'ময়মনসিংহ বোর্ড', 'Mymensingh', 'Mymensingh Board', 'MB'],
+  'মাদ্রাসা': <String>['মাদ্রাসা', 'মাদ্রাসা বোর্ড', 'মাদরাসা', 'Madrasa', 'Madrasah', 'Madrasa Board', 'MadB', 'দাখিল'],
+  'আলিম': <String>['আলিম', 'আলিম পরীক্ষা', 'Alim'],
+  'কারিগরি': <String>['কারিগরি', 'কারিগরি বোর্ড', 'Technical', 'Technical Board', 'TB'],
+};
+
+String canonicalBoard(String board) {
+  final String b = board.trim();
+  for (final MapEntry<String, List<String>> e in boardVariants.entries) {
+    if (e.value.contains(b)) return e.key;
+  }
+  return b;
+}
+
+bool boardMatches(Set<String> selected, String stored) =>
+    selected.contains(canonicalBoard(stored)) || selected.contains(stored.trim());
+
+List<String> expandBoards(Set<String> selected) => <String>{
+      for (final String b in selected) ...(boardVariants[b] ?? <String>[b]),
+    }.toList();
 
 // প্রশ্নের ধরন (type)
 const Map<String, String> questionTypes = <String, String>{
@@ -4057,7 +4093,6 @@ List<String> subjectsFor(int classNo, String division) {
         'English 1st Paper',
         'English 2nd Paper',
         'গণিত',
-        'বাংলাদেশ ও বিশ্বপরিচয়',
         'তথ্য ও যোগাযোগ প্রযুক্তি',
         'ইসলাম শিক্ষা',
         'হিন্দুধর্ম শিক্ষা',
@@ -4074,6 +4109,8 @@ List<String> subjectsFor(int classNo, String division) {
     }
     if (division == 'বিজ্ঞান') {
       return const <String>[
+        // SSC বিজ্ঞান বিভাগের আবশ্যিক বিষয় BGS (সাধারণ নয়, akter de)
+        'বাংলাদেশ ও বিশ্বপরিচয়',
         'পদার্থবিজ্ঞান',
         'রসায়ন',
         'জীববিজ্ঞান',

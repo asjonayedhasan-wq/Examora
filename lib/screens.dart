@@ -7624,7 +7624,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       }
       if (_types.isNotEmpty && !_types.contains(e.type)) return false;
       if (_boardsSel.isNotEmpty &&
-          (e.source != 'board' || !_boardsSel.contains(e.board))) {
+          (e.source != 'board' || !boardMatches(_boardsSel, e.board))) {
         return false;
       }
       if (_year.isNotEmpty && e.year != _year) return false;
