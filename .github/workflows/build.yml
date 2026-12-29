@@ -516,8 +516,18 @@ jobs:
             mkdir -p "$dir"
             cp "assets/icon/ic_launcher_${d##*:}.png" "$dir/ic_launcher.png"
           done
-          # adaptive icon thakle purono Flutter logo jeno na ashe
-          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          # adaptive icon: assets/icon/adaptive theke boshao
+          if [ -f assets/icon/adaptive/ic_launcher.xml ]; then
+            mkdir -p android/app/src/main/res/mipmap-anydpi-v26 android/app/src/main/res/values
+            cp assets/icon/adaptive/ic_launcher.xml android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+            printf '%s' '<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#FFFFFF</color></resources>' > android/app/src/main/res/values/ic_launcher_background.xml
+            for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+              mkdir -p "android/app/src/main/res/mipmap-$d"
+              cp "assets/icon/adaptive/ic_launcher_foreground_$d.png" "android/app/src/main/res/mipmap-$d/ic_launcher_foreground.png"
+            done
+          else
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          fi
 
       - name: Permanent signing setup (secret thakle)
         env:
