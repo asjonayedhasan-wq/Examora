@@ -769,9 +769,7 @@ double paperTextHeight(String text, TextStyle style, double width) {
             fontWeight: seg.bold ? FontWeight.w700 : style.fontWeight,
             fontStyle: seg.italic ? FontStyle.italic : style.fontStyle,
             decoration:
-                seg.underline
-                    ? TextDecoration.underline
-                    : TextDecoration.none,
+                seg.underline ? TextDecoration.underline : TextDecoration.none,
             decorationColor: style.color,
             decorationStyle: TextDecorationStyle.solid,
           ),
@@ -921,6 +919,52 @@ String paperSectionHeading(String type) => switch (type) {
     };
 
 const double paperSectionHeadingHeight = 32;
+
+/// Board paper-এর আসল pattern (dv, akter 2026-12-30):
+/// SSC/HSC সাধারণ বিষয় CQ ১১টি (৭০) + MCQ ৩০টি (৩০) =
+/// ১০০; ICT ও HSC ব্যবহারিক বিষয় CQ ৮টি (৫০) + MCQ
+/// ২৫টি (২৫) = ৭৫; JSC (ক্লাস ৮) CQ ৬০ + MCQ ৪০ = ১০০।
+/// Data কম থাকলেও header-এ এই আসল পূর্ণমান/সময়ই যাবে,
+/// ঘাটতি আলাদা note-এ সত্যি করে লেখা থাকবে — data
+/// গুনে বানানো পূর্ণমান (যেমন ৫৫) আর নয়।
+({int cq, int mcq, int cqMarks, int mcqMarks, String time}) boardPaperPattern(
+    int classNo, String subject) {
+  final String s = subject.toLowerCase();
+  final bool ict = s.contains('ict') ||
+      subject.contains('তথ্য ও যোগাযোগ') ||
+      subject.contains('তথ্য প্রযুক্তি');
+  final bool hscPractical = classNo == 11 &&
+      (subject.contains('পদার্থ') ||
+          subject.contains('রসায়ন') ||
+          subject.contains('জীববিজ্ঞান') ||
+          subject.contains('উদ্ভিদ') ||
+          subject.contains('প্রাণি'));
+  if (classNo == 8) {
+    return (
+      cq: 9,
+      mcq: 40,
+      cqMarks: 60,
+      mcqMarks: 40,
+      time: tr('সময়: ৩ ঘণ্টা', 'Time: 3 hours')
+    );
+  }
+  if (ict || hscPractical) {
+    return (
+      cq: 8,
+      mcq: 25,
+      cqMarks: 50,
+      mcqMarks: 25,
+      time: tr('সময়: ২ ঘণ্টা ৩৫ মিনিট', 'Time: 2 hours 35 minutes')
+    );
+  }
+  return (
+    cq: 11,
+    mcq: 30,
+    cqMarks: 70,
+    mcqMarks: 30,
+    time: tr('সময়: ৩ ঘণ্টা', 'Time: 3 hours')
+  );
+}
 
 /// একটা প্রশ্ন কাগজের কলামে আসলে কতটা উঁচু হবে।
 double paperQuestionHeight(Question q, PaperFormat f,
@@ -2414,6 +2458,7 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
     bool answerOnly = false,
     double headerHeight = 0,
     bool hasFooter = false,
+    bool boardPaper = false,
     Map<String, List<double>> spacing = const <String, List<double>>{}}) {
   final List<Question> dedupedRaw =
       paperNormalizeLegacyPoemStory(paperDedupePassages(questionsIn));
@@ -2454,6 +2499,12 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   }
   int qi = 0;
   int mainSerial = 1;
+  // dv: board paper-এ প্রতি section-এর নিজের নম্বর —
+  // CQ ১,২,… তারপর MCQ আবার ১,২,…৩০। আগে একটানা
+  // নম্বরে MCQ ২ থেকে শুরু হতো (akter-এর PDF)।
+  final Map<String, int> typeSerial = <String, int>{};
+  int nextTypeSerial(String type) =>
+      typeSerial[type] = (typeSerial[type] ?? 0) + 1;
   void addSectionHeading(Question q, String section) {
     if (section.isEmpty || section == prevSection) return;
     prevSection = section;
@@ -2486,9 +2537,14 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
   for (final Object item in items) {
     if (item is StimulusMcqGroup) {
       final String gk = 'stim-${item.questions.first.id}';
-      final List<int> numbers = <int>[
-        for (int k = 0; k < item.questions.length; k++) qi + k + 1,
-      ];
+      final List<int> numbers = boardPaper
+          ? <int>[
+              for (int k = 0; k < item.questions.length; k++)
+                (typeSerial[item.questions[k].type] ?? 0) + k + 1,
+            ]
+          : <int>[
+              for (int k = 0; k < item.questions.length; k++) qi + k + 1,
+            ];
       if (!answerOnly) {
         blocks.add(PaperBlock(
           qIndex: qi,
@@ -2502,10 +2558,19 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       for (int k = 0; k < item.questions.length; k++) {
         final Question gq =
             item.questions[k].copyWith(stem: item.questionTexts[k]);
+        final bool gHead = (mixedTypes || boardPaper) && gq.type != prevType;
         blocks.addAll(paperQuestionBlocks(gq, qi, format,
             showAnswer: withAnswers,
             answerOnly: answerOnly,
-            heading: mixedTypes && gq.type != prevType,
+            heading: gHead,
+            headingText:
+                boardPaper && gHead ? paperSectionHeading(gq.type) : '',
+            headingMarks: boardPaper && gHead
+                ? numStr(gq.type == 'cq'
+                    ? boardPaperPattern(gq.classNo, gq.subject).cqMarks
+                    : boardPaperPattern(gq.classNo, gq.subject).mcqMarks)
+                : '',
+            serialOverride: boardPaper ? nextTypeSerial(gq.type) : null,
             spacing: spacing[item.questions[k].id],
             groupKey: gk));
         prevType = gq.type;
@@ -2580,7 +2645,8 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       Question q = item as Question;
       final EnglishPatternSlot? slot = paperSlotFor(q);
       String serialLabel = '';
-      bool heading = mixedTypes && q.type != prevType && slot == null;
+      bool heading =
+          (mixedTypes || boardPaper) && q.type != prevType && slot == null;
       String headingText = '';
       String headingMarks = '';
       String headingBoardTag = '';
@@ -2671,6 +2737,11 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
           }
         }
       }
+      if (boardPaper && heading && slot == null) {
+        headingText = paperSectionHeading(q.type);
+        final pat = boardPaperPattern(q.classNo, q.subject);
+        headingMarks = numStr(q.type == 'cq' ? pat.cqMarks : pat.mcqMarks);
+      }
       blocks.addAll(paperQuestionBlocks(q, qi, format,
           showAnswer: withAnswers,
           answerOnly: answerOnly,
@@ -2682,7 +2753,11 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
           hideMainBoardTag: hideMainBoardTag,
           groupKey: groupKey,
           serialLabel: serialLabel,
-          serialOverride: slot == null ? mainSerial : mainSerial - 1,
+          serialOverride: slot != null
+              ? mainSerial - 1
+              : boardPaper
+                  ? nextTypeSerial(q.type)
+                  : mainSerial,
           spacing: spacing[q.id]));
       if (slot == null) mainSerial++;
       prevType = q.type;
@@ -4438,6 +4513,7 @@ Future<void> downloadPaperPdf(
   Map<String, String>? headerOverride,
   PaperFormat? formatOverride,
   OmrOptions? omrOptions,
+  bool boardPaper = false,
 }) async {
   if (omr) {
     // Zero awaits before push: async function-এর body প্রথম
@@ -4485,6 +4561,7 @@ Future<void> downloadPaperPdf(
         omr: omr,
         setLabel: setLabel,
         omrOptions: omrOptions,
+        boardPaper: boardPaper,
       ),
     ),
   );
@@ -4502,6 +4579,7 @@ class _PaperPdfScreen extends StatefulWidget {
     this.omr = false,
     this.setLabel = '',
     this.omrOptions,
+    this.boardPaper = false,
   });
   final String title;
   final List<Question> questions;
@@ -4513,6 +4591,7 @@ class _PaperPdfScreen extends StatefulWidget {
   final bool omr;
   final String setLabel;
   final OmrOptions? omrOptions;
+  final bool boardPaper;
 
   @override
   State<_PaperPdfScreen> createState() => _PaperPdfScreenState();
@@ -4556,6 +4635,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         headerHeight: paperHeaderHeight(widget.header,
             setLabel: widget.setLabel, answerKeyOnly: widget.answerKeyOnly),
         hasFooter: (widget.header['footer'] ?? '').isNotEmpty,
+        boardPaper: widget.boardPaper,
         spacing: _spacing);
   }
 

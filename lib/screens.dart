@@ -933,6 +933,7 @@ Future<void> downloadPaper(
   String setLabel = '',
   Map<String, String>? headerOverride,
   PaperFormat? formatOverride,
+  bool boardPaper = false,
 }) async {
   // আগের download কোনো কারণে ঝুলে গেলে এই guard চিরকাল
   // true থেকে সব PDF tap চুপচাপ গিলে ফেলত (akter,
@@ -954,7 +955,8 @@ Future<void> downloadPaper(
         omr: omr,
         setLabel: setLabel,
         headerOverride: headerOverride,
-        formatOverride: formatOverride);
+        formatOverride: formatOverride,
+        boardPaper: boardPaper);
   } finally {
     _paperDownloadBusy = false;
   }
@@ -975,6 +977,7 @@ Future<void> _downloadPaperInner(
   String setLabel = '',
   Map<String, String>? headerOverride,
   PaperFormat? formatOverride,
+  bool boardPaper = false,
 }) async {
   if (questions.isEmpty) {
     if (context.mounted) {
@@ -1026,6 +1029,7 @@ Future<void> _downloadPaperInner(
       setLabel: setLabel,
       headerOverride: headerOverride,
       formatOverride: formatOverride,
+      boardPaper: boardPaper,
     );
   } catch (e) {
     if (context.mounted) {
@@ -2592,6 +2596,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
   int _classNo = 9;
   String? _subject;
   String? _board;
+  String? _year;
   bool _loadingBoards = false;
   bool _loadingYears = false;
   String _error = '';
@@ -2624,6 +2629,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
     setState(() {
       _subject = subject;
       _board = null;
+      _year = null;
       _counts = const {};
       _boardCounts = <String, int>{};
       _yearCounts = <String, int>{};
@@ -2646,6 +2652,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
   void _pickBoard(String board) {
     setState(() {
       _board = board;
+      _year = null;
       _yearCounts = <String, int>{};
       _counts.forEach(((String, String) k, int n) {
         if (k.$1 == board && k.$2.isNotEmpty) {
@@ -2657,7 +2664,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
     });
   }
 
-  void _openPaper(String year) {
+  void _openPaper(String year, [String part = '']) {
     final String? subject = _subject;
     final String? board = _board;
     if (subject == null || board == null) return;
@@ -2667,6 +2674,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
         subject: subject,
         board: board,
         year: year,
+        part: part,
       ),
     ));
   }
@@ -2809,9 +2817,8 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                                         (_boardCounts[b] ?? 0) > 0)
                                     .toList(),
                             selected: _board,
-                            label: (String b) => _boardCounts[b] == null
-                                ? '$b ${tr('বোর্ড', 'Board')}'
-                                : '$b ${tr('বোর্ড', 'Board')} · ${numStr(_boardCounts[b]!)}',
+                            // dw: chip-এ count নয় (115 জাতীয়)।
+                            label: (String b) => '$b ${tr('বোর্ড', 'Board')}',
                             onTap: _pickBoard,
                           ),
                         ],
@@ -2819,8 +2826,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                     ),
                   if (_board != null)
                     _step(
-                      tr('৪. সাল বেছে নাও — পুরো প্রশ্নপত্র খুলবে',
-                          '4. Choose year — the full paper opens'),
+                      tr('৪. সাল বেছে নাও', '4. Choose year'),
                       _chips<String>(
                         items: _yearCounts.isEmpty
                             ? <String>[
@@ -2830,14 +2836,36 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                                   '$y'
                               ]
                             : (_yearCounts.keys.toList()
-                              ..sort((String a, String b) =>
-                                  b.compareTo(a))),
-                        selected: null,
-                        label: (String y) => _yearCounts[y] == null
-                            ? numStr(int.parse(y))
-                            : '${numStr(int.parse(y))} · ${numStr(_yearCounts[y]!)} ${tr('প্রশ্ন', 'questions')}',
-                        onTap: _openPaper,
+                              ..sort((String a, String b) => b.compareTo(a))),
+                        selected: _year,
+                        // dw: সালের chip-এ প্রশ্নসংখ্যা নয়।
+                        label: (String y) => numStr(int.parse(y)),
+                        onTap: (String y) => setState(() => _year = y),
                       ),
+                    ),
+                  if (_board != null && _year != null && _subject != null)
+                    _step(
+                      tr('৫. কোন অংশ দেখবে', '5. Which part'),
+                      englishPatternSlots(_classNo, _subject!).isNotEmpty
+                          // dw: English পুরো set একসঙ্গে, MCQ/CQ ভাগ নয়।
+                          ? _chips<String>(
+                              items: <String>[
+                                tr('পুরো প্রশ্নপত্র', 'Full paper')
+                              ],
+                              selected: null,
+                              label: (String x) => x,
+                              onTap: (_) => _openPaper(_year!),
+                            )
+                          : _chips<String>(
+                              items: const <String>['mcq', 'cq', ''],
+                              selected: null,
+                              label: (String x) => switch (x) {
+                                'mcq' => tr('বহুনির্বাচনি (MCQ)', 'MCQ only'),
+                                'cq' => tr('সৃজনশীল (CQ)', 'CQ only'),
+                                _ => tr('পুরো প্রশ্নপত্র', 'Full paper'),
+                              },
+                              onTap: (String x) => _openPaper(_year!, x),
+                            ),
                     ),
                   if (_error.isNotEmpty)
                     Text(_error,
@@ -2863,11 +2891,14 @@ class BoardPaperScreen extends StatefulWidget {
     required this.subject,
     required this.board,
     required this.year,
+    this.part = '',
   });
   final int classNo;
   final String subject;
   final String board;
   final String year;
+  // dw: '' পুরো set, 'mcq' শুধু MCQ, 'cq' শুধু CQ।
+  final String part;
   @override
   State<BoardPaperScreen> createState() => _BoardPaperScreenState();
 }
@@ -2923,7 +2954,6 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       if (!mounted) return;
       setState(() => _questions = assembled);
       return;
-
     } catch (_) {
       if (!mounted) return;
       setState(() => _error = tr(
@@ -2931,7 +2961,6 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
           'Could not load the paper — check internet and retry'));
     }
   }
-
 
   int _naturalId(String a, String b) {
     final RegExp re = RegExp(r'\d+|\D+');
@@ -2942,8 +2971,9 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
     for (int i = 0; i < pa.length && i < pb.length; i++) {
       final int? na = int.tryParse(pa[i]);
       final int? nb = int.tryParse(pb[i]);
-      final int c =
-          (na != null && nb != null) ? na.compareTo(nb) : pa[i].compareTo(pb[i]);
+      final int c = (na != null && nb != null)
+          ? na.compareTo(nb)
+          : pa[i].compareTo(pb[i]);
       if (c != 0) return c;
     }
     return pa.length.compareTo(pb.length);
@@ -2979,6 +3009,26 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
             'short' => 2,
             _ => 3,
           };
+      // dv (akter-এর PDF): SSC/HSC board paper-এ Short
+      // থাকে না — guide-এর short board বলে ঢুকে MCQ-এর
+      // পরে ১৯-৩২ হয়ে গিয়েছিল। Board set = CQ + MCQ।
+      // dw: SSC গণিতের পুরনো যুগে ৮ CQ + সংক্ষিপ্ত ছিল —
+      // CQ ৮ বা কম আর Short থাকলে সেটা আসল board
+      // pattern, Short বাদ নয়। ১১ CQ যুগে Short নেই।
+      final bool mathOldEra = widget.classNo == 9 &&
+          (widget.subject.contains('গণিত') ||
+              widget.subject.toLowerCase().contains('math')) &&
+          uniq.where((q) => q.type == 'cq').length <= 8 &&
+          uniq.any((q) => q.type == 'short');
+      final int shortExcluded = widget.classNo >= 9 && !mathOldEra
+          ? uniq.where((q) => q.type == 'short').length
+          : 0;
+      if (widget.classNo >= 9 && !mathOldEra) {
+        uniq.removeWhere((Question q) => q.type == 'short');
+      }
+      if (widget.part.isNotEmpty) {
+        uniq.removeWhere((Question q) => q.type != widget.part);
+      }
       uniq.sort((Question a, Question b) {
         final int r = rank(a).compareTo(rank(b));
         return r != 0 ? r : _naturalId(a.id, b.id);
@@ -3008,11 +3058,23 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       }
       final int cq = grouped.where((Question q) => q.type == 'cq').length;
       final int mcq = grouped.where((Question q) => q.type == 'mcq').length;
-      final int sh = grouped.where((Question q) => q.type == 'short').length;
-      _completeness = tr(
-          'সৃজনশীল ${numStr(cq)}টি · MCQ ${numStr(mcq)}টি'
-              '${sh > 0 ? ' · সংক্ষিপ্ত ${numStr(sh)}টি' : ''} — paper-এর ক্রমে',
-          'CQ $cq · MCQ $mcq${sh > 0 ? ' · Short $sh' : ''} — in paper order');
+      final pat = boardPaperPattern(widget.classNo, widget.subject);
+      final bool full = widget.part == 'mcq'
+          ? mcq >= pat.mcq
+          : widget.part == 'cq'
+              ? cq >= pat.cq
+              : cq >= pat.cq && mcq >= pat.mcq;
+      _completeness = full
+          ? tr('পুরো set — সৃজনশীল ${numStr(cq)}টি · MCQ ${numStr(mcq)}টি',
+              'Full set — CQ $cq · MCQ $mcq')
+          : tr(
+              'ঘাটতি: সৃজনশীল ${numStr(cq)}/${numStr(pat.cq)}টি · '
+                  'MCQ ${numStr(mcq)}/${numStr(pat.mcq)}টি — '
+                  'বাকিগুলো এখনো যোগ হয়নি'
+                  '${shortExcluded > 0 ? ' (Short ${numStr(shortExcluded)}টি board paper-এর নয়, বাদ)' : ''}',
+              'Incomplete: CQ $cq/${pat.cq} · MCQ $mcq/${pat.mcq} — '
+                  'the rest are not added yet'
+                  '${shortExcluded > 0 ? ' ($shortExcluded Short excluded — not in board paper)' : ''}');
       return grouped;
     }
     return _assembleEnglish(uniq, slots);
@@ -3092,8 +3154,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
         }
         if (best != null && bestN > 0) {
           final Map<dynamic, dynamic> pg = best;
-          final String text =
-              _pStr(pg, <String>['passage', 'text', 'content']);
+          final String text = _pStr(pg, <String>['passage', 'text', 'content']);
           if (passageDone.add(slot.passageKind) && text.isNotEmpty) {
             out.add(_passageBlockQuestion(pg, widget.classNo, widget.subject));
           }
@@ -3116,11 +3177,11 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
             .where((Question q) =>
                 !usedDb.contains(q.id) &&
                 englishPatternSlotFor(
-                        classNo: widget.classNo,
-                        subject: widget.subject,
-                        chapter: q.chapter,
-                        stem: q.stem)
-                    ?.key ==
+                            classNo: widget.classNo,
+                            subject: widget.subject,
+                            chapter: q.chapter,
+                            stem: q.stem)
+                        ?.key ==
                     slot.key)
             .toList()
           ..sort((Question a, Question b) => _naturalId(a.id, b.id));
@@ -3131,16 +3192,17 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       }
       if (items.isEmpty) {
         missing.add(slot.q);
-        out.add(_heading('board-missing-${slot.q}',
-            tr('এই প্রশ্নটি এখনো যোগ হয়নি', 'This question is not added yet')));
+        out.add(_heading(
+            'board-missing-${slot.q}',
+            tr('এই প্রশ্নটি এখনো যোগ হয়নি',
+                'This question is not added yet')));
         continue;
       }
       if (items.length < slot.count) {
         missing.add('${slot.q} (${items.length}/${slot.count})');
       }
       for (int i = 0; i < items.length; i++) {
-        _labels[items[i].id] =
-            slot.count > 1 ? slot.subLabel(i) : slot.q;
+        _labels[items[i].id] = slot.count > 1 ? slot.subLabel(i) : slot.q;
         out.add(items[i]);
       }
     }
@@ -3198,29 +3260,62 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                       child: ElevatedButton.icon(
                         icon: const Icon(Icons.download_outlined),
                         label: Text(tr('Download', 'Download')),
-                        onPressed: () => downloadPaper(
-                          context,
-                          title:
-                              '${classLabel(widget.classNo)} · ${widget.subject} · $title',
-                          // cv: শেষে শুধু MCQ উত্তরমালা (CQ উত্তর নয়) —
-                          // passage block হিসেবে একই A4 engine-এ।
-                          questions: <Question>[
-                            ...qs,
-                            if (qs.any((Question q) => q.type == 'mcq'))
-                              Question(
-                                id: 'board-mcq-answer-key',
-                                classNo: widget.classNo,
-                                division: '',
-                                subject: widget.subject,
-                                chapter: '',
-                                source: 'board',
-                                type: 'passage',
-                                stem: _mcqAnswerKeyText(qs),
-                                options: const <String>[],
-                              ),
-                          ],
-                          includeAnswers: false,
-                        ),
+                        onPressed: () {
+                          final pat =
+                              boardPaperPattern(widget.classNo, widget.subject);
+                          final bool english = englishPatternSlots(
+                                  widget.classNo, widget.subject)
+                              .isNotEmpty;
+                          downloadPaper(
+                            context,
+                            boardPaper: !english,
+                            // dv: board download-এ Tutorial/Model
+                            // Test header নয় — আসল board header,
+                            // পূর্ণমান pattern অনুযায়ী (data গুনে
+                            // নয়), ঘাটতি instructions-এ সত্যি।
+                            headerOverride: <String, String>{
+                              'institution':
+                                  '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')}',
+                              'exam':
+                                  '${classLabel(widget.classNo)} ${tr('পরীক্ষা', 'Examination')} ${numStr(int.parse(widget.year))}',
+                              'subject':
+                                  '${tr('বিষয়', 'Subject')}: ${widget.subject}',
+                              'classLine':
+                                  '${tr('শ্রেণি', 'Class')}: ${classLabel(widget.classNo)}',
+                              'time': widget.part == 'mcq'
+                                  ? tr('সময়: ৩০ মিনিট', 'Time: 30 minutes')
+                                  : widget.part == 'cq'
+                                      ? tr('সময়: ২ ঘণ্টা ৩০ মিনিট',
+                                          'Time: 2 hours 30 minutes')
+                                      : pat.time,
+                              'marks':
+                                  '${tr('পূর্ণমান', 'Full marks')}: ${numStr(widget.part == 'mcq' ? pat.mcqMarks : widget.part == 'cq' ? pat.cqMarks : pat.cqMarks + pat.mcqMarks)}',
+                              'date': '',
+                              'instructions': _completeness,
+                              'footer': '',
+                            },
+                            title:
+                                '${classLabel(widget.classNo)} · ${widget.subject} · $title',
+                            // cv: শেষে শুধু MCQ উত্তরমালা (CQ উত্তর নয়) —
+                            // passage block হিসেবে একই A4 engine-এ।
+                            questions: <Question>[
+                              ...qs,
+                              if (qs.any((Question q) => q.type == 'mcq'))
+                                Question(
+                                  id: 'board-mcq-answer-key',
+                                  classNo: widget.classNo,
+                                  division: '',
+                                  subject: widget.subject,
+                                  chapter: '',
+                                  source: 'board',
+                                  type: 'passage',
+                                  stem: _mcqAnswerKeyText(qs),
+                                  options: const <String>[],
+                                ),
+                            ],
+                            includeAnswers: false,
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -3271,8 +3366,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   /// Page ধরে lazy build (আগে সব card একসঙ্গে বানাত —
   /// scroll আটকে যেত)।
   Widget _paperPages(List<Question> qs, String title) {
-    final List<List<(Question, String)>> pages =
-        <List<(Question, String)>>[];
+    final List<List<(Question, String)>> pages = <List<(Question, String)>>[];
     List<(Question, String)> page = <(Question, String)>[];
     int cqNo = 0, mcqNo = 0, shortNo = 0;
     for (final Question q in qs) {
@@ -3286,8 +3380,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
         };
       }
       final int cap = q.type == 'cq' ? 3 : 14;
-      if (page.length >= cap ||
-          (q.type == 'heading' && page.length > 10)) {
+      if (page.length >= cap || (q.type == 'heading' && page.length > 10)) {
         pages.add(page);
         page = <(Question, String)>[];
       }
@@ -3351,8 +3444,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
 
   Widget _pageSheet(
       List<(Question, String)> items, int pi, int total, String title) {
-    final bool english = englishPatternSlots(widget.classNo, widget.subject)
-        .isNotEmpty;
+    final bool english =
+        englishPatternSlots(widget.classNo, widget.subject).isNotEmpty;
     final String type = items
         .firstWhere(
             ((Question, String) e) =>
@@ -3366,8 +3459,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       'short' => tr('সংক্ষিপ্ত প্রশ্ন', 'Short Questions'),
       _ => tr('প্রশ্ন', 'Questions'),
     };
-    final bool firstOfSection =
-        !english && items.any(((Question, String) e) => e.$2 == '${numStr(1)}.');
+    final bool firstOfSection = !english &&
+        items.any(((Question, String) e) => e.$2 == '${numStr(1)}.');
     return Container(
       margin: const EdgeInsets.only(bottom: 22),
       padding: const EdgeInsets.fromLTRB(22, 26, 22, 18),
@@ -3441,8 +3534,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       );
     }
     final List<String> letters = optionLettersForSubject(q.subject);
-    final bool english = englishPatternSlots(widget.classNo, widget.subject)
-        .isNotEmpty;
+    final bool english =
+        englishPatternSlots(widget.classNo, widget.subject).isNotEmpty;
     final String marks = english
         ? ''
         : q.type == 'cq'
@@ -7208,8 +7301,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       // উত্তর আগেই পেছনে তুলে রাখা: "উত্তর দেখুন" চাপলেই
       // সঙ্গে সঙ্গে (Paragraph/CQ/short — akter, 2026-12-26)।
       if (!widget.makeMode) {
-        unawaited(fillCqAnswersFromPack(result.questions)
-            .then((_) {
+        unawaited(fillCqAnswersFromPack(result.questions).then((_) {
           if (mounted) {
             preloadAnswersBackground(context, result.questions);
           }
@@ -12731,8 +12823,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 /// MCQ load-এর পর উত্তর background-এ আগেই parse/cache
 /// (akter 2026-12-29): Show Answer/option tap-এ seconds
 /// দেরি নয়, সঙ্গে সঙ্গে। Chunk করে yield — UI আটকায় না।
-void preloadAnswersBackground(
-    BuildContext context, List<Question> questions) {
+void preloadAnswersBackground(BuildContext context, List<Question> questions) {
   unawaited(() async {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     for (int i = 0; i < questions.length; i++) {
@@ -12748,7 +12839,8 @@ void preloadAnswersBackground(
             answerSteps: true);
       }
       if (q.explanation.isNotEmpty) {
-        warmMathText(context, '${tr('ব্যাখ্যা', 'Explanation')}: ${q.explanation}',
+        warmMathText(
+            context, '${tr('ব্যাখ্যা', 'Explanation')}: ${q.explanation}',
             style: TextStyle(color: kInk, height: 1.6));
       }
       if (i % 4 == 3) {
@@ -20722,13 +20814,12 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   // Option/type একবারই: প্রতি card build-এ map/toList নয়।
   late final Map<int, List<String>> _optionsByI = <int, List<String>>{
     for (int idx = 0; idx < _questions.length; idx++)
-      ((_questions[idx]['i'] as num?)?.toInt() ?? idx):
-          cleanMcqOptions(
-              ((_questions[idx]['options'] as List<dynamic>?) ?? <dynamic>[])
-                  .map((dynamic e) => e.toString())
-                  .toList(),
-              subject:
-                  '${_questions[idx]['subject'] ?? widget.data['subject'] ?? ''}'),
+      ((_questions[idx]['i'] as num?)?.toInt() ?? idx): cleanMcqOptions(
+          ((_questions[idx]['options'] as List<dynamic>?) ?? <dynamic>[])
+              .map((dynamic e) => e.toString())
+              .toList(),
+          subject:
+              '${_questions[idx]['subject'] ?? widget.data['subject'] ?? ''}'),
   };
   bool _dataPersisted = false;
   late final Map<int, String> _stemOverride = <int, String>{};
@@ -25214,8 +25305,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                   if (whole.board.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(left: 8, top: 2),
-                      child: Text(
-                          boardYearLabel(whole.board, whole.year),
+                      child: Text(boardYearLabel(whole.board, whole.year),
                           textAlign: TextAlign.right,
                           style: TextStyle(
                               color: kMuted,
@@ -26722,8 +26812,7 @@ bool _formulaChaptersCached(String json, {bool shortcutMode = false}) =>
     _formulaLastShortcut == shortcutMode &&
     _formulaLastChapters != null;
 
-List<_FormulaChapter> _parseFormulaChaptersTop(
-        (String, bool) args) =>
+List<_FormulaChapter> _parseFormulaChaptersTop((String, bool) args) =>
     _parseFormulaChapters(args.$1, shortcutMode: args.$2);
 
 /// dt: pack parse main thread-এ নয় — web Page Unresponsive
