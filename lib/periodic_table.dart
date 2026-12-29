@@ -1404,7 +1404,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             // যায়; deselect শুধু selected category-তে আবার
             // tap করলেই — বাইরে tap-এ নয়।
             SizedBox(
-              height: 43,
+              height: 60,
               child: Listener(
                 onPointerSignal: (PointerSignalEvent e) {
                   if (e is PointerScrollEvent && _legendScroll.hasClients) {
@@ -1441,7 +1441,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                             child: Container(
                               margin: const EdgeInsets.only(right: 6),
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 9, vertical: 4),
+                                  horizontal: 10, vertical: 7),
                               decoration: BoxDecoration(
                                 color: _catColors[cat]!.withValues(
                                     alpha: _cat == null || _cat == cat
@@ -1462,13 +1462,13 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                                   Text(_catNames(cat).$1,
                                       style: const TextStyle(
                                           fontSize: 12,
-                                          height: 1.15,
+                                          height: 1.3,
                                           fontWeight: FontWeight.w900,
                                           color: _candyInk)),
                                   Text(_catNames(cat).$2,
                                       style: TextStyle(
-                                          fontSize: 11,
-                                          height: 1.15,
+                                          fontSize: 11.5,
+                                          height: 1.35,
                                           fontWeight: FontWeight.w700,
                                           color: _candyInk.withValues(
                                               alpha: 0.8))),

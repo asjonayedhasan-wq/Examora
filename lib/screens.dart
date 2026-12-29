@@ -1625,6 +1625,27 @@ int _shelfCountsMemoKey = -1;
       qs[h] = (qs[h] ?? 0) + n;
     }
   });
+  // cv: server হিসাব না আসা পর্যন্ত bundled taxonomy বই
+  // সংখ্যা প্রথম frame-এই — প্রতি class-এ "খুঁজছি…" আর
+  // ৩টা placeholder spine নয় (akter screenshot 15:02)।
+  // RPC SQL না চললে fallback ~160 head-count ধীর; তাক
+  // ততক্ষণ আসল বইয়ের সারিই দেখাবে, হিসাব এলে বদলে যাবে।
+  if (!Store.instance.shelfCountsLoaded) {
+    for (final int c in classOptions) {
+      for (final bool ev in <bool>[false, true]) {
+        final (int, bool) k = (c, ev);
+        if ((subs[k]?.isNotEmpty ?? false)) continue;
+        final Set<String> all = <String>{};
+        for (final String d in divisions) {
+          all.addAll(subjectsFor(c, d));
+        }
+        all.addAll(subjectsFor(c, ''));
+        final List<String> v =
+            subjectsForVersion(all.toList(), englishVersion: ev);
+        if (v.isNotEmpty) subs[k] = v.toSet();
+      }
+    }
+  }
   return (
     books: subs.map(((int, bool) k, Set<String> v) => MapEntry(k, v.length)),
     questions: qs,
@@ -1761,14 +1782,24 @@ class DottedPaper extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) {
+    // cv: dot background আলাদা RepaintBoundary-তে — আগে
+    // child-সহ এক boundary-তে থাকায় scroll-এর প্রতি frame-এ
+    // শত শত dot আবার আঁকা হতো, Home scroll আটকে যেত।
     return DecoratedBox(
       decoration: BoxDecoration(color: kBg),
-      child: RepaintBoundary(
-        child: CustomPaint(
-          painter: _DotPainter(
-              kDarkMode ? const Color(0xFF1D343B) : const Color(0xFFE7D9BE)),
-          child: child,
-        ),
+      child: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _DotPainter(kDarkMode
+                    ? const Color(0xFF1D343B)
+                    : const Color(0xFFE7D9BE)),
+              ),
+            ),
+          ),
+          child,
+        ],
       ),
     );
   }
@@ -2095,7 +2126,7 @@ Widget classShelfRow({
   Color spineAt(int i) => spineColors.isEmpty
       ? _spineColors[i % _spineColors.length]
       : spineColors[i % spineColors.length];
-  final int wantSpines = loading ? 3 : bookCount;
+  final int wantSpines = bookCount;
   return Material(
     color: Colors.transparent,
     child: InkWell(
@@ -2116,10 +2147,10 @@ Widget classShelfRow({
               ],
             ),
             child: Text(
-              loading
-                  ? tr('খুঁজছি…', 'Searching…')
-                  : tr('${numStr(questionCount)}টি প্রস্তুত',
-                      '$questionCount ready'),
+              questionCount > 0
+                  ? tr('${numStr(questionCount)}টি প্রস্তুত',
+                      '$questionCount ready')
+                  : tr('${numStr(bookCount)}টি বই', '$bookCount books'),
               style: const TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w900,
@@ -2148,8 +2179,8 @@ Widget classShelfRow({
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: <Color>[
-                          _shade(spineAt(i), loading ? 0.45 : 0.05),
-                          _shade(spineAt(i), loading ? 0.25 : -0.28),
+                          _shade(spineAt(i), 0.05),
+                          _shade(spineAt(i), -0.28),
                         ],
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
@@ -2196,17 +2227,19 @@ Widget classShelfRow({
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Text(classLabel(classNo),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: Color(0xFF1F1A14))),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(classLabel(classNo),
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF1F1A14))),
+                  ),
                   Text(
-                    loading
-                        ? tr('খুঁজছি…', 'Searching…')
-                        : tr('${numStr(bookCount)}টি বই',
-                            '$bookCount books'),
+                    tr('${numStr(bookCount)}টি বই', '$bookCount books'),
                     style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -2892,7 +2925,95 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                     ),
             )
           : _paperPages(qs, title),
+      // cv (akter): এই বোর্ডের MCQ দিয়ে Self Test, আর পুরো
+      // প্রশ্নপত্র Download — প্রশ্ন বানানোর একই A4 PDF system।
+      bottomNavigationBar: qs == null || qs.isEmpty
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.timer_outlined),
+                        label: Text(tr('MCQ Self Test', 'MCQ Self Test')),
+                        onPressed: () => _startSelfTest(qs, title),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.download_outlined),
+                        label: Text(tr('Download', 'Download')),
+                        onPressed: () => downloadPaper(
+                          context,
+                          title:
+                              '${classLabel(widget.classNo)} · ${widget.subject} · $title',
+                          // cv: শেষে শুধু MCQ উত্তরমালা (CQ উত্তর নয়) —
+                          // passage block হিসেবে একই A4 engine-এ।
+                          questions: <Question>[
+                            ...qs,
+                            if (qs.any((Question q) => q.type == 'mcq'))
+                              Question(
+                                id: 'board-mcq-answer-key',
+                                classNo: widget.classNo,
+                                division: '',
+                                subject: widget.subject,
+                                chapter: '',
+                                source: 'board',
+                                type: 'passage',
+                                stem: _mcqAnswerKeyText(qs),
+                                options: const <String>[],
+                              ),
+                          ],
+                          includeAnswers: false,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
+  }
+
+  /// MCQ উত্তরমালা লেখা: নম্বর MCQ section-এর নম্বরই (১ থেকে),
+  /// উত্তর না থাকলে — (আন্দাজে উত্তর নয়)।
+  String _mcqAnswerKeyText(List<Question> qs) {
+    final List<Question> mcqs =
+        qs.where((Question q) => q.type == 'mcq').toList();
+    final List<String> letters = optionLettersForSubject(widget.subject);
+    final List<String> cells = <String>[
+      for (int i = 0; i < mcqs.length; i++)
+        '${numStr(i + 1)}. ${correctOptionIndex(mcqs[i]) != null && correctOptionIndex(mcqs[i])! < letters.length ? letters[correctOptionIndex(mcqs[i])!] : '—'}',
+    ];
+    final StringBuffer b = StringBuffer(
+        tr('MCQ উত্তরমালা', 'MCQ Answer Key'));
+    for (int i = 0; i < cells.length; i += 5) {
+      b.write(
+          '\n${cells.sublist(i, i + 5 > cells.length ? cells.length : i + 5).join('    ')}');
+    }
+    return b.toString();
+  }
+
+  void _startSelfTest(List<Question> qs, String title) {
+    final List<Question> mcqs =
+        qs.where((Question q) => q.type == 'mcq').toList();
+    if (mcqs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('এই বোর্ডের MCQ প্রশ্ন নেই',
+              'No MCQ questions for this board'))));
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SelfTestScreen(
+        title:
+            '${classLabel(widget.classNo)} · ${widget.subject} · $title',
+        questions: mcqs,
+        minutes: selfTestDefaultMinutes(mcqs.length),
+      ),
+    ));
   }
 
   /// cu: PDF-এর মতো page sheet পরপর — সৃজনশীল page,
@@ -2922,16 +3043,58 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       page.add((q, number));
     }
     if (page.isNotEmpty) pages.add(page);
+    // cv: সবার শেষে MCQ উত্তরমালার page (CQ উত্তর নয়)।
+    final bool hasMcq = qs.any((Question q) => q.type == 'mcq');
+    final int total = pages.length + (hasMcq ? 1 : 0);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 860),
         child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(12, 14, 12, 36),
           cacheExtent: 400,
-          itemCount: pages.length,
-          itemBuilder: (BuildContext context, int pi) =>
-              RepaintBoundary(child: _pageSheet(pages[pi], pi, pages.length, title)),
+          itemCount: total,
+          itemBuilder: (BuildContext context, int pi) => RepaintBoundary(
+              child: pi < pages.length
+                  ? _pageSheet(pages[pi], pi, total, title)
+                  : _answerKeySheet(qs, pi, total)),
         ),
+      ),
+    );
+  }
+
+  Widget _answerKeySheet(List<Question> qs, int pi, int total) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.fromLTRB(22, 26, 22, 18),
+      constraints: const BoxConstraints(minHeight: 640),
+      decoration: BoxDecoration(
+        color: kDarkMode ? kSurface : Colors.white,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: kBorder),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+              color: Color(0x33000000), blurRadius: 14, offset: Offset(0, 6)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(tr('MCQ উত্তরমালা', 'MCQ Answer Key'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: kInk, fontSize: 17, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 16),
+          Text(
+            _mcqAnswerKeyText(qs).split('\n').skip(1).join('\n'),
+            style: TextStyle(color: kInk, fontSize: 15.5, height: 2),
+          ),
+          const SizedBox(height: 18),
+          Text(
+              tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(total)}',
+                  'Page ${pi + 1} / $total'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, fontSize: 12)),
+        ],
       ),
     );
   }
@@ -4610,6 +4773,14 @@ class _HomeTabState extends State<HomeTab> {
                 style: TextStyle(color: kMuted, height: 1.5),
               ),
             ),
+          const SizedBox(height: 18),
+          Center(
+            child: Text(
+              '$kBuildMarker · build ${const int.fromEnvironment('EXAMELIA_BUILD')}',
+              style: TextStyle(
+                  color: kMuted, fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
           // Download centre Home-এ নয়, পরিচালনার ভেতরে
           // (akter, ২০২৬-১২-২৫) — Home হালকা থাকে,
           // ওর data খুললেই background-এ load হয়।
@@ -4621,9 +4792,11 @@ class _HomeTabState extends State<HomeTab> {
               child: RefreshIndicator(
                 onRefresh: _refresh,
                 child: ListView.builder(
+                  key: const PageStorageKey<String>('home-scroll'),
                   physics: const AlwaysScrollableScrollPhysics(
                       parent: ClampingScrollPhysics()),
                   cacheExtent: 300,
+                  addAutomaticKeepAlives: false,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   itemCount: homeItems.length,
                   itemBuilder: (BuildContext context, int i) =>
@@ -14041,7 +14214,7 @@ List<Widget> _aboutSettings(BuildContext context, Store store) {
         ),
         title: Text(tr('Developer', 'Developer'),
             style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-        subtitle: const Text('rajonayed@gmail.com\n$kBuildMarker'),
+        subtitle: const Text('rajonayed@gmail.com\n$kBuildMarker · build ${const int.fromEnvironment('EXAMELIA_BUILD')}'),
       ),
     ),
   ];
@@ -18439,7 +18612,9 @@ bool liveShowBoard(Map<String, dynamic> data) => data['show_board'] != false;
 /// request) একই menu-তে। কারো notification না থাকলে ফাঁকা
 /// দেখাবে। SQL চালানো না থাকলেও icon থাকবে, তালিকা ফাঁকা।
 class NotificationMenuButton extends StatefulWidget {
-  const NotificationMenuButton({super.key});
+  const NotificationMenuButton({super.key, this.liveOnly = false});
+  // cv: Live Exam-এর ভেতরে শুধু Live notification-ই।
+  final bool liveOnly;
   @override
   State<NotificationMenuButton> createState() => _NotificationMenuButtonState();
 }
@@ -18458,8 +18633,13 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton> {
       final dynamic r = await _liveRpc(
           'examelia_notifications_list', null, const Duration(seconds: 8));
       if (mounted && r is List) {
-        setState(() => _unread =
-            r.where((dynamic e) => e is Map && e['read_at'] == null).length);
+        setState(() => _unread = r
+            .where((dynamic e) =>
+                e is Map &&
+                e['read_at'] == null &&
+                (!widget.liveOnly ||
+                    '${e['kind'] ?? ''}'.startsWith('live_')))
+            .length);
       }
     } catch (_) {}
   }
@@ -18470,7 +18650,7 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton> {
       tooltip: tr('Notification', 'Notifications'),
       onPressed: () async {
         await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => const NotificationScreen()));
+            builder: (_) => NotificationScreen(liveOnly: widget.liveOnly)));
         _loadUnread();
       },
       icon: Badge(
@@ -18486,7 +18666,8 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton> {
 typedef LiveNotificationBell = NotificationMenuButton;
 
 class NotificationScreen extends StatefulWidget {
-  const NotificationScreen({super.key});
+  const NotificationScreen({super.key, this.liveOnly = false});
+  final bool liveOnly;
   @override
   State<NotificationScreen> createState() => _NotificationScreenState();
 }
@@ -18507,16 +18688,27 @@ class _NotificationScreenState extends State<NotificationScreen> {
       final dynamic r = await _liveRpc('examelia_notifications_list');
       if (mounted) {
         setState(() {
-          _items = r is List ? r : <dynamic>[];
+          _items = r is List
+              ? r
+                  .where((dynamic e) =>
+                      !widget.liveOnly ||
+                      (e is Map &&
+                          '${e['kind'] ?? ''}'.startsWith('live_')))
+                  .toList()
+              : <dynamic>[];
           _loading = false;
         });
       }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
-    try {
-      await _liveRpc('examelia_notifications_mark_read');
-    } catch (_) {}
+    // Live-only তালিকায় সব notification read করা নয় —
+    // সূত্রের unread মুছে যেত।
+    if (!widget.liveOnly) {
+      try {
+        await _liveRpc('examelia_notifications_mark_read');
+      } catch (_) {}
+    }
   }
 
   Future<void> _decide(Map<dynamic, dynamic> raw, bool approve) async {
@@ -18988,7 +19180,10 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
     return Scaffold(
       appBar: AppBar(
           title: const Text('Live Exam'),
-          actions: <Widget>[const LiveNotificationBell(), fontSizeTopButton()]),
+          actions: <Widget>[
+            const NotificationMenuButton(liveOnly: true),
+            fontSizeTopButton()
+          ]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -26433,6 +26628,157 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
 
 /// একটা অধ্যায়ের সূত্র — শুধু এই অধ্যায়েরগুলোই। Back দিলে
 /// অধ্যায়ের তালিকায় ফেরত যাবে।
+/// cv: সূত্রের অধ্যায় থেকে Board MCQ (শুধু SSC গণিত/উচ্চতর
+/// গণিত, HSC উচ্চতর গণিত)। Database-এর একই প্রশ্ন
+/// (source=board, এই class/subject/chapter, MCQ — বহুপদীসহ),
+/// copy নয়। Tap-এর আগে কোনো load নয়, page ধরে আসে।
+class _FormulaBoardMcqSection extends StatefulWidget {
+  const _FormulaBoardMcqSection({
+    required this.classNo,
+    required this.subject,
+    required this.chapter,
+  });
+  final int classNo;
+  final String subject;
+  final String chapter;
+  @override
+  State<_FormulaBoardMcqSection> createState() =>
+      _FormulaBoardMcqSectionState();
+}
+
+class _FormulaBoardMcqSectionState extends State<_FormulaBoardMcqSection> {
+  bool _open = false;
+  bool _loading = false;
+  String _error = '';
+  int _total = -1;
+  int _page = 0;
+  final List<Question> _qs = <Question>[];
+
+  String get _dbChapter {
+    String name = widget.chapter.trim();
+    name = name.replaceFirst(RegExp(r'^অধ্যায়\s*[^:：]+[:：]\s*'), '');
+    for (final String c in chaptersFor(widget.subject, widget.classNo)) {
+      if (_formulaChapterMatches(c, name) ||
+          _formulaChapterMatches(c, widget.chapter)) {
+        return c;
+      }
+    }
+    return name;
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final QuestionPageResult r =
+          await AuthController.instance.fetchQuestionPage(
+        classNo: widget.classNo,
+        division: '',
+        subject: widget.subject,
+        chapter: _dbChapter,
+        sources: const <String>{'board'},
+        type: 'mcq',
+        boards: const <String>{},
+        year: '',
+        search: '',
+        page: _page + 1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _page++;
+        _total = r.total;
+        _qs.addAll(r.questions);
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = tr('Board MCQ আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+            'Could not load Board MCQ — check internet and retry');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      decoration: BoxDecoration(
+        color: kSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          ListTile(
+            leading: Icon(Icons.assignment_outlined, color: kPrimary),
+            title: Text(
+              tr('সূত্র থেকে Board MCQ', 'Board MCQ from formulas') +
+                  (_total >= 0 ? ' · ${numStr(_total)}' : ''),
+              style: TextStyle(
+                  color: kInk, fontSize: 15, fontWeight: FontWeight.w900),
+            ),
+            subtitle: Text(widget.chapter,
+                style: TextStyle(color: kMuted, fontSize: 12.5)),
+            trailing:
+                Icon(_open ? Icons.expand_less : Icons.expand_more),
+            onTap: () {
+              setState(() => _open = !_open);
+              if (_open && _page == 0) _loadMore();
+            },
+          ),
+          if (_open) ...<Widget>[
+            if (_error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Text(_error,
+                    style: const TextStyle(
+                        color: Colors.red, fontWeight: FontWeight.w700)),
+              ),
+            if (_total == 0 && !_loading)
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Text(
+                    tr('এই অধ্যায়ে Board MCQ পাওয়া যায়নি',
+                        'No Board MCQ found for this chapter'),
+                    style: TextStyle(color: kMuted)),
+              ),
+            for (int i = 0; i < _qs.length; i++)
+              RepaintBoundary(
+                key: ValueKey<String>('formula-board-${_qs[i].id}'),
+                child: QuestionCard(
+                  question: _qs[i],
+                  number: i + 1,
+                  showAnswer: true,
+                ),
+              ),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.all(14),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_total > _qs.length)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: OutlinedButton(
+                  onPressed: _loadMore,
+                  child: Text(tr(
+                      'আরো দেখাও (${numStr(_qs.length)}/${numStr(_total)})',
+                      'Show more (${_qs.length}/$_total)')),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class FormulaChapterScreen extends StatefulWidget {
   const FormulaChapterScreen({
     super.key,
@@ -26855,6 +27201,20 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                           classNo: classNo,
                           subject: subject,
                           shortcutMode: widget.shortcutMode),
+                      // cv (akter): SSC গণিত/উচ্চতর গণিত, HSC
+                      // উচ্চতর গণিত — অধ্যায়ের ভেতরে সূত্র থেকে
+                      // Board MCQ section, tap-এই load।
+                      if (!widget.shortcutMode &&
+                          ((classNo == 9 &&
+                                  (subject == 'গণিত' ||
+                                      subject == 'উচ্চতর গণিত')) ||
+                              (classNo == 11 &&
+                                  subject.startsWith('উচ্চতর গণিত'))))
+                        _FormulaBoardMcqSection(
+                          classNo: classNo,
+                          subject: subject,
+                          chapter: chapter,
+                        ),
                       if (subOptions.isNotEmpty)
                         SubChapterChips(
                           options: subOptions,

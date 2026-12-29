@@ -3083,10 +3083,22 @@ class AuthController extends ChangeNotifier {
       }
       Map<(int, String, bool), int> counts =
           <(int, String, bool), int>{};
+      // cv: RPC aggregate বড় table-এ ৮ সেকেন্ডের বেশি লাগতে
+      // পারে (SQL-এ statement_timeout 60s) — 8s timeout-এ
+      // পড়ে ~160 head-count fallback-এ গেলে হিসাব কখনোই
+      // শেষ হতো না, back এলেই আবার Searching (akter 15:05)।
+      // এখন 30s, timeout হলে একবার আবার RPC-ই, fallback নয়।
+      Future<dynamic> callShelfRpc() => _db
+          .rpc<dynamic>('examelia_shelf_counts')
+          .timeout(const Duration(seconds: 30));
       try {
-        final dynamic res = await _db
-            .rpc<dynamic>('examelia_shelf_counts')
-            .timeout(const Duration(seconds: 8));
+        dynamic res;
+        try {
+          res = await callShelfRpc();
+        } catch (e) {
+          if (!'$e'.toLowerCase().contains('timeout')) rethrow;
+          res = await callShelfRpc();
+        }
         if (res is List<dynamic>) {
           for (final dynamic r in res) {
             if (r is! Map) continue;

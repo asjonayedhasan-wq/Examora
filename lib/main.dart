@@ -786,26 +786,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             // author দেখবে (JSON import/file storage-এর জন্য),
             // সাধারণ user কখনো নয়। Drawer-এও একই tile আছে।
             managementButton(context),
-            if (wide)
-              ...List<Widget>.generate(
-                labels.length,
-                (int i) => TextButton.icon(
-                  onPressed: () => _selectTab(i),
-                  icon: Icon(
-                    icons[i],
-                    size: 18,
-                    color: _tab == i ? kPrimary : kMuted,
-                  ),
-                  label: Text(
-                    labels[i],
-                    style: TextStyle(
-                      color: _tab == i ? kPrimary : kMuted,
-                      fontWeight: _tab == i ? FontWeight.w800 : FontWeight.w500,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-              ),
             IconButton(
               tooltip: tr('প্রশ্ন খুঁজো', 'Search questions'),
               icon: const Icon(Icons.search),
@@ -819,30 +799,102 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ),
         // Lazy tab: খোলা হয়নি এমন tab build হবে না (আগে চারটাই
         // একসাথে build হয়ে Home খুলতে দেরি/hang করত)।
-        body: IndexedStack(
-          index: _tab,
+        body: Row(
           children: <Widget>[
-            const HomeTab(),
-            if (_visitedTabs.contains(1))
-              const BookshelfScreen(embedded: true)
-            else
-              const SizedBox.shrink(),
-            if (_visitedTabs.contains(2))
-              const BoardQuestionTab()
-            else
-              const SizedBox.shrink(),
-            if (_visitedTabs.contains(3))
-              const SetTab()
-            else
-              const SizedBox.shrink(),
-            if (_visitedTabs.contains(4))
-              const SavedTab()
-            else
-              const SizedBox.shrink(),
-            if (_visitedTabs.contains(5))
-              const SettingsScreen(embedded: true)
-            else
-              const SizedBox.shrink(),
+            // cv (akter): web/wide-এ tab ওপরে নয়, বাঁয়ের
+            // খালি জায়গায় সুন্দর vertical sidebar; mobile
+            // bottom tab আগের মতোই।
+            if (wide)
+              Container(
+                width: 216,
+                margin: const EdgeInsets.fromLTRB(12, 12, 0, 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: <Color>[
+                      kPrimary.withValues(alpha: 0.14),
+                      kAmber.withValues(alpha: 0.16),
+                    ],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: kBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    for (int i = 0; i < labels.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Material(
+                          color: _tab == i
+                              ? const Color(0xFFF5A400)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => _selectTab(i),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 13),
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(icons[i],
+                                      size: 22,
+                                      color: _tab == i
+                                          ? const Color(0xFF1F1A14)
+                                          : kPrimary),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(labels[i],
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: _tab == i
+                                                ? const Color(0xFF1F1A14)
+                                                : kInk)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: IndexedStack(
+                index: _tab,
+                children: <Widget>[
+                  const HomeTab(),
+                  if (_visitedTabs.contains(1))
+                    const BookshelfScreen(embedded: true)
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(2))
+                    const BoardQuestionTab()
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(3))
+                    const SetTab()
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(4))
+                    const SavedTab()
+                  else
+                    const SizedBox.shrink(),
+                  if (_visitedTabs.contains(5))
+                    const SettingsScreen(embedded: true)
+                  else
+                    const SizedBox.shrink(),
+                ],
+              ),
+            ),
           ],
         ),
         bottomNavigationBar: wide

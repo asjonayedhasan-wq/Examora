@@ -2574,7 +2574,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
           ),
           const ListTile(
             leading: Icon(Icons.info_outline),
-            title: Text('Build ${const int.fromEnvironment('EXAMELIA_BUILD')}'),
+            title: Text('Build ${const int.fromEnvironment('EXAMELIA_BUILD')} · $kBuildMarker'),
             subtitle: Text('Examelia'),
           ),
           ListTile(
