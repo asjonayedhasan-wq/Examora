@@ -129,8 +129,6 @@ class ExameliaApp extends StatefulWidget {
 
 class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   bool _shellMounted = false;
-  AuthPhase? _prevPhase;
-  bool _showOceanWelcome = false;
   String _lastLanguage = Store.instance.language;
 
   // ভাষা বদলালে const tab/screen subtree Flutter নিজে rebuild
@@ -295,23 +293,6 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
                       auth.hasLocalLoginEvidence &&
                       !auth.setupPending);
               if (showShell) _shellMounted = true;
-              // Login সফল হলেই একবার ocean sink+Welcome
-              // (akter-এর video); app খুলেই logged-in থাকলে নয়।
-              if ((_prevPhase == AuthPhase.signedOut ||
-                      _prevPhase == AuthPhase.needsProfileSetup) &&
-                  auth.phase == AuthPhase.signedIn &&
-                  !_showOceanWelcome) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted) return;
-                  setState(() => _showOceanWelcome = true);
-                  Timer(const Duration(milliseconds: 1950), () {
-                    if (mounted) {
-                      setState(() => _showOceanWelcome = false);
-                    }
-                  });
-                });
-              }
-              _prevPhase = auth.phase;
               // Shell একবার mount হলে আর unmount হয় না (akter,
               // ২০২৬-১২-২১): background থেকে ফিরে session check-এ
               // phase সাময়িক বদলালেও tab/scroll/selection যেখানে
@@ -322,8 +303,6 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               return Stack(
                 children: <Widget>[
                   if (_shellMounted) Shell(key: ValueKey<int>(auth.shellEpoch)),
-                  if (_showOceanWelcome)
-                    const Positioned.fill(child: OceanWelcomeOverlay()),
                   if (!showShell)
                     Positioned.fill(
                       child: switch (auth.phase) {

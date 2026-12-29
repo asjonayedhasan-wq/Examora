@@ -627,10 +627,12 @@ class Store extends ChangeNotifier {
         final bool regenerable = key == _remoteCacheKey ||
             key.startsWith('passage_pack_') ||
             key.startsWith('examelia_pack_cache_v2_') ||
-            (packFilesSupported && key.startsWith('examelia_chapter_pack_v1_'));
+            (packFilesSupported &&
+                (key.startsWith('examelia_chapter_pack_v1_') ||
+                    key.startsWith('examelia_chapter_pack_chunk_v1_')));
         if (!regenerable) continue;
         final Object? v = prefs.get(key);
-        if (v is String && v.length > 1024 * 1024) {
+        if (v is String && v.length > 128 * 1024) {
           await prefs.remove(key);
         }
       }
@@ -2329,6 +2331,11 @@ class Store extends ChangeNotifier {
     // Home-এর count বড় cache decode-এর জন্য অপেক্ষা করবে না।
     await loadSetsFast();
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    // dl: prefs failure-এর root — পুরনো বিশাল cache/chunk
+    // prefs-এ জমে getInstance/read ব্যর্থ ও ধীর হতো। Load-এর
+    // শুরুতেই regenerable বড় cache মুছে prefs হালকা করা হয়
+    // (set/প্রশ্ন/marks ছোঁয়া হয় না)।
+    unawaited(_cleanupHugePrefsCache(prefs));
     // Settings আগেই load হয়ে থাকলে (secure ফাইল থেকে) পুরনো
     // prefs-এর বাসি মান দিয়ে theme/font/language আবার
     // overwrite নয় — এটাই AMOLED→White / English→বাংলা

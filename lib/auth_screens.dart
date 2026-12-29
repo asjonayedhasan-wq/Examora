@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 // Examelia login/signup screens — Bengali, mint-teal neumorphic
 // animated design (akter-এর confirm করা preview, ২০২৬-১২-২৩)।
 // শুধু presentation বদলেছে: auth logic / state machine /
@@ -23,15 +22,20 @@ import 'theme.dart';
 // background-এর ওপরে।
 // ---------------------------------------------------------------------------
 
-const Color _kTeal = Color(0xFF1D7FB8);
-const Color _kTealDeep = Color(0xFF1668A0);
+const Color _kTeal = Color(0xFF2F9D86);
+const Color _kTealDeep = Color(0xFF1F8271);
 const Color _kAmberTick = Color(0xFFE8A13A);
 
-Color get _neuScreen => const Color(0xFFBFE3F2);
-Color get _neuCard => const Color(0x8CFFFFFF);
-Color get _neuInk => const Color(0xFF12303F);
-Color get _neuMuted => const Color(0xFF3D5A68);
-Color get _neuFaint => const Color(0xFF6E8A96);
+Color get _neuScreen =>
+    kDarkMode ? const Color(0xFF10201C) : const Color(0xFFF4F8F5);
+Color get _neuCard =>
+    kDarkMode ? const Color(0xFF12251F) : const Color(0xFFF4F8F5);
+Color get _neuInk =>
+    kDarkMode ? const Color(0xFFE7F2EE) : const Color(0xFF17322E);
+Color get _neuMuted =>
+    kDarkMode ? const Color(0xFF9DB8B0) : const Color(0xFF6E8A82);
+Color get _neuFaint =>
+    kDarkMode ? const Color(0xFF5F7D74) : const Color(0xFF9DB8B0);
 Color get _neuShadowDark => kDarkMode
     ? const Color(0x80000000)
     : const Color(0x2417322E); // rgba(23,50,46,.14)
@@ -42,9 +46,11 @@ Color get _neuShadowLight =>
     kDarkMode ? const Color(0x0EFFFFFF) : const Color(0xF2FFFFFF);
 Color get _neuTrack =>
     kDarkMode ? const Color(0x382F9D86) : const Color(0x292F9D86);
-Color get _neuPill => const Color(0xE6FFFFFF);
-Color get _neuPillText => _kTealDeep;
-Color get _neuIndigo => const Color(0xFF1668A0);
+Color get _neuPill =>
+    kDarkMode ? const Color(0xFF21473D) : const Color(0xFFFFFFFF);
+Color get _neuPillText => kDarkMode ? const Color(0xFF8FE3CD) : _kTealDeep;
+Color get _neuIndigo =>
+    kDarkMode ? const Color(0xFF948DF2) : const Color(0xFF4F46C8);
 Color get _neuDanger =>
     kDarkMode ? const Color(0xFFE08A80) : const Color(0xFFC0564B);
 
@@ -63,7 +69,7 @@ List<BoxShadow> _neuRaised({double blur = 30, double offset = 14}) =>
 /// ভেতরে ঢোকানো (inset) ভাব: Flutter-এ inset shadow নেই, তাই
 /// হালকা border + নিচে সাদা আভা দিয়ে একই অনুভূতি।
 BoxDecoration _neuInset({double radius = 999}) => BoxDecoration(
-      color: const Color(0x99FFFFFF),
+      color: _neuScreen,
       borderRadius: BorderRadius.circular(radius),
       border: Border.all(
           color: kDarkMode ? const Color(0x14FFFFFF) : const Color(0x0F17322E)),
@@ -77,22 +83,13 @@ BoxDecoration _neuInset({double radius = 999}) => BoxDecoration(
 
 const String _kBnFont = 'HindSiliguri';
 
-TextStyle _bn(double size, FontWeight weight, Color color,
-        {double? height, List<Shadow>? shadows}) =>
+TextStyle _bn(double size, FontWeight weight, Color color, {double? height}) =>
     TextStyle(
         fontFamily: _kBnFont,
         fontSize: size,
         fontWeight: weight,
         color: color,
-        height: height,
-        shadows: shadows);
-
-/// Ocean-এর ফ্যাকাশে আকাশের ওপরে সাদা brand লেখা যাতে
-/// স্পষ্ট ভাসে: গাঢ় সমুদ্র-রঙের নরম ছায়া।
-const List<Shadow> _kBrandShadow = <Shadow>[
-  Shadow(color: Color(0xB3073B4C), offset: Offset(0, 2), blurRadius: 10),
-  Shadow(color: Color(0x66073B4C), offset: Offset(0, 1), blurRadius: 3),
-];
+        height: height);
 
 // ---------------------------------------------------------------------------
 // ছোট animated অংশগুলো
@@ -488,162 +485,6 @@ class _NeuField extends StatelessWidget {
   }
 }
 
-/// Domino OTP (akter-এর ২য় video, 2026-12-29): ৮টা tile
-/// সারিতে, সংখ্যা বসে; ভুল code-এ লাল হয়ে হেলে পড়ে,
-/// ঠিক হলে সবুজ হয়ে শুয়ে পড়ে + Verified। আসল input
-/// লুকানো TextField-এই — auth logic একদম আগের মতো।
-class DominoCodeField extends StatefulWidget {
-  const DominoCodeField({
-    required this.controller,
-    required this.focusNode,
-    required this.enabled,
-    required this.onSubmitted,
-    required this.state,
-  });
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final bool enabled;
-  final VoidCallback onSubmitted;
-  final int state; // 0 normal, 1 wrong, 2 correct
-  @override
-  State<DominoCodeField> createState() => DominoCodeFieldState();
-}
-
-class DominoCodeFieldState extends State<DominoCodeField>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 750));
-  @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_tick);
-  }
-
-  void _tick() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void didUpdateWidget(DominoCodeField old) {
-    super.didUpdateWidget(old);
-    if (widget.state != old.state && widget.state != 0) {
-      _c.forward(from: 0);
-    }
-    if (widget.state == 0) _c.value = 0;
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_tick);
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final String text = widget.controller.text;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Stack(
-          children: <Widget>[
-            AnimatedBuilder(
-              animation: _c,
-              builder: (BuildContext c, Widget? _) => Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  for (int i = 0; i < 8; i++) _tile(i, text),
-                ],
-              ),
-            ),
-            Positioned.fill(
-              child: Opacity(
-                opacity: 0,
-                child: TextField(
-                  controller: widget.controller,
-                  focusNode: widget.focusNode,
-                  enabled: widget.enabled,
-                  keyboardType: TextInputType.number,
-                  autofillHints: const <String>[AutofillHints.oneTimeCode],
-                  maxLength: 8,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onSubmitted: (_) => widget.onSubmitted(),
-                  decoration: const InputDecoration(
-                      border: InputBorder.none, counterText: ''),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (widget.state == 2)
-          const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(Icons.check_circle, size: 18, color: Color(0xFF2E9E5B)),
-              SizedBox(width: 5),
-              Text('Verified',
-                  style: TextStyle(
-                      fontFamily: _kBnFont,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF2E9E5B))),
-            ],
-          )
-        else
-          Text(tr('৮ সংখ্যার code', '8-digit code'),
-              style: _bn(12.5, FontWeight.w600, _neuMuted)),
-      ],
-    );
-  }
-
-  Widget _tile(int i, String text) {
-    final bool filled = i < text.length;
-    final double t = widget.state == 0
-        ? 0
-        : Curves.easeIn.transform((_c.value * 1.5 - i * 0.06).clamp(0, 1));
-    final Color bg = widget.state == 1
-        ? Color.lerp(const Color(0xE6FFFFFF), const Color(0xFFF3B7B0), t)!
-        : widget.state == 2
-            ? Color.lerp(
-                const Color(0xE6FFFFFF), const Color(0xFFB9E7C8), t)!
-            : const Color(0x99FFFFFF);
-    final Matrix4 m = Matrix4.identity()
-      ..setEntry(3, 2, 0.004)
-      ..rotateX(widget.state == 2 ? -1.25 * t : 0)
-      ..rotateZ(widget.state == 1 ? (i.isEven ? 0.32 : -0.32) * t : 0);
-    return Transform(
-      transform: m,
-      alignment: Alignment.bottomCenter,
-      child: Container(
-        width: 34,
-        height: 52,
-        margin: const EdgeInsets.symmetric(horizontal: 2.5),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-              color: filled ? _kTeal : const Color(0x8CFFFFFF),
-              width: filled ? 1.6 : 1),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(
-                color: Color(0x26073B4C),
-                blurRadius: 6,
-                offset: Offset(0, 3)),
-          ],
-        ),
-        alignment: Alignment.center,
-        child: Text(filled ? text[i] : '·',
-            style: TextStyle(
-                fontFamily: _kBnFont,
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-                color: filled ? _neuInk : _neuFaint)),
-      ),
-    );
-  }
-}
-
 /// ভুল হলে field ঝাঁকুনি খায় (preview-এর shake)।
 class _Shake extends StatefulWidget {
   const _Shake({required this.trigger, required this.child});
@@ -729,8 +570,7 @@ class _ArrowButton extends StatelessWidget {
           width: 66,
           height: 66,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-                colors: <Color>[Color(0xFF2E9BD6), Color(0xFF1668A0)]),
+            color: _neuCard,
             shape: BoxShape.circle,
             boxShadow: <BoxShadow>[
               BoxShadow(
@@ -749,7 +589,7 @@ class _ArrowButton extends StatelessWidget {
                   child:
                       CircularProgressIndicator(strokeWidth: 3, color: _kTeal),
                 )
-              : Icon(Icons.arrow_forward, size: 27, color: Colors.white),
+              : Icon(Icons.arrow_forward, size: 27, color: _neuPillText),
         ),
       ),
     );
@@ -765,166 +605,6 @@ Widget _textLink(String label, VoidCallback? onTap) {
         padding: const EdgeInsets.symmetric(horizontal: 14)),
     child: Text(label, style: _bn(14, FontWeight.w600, _neuPillText)),
   );
-}
-
-
-/// Ocean background (akter-এর video, 2026-12-29): video-র
-/// clean পানির অংশ থেকে ১৪টা frame — crossfade-এ ঢেউ
-/// সত্যিই নড়ে/ঝিলমিল করে, সামনে-পেছনে loop তাই ঝাঁকি নেই।
-/// ছোট ছবি (340px, মোট ~124KB), RepaintBoundary, শুধু
-/// auth পর্দায় — login-এর পর থাকে না, app ধীর করে না।
-class _OceanBackground extends StatefulWidget {
-  const _OceanBackground();
-  @override
-  State<_OceanBackground> createState() => _OceanBackgroundState();
-}
-
-class _OceanBackgroundState extends State<_OceanBackground>
-    with SingleTickerProviderStateMixin {
-  static const int _frames = 14;
-  late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 3500))
-    ..repeat(reverse: true);
-
-  String _path(int i) =>
-      'assets/ocean/frames/f${(i + 1).toString().padLeft(2, '0')}.webp';
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    for (int i = 0; i < _frames; i++) {
-      precacheImage(AssetImage(_path(i)), context);
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (BuildContext c, Widget? _) {
-          final double pos = _c.value * (_frames - 1);
-          final int i = pos.floor().clamp(0, _frames - 2);
-          final double frac = (pos - i).clamp(0, 1);
-          Widget img(int n) => Image.asset(_path(n),
-              fit: BoxFit.cover,
-              width: double.infinity,
-              height: double.infinity,
-              gaplessPlayback: true);
-          return Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              img(i),
-              if (frac > 0) Opacity(opacity: frac, child: img(i + 1)),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// Login সফল হলে একবার (video-র মতো): কাচের কার্ড পানির
-/// নিচে ডুবে যায়, underwater ছবি আসে, Welcome ভাসে।
-/// তারপর Home — ভেতরে কোনো animation থাকে না।
-class OceanWelcomeOverlay extends StatefulWidget {
-  const OceanWelcomeOverlay({super.key});
-  @override
-  State<OceanWelcomeOverlay> createState() => _OceanWelcomeOverlayState();
-}
-
-class _OceanWelcomeOverlayState extends State<OceanWelcomeOverlay>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1800))
-    ..forward();
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (BuildContext c, Widget? _) {
-        final double t = _c.value;
-        final double sink = Curves.easeIn.transform((t / 0.55).clamp(0, 1));
-        final double under =
-            Curves.easeOut.transform(((t - 0.35) / 0.45).clamp(0, 1));
-        final double welcome =
-            Curves.easeOut.transform(((t - 0.6) / 0.4).clamp(0, 1));
-        return Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            Image.asset('assets/ocean/surface.webp', fit: BoxFit.cover),
-            Opacity(
-              opacity: under,
-              child:
-                  Image.asset('assets/ocean/under.webp', fit: BoxFit.cover),
-            ),
-            Center(
-              child: Transform.translate(
-                offset: Offset(0, sink * 340),
-                child: Opacity(
-                  opacity: 1 - sink,
-                  child: Container(
-                    width: 300,
-                    height: 380,
-                    decoration: BoxDecoration(
-                      color: const Color(0x66FFFFFF),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xB3FFFFFF)),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(Icons.waves,
-                            size: 54, color: Color(0xFF1668A0)),
-                        SizedBox(height: 10),
-                        Text('Examelia',
-                            style: TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF12303F))),
-                        Icon(Icons.check_circle,
-                            size: 30, color: Color(0xFF2E9E5B)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Center(
-              child: Opacity(
-                opacity: welcome,
-                child: Text(
-                  tr('স্বাগতম Examelia-তে', 'Welcome to Examelia'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontFamily: _kBnFont,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                      shadows: <Shadow>[
-                        Shadow(color: Color(0x66073B4C), blurRadius: 12)
-                      ]),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
 }
 
 /// পুরো auth পর্দার কাঠামো: brand + theme toggle + neumorphic card।
@@ -950,35 +630,9 @@ class _AuthShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final double w = MediaQuery.of(context).size.width;
     return Scaffold(
-      backgroundColor: const Color(0xFF0B3C5D),
-      body: Stack(
-        children: <Widget>[
-          const Positioned.fill(child: _OceanBackground()),
-          // ওপরের ফ্যাকাশে আকাশে গাঢ় সমুদ্র-রঙের scrim:
-          // brand লেখা স্পষ্ট, নিচে মিশে গিয়ে পানি আগের মতোই।
-          const Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 190,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: <Color>[
-                      Color(0xCC073B4C),
-                      Color(0x730B4A66),
-                      Color(0x000B4A66),
-                    ],
-                    stops: <double>[0, 0.55, 1],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SafeArea(
+      backgroundColor:
+          Store.instance.themeName == 'amoled' ? Colors.black : _neuScreen,
+      body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
@@ -998,20 +652,18 @@ class _AuthShell extends StatelessWidget {
                             Text.rich(TextSpan(children: <InlineSpan>[
                               TextSpan(
                                   text: 'Examelia',
-                                  style: _bn(31, FontWeight.w800, Colors.white,
-                                      height: 1.05, shadows: _kBrandShadow)),
+                                  style: _bn(29, FontWeight.w800, _neuInk,
+                                      height: 1.05)),
                               TextSpan(
                                   text: '.',
-                                  style: _bn(31, FontWeight.w800,
-                                      const Color(0xFF7FD4F2),
-                                      height: 1.05, shadows: _kBrandShadow)),
+                                  style: _bn(29, FontWeight.w800, _kTeal,
+                                      height: 1.05)),
                             ])),
                             const SizedBox(height: 3),
                             Text(
                                 tr('প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
                                     'Make questions • Practice • Save sets'),
-                                style: _bn(13, FontWeight.w700, Colors.white,
-                                    shadows: _kBrandShadow)),
+                                style: _bn(12.5, FontWeight.w500, _neuMuted)),
                           ],
                         ),
                       ),
@@ -1027,31 +679,12 @@ class _AuthShell extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 20),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(18),
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                      child: Container(
+                  Container(
                     padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          Color(0xB8FFFFFF),
-                          Color(0x73FFFFFF),
-                          Color(0x59D6F0FA),
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                          color: const Color(0xB3FFFFFF), width: 1.2),
-                      boxShadow: const <BoxShadow>[
-                        BoxShadow(
-                            color: Color(0x33073B4C),
-                            blurRadius: 28,
-                            offset: Offset(0, 14)),
-                      ],
+                      color: _neuCard,
+                      borderRadius: BorderRadius.circular(34),
+                      boxShadow: _neuRaised(),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -1095,16 +728,12 @@ class _AuthShell extends StatelessWidget {
                         ],
                       ],
                     ),
-                      ),
-                    ),
                   ),
                 ],
               ),
             ),
           ),
         ),
-          ),
-        ],
       ),
     );
   }
@@ -1239,7 +868,6 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   bool _forward = true;
   String? _hint;
   int _shake = 0;
-  int _codeState = 0;
   final TextEditingController _username = TextEditingController();
   final TextEditingController _email = TextEditingController();
   final TextEditingController _password = TextEditingController();
@@ -1475,11 +1103,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
             'An account already exists for this email. Please log in.'));
       } else {
         FocusManager.instance.primaryFocus?.unfocus();
-        setState(() => _codeState = 2);
-        await Future<void>.delayed(const Duration(milliseconds: 800));
-        if (!mounted) return;
         setState(() {
-          _codeState = 0;
           _step = 2;
           _uiStep = 0;
           _forward = true;
@@ -1653,12 +1277,18 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
 
   Widget _currentField() {
     if (_step == 1) {
-      return DominoCodeField(
+      return _NeuField(
         controller: _code,
         focusNode: _codeFocus,
+        label: tr('Code', 'Code'),
+        hint: tr('৮ সংখ্যার code', '8-digit code'),
+        icon: Icons.key_outlined,
+        keyboardType: TextInputType.number,
+        autofillHints: const <String>[AutofillHints.oneTimeCode],
+        maxLength: 8,
+        letterSpacing: 6,
         enabled: !_busy,
-        state: _codeState,
-        onSubmitted: _advance,
+        onSubmitted: (_) => _advance(),
       );
     }
     if (_step == 2) {
@@ -1921,7 +1551,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _forward = true;
   String? _hint;
   int _shake = 0;
-  int _codeState = 0;
 
   @override
   void dispose() {
@@ -2007,13 +1636,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 650));
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _codeState = 1;
-          _shake++;
-        });
-        _showError(context, e);
-      }
+      if (mounted) _showError(context, e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2071,12 +1694,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Widget _currentField() {
     switch (_uiStep) {
       case 1:
-        return DominoCodeField(
+        return _NeuField(
           controller: _code,
           focusNode: _codeFocus,
+          label: tr('Code', 'Code'),
+          hint: tr('৮ সংখ্যার code', '8-digit code'),
+          icon: Icons.key_outlined,
+          keyboardType: TextInputType.number,
+          autofillHints: const <String>[AutofillHints.oneTimeCode],
+          maxLength: 8,
+          letterSpacing: 6,
           enabled: !_busy,
-          state: _codeState,
-          onSubmitted: _advance,
+          onSubmitted: (_) => _advance(),
         );
       case 2:
         return _NeuField(
@@ -2829,7 +2458,6 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
   }
 
   return Drawer(
-    width: 288,
     child: SafeArea(
       child: ListView(
         padding: EdgeInsets.zero,

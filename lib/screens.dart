@@ -26758,13 +26758,7 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
         decoration: BoxDecoration(
           color: kSurface,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: kBorder),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-                color: color.withValues(alpha: 0.14),
-                blurRadius: 10,
-                offset: const Offset(0, 4)),
-          ],
+          border: Border.all(color: kBorder), // dl: blur shadow raster ভারী, বাদ
         ),
         child: Row(
           children: <Widget>[
@@ -26773,23 +26767,8 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: <Color>[
-                    Color.lerp(color, Colors.white, 0.22)!,
-                    color,
-                    deep,
-                  ],
-                  stops: const <double>[0, 0.55, 1],
-                ),
+                color: color,
                 borderRadius: BorderRadius.circular(14),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                      color: color.withValues(alpha: 0.35),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3)),
-                ],
               ),
               child: Center(
                 child: Text(numStr(index + 1),
@@ -27816,7 +27795,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
               key: PageStorageKey<String>(
                   'formula-chapter-$classNo-$subject-$chapter'),
               addAutomaticKeepAlives: false,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(250),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(80),
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
               itemCount: 1 + displayItems.length,
               itemBuilder: (BuildContext context, int i) {
@@ -28262,10 +28241,10 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
   final Color cardColor = formulaTopicColor(colorIndex ?? index);
   return Container(
     margin: const EdgeInsets.only(bottom: 14),
-    padding: const EdgeInsets.fromLTRB(16, 16, 16, 26),
+    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
     decoration: BoxDecoration(
       color: cardColor,
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(18),
       // Blur shadow প্রতি কার্ডে scroll raster ভারী করত —
       // হালকা border-ই যথেষ্ট, look একই থাকে।
       border: Border.all(color: kInk.withValues(alpha: 0.08)),
