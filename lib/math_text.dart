@@ -4619,3 +4619,52 @@ String? figureSpecFromDescription(String desc) {
   }
   return null;
 }
+
+/// সূত্রের নাম (title) সূত্রেরই অংশ হলে নামটা redundant —
+/// যেমন নাম "sec²θ−tan²θ", সূত্র "sec²θ−tan²θ=1"; কিংবা
+/// "sin²θ (cos দিয়ে)"। তখন নাম দেখালে একই লেখা দুইবার আসে
+/// (akter screenshot ২০২৬-১২-২৯)। আসল নাম (বৃত্তের ক্ষেত্রফল,
+/// যোগের বিনিময় বিধি) সূত্রে থাকে না — সেগুলো থাকে।
+/// App card ও PDF দুটোই এই একই নিয়ম ব্যবহার করে।
+String formulaDisplayTitle(String title, String formula) {
+  final String t = title.trim();
+  if (t.isEmpty) return '';
+  String norm(String s) => s
+      .toLowerCase()
+      .replaceAll('−', '-')
+      .replaceAll('–', '-')
+      .replaceAll('×', '*')
+      .replaceAll(RegExp(r'[\s_]+'), '')
+      .replaceAll('²', '^2')
+      .replaceAll('³', '^3')
+      .replaceAll('₁', '1')
+      .replaceAll('₂', '2');
+  final String f = norm(formula);
+  if (f.isEmpty) return t;
+  // পুরো নামটাই সূত্রের ভেতরে আছে কিনা।
+  if (f.contains(norm(t))) return '';
+  // নামের শেষে বন্ধনীতে qualifier থাকলে মূল অংশটা মেলাও:
+  // "sin²θ (cos দিয়ে)" → "sin²θ" সূত্রে থাকলেই redundant।
+  final String base = t.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '').trim();
+  if (base.isNotEmpty && base != t && f.contains(norm(base))) return '';
+  return t;
+}
+
+/// Topic হিসেবে সূত্রের টুকরো নয় — "(a+b)²", "sin", "a²+b²"
+/// topic নয়, ওগুলো নিচের সূত্রেরই অংশ (akter ২০২৬-১২-২৯,
+/// Class 6–Admission সব বিষয়ে)। শুধু আসল নামের topic থাকবে
+/// (পিথাগোরাসের উপপাদ্য, বৃত্ত, SQL, pH…)। App ও PDF একই নিয়ম।
+bool formulaTopicIsFragment(String topic) {
+  final String t = topic.trim();
+  if (t.isEmpty) return true;
+  if (RegExp(r'[=²³√^θ∫<>]').hasMatch(t)) return true;
+  if (RegExp(r'^\(').hasMatch(t)) return true;
+  const Set<String> frag = <String>{
+    'sin', 'cos', 'tan', 'cot', 'sec', 'cosec',
+    'sin2A', 'cos2A', 'tan2A', 'বিস্তৃতি', 'বর্গের সূত্র',
+    'ঘন সূত্র', 'বীজগাণিতিক সূত্র',
+  };
+  if (frag.contains(t)) return true;
+  if (t.endsWith('বিস্তৃতি') && !t.contains('দ্বিপদী')) return true;
+  return false;
+}

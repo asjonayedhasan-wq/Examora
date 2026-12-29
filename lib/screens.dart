@@ -5356,16 +5356,23 @@ class BookOptionsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool isChem = subject.contains('রসায়ন') ||
         subject.toLowerCase().contains('chemistry');
+    // dn: বাংলা/English-এর মতো সূত্রহীন বইয়ে সূত্র option
+    // ধূসর ও disabled — tap-এ খালি screen নয়।
+    final bool hasFormulas = subjectsForVersion(
+            kFormulaSubjects[classNo] ?? const <String>[],
+            englishVersion: englishVersion)
+        .contains(subject);
     void go(Widget page) => Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => page));
     Widget card(IconData icon, String label, String sub, Color color,
-            VoidCallback onTap) =>
+            VoidCallback onTap,
+            {bool enabled = true}) =>
         Material(
-          color: kSurface,
+          color: enabled ? kSurface : kSurface.withValues(alpha: 0.55),
           borderRadius: BorderRadius.circular(18),
           child: InkWell(
             borderRadius: BorderRadius.circular(18),
-            onTap: onTap,
+            onTap: enabled ? onTap : null,
             child: Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -5377,8 +5384,11 @@ class BookOptionsScreen extends StatelessWidget {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
-                      color: color, borderRadius: BorderRadius.circular(14)),
-                  child: Icon(icon, color: Colors.white, size: 26),
+                      color: enabled ? color : const Color(0xFFB9C0BC),
+                      borderRadius: BorderRadius.circular(14)),
+                  child: Icon(icon,
+                      color: enabled ? Colors.white : const Color(0xFFEDF0EE),
+                      size: 26),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -5389,7 +5399,7 @@ class BookOptionsScreen extends StatelessWidget {
                             style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w900,
-                                color: kInk)),
+                                color: enabled ? kInk : kMuted)),
                         const SizedBox(height: 2),
                         Text(sub,
                             style: TextStyle(
@@ -5398,7 +5408,7 @@ class BookOptionsScreen extends StatelessWidget {
                                 color: kMuted)),
                       ]),
                 ),
-                Icon(Icons.chevron_right, color: kMuted),
+                Icon(Icons.chevron_right, color: enabled ? kMuted : kBorder),
               ]),
             ),
           ),
@@ -5471,10 +5481,13 @@ class BookOptionsScreen extends StatelessWidget {
           card(
               Icons.functions,
               tr('সূত্র', 'Formulas'),
-              tr('এই বইয়ের সব সূত্র', 'All formulas of this book'),
+              hasFormulas
+                  ? tr('এই বইয়ের সব সূত্র', 'All formulas of this book')
+                  : tr('এই বইয়ে সূত্র নেই', 'No formulas for this book'),
               const Color(0xFF0E7C7B),
               () => go(FormulaHomeScreen(
-                  presetClassNo: classNo, presetSubject: subject))),
+                  presetClassNo: classNo, presetSubject: subject)),
+              enabled: hasFormulas),
           if (isChem) ...<Widget>[
             const SizedBox(height: 12),
             card(
@@ -26758,7 +26771,8 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
         decoration: BoxDecoration(
           color: kSurface,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: kBorder), // dl: blur shadow raster ভারী, বাদ
+          border:
+              Border.all(color: kBorder), // dl: blur shadow raster ভারী, বাদ
         ),
         child: Row(
           children: <Widget>[
@@ -27206,28 +27220,7 @@ class FormulaChapterScreen extends StatefulWidget {
 bool formulaTopicVisible(String subject, String topic) {
   final String t = topic.trim();
   if (t.isEmpty) return false;
-  final String subj = subject.toLowerCase();
-  final bool isMath = subject.contains('গণিত') || subj.contains('math');
-  if (!isMath) return true;
-  if (RegExp(r'[=²³√^]|\([a-zA-Z]').hasMatch(t)) return false;
-  const Set<String> redundant = <String>{
-    'বিস্তৃতি',
-    'বর্গের সূত্র',
-    'ঘন সূত্র',
-    'বীজগাণিতিক সূত্র',
-    'sin',
-    'cos',
-    'tan',
-    'cot',
-    'sec',
-    'cosec',
-    'sin2A',
-    'cos2A',
-    'tan2A',
-  };
-  if (redundant.contains(t)) return false;
-  if (t.endsWith('বিস্তৃতি') && !t.contains('দ্বিপদী')) return false;
-  return true;
+  return !formulaTopicIsFragment(t);
 }
 
 class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
@@ -28233,7 +28226,8 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
     int? colorIndex,
     bool deleteSelected = false,
     void Function(bool)? onToggleDeleteSelect}) {
-  final String title = '${f['title'] ?? ''}'.trim();
+  final String title =
+      formulaDisplayTitle('${f['title'] ?? ''}', '${f['formula'] ?? ''}');
   final Object? symbolsRaw = f['symbols'];
   final List<dynamic> symbols = symbolsRaw is List ? symbolsRaw : <dynamic>[];
   // ছবির pastel রঙগুলো; Dark/AMOLED-এ একই রঙের গাঢ় রূপ,
