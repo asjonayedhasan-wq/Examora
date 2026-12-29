@@ -3392,6 +3392,35 @@ class Store extends ChangeNotifier {
       <String, Map<String, int>>{};
   bool _taxonomyLoaded = false;
 
+  // ---- Server shelf counts (cs, 2026-12-29) ----
+  // cr bug: তাকের count শুধু ফোনের cache-এর প্রশ্ন থেকে
+  // হতো — cache-এ প্রায় কিছুই না থাকলে সব class-এ
+  // "0 books / 0 ready", spine-ও নেই। আসল হিসাব server
+  // aggregate থেকে (AuthController.ensureShelfCounts),
+  // এখানে শুধু ফল থাকে; local cache-এর সঙ্গে max মিলিয়ে
+  // দেখানো হয়, কমটা কখনো নয়।
+  /// (class, subject, englishVersion) -> published প্রশ্ন।
+  Map<(int, String, bool), int> shelfServerCounts =
+      <(int, String, bool), int>{};
+  bool shelfCountsLoaded = false;
+  String shelfCountsError = '';
+
+  void setShelfServerCounts(Map<(int, String, bool), int> counts) {
+    if (counts.isEmpty) return;
+    shelfServerCounts = counts;
+    shelfCountsLoaded = true;
+    shelfCountsError = '';
+    dataVersion.value++;
+    notifyListeners();
+  }
+
+  void setShelfCountsError(String e) {
+    shelfCountsError = e;
+    shelfCountsLoaded = true;
+    dataVersion.value++;
+    notifyListeners();
+  }
+
   bool hasChapterTaxonomy(int classNo, String subject) =>
       (_taxonomyChapters['${normalizeClassNo(classNo)}|$subject'] ??
               const <String>[])

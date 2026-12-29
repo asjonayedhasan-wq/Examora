@@ -1578,10 +1578,23 @@ String shelfModeTitle(ShelfMode m) => switch (m) {
     shelfCounts() {
   final Map<(int, bool), Set<String>> subs = <(int, bool), Set<String>>{};
   final Map<(int, bool), int> qs = <(int, bool), int>{};
+  // cs: server aggregate-ই আসল হিসাব; local cache শুধু
+  // download করা অংশ। বিষয় ধরে দুটোর বড়টা — cache খালি
+  // থাকলেও তাক 0 দেখাবে না, server ধীর হলেও cache চলবে।
+  final Map<(int, String, bool), int> perSubject =
+      <(int, String, bool), int>{};
   Store.instance.groupCounts
       .forEach(((String, bool, int, String) key, int n) {
     final (String sub, bool ev, int c, String _) = key;
-    final int cls = normalizeClassNo(c);
+    final (int, String, bool) k = (normalizeClassNo(c), sub, ev);
+    perSubject[k] = (perSubject[k] ?? 0) + n;
+  });
+  Store.instance.shelfServerCounts
+      .forEach(((int, String, bool) k, int n) {
+    if (n > (perSubject[k] ?? 0)) perSubject[k] = n;
+  });
+  perSubject.forEach(((int, String, bool) key, int n) {
+    final (int cls, String sub, bool ev) = key;
     final (int, bool) k = (cls, ev);
     (subs[k] ??= <String>{}).add(sub);
     qs[k] = (qs[k] ?? 0) + n;
@@ -1608,6 +1621,11 @@ List<Color> shelfSpineColors(int classNo, bool englishVersion) {
     if (normalizeClassNo(c) == classNo && ev == englishVersion) {
       subs.add(sub);
     }
+  });
+  Store.instance.shelfServerCounts
+      .forEach(((int, String, bool) key, int n) {
+    final (int c, String sub, bool ev) = key;
+    if (c == classNo && ev == englishVersion) subs.add(sub);
   });
   final List<Color> out = <Color>[];
   for (final String sub in subs) {
@@ -2167,51 +2185,9 @@ class BookshelfScreen extends StatelessWidget {
           makeMode: mode == ShelfMode.make, shelfMode: mode);
     }
 
-    if (c <= 8) {
-      go('');
-      return;
-    }
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (BuildContext sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '${classLabel(c)} · ${tr('বিভাগ বেছে নাও', 'Choose a division')}',
-                style: TextStyle(
-                    fontSize: 17, fontWeight: FontWeight.w800, color: kPrimary),
-              ),
-              const SizedBox(height: 12),
-              ...divisions.map(
-                (String d) => Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: kSoft,
-                      child: Icon(divisionIcon(d), color: kPrimary),
-                    ),
-                    title: Text(divisionLabel(d),
-                        style: TextStyle(
-                            fontWeight: FontWeight.w700, color: kInk)),
-                    trailing: Icon(Icons.chevron_right, color: kMuted),
-                    onTap: () {
-                      Navigator.of(sheet).pop();
-                      go(d);
-                    },
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    // cs (akter 13:48): তাকে ঢোকার আগে group বাছাই নয় —
+    // ভেতরে group heading ধরে সাজানো বই-ই আসবে।
+    go('');
   }
 
   @override
@@ -2222,8 +2198,13 @@ class BookshelfScreen extends StatelessWidget {
           ValueListenableBuilder<bool>(
         valueListenable: shelfEnglishVersion,
         builder: (BuildContext context, bool ev, Widget? child) {
+          unawaited(AuthController.instance.ensureShelfCounts());
           final counts = shelfCounts();
-          final bool loading = !Store.instance.cacheLoaded;
+          final bool loading = !Store.instance.shelfCountsLoaded &&
+              Store.instance.shelfServerCounts.isEmpty;
+          final bool countError = Store.instance.shelfCountsLoaded &&
+              Store.instance.shelfServerCounts.isEmpty &&
+              Store.instance.shelfCountsError.isNotEmpty;
           int totalBooks(bool v) => classOptions.fold(
               0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
           final List<int> classes = mode == ShelfMode.formula
@@ -2303,6 +2284,30 @@ class BookshelfScreen extends StatelessWidget {
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700),
                   ),
+                  if (countError)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              tr('বইয়ের হিসাব আসেনি — internet দেখে আবার চেষ্টা করো। (SHELF-COUNT)',
+                                  'Book counts could not load — check internet and retry. (SHELF-COUNT)'),
+                              style: TextStyle(
+                                  color: kMuted,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => unawaited(AuthController
+                                .instance
+                                .ensureShelfCounts(force: true)),
+                            child: Text(tr('আবার চেষ্টা', 'Retry')),
+                          ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 6),
                   // Web wide: সারিতে ৬-৭ class, mobile-এ ২টা —
                   // সব class এক সারিতে নয়, পরের সারি নিচে।
@@ -4535,8 +4540,17 @@ class _SubjectScreenState extends State<SubjectScreen> {
   }
 
   Widget _buildShelves(BuildContext context) {
+    unawaited(AuthController.instance.ensureShelfCounts());
+    // cs: division ফাঁকা মানে সব group-এর বই এক তাকে —
+    // subjectsFor(c,'') শুধু ব্যবসায় তালিকা দিত, তাই
+    // সব বিভাগের union নেওয়া হয়।
     final List<String> subjects = subjectsForVersion(
-        Store.instance.subjectsWithRemote(classNo, division),
+        division.isNotEmpty
+            ? Store.instance.subjectsWithRemote(classNo, division)
+            : <String>{
+                for (final String d in divisions)
+                  ...Store.instance.subjectsWithRemote(classNo, d),
+              }.toList(),
         englishVersion: _englishVersion);
     final String title = division.isEmpty
         ? classLabel(classNo)
@@ -4572,23 +4586,56 @@ class _SubjectScreenState extends State<SubjectScreen> {
             }
           }
         });
-        // আসল মোট server taxonomy-তে; local cache শুধু
-        // download করা অংশ। দুটোর বড়টাই সত্যের কাছাকাছি।
+        // আসল মোট server taxonomy/shelf aggregate-এ; local
+        // cache শুধু download করা অংশ। সবচেয়ে বড়টাই সত্য।
         final int taxonomyTotal =
             Store.instance.subjectTaxonomyTotal(classNo, sub);
-        counts[sub] = taxonomyTotal > total ? taxonomyTotal : total;
+        if (taxonomyTotal > total) total = taxonomyTotal;
+        final bool evSub = banglaOfEv != null;
+        final int serverTotal = Store.instance.shelfServerCounts[
+                (classNo, canonicalSubject(banglaOfEv ?? sub), evSub)] ??
+            Store.instance.shelfServerCounts[
+                (classNo, canonicalSubject(sub), evSub)] ??
+            0;
+        if (serverTotal > total) total = serverTotal;
+        counts[sub] = total;
         divisionsOf[sub] = divs;
       }
       _counts = counts;
       final List<(String, List<String>)> sections = <(String, List<String>)>[];
       if (classNo > 8) {
-        for (final String d in divisions) {
+        // akter 13:48: সাধারণ/common আগে, তারপর বিজ্ঞান,
+        // ব্যবসায় শিক্ষা, মানবিক — heading লিখে, বই একবারই।
+        const List<String> order = <String>[
+          'সাধারণ',
+          'বিজ্ঞান',
+          'ব্যবসায় শিক্ষা',
+          'মানবিক',
+        ];
+        final Set<String> placed = <String>{};
+        for (final String d in order) {
           final List<String> inDiv = subjects.where((String sub) {
+            if (placed.contains(sub)) return false;
             final String banglaSub = banglaSubjectForEnglishVersion(sub) ?? sub;
-            return (divisionsOf[sub]?.contains(d) ?? false) ||
-                subjectsFor(classNo, d).contains(banglaSub);
+            return subjectsFor(classNo, d).contains(banglaSub) ||
+                (d != 'সাধারণ' &&
+                    (divisionsOf[sub]?.contains(d) ?? false) &&
+                    !subjectsFor(classNo, 'সাধারণ').contains(banglaSub));
           }).toList();
-          if (inDiv.isNotEmpty) sections.add((divisionLabel(d), inDiv));
+          placed.addAll(inDiv);
+          if (inDiv.isNotEmpty) {
+            sections.add((
+              d == 'সাধারণ'
+                  ? tr('সাধারণ বিষয়', 'Common subjects')
+                  : divisionLabel(d),
+              inDiv
+            ));
+          }
+        }
+        final List<String> rest =
+            subjects.where((String sub) => !placed.contains(sub)).toList();
+        if (rest.isNotEmpty) {
+          sections.add((tr('আরো বই', 'More books'), rest));
         }
         if (sections.isEmpty) sections.add((title, subjects));
       } else {
@@ -4667,7 +4714,13 @@ class _SubjectScreenState extends State<SubjectScreen> {
     // author-সহ সবার জন্য একই, ফাঁকা/zero বই কারো কাছেই
     // নয় (akter, 2026-12-29)। Cache না উঠলে searching।
     List<String> visibleSubs(List<String> subs) {
-      if (!Store.instance.cacheLoaded) return subs;
+      // cs: server হিসাব না আসা পর্যন্ত বই দেখাও (searching
+      // row-সহ), হিসাব এলে শুধু প্রশ্ন-থাকা বই — cache
+      // খালি বলে সব বই উধাও নয়।
+      if (!Store.instance.shelfCountsLoaded &&
+          Store.instance.shelfServerCounts.isEmpty) {
+        return subs;
+      }
       return subs.where((String sub) => (_counts[sub] ?? 0) > 0).toList();
     }
 
@@ -4709,7 +4762,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
               : makeMode
                   ? tr('বই বেছে প্রশ্ন বানাও', 'Pick a book to make questions')
                   : tr('বই বেছে প্র্যাকটিস করো', 'Pick a book to practice')),
-      if (!Store.instance.cacheLoaded) chapterSearchingRow(),
+      if (!Store.instance.shelfCountsLoaded) chapterSearchingRow(),
       for (final (String label, List<String> subs) in sections)
         if (visibleSubs(subs).isNotEmpty) ...<Widget>[
           if (label.isNotEmpty)
@@ -4736,7 +4789,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
             },
           ),
         ],
-      if (Store.instance.cacheLoaded &&
+      if (Store.instance.shelfCountsLoaded &&
           sections.every(
               ((String, List<String>) e) => visibleSubs(e.$2).isEmpty))
         Padding(

@@ -3028,6 +3028,170 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  // ---- Shelf counts (cs, 2026-12-29) ----
+  // তাকের বই/প্রশ্ন সংখ্যা server aggregate থেকে — ফোনের
+  // cache থেকে নয় (cache খালি থাকলে cr-এ সব 0 দেখাত)।
+  // RPC examelia_shelf_counts থাকলে এক query; না থাকলে
+  // (SQL এখনো চালানো হয়নি) বিষয় ধরে হালকা head-count
+  // fallback — row আসে না, শুধু সংখ্যা। ফল prefs-এ ছোট
+  // cache, 6 ঘণ্টা; ব্যর্থ হলে error দেখাবে, চুপচাপ 0 নয়।
+  bool _shelfCountsJob = false;
+  int _shelfCountsAt = 0;
+  static const String _shelfCountsCacheKey = 'examelia_shelf_counts_v1';
+
+  Future<void> ensureShelfCounts({bool force = false}) async {
+    if (_shelfCountsJob) return;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (!force &&
+        Store.instance.shelfCountsLoaded &&
+        now - _shelfCountsAt < 6 * 60 * 60 * 1000) {
+      return;
+    }
+    _shelfCountsJob = true;
+    try {
+      // আগের সেভ করা হিসাব আগে: তাক সঙ্গে সঙ্গে আসল সংখ্যা
+      // দেখাবে, server থেকে টাটকাটা পেছনে আসবে।
+      if (Store.instance.shelfServerCounts.isEmpty) {
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          final String? raw = prefs.getString(_shelfCountsCacheKey);
+          if (raw != null && raw.isNotEmpty) {
+            final Map<(int, String, bool), int> cached =
+                <(int, String, bool), int>{};
+            (jsonDecode(raw) as Map<String, dynamic>)
+                .forEach((String k, dynamic v) {
+              final List<String> parts = k.split('|');
+              if (parts.length != 3) return;
+              final int? c = int.tryParse(parts[0]);
+              final int n = (v as num?)?.toInt() ?? 0;
+              if (c != null && n > 0) {
+                cached[(c, parts[1], parts[2] == '1')] = n;
+              }
+            });
+            if (cached.isNotEmpty) {
+              Store.instance.setShelfServerCounts(cached);
+            }
+          }
+        } catch (_) {}
+      }
+      if (!await _ensurePackSession()) {
+        if (Store.instance.shelfServerCounts.isEmpty) {
+          Store.instance.setShelfCountsError('session');
+        }
+        return;
+      }
+      Map<(int, String, bool), int> counts =
+          <(int, String, bool), int>{};
+      try {
+        final dynamic res = await _db
+            .rpc<dynamic>('examelia_shelf_counts')
+            .timeout(const Duration(seconds: 30));
+        if (res is List<dynamic>) {
+          for (final dynamic r in res) {
+            if (r is! Map) continue;
+            final int c =
+                normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 0);
+            final String sub = canonicalSubject('${r['subject'] ?? ''}');
+            final int n = (r['n'] as num?)?.toInt() ?? 0;
+            if (sub.isEmpty || n <= 0) continue;
+            final bool ev = r['english_version'] == true ||
+                questionIsEnglishVersion(
+                    sub, '', '${r['division'] ?? ''}');
+            final (int, String, bool) k = (c, sub, ev);
+            counts[k] = (counts[k] ?? 0) + n;
+          }
+        }
+      } catch (_) {
+        counts = <(int, String, bool), int>{};
+      }
+      if (counts.isEmpty) {
+        counts = await _shelfCountsByHeadCount();
+      }
+      if (counts.isEmpty) {
+        if (Store.instance.shelfServerCounts.isEmpty) {
+          Store.instance.setShelfCountsError('empty');
+        }
+        return;
+      }
+      _shelfCountsAt = now;
+      Store.instance.setShelfServerCounts(counts);
+      unawaited(() async {
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.setString(
+            _shelfCountsCacheKey,
+            jsonEncode(counts.map(((int, String, bool) k, int v) =>
+                MapEntry<String, int>(
+                    '${k.$1}|${k.$2}|${k.$3 ? 1 : 0}', v))),
+          );
+        } catch (_) {}
+      }());
+    } catch (_) {
+      if (Store.instance.shelfServerCounts.isEmpty) {
+        Store.instance.setShelfCountsError('network');
+      }
+    } finally {
+      _shelfCountsJob = false;
+    }
+  }
+
+  /// RPC না থাকলে fallback: জানা বিষয় তালিকা ধরে head-count
+  /// (row নয়, শুধু সংখ্যা), 12টা করে parallel। English
+  /// Version বিষয়ের নামেই চেনা যায়; source_label-এ EV
+  /// লেখা বাংলা-নামের প্রশ্ন এই পথে বাংলা হিসাবেই থাকে
+  /// (RPC চালালে সেটাও আলাদা হবে)।
+  Future<Map<(int, String, bool), int>> _shelfCountsByHeadCount() async {
+    final List<(int, String)> jobs = <(int, String)>[];
+    for (final int c in classOptions) {
+      final Set<String> subs = <String>{};
+      for (final String d in divisions) {
+        subs.addAll(subjectsFor(c, d));
+      }
+      subs.addAll(subjectsFor(c, ''));
+      final Set<String> withEv = <String>{...subs};
+      for (final String sub in subs) {
+        final String? ev = englishVersionName(sub);
+        if (ev != null) withEv.add(ev);
+      }
+      for (final String sub in withEv) {
+        jobs.add((c, sub));
+      }
+    }
+    final Map<(int, String, bool), int> out =
+        <(int, String, bool), int>{};
+    for (int i = 0; i < jobs.length; i += 12) {
+      final List<(int, String)> batch =
+          jobs.sublist(i, i + 12 > jobs.length ? jobs.length : i + 12);
+      final List<int> ns = await Future.wait(batch.map(
+          ((int, String) j) async {
+        try {
+          final List<int> classNos = visibleClassNos(j.$1)
+              .where((int c) => c != 13 || j.$1 == 13)
+              .toList();
+          dynamic q = _db.from('questions').count(CountOption.exact);
+          q = q
+              .eq('is_published', true)
+              .eq('is_deleted', false)
+              .inFilter('class_no', classNos)
+              .eq('subject', j.$2);
+          return await q.timeout(const Duration(seconds: 20)) as int;
+        } catch (_) {
+          return 0;
+        }
+      }));
+      for (int j = 0; j < batch.length; j++) {
+        if (ns[j] <= 0) continue;
+        final (int c, String sub) = batch[j];
+        final (int, String, bool) k =
+            (c, canonicalSubject(sub), isEnglishVersionSubject(sub));
+        out[k] = (out[k] ?? 0) + ns[j];
+      }
+    }
+    return out;
+  }
+
   Future<QuestionPageResult> fetchQuestionPage({
     required int classNo,
     required String division,
