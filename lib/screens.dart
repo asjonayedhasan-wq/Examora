@@ -22647,6 +22647,64 @@ List<String> visibleFormulaSubjects({
 String formulaChapterKey(int classNo, String subject, String chapter) =>
     'formula_chapter_${classNo}_${subject}_$chapter';
 
+/// সূত্রের ছোট cache file-এ, SharedPreferences-এ নয় (co,
+/// ২০২৬-১২-২৯): akter-এর ফোনে prefs ফাইল বিশাল (download
+/// করা প্রশ্ন), prefs-এ যেকোনো setString মানেই পুরো ফাইল
+/// আবার লেখা — Edit save-এ 126,762,000 byte allocation-এ
+/// OutOfMemoryError। Pack/chapter/nav/filter cache এখন
+/// আলাদা ছোট file-এ (pack_file helper); web-এ file নেই
+/// বলে সেখানে আগের prefs পথই fallback।
+String _formulaPackFileName(int classNo, String subject) =>
+    'formula_${formulaPackPath(classNo, subject).replaceAll('/', '_')}';
+
+String _stableHash(String v) {
+  int h = 5381;
+  for (final int c in v.codeUnits) {
+    h = ((h << 5) + h + c) & 0x7fffffff;
+  }
+  return h.toRadixString(16);
+}
+
+String _formulaChapterFileName(int classNo, String subject, String chapter) {
+  final String slug =
+      formulaPackPath(classNo, subject).split('/').last.replaceAll('.json', '');
+  return 'fchap_${classNo}_${slug}_${_stableHash(chapter)}.json';
+}
+
+String _formulaChapterFilePrefix(int classNo, String subject) {
+  final String slug =
+      formulaPackPath(classNo, subject).split('/').last.replaceAll('.json', '');
+  return 'fchap_${classNo}_${slug}_';
+}
+
+/// ছোট cache লেখা: mobile-এ file, web-এ prefs fallback।
+/// ব্যর্থ হলে নীরব — cache লেখা কখনো মূল কাজ আটকাবে না।
+Future<void> _writeFormulaCache(
+    String fileName, String prefsKey, String contents) async {
+  try {
+    if (packFilesSupported) {
+      await writePackFileAtomic(fileName, contents);
+      return;
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(prefsKey, contents);
+  } catch (_) {}
+}
+
+Future<String?> _readFormulaCache(String fileName, String prefsKey) async {
+  try {
+    if (packFilesSupported) {
+      final String? fromFile = await readPackFile(fileName);
+      if (fromFile != null && fromFile.isNotEmpty) return fromFile;
+      return null;
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    return prefs.getString(prefsKey);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Admission শর্টকাট/ট্রিকস (akter, ২০২৬-১২-২৪): সূত্র pack-এর
 /// ভেতরেই kind='shortcut'/'trick' entry — আলাদা bucket/SQL
 /// লাগে না। Upload JSON-এ একই chapters[]-এ
@@ -22676,13 +22734,16 @@ class ExameliaNavObserver extends NavigatorObserver {
                 : <String, dynamic>{},
           },
     ];
-    unawaited(SharedPreferences.getInstance()
-        .then((SharedPreferences prefs) => prefs.setString(
-            'examelia_nav_stack_v1',
-            jsonEncode(<String, dynamic>{
-              'routes': out,
-              'at': DateTime.now().millisecondsSinceEpoch,
-            }))));
+    // co: প্রতি push/pop-এ prefs setString মানে বিশাল prefs
+    // ফাইল পুরোটা আবার লেখা (OOM/slow) — nav stack ছোট
+    // আলাদা file-এ।
+    unawaited(_writeFormulaCache(
+        'examelia_nav_stack_v1.json',
+        'examelia_nav_stack_v1',
+        jsonEncode(<String, dynamic>{
+          'routes': out,
+          'at': DateTime.now().millisecondsSinceEpoch,
+        })));
   }
 
   @override
@@ -22719,8 +22780,8 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
   if (_navRestoredOnce) return;
   _navRestoredOnce = true;
   try {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? raw = prefs.getString('examelia_nav_stack_v1');
+    final String? raw = await _readFormulaCache(
+        'examelia_nav_stack_v1.json', 'examelia_nav_stack_v1');
     if (raw == null) return;
     final dynamic m = jsonDecode(raw);
     if (m is! Map) return;
@@ -22741,8 +22802,10 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
         final int classNo = (args['classNo'] as num?)?.toInt() ?? 11;
         final String subject = '${args['subject'] ?? ''}';
         final bool shortcut = args['shortcutMode'] == true;
-        final String? json =
-            prefs.getString('formula_pack_${classNo}_$subject');
+        final String? json = _FormulaHomeScreenState
+                ._sessionPacks['formula_pack_${classNo}_$subject'] ??
+            await _readFormulaCache(_formulaPackFileName(classNo, subject),
+                'formula_pack_${classNo}_$subject');
         if (json == null || json.isEmpty) return;
         if (name == 'formula-pack') {
           unawaited(nav.push(MaterialPageRoute<void>(
@@ -22802,6 +22865,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   bool _englishVersion = false;
   bool _shortcutMode = false;
   final Set<String> _cached = <String>{};
+  final Set<String> _chapterFiles = <String>{};
   final Set<String> _busy = <String>{};
 
   /// classNo → bucket-এ upload থাকা pack file-এর নাম।
@@ -22856,6 +22920,10 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
           k.substring(0, k.lastIndexOf('_') + 1),
     };
     if (prefixes.contains('formula_chapter_${classNo}_${subject}_')) {
+      return true;
+    }
+    if (_chapterFiles.any((String n) =>
+        n.startsWith(_formulaChapterFilePrefix(classNo, subject)))) {
       return true;
     }
     final String file = formulaPackPath(classNo, subject).split('/').last;
@@ -22936,6 +23004,29 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       }
       _pickVisibleClass();
     });
+    // co: নতুন cache file-এ — file থেকে upload তালিকা +
+    // download করা অধ্যায়ের বিষয় যোগ (prefs-এ আর লেখা হয় না)।
+    try {
+      for (final int c in _classes) {
+        final String? raw = await _readFormulaCache(
+            'formula_uploaded_$c.json', 'formula_uploaded_$c');
+        if (raw != null) {
+          final dynamic d = jsonDecode(raw);
+          if (d is List && mounted) {
+            setState(() => _uploaded[c] = d.map((dynamic e) => '$e').toSet());
+          }
+        }
+      }
+      if (packFilesSupported) {
+        final List<String> names = await listPackFileNames();
+        final Set<String> chapterFiles = names
+            .where((String n) => n.startsWith('fchap_'))
+            .toSet();
+        if (chapterFiles.isNotEmpty && mounted) {
+          setState(() => _chapterFiles.addAll(chapterFiles));
+        }
+      }
+    } catch (_) {}
   }
 
   void _pickVisibleClass() {
@@ -22964,9 +23055,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
           _uploaded[c] = names;
           // Cache লেখা পেছনে — বড় prefs লেখার অপেক্ষায়
           // তালিকা আটকাবে না।
-          unawaited(SharedPreferences.getInstance().then(
-              (SharedPreferences prefs) => prefs.setStringList(
-                  'formula_uploaded_$c', names.toList()..sort())));
+          unawaited(_writeFormulaCache('formula_uploaded_$c.json',
+              'formula_uploaded_$c', jsonEncode(names.toList()..sort())));
         }
       })).timeout(const Duration(seconds: 12), onTimeout: () => <void>[]);
     } catch (_) {
@@ -23012,7 +23102,10 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     } catch (_) {
       prefs = null; // cache ছাড়াই সরাসরি download হবে
     }
-    String? cached = _sessionPacks[key] ?? prefs?.getString(key);
+    String? cached = _sessionPacks[key] ??
+        await _readFormulaCache(
+            _formulaPackFileName(_packClassNo, subject), key) ??
+        prefs?.getString(key);
     // Session-এ একবার যাচাই করা pack আবার parse নয় — tap-এর
     // মুহূর্তে বড় JSON parse-ই পুরনো ফোনে আটকাত (ANR loop)।
     bool usable(String? j) =>
@@ -23025,9 +23118,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       cached = null;
       _sessionPacks.remove(key);
     }
-    if ((cached == null || cached.isEmpty) && !forceDownload && prefs != null) {
-      // পুরনো download করা অধ্যায়গুলো মিলিয়ে (offline)।
-      cached = _packFromDownloadedChapters(prefs, subject);
+    if ((cached == null || cached.isEmpty) && !forceDownload) {
+      // download করা অধ্যায়গুলো মিলিয়ে (offline) — file আগে,
+      // পুরনো prefs অধ্যায় fallback।
+      cached = await _packFromChapterFiles(subject) ??
+          (prefs == null ? null : _packFromDownloadedChapters(prefs, subject));
       if (!usable(cached)) cached = null;
     }
     if (!forceDownload && cached != null && cached.isNotEmpty) {
@@ -23055,6 +23150,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       }
       if (json == null || json.isEmpty) {
         json = cached ??
+            await _packFromChapterFiles(subject) ??
             (prefs == null
                 ? null
                 : _packFromDownloadedChapters(prefs, subject));
@@ -23064,7 +23160,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       // আগে screen খোলো, cache লেখা পেছনে — বড় prefs-এ
       // setString await করলেই সূত্র খুলত না (আসল কারণ)।
       if (mounted) _open(subject, json);
-      if (prefs != null) unawaited(_savePackCache(prefs, key, json));
+      unawaited(_savePackCache(key, json));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -23077,15 +23173,19 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     }
   }
 
-  Future<void> _savePackCache(
-      SharedPreferences prefs, String key, String json) async {
+  Future<void> _savePackCache(String key, String json) async {
     _sessionPacks[key] = json;
-    try {
-      await prefs.setString(key, json);
-      await prefs.setInt('${key}_at', DateTime.now().millisecondsSinceEpoch);
-    } catch (_) {
-      // Cache লেখা ব্যর্থ হলেও এই session-এ memory-তে আছে।
-    }
+    // co: prefs setString নয় — বিশাল prefs ফাইল পুরোটা
+    // আবার লিখতে গিয়ে OOM হতো। Pack আলাদা file-এ,
+    // refresh সময়টাও file-এ।
+    await _writeFormulaCache(
+        _formulaPackFileName(_packClassNo, key.split('_').skip(2).join('_')),
+        key,
+        json);
+    await _writeFormulaCache(
+        '${_formulaPackFileName(_packClassNo, key.split('_').skip(2).join('_'))}.at',
+        '${key}_at',
+        '${DateTime.now().millisecondsSinceEpoch}');
     if (mounted && !_cached.contains(key)) {
       setState(() => _cached.add(key));
     }
@@ -23099,8 +23199,9 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     // ck: প্রতি session-এ পুরো pack আবার download নয় —
     // ২৪ ঘণ্টার মধ্যে refresh হয়ে থাকলে cache-ই চলবে।
     try {
-      final SharedPreferences p0 = await SharedPreferences.getInstance();
-      final int at = p0.getInt('${key}_at') ?? 0;
+      final String? atRaw = await _readFormulaCache(
+          '${_formulaPackFileName(_packClassNo, subject)}.at', '${key}_at');
+      final int at = int.tryParse(atRaw ?? '') ?? 0;
       if (DateTime.now().millisecondsSinceEpoch - at <
           const Duration(hours: 24).inMilliseconds) {
         return;
@@ -23112,8 +23213,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
           .timeout(const Duration(seconds: 30));
       if (fresh == null || fresh.isEmpty || fresh == cached) return;
       jsonDecode(fresh);
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await _savePackCache(prefs, key, fresh);
+      await _savePackCache(key, fresh);
     } catch (_) {
       // Offline/ধীর server: cache-এর pack-ই চলবে।
     }
@@ -23145,6 +23245,38 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     });
   }
 
+  Future<String?> _packFromChapterFiles(String subject) async {
+    if (!packFilesSupported) return null;
+    try {
+      final String prefix = _formulaChapterFilePrefix(_packClassNo, subject);
+      final List<String> names = (await listPackFileNames())
+          .where((String n) => n.startsWith(prefix))
+          .toList()
+        ..sort();
+      final List<Map<String, dynamic>> chapters = <Map<String, dynamic>>[];
+      for (final String n in names) {
+        final String? raw = await readPackFile(n);
+        if (raw == null) continue;
+        try {
+          final Object? d = jsonDecode(raw);
+          if (d is Map && d['chapters'] is List) {
+            for (final Object? ch in d['chapters'] as List) {
+              if (ch is Map) chapters.add(Map<String, dynamic>.from(ch));
+            }
+          }
+        } catch (_) {}
+      }
+      if (chapters.isEmpty) return null;
+      return jsonEncode(<String, dynamic>{
+        'classNo': _classNo,
+        'subject': subject,
+        'chapters': chapters,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _open(String subject, String json) {
     Navigator.of(context).push(MaterialPageRoute<void>(
         settings:
@@ -23164,7 +23296,9 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     final bool cached = _isUploaded(_classNo, sub) &&
         (_cached.contains(_key(_classNo, sub)) ||
             _cached.any((String k) =>
-                k.startsWith('formula_chapter_${_classNo}_${sub}_')));
+                k.startsWith('formula_chapter_${_classNo}_${sub}_')) ||
+            _chapterFiles.any((String n) =>
+                n.startsWith(_formulaChapterFilePrefix(_classNo, sub))));
     final bool busy = _busy.contains(_key(_packClassNo, sub));
     return subjectRow(
       subject: sub,
@@ -24072,32 +24206,63 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
     // AnimatedBuilder-এ নিজে থেকে আসবে; এখানে refresh-ও
     // চেয়ে রাখো যাতে author flag আটকে না থাকে।
     AuthController.instance.ensureAuthorRoleRefresh();
-    SharedPreferences.getInstance().then((SharedPreferences prefs) {
+    () async {
+      // co: filter/download অবস্থা file থেকে; prefs শুধু
+      // পুরনো download-এর fallback পড়া, লেখা নয়।
+      String topic = '';
+      String sub = '';
+      bool downloaded = false;
+      try {
+        final String? raw = await _readFormulaCache(
+            '${_formulaChapterFileName(_packClassNo, widget.subject, widget.chapter)}.filter',
+            '$_chapterKey-filter');
+        if (raw != null) {
+          final dynamic d = jsonDecode(raw);
+          if (d is Map) {
+            topic = '${d['topic'] ?? ''}';
+            sub = '${d['sub'] ?? ''}';
+          }
+        }
+        if (packFilesSupported) {
+          downloaded = await packFileLength(_formulaChapterFileName(
+                  _packClassNo, widget.subject, widget.chapter)) >
+              0;
+        }
+        if (!downloaded) {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance()
+                  .timeout(const Duration(seconds: 2));
+          downloaded = prefs.containsKey(_chapterKey) ||
+              prefs.containsKey(formulaChapterKey(
+                  widget.classNo, widget.subject, widget.chapter));
+          if (topic.isEmpty) {
+            final Object? t = prefs.get('$_chapterKey-topic');
+            if (t is String) topic = t;
+          }
+          if (sub.isEmpty) {
+            final Object? u = prefs.get('$_chapterKey-sub');
+            if (u is String) sub = u;
+          }
+        }
+      } catch (_) {}
       if (!mounted) return;
-      // Filter restore: background/process মরলেও topic/
-      // উপ-অধ্যায় যেখানে ছিল সেখানেই (akter, ২০২৬-১২-২৯)।
-      final Object? topicRaw = prefs.get('$_chapterKey-topic');
-      final Object? subRaw = prefs.get('$_chapterKey-sub');
-      final String topic = topicRaw is String ? topicRaw : '';
-      final String sub = subRaw is String ? subRaw : '';
       setState(() {
-        _downloaded = prefs.containsKey(_chapterKey) ||
-            prefs.containsKey(formulaChapterKey(
-                widget.classNo, widget.subject, widget.chapter));
+        _downloaded = downloaded;
         if (topic.isNotEmpty) _topic = topic;
         if (sub.isNotEmpty) _subChapter = sub;
       });
-    });
+    }();
     // ck: formula pre-warm বন্ধ — warm-এর cache key card-এর
     // formula:true parse-এর সঙ্গে মিলত না, শুধু scroll-এর
     // সঙ্গে প্রতিযোগিতা করে slow করত। Lazy builder-ই যথেষ্ট।
   }
 
   void _saveFilter() {
-    unawaited(SharedPreferences.getInstance().then((SharedPreferences prefs) {
-      unawaited(prefs.setString('$_chapterKey-topic', _topic));
-      unawaited(prefs.setString('$_chapterKey-sub', _subChapter));
-    }));
+    // co: topic tap-এ prefs setString নয় (বিশাল ফাইল rewrite)।
+    unawaited(_writeFormulaCache(
+        '${_formulaChapterFileName(_packClassNo, widget.subject, widget.chapter)}.filter',
+        '$_chapterKey-filter',
+        jsonEncode(<String, String>{'topic': _topic, 'sub': _subChapter})));
   }
 
   /// অধ্যায় download (akter, ২০২৬-১২-২২): প্রশ্নের অধ্যায়ের
@@ -24123,10 +24288,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
       }
       final List<Map<dynamic, dynamic>> formulas =
           mine?.formulas ?? widget.formulas;
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final bool saved = await prefs.setString(
-        _chapterKey,
-        jsonEncode(<String, dynamic>{
+      final String chapterJson = jsonEncode(<String, dynamic>{
           'classNo': _packClassNo,
           'subject': widget.subject,
           'chapters': <Map<String, dynamic>>[
@@ -24138,9 +24300,21 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                   .toList(),
             },
           ],
-        }),
-      );
-      if (!saved) throw Exception('save failed');
+        });
+      // co: অধ্যায় file-এ, prefs-এ নয় (OOM)।
+      if (packFilesSupported) {
+        final (bool ok, String _) = await writePackFileAtomic(
+            _formulaChapterFileName(
+                _packClassNo, widget.subject, widget.chapter),
+            chapterJson);
+        if (!ok) throw Exception('save failed');
+      } else {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        if (!await prefs.setString(_chapterKey, chapterJson)) {
+          throw Exception('save failed');
+        }
+      }
       if (mounted) {
         setState(() => _downloaded = true);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -24867,6 +25041,7 @@ bool _formulaChapterMatches(String packChapter, String wanted) {
 /// Error-এর ছোট diagnostic: type + message-এর প্রথম অংশ,
 /// secret ছাড়া, এক লাইনে। Screenshot দেখেই কারণ বোঝা যাবে।
 String _formulaErrorSnippet(Object e) {
+  if ('$e'.contains('OutOfMemoryError')) return 'OutOfMemoryError';
   String s = '${e.runtimeType}: $e'.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (s.length > 140) s = '${s.substring(0, 140)}…';
   return s;
@@ -24940,8 +25115,7 @@ String _formulaDlMessage(Object e) {
 /// পুরনো cache দিয়ে server-এর নতুন pack overwrite হবে না।
 /// শুধু server-এ pack-ই না থাকলে (404) session/cache pack
 /// দিয়ে নতুন করে তৈরি হবে।
-Future<Map<String, dynamic>> _loadFreshestFormulaPack(
-  SharedPreferences prefs, {
+Future<Map<String, dynamic>> _loadFreshestFormulaPack({
   required int packClassNo,
   required String subject,
 }) async {
@@ -24960,45 +25134,43 @@ Future<Map<String, dynamic>> _loadFreshestFormulaPack(
   final String path = formulaPackPath(packClassNo, subject);
   Object? downloadError;
   bool notOnServer = false;
-  // ১) সরাসরি public pack, cache-bust দিয়ে।
-  try {
-    final http.Response res = await http.get(
-      Uri.parse('$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path'
-          '?v=${DateTime.now().millisecondsSinceEpoch}'),
-      headers: <String, String>{'apikey': kSupabaseAnonKey},
-    ).timeout(const Duration(seconds: 20));
-    if (res.statusCode == 200) {
-      final Map<String, dynamic>? pack = decode(utf8.decode(res.bodyBytes));
-      if (pack != null) return pack;
-      downloadError = StateError('pack decode failed');
-    } else if (res.statusCode == 404) {
-      notOnServer = true;
-    } else {
-      downloadError = StateError('pack download HTTP ${res.statusCode}');
+  // সরাসরি public pack, cache-bust দিয়ে; ব্যর্থ হলে একবার
+  // আবার সরাসরিই (co: download engine fallback বাদ — engine
+  // prefs/cache ছুঁত, বিশাল prefs ফাইলে OOM-এর ঝুঁকি)।
+  for (int attempt = 0; attempt < 2 && !notOnServer; attempt++) {
+    if (attempt > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 800));
     }
-  } catch (e) {
-    downloadError = e;
-  }
-  // ২) সরাসরি পথ ব্যর্থ হলে engine পথে একবার (404 ছাড়া)।
-  if (!notOnServer) {
     try {
-      final String? fresh = await downloadFormulaPack(packClassNo, subject)
-          .timeout(const Duration(seconds: 15));
-      final Map<String, dynamic>? pack = decode(fresh);
-      if (pack != null) return pack;
+      final http.Response res = await http.get(
+        Uri.parse(
+            '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/$path'
+            '?v=${DateTime.now().millisecondsSinceEpoch}'),
+        headers: <String, String>{'apikey': kSupabaseAnonKey},
+      ).timeout(const Duration(seconds: 20));
+      if (res.statusCode == 200) {
+        final Map<String, dynamic>? pack = decode(utf8.decode(res.bodyBytes));
+        if (pack != null) return pack;
+        downloadError = StateError('pack decode failed');
+      } else if (res.statusCode == 404) {
+        notOnServer = true;
+      } else {
+        downloadError = StateError('pack download HTTP ${res.statusCode}');
+      }
     } catch (e) {
-      downloadError ??= e;
-      if ('$e'.contains('404')) notOnServer = true;
+      downloadError = e;
     }
   }
   if (!notOnServer) {
     throw StateError(
         'DL-FORMULA-DOWNLOAD: ${_formulaErrorSnippet(downloadError ?? StateError('no pack'))}');
   }
-  final Object? cachedRaw = prefs.get(key);
+  // Server-এ pack নেই: session pack, নাহলে file cache —
+  // SharedPreferences নয় (co OOM)।
   final Map<String, dynamic>? cached =
       decode(_FormulaHomeScreenState._sessionPacks[key]) ??
-          decode(cachedRaw is String ? cachedRaw : null);
+          decode(await _readFormulaCache(
+              _formulaPackFileName(packClassNo, subject), key));
   if (cached == null) throw StateError('DL-FORMULA-NOPACK');
   return cached;
 }
@@ -25038,10 +25210,12 @@ Future<void> _mutateFormulaPack(
   }
 
   try {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    // co (২০২৬-১২-২৯ OOM): mutate পথে SharedPreferences
+    // একদমই নয় — getInstance/setString বিশাল prefs ফাইলে
+    // 126,762,000 byte allocation-এ OutOfMemoryError দিত।
+    // Fresh pack সরাসরি HTTP, save server-এ, cache file-এ।
     final String key = 'formula_pack_${packClassNo}_$subject';
     final Map<String, dynamic> pack = await _loadFreshestFormulaPack(
-      prefs,
       packClassNo: packClassNo,
       subject: subject,
     );
@@ -25070,19 +25244,27 @@ Future<void> _mutateFormulaPack(
     final String encoded = jsonEncode(pack);
     _FormulaHomeScreenState._sessionPacks[key] = encoded;
     _FormulaHomeScreenState._sessionRefreshed.add(key);
-    try {
-      await prefs.setString(key, encoded);
-      await prefs.setInt('${key}_at', DateTime.now().millisecondsSinceEpoch);
+    // Cache file-এ পেছনে — save-এর সাফল্য cache লেখার ওপর
+    // নির্ভর নয়, prefs ছোঁয়াও নয় (co OOM)।
+    unawaited(() async {
+      await _writeFormulaCache(
+          _formulaPackFileName(packClassNo, subject), key, encoded);
+      await _writeFormulaCache(
+          '${_formulaPackFileName(packClassNo, subject)}.at',
+          '${key}_at',
+          '${DateTime.now().millisecondsSinceEpoch}');
+      if (!packFilesSupported) return;
       final Object? chaptersRaw = pack['chapters'];
       for (final dynamic ch
           in (chaptersRaw is List ? chaptersRaw : <dynamic>[])) {
         if (ch is! Map) continue;
         final String name = '${ch['chapter'] ?? ch['name'] ?? ''}';
         if (name.isEmpty) continue;
-        final String chapterKey = formulaChapterKey(packClassNo, subject, name);
-        if (!prefs.containsKey(chapterKey)) continue;
-        await prefs.setString(
-          chapterKey,
+        final String fileName =
+            _formulaChapterFileName(packClassNo, subject, name);
+        if (await packFileLength(fileName) <= 0) continue;
+        await writePackFileAtomic(
+          fileName,
           jsonEncode(<String, dynamic>{
             'classNo': packClassNo,
             'subject': subject,
@@ -25092,10 +25274,7 @@ Future<void> _mutateFormulaPack(
           }),
         );
       }
-    } catch (_) {
-      // Server-এ save হয়ে গেছে; cache লেখা ব্যর্থ হলেও
-      // session-এ নতুন pack আছে, পরের download-এ মিলবে।
-    }
+    }());
     _formulaCache.clear();
     _formulaLastJson = null;
     _formulaLastChapters = null;
@@ -25178,11 +25357,9 @@ Future<void> _openFormulaRecycleBin(
   bool shortcutMode = false,
 }) async {
   final int packClassNo = _formulaPackClassNo(classNo, shortcutMode);
-  final SharedPreferences prefs = await SharedPreferences.getInstance();
   List<dynamic> bin = <dynamic>[];
   try {
     final Map<String, dynamic> pack = await _loadFreshestFormulaPack(
-      prefs,
       packClassNo: packClassNo,
       subject: subject,
     );
@@ -25193,9 +25370,9 @@ Future<void> _openFormulaRecycleBin(
     // Restore চাপলে mutate আবার fresh pack আনবে, ব্যর্থ হলে
     // DL code-সহ বার্তা আসবে।
     final String key = 'formula_pack_${packClassNo}_$subject';
-    final Object? rawObj = prefs.get(key);
     final String? raw = _FormulaHomeScreenState._sessionPacks[key] ??
-        (rawObj is String ? rawObj : null);
+        await _readFormulaCache(
+            _formulaPackFileName(packClassNo, subject), key);
     if (raw != null) {
       try {
         final dynamic decoded = jsonDecode(raw);

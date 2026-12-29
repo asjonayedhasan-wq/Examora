@@ -7310,8 +7310,9 @@ class AuthController extends ChangeNotifier {
       // pre-upload ধাপ (session/encode/path) থেকেও generic
       // error বেরোবে না (cn, ২০২৬-১২-২৯)।
       if ('$e'.contains('DL-FORMULA-')) rethrow;
-      String snippet =
-          '${e.runtimeType}: $e'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      String snippet = '$e'.contains('OutOfMemoryError')
+          ? 'OutOfMemoryError'
+          : '${e.runtimeType}: $e'.replaceAll(RegExp(r'\s+'), ' ').trim();
       if (snippet.length > 140) snippet = '${snippet.substring(0, 140)}…';
       throw StateError('DL-FORMULA-UNEXPECTED: $snippet');
     }
