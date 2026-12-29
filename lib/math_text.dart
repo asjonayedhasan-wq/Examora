@@ -3983,7 +3983,7 @@ class QuestionFigure extends StatelessWidget {
         height: 180,
         // পুরো বড় ছবি decode নয় — দেখানো মাপেই সীমা,
         // scroll-এর মাঝে decode-এ frame আটকায় না।
-        cacheWidth: 720,
+        cacheWidth: 480,
         fit: BoxFit.contain,
         errorBuilder: (_, __, ___) => const SizedBox.shrink(),
       );
@@ -3995,7 +3995,7 @@ class QuestionFigure extends StatelessWidget {
               Uri.parse(s).data?.contentAsBytes() ??
                   Uint8List.fromList(const <int>[]),
               height: 180,
-              cacheWidth: 720,
+              cacheWidth: 480,
               fit: BoxFit.contain,
               errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             );

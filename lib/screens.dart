@@ -1574,8 +1574,28 @@ String shelfModeTitle(ShelfMode m) => switch (m) {
 
 /// হালকা হিসাব: groupCounts (আগেই aggregate করা) থেকে
 /// class+version অনুযায়ী বই সংখ্যা — সব প্রশ্ন load নয়।
+int _shelfCountsMemoKey = -1;
+({Map<(int, bool), int> books, Map<(int, bool), int> questions})?
+    _shelfCountsMemo;
+
 ({Map<(int, bool), int> books, Map<(int, bool), int> questions})
     shelfCounts() {
+  // cu: প্রতি build-এ পুরো map scan নয় — data বদলালেই
+  // (dataVersion) আবার হিসাব, নাহলে আগেরটাই।
+  final int key = Object.hash(Store.instance.dataVersion.value,
+      Store.instance.shelfServerCounts.length,
+      Store.instance.shelfCountsLoaded);
+  if (_shelfCountsMemo != null && key == _shelfCountsMemoKey) {
+    return _shelfCountsMemo!;
+  }
+  final result = _shelfCountsCompute();
+  _shelfCountsMemoKey = key;
+  _shelfCountsMemo = result;
+  return result;
+}
+
+({Map<(int, bool), int> books, Map<(int, bool), int> questions})
+    _shelfCountsCompute() {
   final Map<(int, bool), Set<String>> subs = <(int, bool), Set<String>>{};
   final Map<(int, bool), int> qs = <(int, bool), int>{};
   // cs: server aggregate-ই আসল হিসাব; local cache শুধু
@@ -1743,10 +1763,12 @@ class DottedPaper extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(color: kBg),
-      child: CustomPaint(
-        painter: _DotPainter(
-            kDarkMode ? const Color(0xFF1D343B) : const Color(0xFFE7D9BE)),
-        child: child,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _DotPainter(
+              kDarkMode ? const Color(0xFF1D343B) : const Color(0xFFE7D9BE)),
+          child: child,
+        ),
       ),
     );
   }
@@ -1795,9 +1817,7 @@ Widget bookCover({
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
+        child: Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               colors: <Color>[cover, cover2],
@@ -1838,17 +1858,11 @@ Widget bookCover({
                     coverPath,
                     fit: BoxFit.cover,
                     alignment: Alignment.topCenter,
-                    cacheWidth: 480,
+                    cacheWidth: 300,
                     filterQuality: FilterQuality.medium,
                     frameBuilder: (BuildContext c, Widget child, int? frame,
                         bool wasSync) {
-                      if (wasSync || frame != null) {
-                        return AnimatedOpacity(
-                          opacity: 1,
-                          duration: const Duration(milliseconds: 220),
-                          child: child,
-                        );
-                      }
+                      if (wasSync || frame != null) return child;
                       return const SizedBox.expand();
                     },
                     // ct: কিছু cover ভুলে assets/assets/covers/-এ
@@ -1859,7 +1873,7 @@ Widget bookCover({
                       'assets/$coverPath',
                       fit: BoxFit.cover,
                       alignment: Alignment.topCenter,
-                      cacheWidth: 480,
+                      cacheWidth: 300,
                       filterQuality: FilterQuality.medium,
                       errorBuilder:
                           (BuildContext c2, Object e2, StackTrace? st2) =>
@@ -2006,15 +2020,16 @@ Widget bookCover({
   );
 }
 
-/// কাঠের তাকের plank।
+/// কাঠের তাকের plank — cu: গাঢ় কাঠ (porashona ধাঁচ),
+/// হালকা রঙ চোখে ভাসত না (akter, 2026-12-29)।
 Widget shelfPlank() => Container(
-      height: 13,
+      height: 15,
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: <Color>[
             Color(0xFF8A5A2B),
-            Color(0xFFB07A3F),
-            Color(0xFF5A3418)
+            Color(0xFF6B3F16),
+            Color(0xFF2E1A0A)
           ],
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
@@ -2022,9 +2037,32 @@ Widget shelfPlank() => Container(
         borderRadius: BorderRadius.circular(3),
         boxShadow: const <BoxShadow>[
           BoxShadow(
-              color: Color(0x40000000), blurRadius: 6, offset: Offset(0, 4)),
+              color: Color(0x55000000), blurRadius: 6, offset: Offset(0, 4)),
         ],
       ),
+    );
+
+/// তাকের গাঢ় কাঠের পেছনের দেয়াল (cu): বইগুলো এর ওপর
+/// চোখে পড়ে; White cream / Dark teal-black background
+/// আগের মতোই থাকে, শুধু তাকটাই গাঢ়।
+Widget shelfBackboard(Widget child) => Container(
+      padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: kDarkMode
+              ? const <Color>[Color(0xFF241407), Color(0xFF120B05)]
+              : const <Color>[Color(0xFF4A2C14), Color(0xFF2A1A0E)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF1F1206), width: 1.2),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+              color: Color(0x44000000), blurRadius: 10, offset: Offset(0, 5)),
+        ],
+      ),
+      child: child,
     );
 
 const List<Color> _spineColors = <Color>[
@@ -2057,7 +2095,7 @@ Widget classShelfRow({
   Color spineAt(int i) => spineColors.isEmpty
       ? _spineColors[i % _spineColors.length]
       : spineColors[i % spineColors.length];
-  final int spines = loading ? 3 : bookCount.clamp(0, 8);
+  final int wantSpines = loading ? 3 : bookCount;
   return Material(
     color: Colors.transparent,
     child: InkWell(
@@ -2090,17 +2128,23 @@ Widget classShelfRow({
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: 158,
-            child: Row(
+            height: 150,
+            // cu: spine চিকন (20px) আর জায়গা অনুযায়ী সংখ্যা —
+            // আগের 8×39px অর্ধেক সারিতে আটত না, পাশের
+            // class-এ ঢুকে যেত (akter, 2026-12-29)।
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints box) {
+                final int fit = (box.maxWidth / 23).floor();
+                final int spines =
+                    wantSpines.clamp(0, fit < 1 ? 1 : fit);
+                return Row(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
                 for (int i = 0; i < spines; i++) ...<Widget>[
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOut,
-                    width: 34,
-                    height: 150.0 - (i % 3) * 8,
+                  Container(
+                    width: 20,
+                    height: 142.0 - (i % 3) * 7,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         colors: <Color>[
@@ -2121,13 +2165,16 @@ Widget classShelfRow({
                       ],
                     ),
                   ),
-                  if (i < spines - 1) const SizedBox(width: 5),
+                  if (i < spines - 1) const SizedBox(width: 3),
                 ],
                 if (spines == 0)
                   Text(tr('বই আসছে', 'Books coming'),
-                      style: TextStyle(
-                          color: kMuted, fontWeight: FontWeight.w800)),
+                      style: const TextStyle(
+                          color: Color(0xFFF7E3B8),
+                          fontWeight: FontWeight.w800)),
               ],
+                );
+              },
             ),
           ),
           Transform.translate(
@@ -2321,44 +2368,79 @@ class BookshelfScreen extends StatelessWidget {
                       ),
                     ),
                   const SizedBox(height: 6),
-                  // Web wide: সারিতে ৬-৭ class, mobile-এ ২টা —
-                  // সব class এক সারিতে নয়, পরের সারি নিচে।
+                  // cu: class ধরে জায়গা হিসাব করে সারি সাজানো —
+                  // ছোট class পাশাপাশি, বড় class (বই বেশি)
+                  // এক লাইনে না আটলে নিচের সারিতে (Class 6
+                  // ওপরে, Class 7 নিচে)। Overlap কখনো নয়।
                   LayoutBuilder(
                     builder: (BuildContext context, BoxConstraints box) {
-                      final int cols =
-                          box.maxWidth > 1100 ? 7 : box.maxWidth > 760 ? 4 : 2;
+                      final double w = box.maxWidth;
+                      double want(int c) {
+                        final int books = loading
+                            ? 5
+                            : (counts.books[(c, ev)] ?? 0);
+                        if (w < 760) {
+                          return books <= 7 ? (w - 14) / 2 : w;
+                        }
+                        final double need = 56.0 + books * 23;
+                        final double cap = w > 1100 ? 264 : w / 2;
+                        return need.clamp(168.0, cap);
+                      }
+
+                      final List<List<int>> rows = <List<int>>[];
+                      List<int> row = <int>[];
+                      double used = 0;
+                      for (final int c in classes) {
+                        final double cw = want(c);
+                        final double add =
+                            row.isEmpty ? cw : used + 14 + cw;
+                        if (row.isNotEmpty && add > w + 0.5) {
+                          rows.add(row);
+                          row = <int>[c];
+                          used = cw;
+                        } else {
+                          row.add(c);
+                          used = add;
+                        }
+                      }
+                      if (row.isNotEmpty) rows.add(row);
                       return Column(
                         children: <Widget>[
-                          for (int i = 0; i < classes.length; i += cols)
-                            ...<Widget>[
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          for (final List<int> r in rows) ...<Widget>[
+                            shelfBackboard(Column(
                               children: <Widget>[
-                                for (int j = 0; j < cols; j++) ...<Widget>[
-                                  if (j > 0) const SizedBox(width: 14),
-                                  Expanded(
-                                    child: i + j < classes.length
-                                        ? classShelfRow(
-                                            classNo: classes[i + j],
-                                            bookCount: counts.books[
-                                                    (classes[i + j], ev)] ??
-                                                0,
-                                            questionCount: counts.questions[
-                                                    (classes[i + j], ev)] ??
-                                                0,
-                                            loading: loading,
-                                            spineColors: shelfSpineColors(
-                                                classes[i + j], ev),
-                                            onTap: () => _openClass(
-                                                context, classes[i + j]),
-                                          )
-                                        : const SizedBox.shrink(),
-                                  ),
-                                ],
+                                Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    for (int j = 0; j < r.length; j++)
+                                      ...<Widget>[
+                                      if (j > 0)
+                                        const SizedBox(width: 14),
+                                      SizedBox(
+                                        width: want(r[j]),
+                                        child: classShelfRow(
+                                          classNo: r[j],
+                                          bookCount:
+                                              counts.books[(r[j], ev)] ??
+                                                  0,
+                                          questionCount: counts
+                                                  .questions[(r[j], ev)] ??
+                                              0,
+                                          loading: loading,
+                                          spineColors: shelfSpineColors(
+                                              r[j], ev),
+                                          onTap: () =>
+                                              _openClass(context, r[j]),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                shelfPlank(),
                               ],
-                            ),
-                            shelfPlank(),
-                            const SizedBox(height: 22),
+                            )),
+                            const SizedBox(height: 18),
                           ],
                         ],
                       );
@@ -2418,6 +2500,11 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
         .forEach(((String, bool, int, String) key, int n) {
       final (String sub, bool e, int c, String _) = key;
       if (normalizeClassNo(c) == _classNo && e == ev) subs.add(sub);
+    });
+    Store.instance.shelfServerCounts
+        .forEach(((int, String, bool) key, int n) {
+      final (int c, String sub, bool e) = key;
+      if (c == _classNo && e == ev) subs.add(sub);
     });
     final List<String> out = subjectsForVersion(subs.toList(),
         englishVersion: ev)
@@ -2484,9 +2571,11 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
       _loadingYears = true;
       _error = '';
     });
-    final List<String> years = <String>[
-      for (int y = 2026; y >= 2014; y--) '$y',
-    ];
+    // cu: Class 8 JSC 2018 পর্যন্তই; বাকিদের 2015–2026 —
+    // অপ্রয়োজনীয় সালের probe query নয়।
+    final List<String> years = _classNo == 8
+        ? <String>[for (int y = 2018; y >= 2014; y--) '$y']
+        : <String>[for (int y = 2026; y >= 2015; y--) '$y'];
     try {
       final List<int> counts = await Future.wait<int>(
           years.map((String y) => _probe(subject, board, y)));
@@ -2611,7 +2700,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                   _step(
                     tr('১. শ্রেণি বেছে নাও', '1. Choose class'),
                     _chips<int>(
-                      items: const <int>[6, 7, 8, 9, 11],
+                      items: const <int>[8, 9, 11], // cu: Board শুধু JSC(8)/SSC/HSC
                       selected: _classNo,
                       label: classLabel,
                       onTap: (int c) => setState(() {
@@ -2752,9 +2841,11 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       }
       // Board paper ক্রম: MCQ, সৃজনশীল, সংক্ষিপ্ত; section-এর
       // ভেতরে database ক্রমই (উদ্দীপক group ভাঙে না)।
+      // cu (akter): প্রশ্নপত্রে সৃজনশীল আগে (~৪ page),
+      // তারপর MCQ (~২ page) — Practice card নয়।
       int rank(Question q) => switch (q.type) {
-            'mcq' => 0,
-            'cq' => 1,
+            'cq' => 0,
+            'mcq' => 1,
             'short' => 2,
             _ => 3,
           };
@@ -2800,92 +2891,188 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                               fontWeight: FontWeight.w700)),
                     ),
             )
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
-                  children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: kSurface,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: kBorder),
-                      ),
-                      child: Column(
-                        children: <Widget>[
-                          Text(
-                              '${classLabel(widget.classNo)} · ${widget.subject}',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  color: kInk,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w900)),
-                          const SizedBox(height: 4),
-                          Text(title,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  color: kAmber,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900)),
-                          const SizedBox(height: 4),
-                          Text(
-                              '${numStr(qs.length)} ${tr('প্রশ্ন', 'questions')}',
-                              style: TextStyle(color: kMuted)),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    ..._sections(qs),
-                  ],
-                ),
-              ),
-            ),
+          : _paperPages(qs, title),
     );
   }
 
-  List<Widget> _sections(List<Question> qs) {
-    final List<Widget> out = <Widget>[];
-    String? lastType;
+  /// cu: PDF-এর মতো page sheet পরপর — সৃজনশীল page,
+  /// তারপর MCQ page; শুধু প্রশ্ন, answer/Show Answer নেই।
+  /// Page ধরে lazy build (আগে সব card একসঙ্গে বানাত —
+  /// scroll আটকে যেত)।
+  Widget _paperPages(List<Question> qs, String title) {
+    // page ভাগ: CQ ৩টা/page, MCQ ১৫টা/page, short ১০টা/page
+    final List<List<(Question, int)>> pages = <List<(Question, int)>>[];
+    List<(Question, int)> page = <(Question, int)>[];
+    String? pageType;
     int number = 0;
+    String? lastType;
+    int cap(String t) => t == 'cq' ? 3 : t == 'mcq' ? 15 : 10;
     for (final Question q in qs) {
       if (q.type != lastType) {
         lastType = q.type;
         number = 0;
-        final String heading = switch (q.type) {
-          'mcq' => tr('বহুনির্বাচনি প্রশ্ন (MCQ)', 'Multiple Choice (MCQ)'),
-          'cq' => tr('সৃজনশীল প্রশ্ন', 'Creative Questions'),
-          'short' => tr('সংক্ষিপ্ত প্রশ্ন', 'Short Questions'),
-          _ => tr('প্রশ্ন', 'Questions'),
-        };
-        out.add(Padding(
-          padding: const EdgeInsets.fromLTRB(2, 14, 2, 8),
-          child: Row(
-            children: <Widget>[
-              Container(
-                  width: 5,
-                  height: 22,
-                  decoration: BoxDecoration(
-                      color: const Color(0xFFF5A400),
-                      borderRadius: BorderRadius.circular(3))),
-              const SizedBox(width: 8),
-              Text(heading,
-                  style: TextStyle(
-                      color: kInk,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900)),
-            ],
-          ),
-        ));
       }
       number++;
-      out.add(Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: QuestionCard(question: q, number: number),
-      ));
+      if (page.isNotEmpty &&
+          (q.type != pageType || page.length >= cap(q.type))) {
+        pages.add(page);
+        page = <(Question, int)>[];
+      }
+      pageType = q.type;
+      page.add((q, number));
     }
-    return out;
+    if (page.isNotEmpty) pages.add(page);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: ListView.builder(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 36),
+          cacheExtent: 400,
+          itemCount: pages.length,
+          itemBuilder: (BuildContext context, int pi) =>
+              RepaintBoundary(child: _pageSheet(pages[pi], pi, pages.length, title)),
+        ),
+      ),
+    );
+  }
+
+  Widget _pageSheet(
+      List<(Question, int)> items, int pi, int total, String title) {
+    final String type = items.first.$1.type;
+    final String heading = switch (type) {
+      'cq' => tr('সৃজনশীল প্রশ্ন', 'Creative Questions'),
+      'mcq' => tr('বহুনির্বাচনি প্রশ্ন', 'Multiple Choice Questions'),
+      'short' => tr('সংক্ষিপ্ত প্রশ্ন', 'Short Questions'),
+      _ => tr('প্রশ্ন', 'Questions'),
+    };
+    final bool firstOfSection = items.first.$2 == 1;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.fromLTRB(22, 26, 22, 18),
+      constraints: const BoxConstraints(minHeight: 640),
+      decoration: BoxDecoration(
+        color: kDarkMode ? kSurface : Colors.white,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: kBorder),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+              color: Color(0x33000000), blurRadius: 14, offset: Offset(0, 6)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (pi == 0) ...<Widget>[
+            Text('${classLabel(widget.classNo)} · ${widget.subject}',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: kInk, fontSize: 21, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 4),
+            Text(title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: kInk, fontSize: 17, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 10),
+            Divider(color: kInk, thickness: 1.4),
+            const SizedBox(height: 6),
+          ],
+          if (firstOfSection) ...<Widget>[
+            Text(heading,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: kInk, fontSize: 17, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 12),
+          ],
+          for (final (Question q, int n) in items) _paperQuestion(q, n),
+          const SizedBox(height: 18),
+          Text(
+              tr('পৃষ্ঠা ${numStr(pi + 1)} / ${numStr(total)}',
+                  'Page ${pi + 1} / $total'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  Widget _paperQuestion(Question q, int number) {
+    final List<String> letters = optionLettersForSubject(q.subject);
+    final String marks =
+        q.type == 'cq' ? '10' : q.type == 'mcq' ? '1' : '2';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('${numStr(number)}.',
+                  style: TextStyle(
+                      color: kInk,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.5)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: MathText(q.stem,
+                    exactStyle: true,
+                    style: TextStyle(
+                        color: kInk, fontSize: 15.5, height: 1.5)),
+              ),
+              const SizedBox(width: 8),
+              Text(numStr(int.parse(marks)),
+                  style: TextStyle(
+                      color: kInk,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800)),
+            ],
+          ),
+          if (q.options.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 26, top: 6),
+              child: Column(
+                children: <Widget>[
+                  for (int i = 0; i < q.options.length; i += 2)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          for (int j = i;
+                              j < i + 2 && j < q.options.length;
+                              j++)
+                            Expanded(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                      '${j < letters.length ? letters[j] : ''}. ',
+                                      style: TextStyle(
+                                          color: kInk,
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.45)),
+                                  Expanded(
+                                    child: MathText(q.options[j],
+                                        exactStyle: true,
+                                        style: TextStyle(
+                                            color: kInk,
+                                            fontSize: 14.5,
+                                            height: 1.45)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -3485,12 +3672,10 @@ class ShelfHome extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: <Widget>[
                           for (int i = 0;
-                              i < (loading ? 9 : books.clamp(0, 16));
+                              i < (loading ? 9 : books.clamp(0, 12));
                               i++) ...<Widget>[
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 260),
-                              curve: Curves.easeOut,
-                              width: 14.0 + (i * 7 % 10),
+                            Container(
+                              width: 13.0 + (i * 7 % 7),
                               height: 52.0 + (i * 11 % 22),
                               decoration: BoxDecoration(
                                 gradient: LinearGradient(
@@ -4438,7 +4623,7 @@ class _HomeTabState extends State<HomeTab> {
                 child: ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(
                       parent: ClampingScrollPhysics()),
-                  cacheExtent: 600,
+                  cacheExtent: 300,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   itemCount: homeItems.length,
                   itemBuilder: (BuildContext context, int i) =>
@@ -4716,8 +4901,10 @@ class _SubjectScreenState extends State<SubjectScreen> {
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  color: kInk, fontSize: 16, fontWeight: FontWeight.w900)),
+              style: const TextStyle(
+                  color: Color(0xFFFFF7E8),
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900)),
         ],
       );
     }
@@ -4739,81 +4926,83 @@ class _SubjectScreenState extends State<SubjectScreen> {
     final counts = shelfCounts();
     Widget coverRow(List<String> row) => Column(
           children: <Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+            shelfBackboard(Column(
               children: <Widget>[
-                for (int i = 0; i < row.length; i++) ...<Widget>[
-                  if (i > 0) const SizedBox(width: 20),
-                  Expanded(
-                    child: i < row.length
-                        ? RepaintBoundary(child: tile(row[i]))
-                        : const SizedBox.shrink(),
-                  ),
-                ],
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    for (int i = 0; i < row.length; i++) ...<Widget>[
+                      if (i > 0) const SizedBox(width: 20),
+                      Expanded(
+                        child: RepaintBoundary(child: tile(row[i])),
+                      ),
+                    ],
+                  ],
+                ),
+                shelfPlank(),
               ],
-            ),
-            shelfPlank(),
+            )),
             const SizedBox(height: 14),
           ],
         );
-    final List<Widget> items = <Widget>[
-      VersionMenu(
-        englishVersion: _englishVersion,
-        banglaCount: counts.books[(classNo, false)] ?? 0,
-        englishCount: counts.books[(classNo, true)] ?? 0,
-        onChanged: (bool v) {
-          shelfEnglishVersion.value = v;
-          setState(() => _englishVersion = v);
-        },
-      ),
-      const SizedBox(height: 6),
-      SectionTitle(widget.shelfMode == ShelfMode.selfTest
+    // cu: cover row lazy — আগে items list-এ সব বইয়ের
+    // cover একসঙ্গে build+decode হতো (HSC-তে ৬০+), screen
+    // খুললেই আটকে যেত। এখন row ধরে builder-এ তৈরি।
+    final List<Widget Function()> itemBuilders = <Widget Function()>[
+      () => VersionMenu(
+            englishVersion: _englishVersion,
+            banglaCount: counts.books[(classNo, false)] ?? 0,
+            englishCount: counts.books[(classNo, true)] ?? 0,
+            onChanged: (bool v) {
+              shelfEnglishVersion.value = v;
+              setState(() => _englishVersion = v);
+            },
+          ),
+      () => const SizedBox(height: 6),
+      () => SectionTitle(widget.shelfMode == ShelfMode.selfTest
           ? tr('বই বেছে Self Test দাও', 'Pick a book for Self Test')
           : readMode
               ? tr('বই বেছে পড়ো', 'Pick a book to read')
               : makeMode
                   ? tr('বই বেছে প্রশ্ন বানাও', 'Pick a book to make questions')
                   : tr('বই বেছে প্র্যাকটিস করো', 'Pick a book to practice')),
-      if (!Store.instance.shelfCountsLoaded) chapterSearchingRow(),
-      for (final (String label, List<String> subs) in sections)
-        if (visibleSubs(subs).isNotEmpty) ...<Widget>[
-          if (label.isNotEmpty)
-            Padding(
+      if (!Store.instance.shelfCountsLoaded) () => chapterSearchingRow(),
+    ];
+    for (final (String label, List<String> subs) in sections) {
+      final List<String> vis = visibleSubs(subs);
+      if (vis.isEmpty) continue;
+      if (label.isNotEmpty) {
+        itemBuilders.add(() => Padding(
               padding: const EdgeInsets.only(top: 10, bottom: 8),
               child: Text(label,
                   style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
                       color: kPrimary)),
+            ));
+      }
+      // cols width-নির্ভর: row ভাগ builder-এর ভেতরে নয়,
+      // screen width থেকে আগেই (mobile 2, web 7 পর্যন্ত)।
+      final double screenW = MediaQuery.sizeOf(context).width;
+      final int cols = screenW > 1100 ? 7 : screenW > 760 ? 4 : 2;
+      for (int i = 0; i < vis.length; i += cols) {
+        final List<String> rowSubs = vis.skip(i).take(cols).toList();
+        itemBuilders.add(() => coverRow(rowSubs));
+      }
+    }
+    if (Store.instance.shelfCountsLoaded &&
+        sections.every(
+            ((String, List<String>) e) => visibleSubs(e.$2).isEmpty)) {
+      itemBuilders.add(() => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Text(
+              tr('এই তাকে এখনো কোনো বইয়ের প্রশ্ন আসেনি।',
+                  'No book on this shelf has questions yet.'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, fontWeight: FontWeight.w700),
             ),
-          LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints box) {
-              // Mobile সারিতে ২টা বড় cover, web wide-এ ৭টা পর্যন্ত।
-              final int cols =
-                  box.maxWidth > 1100 ? 7 : box.maxWidth > 760 ? 4 : 2;
-              final List<String> vis = visibleSubs(subs);
-              return Column(
-                children: <Widget>[
-                  for (int i = 0; i < vis.length; i += cols)
-                    coverRow(vis.skip(i).take(cols).toList()),
-                ],
-              );
-            },
-          ),
-        ],
-      if (Store.instance.shelfCountsLoaded &&
-          sections.every(
-              ((String, List<String>) e) => visibleSubs(e.$2).isEmpty))
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 28),
-          child: Text(
-            tr('এই তাকে এখনো কোনো বইয়ের প্রশ্ন আসেনি।',
-                'No book on this shelf has questions yet.'),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: kMuted, fontWeight: FontWeight.w700),
-          ),
-        ),
-    ];
+          ));
+    }
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -4826,9 +5015,10 @@ class _SubjectScreenState extends State<SubjectScreen> {
           constraints: const BoxConstraints(maxWidth: 1400),
           child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-            itemCount: items.length,
+            itemCount: itemBuilders.length,
+            cacheExtent: 300,
             itemBuilder: (BuildContext context, int i) =>
-                RepaintBoundary(child: items[i]),
+                RepaintBoundary(child: itemBuilders[i]()),
           ),
         ),
         ),
@@ -5501,7 +5691,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                         downloadedMessage: tr('এই অধ্যায়ে এখনো প্রশ্ন নেই',
                             'No questions in this chapter yet'))
                     : ListView.builder(
-                        cacheExtent: 600,
+                        cacheExtent: 300,
                         padding: const EdgeInsets.all(16),
                         itemCount: qs.length +
                             (practiceInstructionFor(widget.chapter, qs)
@@ -6018,6 +6208,10 @@ class QuestionScreen extends StatefulWidget {
   State<QuestionScreen> createState() => _QuestionScreenState();
 }
 
+final RegExp _writingChapterRe = RegExp(
+    r'paragraph|completing story|dialogue|e-?mail|graph|summary|formal letter|application|composition',
+    caseSensitive: false);
+
 class _QuestionScreenState extends State<QuestionScreen> {
   late int _classNo;
   late String _division;
@@ -6115,11 +6309,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// থেকে পেজ ধরে — সব filter-ই local engine-এ চলে।
   List<Question> get _displayQuestions {
     // Writing swap: ভুল type-এর প্রশ্ন এই chapter-এ নয়।
+    // cu: RegExp প্রতি প্রশ্নে compile নয় — একবারই।
+    final bool writingChapter = _writingChapterRe.hasMatch(_chapter);
     bool writingOk(Question q) =>
-        englishWritingChapterForStem(_chapter, q.stem) == _chapter ||
-        !RegExp(r'paragraph|completing story|dialogue|e-?mail|graph|summary|formal letter|application|composition',
-                caseSensitive: false)
-            .hasMatch(_chapter);
+        !writingChapter ||
+        englishWritingChapterForStem(_chapter, q.stem) == _chapter;
     if (_localFilterActive || _localDisplay) {
       final List<Question> local = _filtered.where(writingOk).toList();
       final int page = clampQuestionPage(_page, local.length);
@@ -8019,7 +8213,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                 headerInstruction.isNotEmpty;
                             return ListView.builder(
                               controller: _listScroll,
-                              cacheExtent: 600,
+                              cacheExtent: 300,
                               physics: const AlwaysScrollableScrollPhysics(),
                               padding:
                                   const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -11591,7 +11785,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                     ),
                   )
                 : ListView.builder(
-                    cacheExtent: 600,
+                    cacheExtent: 300,
                     padding: const EdgeInsets.all(16),
                     itemCount: _flatItems.length,
                     itemBuilder: (BuildContext context, int i) {
@@ -15979,7 +16173,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            cacheExtent: 600,
+            cacheExtent: 300,
             slivers: <Widget>[
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -17655,7 +17849,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                   padding: const EdgeInsets.all(16),
                   // সামনের কার্ড আগেই তৈরি থাকে — scroll-এর
                   // মাঝে হঠাৎ নতুন কার্ড বানাতে গিয়ে আটকায় না।
-                  cacheExtent: 600,
+                  cacheExtent: 300,
                   itemCount: _flatItems.length,
                   itemBuilder: (BuildContext context, int i) {
                     final (
@@ -20031,7 +20225,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                     padding: const EdgeInsets.fromLTRB(16, 54, 16, 16),
                     // কম cacheExtent: tap-এর সময় পর্দার বাইরের
                     // অনেক MathText card build-এর চাপ নয়।
-                    cacheExtent: 600,
+                    cacheExtent: 300,
                     itemCount: _flatItems.length,
                     itemBuilder: (BuildContext context, int index) {
                       final (

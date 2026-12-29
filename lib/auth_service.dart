@@ -3086,7 +3086,7 @@ class AuthController extends ChangeNotifier {
       try {
         final dynamic res = await _db
             .rpc<dynamic>('examelia_shelf_counts')
-            .timeout(const Duration(seconds: 30));
+            .timeout(const Duration(seconds: 8));
         if (res is List<dynamic>) {
           for (final dynamic r in res) {
             if (r is! Map) continue;
@@ -3161,9 +3161,9 @@ class AuthController extends ChangeNotifier {
     }
     final Map<(int, String, bool), int> out =
         <(int, String, bool), int>{};
-    for (int i = 0; i < jobs.length; i += 12) {
+    for (int i = 0; i < jobs.length; i += 6) {
       final List<(int, String)> batch =
-          jobs.sublist(i, i + 12 > jobs.length ? jobs.length : i + 12);
+          jobs.sublist(i, i + 6 > jobs.length ? jobs.length : i + 6);
       final List<int> ns = await Future.wait(batch.map(
           ((int, String) j) async {
         try {
