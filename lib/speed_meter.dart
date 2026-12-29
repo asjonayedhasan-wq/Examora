@@ -69,18 +69,33 @@ class SpeedMeter {
     b.writeln('platform: ${kIsWeb ? 'web' : 'mobile'}');
     b.writeln(
         'measured for: ${DateTime.now().difference(_since).inSeconds}s since app start');
+    // cz: আগে একটা key পড়তে ব্যর্থ হলেই পুরো prefs লাইন
+    // "read failed" হতো, আর বড় List join() করে মাপা হতো।
+    // এখন key ধরে ধরে try, join ছাড়া দৈর্ঘ্য যোগ, ব্যর্থ
+    // হলে আসল error-এর ধরনটাও report-এ থাকে।
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final SharedPreferences prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 5));
       int bytes = 0;
       String biggestKey = '';
       int biggest = 0;
-      for (final String k in prefs.getKeys()) {
-        final Object? v = prefs.get(k);
-        final int n = v is String
-            ? v.length
-            : v is List
-                ? v.join().length
-                : 8;
+      int failedKeys = 0;
+      final Set<String> keys = prefs.getKeys();
+      for (final String k in keys) {
+        int n = 8;
+        try {
+          final Object? v = prefs.get(k);
+          if (v is String) {
+            n = v.length;
+          } else if (v is List) {
+            n = 0;
+            for (final Object? e in v) {
+              n += e is String ? e.length : 8;
+            }
+          }
+        } catch (_) {
+          failedKeys++;
+        }
         bytes += n + k.length;
         if (n > biggest) {
           biggest = n;
@@ -88,9 +103,10 @@ class SpeedMeter {
         }
       }
       b.writeln(
-          'prefs: ${(bytes / 1024).toStringAsFixed(0)} KB, ${prefs.getKeys().length} keys, biggest: $biggestKey ${(biggest / 1024).toStringAsFixed(0)} KB');
-    } catch (_) {
-      b.writeln('prefs: read failed');
+          'prefs: ${(bytes / 1024).toStringAsFixed(0)} KB, ${keys.length} keys, biggest: $biggestKey ${(biggest / 1024).toStringAsFixed(0)} KB'
+          '${failedKeys > 0 ? ', unreadable keys: $failedKeys' : ''}');
+    } catch (e) {
+      b.writeln('prefs: read failed (${e.runtimeType})');
     }
     b.writeln('cached questions in memory: ${Store.instance.questions.length}');
     b.writeln('saved sets: ${Store.instance.sets.length}');

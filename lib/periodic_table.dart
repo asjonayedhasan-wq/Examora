@@ -570,10 +570,10 @@ class PeriodicTableCard extends StatelessWidget {
             builder: (_) => const PeriodicTableScreen())),
         child: Ink(
           decoration: BoxDecoration(
-            gradient: LinearGradient(colors: <Color>[
-              kPrimary.withValues(alpha: 0.14),
-              kAmber.withValues(alpha: 0.16),
-            ]),
+            // cz: alpha gradient-এর বদলে solid tint — scroll-এ
+            // পেছনের dot layer-এর সাথে blend লাগে না।
+            color: modeColor(
+                const Color(0xFFF3EAD2), const Color(0xFF14302B)),
             borderRadius: BorderRadius.circular(22),
             border: Border.all(color: kBorder),
           ),
