@@ -1851,8 +1851,20 @@ Widget bookCover({
                       }
                       return const SizedBox.expand();
                     },
+                    // ct: কিছু cover ভুলে assets/assets/covers/-এ
+                    // উঠেছে (nested) — প্রথম path-এ না পেলে
+                    // nested path থেকে আনো, re-upload লাগবে না।
                     errorBuilder: (BuildContext c, Object e, StackTrace? st) =>
-                        const SizedBox.expand(),
+                        Image.asset(
+                      'assets/$coverPath',
+                      fit: BoxFit.cover,
+                      alignment: Alignment.topCenter,
+                      cacheWidth: 480,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder:
+                          (BuildContext c2, Object e2, StackTrace? st2) =>
+                              const SizedBox.expand(),
+                    ),
                   ),
                 ),
               if (coverPath != null && gap)
