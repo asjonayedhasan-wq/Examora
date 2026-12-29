@@ -68,10 +68,12 @@ TextStyle mathTextEffectiveStyle(BuildContext context,
 /// পরীক্ষা শুরুর পর background-এ একটা লেখার math parse আগেই
 /// cache-এ তুলে রাখে — scroll করে কার্ড এলে parse-এর জন্য
 /// frame আটকায় না (akter, ২০২৬-১২-২৫ Self Test hang)।
-void warmMathText(BuildContext context, String text, {TextStyle? style}) {
+void warmMathText(BuildContext context, String text,
+    {TextStyle? style, bool answerSteps = false}) {
   try {
     final String displayText = formatCqStem(text);
-    final TextStyle effective = mathTextEffectiveStyle(context, style: style);
+    final TextStyle effective =
+        mathTextEffectiveStyle(context, style: style, answerSteps: answerSteps);
     for (final MarkupSegment seg in markupSegments(displayText)) {
       mathSpans(
         seg.text,

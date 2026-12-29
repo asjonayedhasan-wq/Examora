@@ -7208,7 +7208,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
       // উত্তর আগেই পেছনে তুলে রাখা: "উত্তর দেখুন" চাপলেই
       // সঙ্গে সঙ্গে (Paragraph/CQ/short — akter, 2026-12-26)।
       if (!widget.makeMode) {
-        unawaited(fillCqAnswersFromPack(result.questions));
+        unawaited(fillCqAnswersFromPack(result.questions)
+            .then((_) {
+          if (mounted) {
+            preloadAnswersBackground(context, result.questions);
+          }
+        }));
+        if (mounted) preloadAnswersBackground(context, result.questions);
       }
       // subjectPack নয়: পেজ দেখলেই পুরো বিষয় আবার encode
       // করে SharedPreferences-এ লেখা হতো (বড় বিষয়ে সেটাই
@@ -12414,6 +12420,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
   late final List<(StimulusMcqGroup?, Question?, int)> _flatItems =
       _buildFlatItems();
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) preloadAnswersBackground(context, widget.questions);
+    });
+  }
+
   List<(StimulusMcqGroup?, Question?, int)> _buildFlatItems() {
     final List<(StimulusMcqGroup?, Question?, int)> out =
         <(StimulusMcqGroup?, Question?, int)>[];
@@ -12713,6 +12727,37 @@ class _PracticeScreenState extends State<PracticeScreen> {
 /// উত্তর দেখুন/লুকান — বইয়ের উত্তর থাকলেই আসে। CQ-র উত্তর
 /// database-এ না থাকলে file storage pack থেকে load হয়
 /// (akter, ২০২৬-১২-২২: শুধু CQ উত্তর file storage-এ)।
+
+/// MCQ load-এর পর উত্তর background-এ আগেই parse/cache
+/// (akter 2026-12-29): Show Answer/option tap-এ seconds
+/// দেরি নয়, সঙ্গে সঙ্গে। Chunk করে yield — UI আটকায় না।
+void preloadAnswersBackground(
+    BuildContext context, List<Question> questions) {
+  unawaited(() async {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    for (int i = 0; i < questions.length; i++) {
+      if (!context.mounted) return;
+      final Question q = questions[i];
+      correctOptionIndex(q);
+      if (q.answer.isNotEmpty) {
+        warmMathText(
+            context,
+            '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}'
+            '${q.explanation.isEmpty ? '' : '\n${tr('ব্যাখ্যা', 'Explanation')}: ${q.explanation}'}',
+            style: TextStyle(color: kInk, height: 1.45),
+            answerSteps: true);
+      }
+      if (q.explanation.isNotEmpty) {
+        warmMathText(context, '${tr('ব্যাখ্যা', 'Explanation')}: ${q.explanation}',
+            style: TextStyle(color: kInk, height: 1.6));
+      }
+      if (i % 4 == 3) {
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+    }
+  }());
+}
+
 class AnswerToggle extends StatefulWidget {
   const AnswerToggle(
       {super.key, required this.answer, this.explanation = '', this.question});
@@ -12729,6 +12774,28 @@ class _AnswerToggleState extends State<AnswerToggle> {
   String _loaded = '';
 
   String get _answer => widget.answer.isNotEmpty ? widget.answer : _loaded;
+
+  @override
+  void initState() {
+    super.initState();
+    // Tap-এর আগেই background preload (akter 2026-12-29):
+    // CQ/short pack + answer parse cache, Show Answer instant।
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final Question? q = widget.question;
+      if (q != null &&
+          _answer.isEmpty &&
+          (q.type == 'cq' || q.type == 'short')) {
+        await fillCqAnswersFromPack(<Question>[q]);
+        if (mounted && q.answer.isNotEmpty) {
+          setState(() => _loaded = q.answer);
+        }
+      }
+      if (mounted && q != null) {
+        preloadAnswersBackground(context, <Question>[q]);
+      }
+    });
+  }
 
   Future<void> _toggle() async {
     if (!_show &&
