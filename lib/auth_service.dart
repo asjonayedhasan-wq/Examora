@@ -7849,6 +7849,62 @@ class AuthController extends ChangeNotifier {
     return uploaded;
   }
 
+  /// Notice (akter 2026-12-29): পরিচালনা থেকে লেখা, সময়ের
+  /// মধ্যে Home-এ সবার বড় করে। আসল অধিকার server RLS:
+  /// লেখা/বদল/মোছা শুধু is_author(), পড়া সময়ের মধ্যে সবাই।
+  /// Table/SQL না থাকলে খালি — Home আটকাবে না।
+  Future<List<Map<String, dynamic>>> activeNotices() async {
+    try {
+      final String now = DateTime.now().toUtc().toIso8601String();
+      final List<dynamic> rows = await _db
+          .from('app_notices')
+          .select('id,body,starts_at,ends_at')
+          .lte('starts_at', now)
+          .gte('ends_at', now)
+          .order('starts_at', ascending: false)
+          .limit(5)
+          .timeout(const Duration(seconds: 10));
+      return rows
+          .map((dynamic r) => Map<String, dynamic>.from(r as Map))
+          .toList();
+    } catch (_) {
+      return <Map<String, dynamic>>[];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> authorNotices() async {
+    final List<dynamic> rows = await _db
+        .from('app_notices')
+        .select('id,body,starts_at,ends_at,created_at')
+        .order('starts_at', ascending: false)
+        .limit(50);
+    return rows
+        .map((dynamic r) => Map<String, dynamic>.from(r as Map))
+        .toList();
+  }
+
+  Future<void> authorSaveNotice(
+      {String? id,
+      required String body,
+      required DateTime startsAt,
+      required DateTime endsAt}) async {
+    final Map<String, dynamic> row = <String, dynamic>{
+      'body': body.trim(),
+      'starts_at': startsAt.toUtc().toIso8601String(),
+      'ends_at': endsAt.toUtc().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (id == null || id.isEmpty) {
+      await _db.from('app_notices').insert(row);
+    } else {
+      await _db.from('app_notices').update(row).eq('id', id);
+    }
+  }
+
+  Future<void> authorDeleteNotice(String id) async {
+    await _db.from('app_notices').delete().eq('id', id);
+  }
+
   Future<List<Map<String, dynamic>>> authorUsers() async {
     final List<dynamic> rows = await _db
         .from('profiles')

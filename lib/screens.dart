@@ -4254,12 +4254,14 @@ class _HomeTabState extends State<HomeTab> {
   Map<String, int> _cachedCounts =
       Map<String, int>.of(Store.instance.cachedHomeCounts);
   String _lastPersistedCounts = '';
+  List<Map<String, dynamic>> _notices = <Map<String, dynamic>>[];
 
   @override
   void initState() {
     SpeedMeter.instance.mark('Home');
     super.initState();
     unawaited(_loadCachedCounts());
+    unawaited(_loadNotices());
     // Home খুললে শুধু দেখে নতুন প্রশ্ন আছে কিনা; থাকলে pill,
     // না থাকলে কিছুই নয়। প্রশ্ন টানা হয় pill/pull-down-এ।
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -4274,8 +4276,15 @@ class _HomeTabState extends State<HomeTab> {
     });
   }
 
+  Future<void> _loadNotices() async {
+    final List<Map<String, dynamic>> rows =
+        await AuthController.instance.activeNotices();
+    if (mounted && rows.isNotEmpty) setState(() => _notices = rows);
+  }
+
   Future<void> _refresh() async {
     // Pull-down refresh শুধু — কোনো banner/snackbar text নয়।
+    unawaited(_loadNotices());
     await AuthController.instance.refreshQuestions(force: true);
   }
 
@@ -4485,6 +4494,47 @@ class _HomeTabState extends State<HomeTab> {
             ],
           ),
           const SizedBox(height: 6),
+          // Notice (akter 2026-12-29): সময়ের মধ্যে থাকলে
+          // Home-এ সবার জন্য বড় highlighted কার্ড।
+          for (final Map<String, dynamic> n in _notices) ...<Widget>[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3D6),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFF5A400), width: 2),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(Icons.campaign_rounded,
+                      color: Color(0xFFB97A0B), size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(tr('নোটিশ', 'Notice'),
+                            style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFFB97A0B))),
+                        const SizedBox(height: 3),
+                        Text('${n['body'] ?? ''}',
+                            style: const TextStyle(
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w800,
+                                height: 1.45,
+                                color: Color(0xFF1F1A14))),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           // স্বাগতম কার্ড (cr): amber top-rule, গভীর teal,
           // বইয়ের badge — Home প্রথম দেখাতেই নতুন।
           Container(
@@ -4789,7 +4839,9 @@ class _HomeTabState extends State<HomeTab> {
                   key: const PageStorageKey<String>('home-scroll'),
                   physics: const AlwaysScrollableScrollPhysics(
                       parent: ClampingScrollPhysics()),
-                  cacheExtent: 300,
+                  // dp measured: Home raster 11.9ms — offscreen
+                  // 300px আগেই আঁকা বন্ধ, visible-ই আঁকা হবে।
+                  cacheExtent: 0,
                   addAutomaticKeepAlives: false,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   itemCount: homeItems.length,
@@ -8919,8 +8971,7 @@ String questionSourceTag(Question q) {
     // dc: board ঘরে '2Extra'/'Extra' এলে শুধু 'Extra' —
     // সাল/সংখ্যা জুড়ে '2Extra' নয়।
     if (cleanBoardName(q.board).toLowerCase() == 'extra') return 'Extra';
-    final String name = boardTitle(q.board);
-    return q.year.isEmpty ? name : '$name ${q.year}';
+    return boardYearLabel(q.board, q.year);
   }
   if (q.source == 'extra' || q.source == 'school' || q.source == 'college') {
     return 'Extra';
@@ -18942,9 +18993,10 @@ String liveBoardTag(Map<String, dynamic> q, bool show) {
   if (board.isNotEmpty) {
     // dc: board ঘরে '2Extra' এলে Live-এও শুধু 'Extra'।
     if (cleanBoardName(board).toLowerCase() == 'extra') return 'Extra';
-    return year.isEmpty
+    final String y = boardYearOf(board, year);
+    return y.isEmpty
         ? boardLabel(board)
-        : '${boardLabel(board)} ${isEn ? year : bnNum(int.tryParse(year) ?? 0)}';
+        : '${boardLabel(board)} ${isEn ? y : bnNum(int.tryParse(y) ?? 0)}';
   }
   final String source = '${q['source'] ?? ''}'.trim();
   if (source.isEmpty || source == 'general') return '';
@@ -20391,9 +20443,12 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   late final Map<int, List<String>> _optionsByI = <int, List<String>>{
     for (int idx = 0; idx < _questions.length; idx++)
       ((_questions[idx]['i'] as num?)?.toInt() ?? idx):
-          ((_questions[idx]['options'] as List<dynamic>?) ?? <dynamic>[])
-              .map((dynamic e) => e.toString())
-              .toList(),
+          cleanMcqOptions(
+              ((_questions[idx]['options'] as List<dynamic>?) ?? <dynamic>[])
+                  .map((dynamic e) => e.toString())
+                  .toList(),
+              subject:
+                  '${_questions[idx]['subject'] ?? widget.data['subject'] ?? ''}'),
   };
   bool _dataPersisted = false;
   late final Map<int, String> _stemOverride = <int, String>{};
@@ -21321,10 +21376,11 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
       final Map<String, dynamic> q = questions[index];
       final int i = (q['i'] as num?)?.toInt() ?? index;
       final String type = (q['type'] ?? 'mcq').toString();
-      final List<String> options =
+      final List<String> options = cleanMcqOptions(
           ((q['options'] as List<dynamic>?) ?? <dynamic>[])
               .map((dynamic e) => e.toString())
-              .toList();
+              .toList(),
+          subject: '${q['subject'] ?? widget.data['subject'] ?? ''}');
       final dynamic given = studentAnswers['$i'];
       final int correctIndex =
           (correct[i]?['correct_index'] as num?)?.toInt() ?? -1;
@@ -21927,8 +21983,7 @@ List<String> _passageSourceLabels(Map<dynamic, dynamic> m) {
   if (board.isEmpty) return const <String>[];
   final String year = _pStr(m, <String>['year']);
   // সব জায়গায় একই রূপ: short board + year (DB 2024)।
-  final String name = boardTitle(board);
-  return <String>[year.isEmpty ? name : '$name $year'];
+  return <String>[boardYearLabel(board, year)];
 }
 
 List<String> _allPassageLabels(Map<dynamic, dynamic> p) {
@@ -24880,9 +24935,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                     Padding(
                       padding: const EdgeInsets.only(left: 8, top: 2),
                       child: Text(
-                          whole.year.isEmpty
-                              ? boardTitle(whole.board)
-                              : '${boardTitle(whole.board)} ${whole.year}',
+                          boardYearLabel(whole.board, whole.year),
                           textAlign: TextAlign.right,
                           style: TextStyle(
                               color: kMuted,
@@ -24931,9 +24984,11 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
     final String displayStem =
         isSummaryCard ? stripEmbeddedBoardTag(stem, widget.classNo) : stem;
     final dynamic rawOptions = q['options'];
-    final List<String> options = rawOptions is List
-        ? rawOptions.map((dynamic e) => e.toString()).toList()
-        : <String>[];
+    final List<String> options = cleanMcqOptions(
+        rawOptions is List
+            ? rawOptions.map((dynamic e) => e.toString()).toList()
+            : <String>[],
+        subject: widget.subject);
     final String answer = _pStr(q, <String>['answer']);
     final String id = _pStr(q, <String>['id']).isEmpty
         ? _stablePassageId(widget.classNo, passageText, index)
@@ -25064,11 +25119,14 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                           filled: picked == i),
                       const SizedBox(width: 8),
                       Expanded(
-                          child: Text(options[i],
+                          child: Text(plainQuestionText(options[i]),
                               textAlign: options[i].trim().length >= 40
                                   ? TextAlign.justify
                                   : TextAlign.start,
-                              style: TextStyle(color: kInk, fontSize: 15))),
+                              style: TextStyle(
+                                  color: kInk,
+                                  fontSize: 15,
+                                  decoration: TextDecoration.none))),
                     ]),
                   ),
                 ),
@@ -25945,17 +26003,9 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     // এক session-এ একবারই পেছনে refresh, আর খোলার animation
     // শেষ হওয়ার পর — প্রতি tap-এ download/parse নয়।
     if (!_sessionRefreshed.add(key)) return;
-    // ck: প্রতি session-এ পুরো pack আবার download নয় —
-    // ২৪ ঘণ্টার মধ্যে refresh হয়ে থাকলে cache-ই চলবে।
-    try {
-      final String? atRaw = await _readFormulaCache(
-          '${_formulaPackFileName(_packClassNo, subject)}.at', '${key}_at');
-      final int at = int.tryParse(atRaw ?? '') ?? 0;
-      if (DateTime.now().millisecondsSinceEpoch - at <
-          const Duration(hours: 24).inMilliseconds) {
-        return;
-      }
-    } catch (_) {}
+    // do: ২৪ ঘণ্টার gate ছিল বলে v22 import-এর পরও পুরনো
+    // cache-এর অঙ্ক দেখাত। এখন প্রতি session-এ একবার পেছনে
+    // fresh pack যাচাই — খোলা screen সঙ্গে সঙ্গে update।
     await Future<void>.delayed(const Duration(seconds: 2));
     try {
       final String? fresh = await downloadFormulaPack(_packClassNo, subject)
@@ -26417,6 +26467,20 @@ List<_FormulaChapter> _formulaChapters(String json,
   return out;
 }
 
+/// মান-দেওয়া অঙ্ক সূত্র নয় (akter, ২০২৬-১২-২৯): x+1/x=m হলে
+/// x³+1/x³=m³−3m জাতীয় entry পুরনো cache/download করা অধ্যায়ে
+/// থাকলেও app/PDF কোথাও দেখাবে না — root-এই বাদ। v22 pack-এ
+/// এগুলো নেই; server-এও নেই যাচাই করা, শুধু stale cache-এ ছিল।
+bool _isWorkedSumEntry(Map<dynamic, dynamic> f) {
+  final String formula = '${f['formula'] ?? ''}'.replaceAll(' ', '');
+  final String title = '${f['title'] ?? ''}';
+  if (RegExp(r'^[a-zA-Z][+\-−]1/[a-zA-Z]=[a-zA-Z]হলে').hasMatch(formula)) {
+    return true;
+  }
+  if (title.contains('মান নির্ণয়') && formula.contains('হলে')) return true;
+  return false;
+}
+
 List<_FormulaChapter> _parseFormulaChapters(String json,
     {bool shortcutMode = false}) {
   dynamic decoded;
@@ -26428,8 +26492,8 @@ List<_FormulaChapter> _parseFormulaChapters(String json,
   List<Map<dynamic, dynamic>> asFormulas(dynamic raw) =>
       (raw as List<dynamic>? ?? <dynamic>[])
           .whereType<Map<dynamic, dynamic>>()
-          .where(
-              (Map<dynamic, dynamic> f) => isShortcutEntry(f) == shortcutMode)
+          .where((Map<dynamic, dynamic> f) =>
+              isShortcutEntry(f) == shortcutMode && !_isWorkedSumEntry(f))
           .toList();
 
   if (decoded is Map && decoded['chapters'] is List) {
@@ -26925,6 +26989,9 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
                           shortcutMode: shortcutMode),
                       child: ListView.builder(
                         physics: const AlwaysScrollableScrollPhysics(),
+                        // dp measured: formula entry raster 41.5ms —
+                        // default 250px offscreen card আগেই নয়।
+                        cacheExtent: 0,
                         padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
                         itemCount: rowCount + 1,
                         itemBuilder: (BuildContext context, int rawI) {
@@ -27271,6 +27338,14 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
       // দেখাবে, পুরনো card নয়। Topic/sub filter আগেরটাই
       // থাকবে — শুধু হিসাবের cache নতুন করে হবে।
       _formulas = mine?.formulas ?? <Map<dynamic, dynamic>>[];
+      // do: topic-এর সব সূত্র মুছে গেলে heading/filter chip-ও
+      // নিজে সরে যাবে (মান নির্ণয়) — বাছাই করা topic আর না
+      // থাকলে filter খুলে সব দেখাবে, খালি screen নয়।
+      if (_topic.isNotEmpty &&
+          !_formulas.any((Map<dynamic, dynamic> f) =>
+              '${f['topic'] ?? f['category'] ?? ''}'.trim() == _topic)) {
+        _topic = '';
+      }
       _subOptionsCache = null;
       _topicOptionsCache = null;
       _filteredCache = null;
@@ -28732,6 +28807,7 @@ Future<void> _mutateFormulaPack(
   bool shortcutMode = false,
   required bool Function(Map<String, dynamic> pack) mutate,
   required String doneText,
+  bool notFoundIsDone = false,
 }) async {
   final int packClassNo = _formulaPackClassNo(classNo, shortcutMode);
   ScaffoldMessengerState? messenger;
@@ -28777,7 +28853,16 @@ Future<void> _mutateFormulaPack(
     });
     pack['recycleBin'] = bin;
     if (!mutate(pack)) {
-      throw StateError('DL-FORMULA-NOTFOUND');
+      if (!notFoundIsDone) throw StateError('DL-FORMULA-NOTFOUND');
+      // do: server pack-এ নেই মানেই আগেই মুছে গেছে (v22) —
+      // error নয়। Fresh pack publish করে stale cache/display
+      // পরিষ্কার, server-এ আবার save নয়।
+      final String encodedFresh = jsonEncode(pack);
+      _publishFormulaPackJson(packClassNo, subject, encodedFresh);
+      unawaited(_writeFormulaCache(
+          _formulaPackFileName(packClassNo, subject), key, encodedFresh));
+      show(doneText);
+      return;
     }
     final Object? versionRaw = pack['version'];
     final int version = versionRaw is num
@@ -28871,6 +28956,7 @@ Future<void> _deleteFormulasBatch(
     classNo: classNo,
     subject: subject,
     shortcutMode: shortcutMode,
+    notFoundIsDone: true,
     doneText: tr('${numStr(selected.length)}টা সূত্র Recycle Bin-এ গেছে ✓',
         '${selected.length} formulas moved to Recycle Bin ✓'),
     mutate: (Map<String, dynamic> pack) {
@@ -28933,6 +29019,7 @@ Future<void> _deleteFormula(
     classNo: classNo,
     subject: subject,
     shortcutMode: shortcutMode,
+    notFoundIsDone: true,
     doneText: tr('Recycle Bin-এ গেছে ✓ তালিকা থেকে সরিয়ে দেওয়া হয়েছে',
         'Moved to Recycle Bin ✓ removed from the list'),
     mutate: (Map<String, dynamic> pack) {

@@ -55,6 +55,13 @@ TextStyle mathTextEffectiveStyle(BuildContext context,
         ? ((base.height ?? 1.55) < 2.0 ? 2.0 : base.height)
         : base.height ?? 1.55,
     color: base.color ?? Theme.of(context).colorScheme.onSurface,
+    // হলুদ double দাগ (akter 2026-12-29): inherited/default
+    // decoration প্রশ্নের লেখায় আসবে না — root-এ বন্ধ।
+    // শুধু __underline__ markup-এর অংশেই দাগ, তাও লেখার
+    // নিজের রঙে, হলুদ নয়। Practice/Self/Live/PDF সব একই।
+    decoration: TextDecoration.none,
+    decorationColor: base.color ?? Theme.of(context).colorScheme.onSurface,
+    decorationStyle: TextDecorationStyle.solid,
   );
 }
 
@@ -72,7 +79,9 @@ void warmMathText(BuildContext context, String text, {TextStyle? style}) {
           fontWeight: seg.bold ? FontWeight.w700 : effective.fontWeight,
           fontStyle: seg.italic ? FontStyle.italic : effective.fontStyle,
           decoration:
-              seg.underline ? TextDecoration.underline : effective.decoration,
+              seg.underline ? TextDecoration.underline : TextDecoration.none,
+          decorationColor: effective.color,
+          decorationStyle: TextDecorationStyle.solid,
         ),
       );
     }
@@ -1149,6 +1158,7 @@ class MathText extends StatelessWidget {
                   fontSize: (style?.fontSize ?? 14) - 1,
                   height: 1.4,
                   color: scheme.onSurface,
+                  decoration: TextDecoration.none,
                 ),
               ),
             ),
@@ -1503,7 +1513,9 @@ class MathText extends StatelessWidget {
               fontStyle: seg.italic ? FontStyle.italic : effective.fontStyle,
               decoration: seg.underline
                   ? TextDecoration.underline
-                  : effective.decoration,
+                  : TextDecoration.none,
+              decorationColor: effective.color,
+              decorationStyle: TextDecorationStyle.solid,
             ),
             equationContext: formula ? true : null,
             mathMaxWidth: mathMaxWidth,
@@ -1532,7 +1544,16 @@ class MarkupSegment {
   final bool underline;
 }
 
-List<MarkupSegment> markupSegments(String text) {
+/// Plain Text-এ প্রশ্ন দেখালে (পরিচালনা তালিকা, passage
+/// option): markup/combining দাগ লেখা হিসেবে দেখাবে না।
+String plainQuestionText(String text) => <String>[
+      for (final MarkupSegment seg in markupSegments(text)) seg.text
+    ].join();
+
+List<MarkupSegment> markupSegments(String textIn) {
+  // Combining low-line (U+0332/U+0333) extraction-এর দাগ —
+  // কোনো পথেই (code fence-সহ) দেখাবে না।
+  final String text = textIn.replaceAll(RegExp(r'[\u0332\u0333]'), '');
   // Gap blank (_____ ) underline নয় (cd): __ শুধু তখনই
   // underline markup যখন লম্বা underscore run-এর অংশ নয়,
   // নইলে দুই gap-এর মাঝের পুরো লেখা underline হতো।
@@ -1554,6 +1575,21 @@ List<MarkupSegment> markupSegments(String text) {
   }
   if (last < text.length) out.add(MarkupSegment(text.substring(last)));
   if (out.isEmpty) out.add(MarkupSegment(text));
+  // পুরো প্রশ্ন/option জুড়ে underline extraction-এর ভুল
+  // (akter 2026-12-29 হলুদ দাগ, Practice/Self/Live/PDF):
+  // দাগ বাদ। শুধু নির্দিষ্ট শব্দের underline (board-এর
+  // আসল দাগ) থাকবে, লেখার রঙে এক দাগ।
+  final int total =
+      out.fold<int>(0, (int a, MarkupSegment e) => a + e.text.trim().length);
+  final int underlined = out
+      .where((MarkupSegment e) => e.underline)
+      .fold<int>(0, (int a, MarkupSegment e) => a + e.text.trim().length);
+  if (total > 0 && underlined / total > 0.8) {
+    return <MarkupSegment>[
+      for (final MarkupSegment e in out)
+        MarkupSegment(e.text, bold: e.bold, italic: e.italic)
+    ];
+  }
   return out;
 }
 
@@ -1599,8 +1635,10 @@ String formatCqStem(String text) {
     _cqStemCache[text] = hit;
     return hit;
   }
+  final String clean =
+      text.replaceAll(RegExp(r'[\u0332\u0333]'), '');
   final String out =
-      _formatCqStemInner(_formatRearrangeItems(_formatRomanItems(text)));
+      _formatCqStemInner(_formatRearrangeItems(_formatRomanItems(clean)));
   if (_cqStemCache.length >= 300) {
     _cqStemCache.remove(_cqStemCache.keys.first);
   }
@@ -2328,6 +2366,7 @@ List<InlineSpan> mathSpans(String text, TextStyle style,
     {bool? equationContext, double? mathMaxWidth}) {
   final String key = '${style.fontSize}|${style.color?.toARGB32()}|'
       '${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|'
+      '${style.decorationColor?.toARGB32()}|${style.decorationStyle}|'
       '${style.fontFamily}|${style.height}|$equationContext|${mathMaxWidth?.round()}|$text';
   final List<InlineSpan>? hit = _mathSpanCache.remove(key);
   if (hit != null) {

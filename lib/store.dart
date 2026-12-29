@@ -102,6 +102,55 @@ String rearrangeOrderOnly(String chapter, String stem, String answer) {
   return parts.join('-');
 }
 
+/// MCQ option-এর গায়ে লেগে থাকা label prefix বাদ (akter,
+/// 2026-12-29 screenshot: circle-এ ক, লেখাতেও "ক. bit per
+/// second" — duplicate)। Render-এ circle/Roman label app-ই
+/// দেয়, তাই option text-এ "ক."/"খ)"/"(গ)"/"a."/"(b)"/"i."/
+/// "ii)" জাতীয় শুরু থাকলে সেটা label-ই, content নয়।
+/// Root: Question constructor-এই পরিষ্কার হয় — server, cache,
+/// download, bundled, form, shuffle (copyWith) সব পথে একবার,
+/// Practice/Self/Live/প্রশ্ন বানানো/Sample/Board/PDF সব জায়গায়
+/// duplicate label আর আসবে না। Punctuation ছাড়া শুরু
+/// (বহুপদী "i, ii ও iii", "a cat") ছোঁয়া হয় না; prefix বাদে
+/// কিছু না থাকলে আসল লেখাই থাকে।
+String cleanMcqOptionText(String raw,
+    {int index = -1, bool englishSubject = false}) {
+  String s = raw.trim();
+  const List<String> bn = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+  const List<String> en = <String>['a', 'b', 'c', 'd', 'e'];
+  const List<String> roman = <String>['i', 'ii', 'iii', 'iv', 'v'];
+  for (int pass = 0; pass < 2; pass++) {
+    final RegExpMatch? m = RegExp(
+            r'^(?:\*\*)?\(?\s*([কখগঘঙ]|[a-eA-E]|i{1,3}|iv|v)\s*(?:[.)।:;]|\s[-–—])\s*(?:\*\*)?\s+',
+            caseSensitive: false)
+        .firstMatch(s);
+    if (m == null) break;
+    final String letter = m.group(1)!.toLowerCase();
+    final bool isBn = bn.contains(letter);
+    // Roman label শুধু English বিষয়ে; অন্য বিষয়ে "ii. রেঞ্জ…"
+    // বহুপদী option-এর content, label নয়।
+    final bool isLabel = isBn ||
+        en.contains(letter) ||
+        (englishSubject && roman.contains(letter));
+    if (!isLabel) break;
+    // 'e.' শুধু ৫ম option-এ label ('E. coli' content বাঁচে)।
+    if (letter == 'e' && index != 4) break;
+    final String rest = s.substring(m.end).trim();
+    if (rest.isEmpty) break;
+    s = rest;
+  }
+  return s;
+}
+
+List<String> cleanMcqOptions(List<String> options, {String subject = ''}) {
+  final String sub = subject.toLowerCase();
+  final bool english = sub.contains('english') || subject.contains('ইংরেজি');
+  return <String>[
+    for (int i = 0; i < options.length; i++)
+      cleanMcqOptionText(options[i], index: i, englishSubject: english),
+  ];
+}
+
 class Question {
   Question({
     required this.id,
@@ -112,7 +161,7 @@ class Question {
     required this.source,
     required this.type,
     required this.stem,
-    required this.options,
+    required List<String> options,
     this.board = '',
     this.year = '',
     this.institution = '',
@@ -121,7 +170,7 @@ class Question {
     this.sourceLabel = '',
     this.subChapter = '',
     this.passageId = '',
-  });
+  }) : options = cleanMcqOptions(options, subject: subject);
 
   final String id;
   int classNo;
@@ -631,10 +680,10 @@ class Store extends ChangeNotifier {
                 (key.startsWith('examelia_chapter_pack_v1_') ||
                     key.startsWith('examelia_chapter_pack_chunk_v1_')));
         if (!regenerable) continue;
-        final Object? v = prefs.get(key);
-        if (v is String && v.length > 128 * 1024) {
-          await prefs.remove(key);
-        }
+        // dp: chunk প্রতি <128KB হলেও শত শত chunk-এ prefs
+        // বিশাল হয়ে read PlatformException দিত (speed report)।
+        // Regenerable cache সবই সরবে; set/প্রশ্ন/marks নয়।
+        await prefs.remove(key);
       }
     } catch (_) {}
   }

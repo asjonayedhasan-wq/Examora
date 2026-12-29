@@ -898,6 +898,13 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         kPrimary,
                         () => push(const DownloadCentreScreen())),
                     action(
+                        Icons.campaign_rounded,
+                        tr('নোটিশ', 'Notice'),
+                        tr('Home-এ সবার জন্য, সময় বেঁধে',
+                            'On Home for everyone, timed'),
+                        const Color(0xFFB97A0B),
+                        () => push(const AuthorNoticeScreen())),
+                    action(
                         Icons.groups,
                         tr('User ও পরিচালক', 'Users & managers'),
                         tr('তালিকা, পরিচালক করা/সরানো',
@@ -1388,15 +1395,19 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                     return Card(
                       child: ListTile(
                         leading: const Icon(Icons.edit_outlined),
-                        title: Text((r['stem'] ?? '').toString(),
-                            maxLines: 3, overflow: TextOverflow.ellipsis),
+                        title: Text(
+                            plainQuestionText((r['stem'] ?? '').toString()),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                decoration: TextDecoration.none)),
                         subtitle: Text(
                             '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1))}'
                             '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
                             ' • ${r['subject']} • ${r['chapter']}'
                             ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
                             ' • ${typeLabel((r['type'] ?? '').toString())}'
-                            '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                            '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardYearLabel(r['board'].toString(), '${r['year'] ?? ''}')}'}'
                             '${r['_file'] == true ? tr(' • File storage', ' • File storage') : ''}'),
                         onTap: () async {
                           await Navigator.of(context)
@@ -1918,7 +1929,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                         ' • ${r['subject']} • ${r['chapter']}'
                         ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
                         ' • ${typeLabel((r['type'] ?? '').toString())}'
-                        '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardTitle(r['board'].toString())} ${r['year']}'}'
+                        '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardYearLabel(r['board'].toString(), '${r['year'] ?? ''}')}'}'
                         '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? ' • Publish' : tr(' • খসড়া', ' • Draft')}',
                       ),
                       trailing: PopupMenuButton<String>(
@@ -3383,6 +3394,283 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                 );
               },
             ),
+    );
+  }
+}
+
+/// নোটিশ (akter 2026-12-29): লেখা + শুরু/শেষ তারিখ-সময়
+/// (বা কত দিন), সময়ের মধ্যে Home-এ সবার বড় highlighted।
+/// Edit/delete এখানেই; অধিকার server RLS (is_author)।
+class AuthorNoticeScreen extends StatefulWidget {
+  const AuthorNoticeScreen({super.key});
+  @override
+  State<AuthorNoticeScreen> createState() => _AuthorNoticeScreenState();
+}
+
+class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
+  final TextEditingController _body = TextEditingController();
+  DateTime _start = DateTime.now();
+  DateTime _end = DateTime.now().add(const Duration(days: 3));
+  String? _editId;
+  List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<Map<String, dynamic>> rows =
+          await AuthController.instance.authorNotices();
+      if (mounted) {
+        setState(() {
+          _rows = rows;
+          _loading = false;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = tr(
+              'নোটিশের SQL এখনো Run হয়নি বা ইন্টারনেট নেই। SQL Run করে আবার আসো।',
+              'Notice SQL not run yet, or no internet. Run the SQL and come back.');
+        });
+      }
+    }
+  }
+
+  String _fmt(DateTime d) =>
+      '${d.day}/${d.month}/${d.year}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  Future<DateTime?> _pick(DateTime initial) async {
+    final DateTime? date = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime.now().subtract(const Duration(days: 365)),
+      lastDate: DateTime.now().add(const Duration(days: 3650)),
+    );
+    if (date == null || !mounted) return null;
+    final TimeOfDay? time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+    );
+    if (time == null) return null;
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
+  }
+
+  Future<void> _save() async {
+    if (_body.text.trim().isEmpty || _saving) return;
+    if (!_end.isAfter(_start)) {
+      setState(() => _error = tr('শেষের সময় শুরুর পরে হতে হবে।',
+          'End time must be after start time.'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await AuthController.instance.authorSaveNotice(
+          id: _editId, body: _body.text, startsAt: _start, endsAt: _end);
+      _body.clear();
+      _editId = null;
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = tr(
+            'সেভ হয়নি — SQL Run হয়েছে কিনা দেখো।',
+            'Could not save — check the SQL was run.'));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
+        title: Text(tr('নোটিশ', 'Notice')),
+        actions: <Widget>[
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        ],
+      ),
+      body: _managementColumn(
+        ListView(
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+            if (_error != null)
+              Card(
+                child: ListTile(
+                  leading: Icon(Icons.error_outline, color: kAmber),
+                  title: Text(_error!),
+                ),
+              ),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                        _editId == null
+                            ? tr('নতুন নোটিশ', 'New notice')
+                            : tr('নোটিশ বদলাও', 'Edit notice'),
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            color: kInk)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _body,
+                      minLines: 2,
+                      maxLines: 6,
+                      decoration: InputDecoration(
+                        hintText: tr('নোটিশের লেখা…', 'Notice text…'),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: Text(
+                              '${tr('শুরু', 'Start')}: ${_fmt(_start)}'),
+                          onPressed: () async {
+                            final DateTime? v = await _pick(_start);
+                            if (v != null && mounted) {
+                              setState(() => _start = v);
+                            }
+                          },
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.stop_rounded),
+                          label:
+                              Text('${tr('শেষ', 'End')}: ${_fmt(_end)}'),
+                          onPressed: () async {
+                            final DateTime? v = await _pick(_end);
+                            if (v != null && mounted) {
+                              setState(() => _end = v);
+                            }
+                          },
+                        ),
+                        for (final int d in <int>[1, 3, 7, 15, 30])
+                          ChoiceChip(
+                            label: Text(tr('$d দিন', '$d days')),
+                            selected: false,
+                            onSelected: (_) => setState(
+                                () => _end = _start.add(Duration(days: d))),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: FilledButton.icon(
+                            icon: const Icon(Icons.campaign_rounded),
+                            label: Text(_saving
+                                ? tr('সেভ হচ্ছে…', 'Saving…')
+                                : tr('নোটিশ দাও', 'Publish notice')),
+                            onPressed: _saving ? null : _save,
+                          ),
+                        ),
+                        if (_editId != null) ...<Widget>[
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () => setState(() {
+                              _editId = null;
+                              _body.clear();
+                            }),
+                            child: Text(tr('বাতিল', 'Cancel')),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Center(child: CircularProgressIndicator())
+            else if (_rows.isEmpty)
+              Text(tr('কোনো নোটিশ নেই।', 'No notices.'),
+                  style: TextStyle(color: kMuted))
+            else
+              for (final Map<String, dynamic> r in _rows)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.campaign_rounded,
+                        color: Color(0xFFB97A0B)),
+                    title: Text('${r['body'] ?? ''}',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                        '${_fmt(DateTime.parse('${r['starts_at']}').toLocal())} → ${_fmt(DateTime.parse('${r['ends_at']}').toLocal())}'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        IconButton(
+                          icon: const Icon(Icons.edit_outlined),
+                          onPressed: () => setState(() {
+                            _editId = '${r['id']}';
+                            _body.text = '${r['body'] ?? ''}';
+                            _start =
+                                DateTime.parse('${r['starts_at']}').toLocal();
+                            _end = DateTime.parse('${r['ends_at']}').toLocal();
+                          }),
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.delete_outline, color: kBad),
+                          onPressed: () async {
+                            final bool? yes = await showDialog<bool>(
+                              context: context,
+                              builder: (BuildContext c) => AlertDialog(
+                                title: Text(tr('নোটিশ মুছবে?',
+                                    'Delete this notice?')),
+                                actions: <Widget>[
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(c, false),
+                                      child: Text(tr('না', 'No'))),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(c, true),
+                                      child: Text(tr('মুছো', 'Delete'))),
+                                ],
+                              ),
+                            );
+                            if (yes == true) {
+                              await AuthController.instance
+                                  .authorDeleteNotice('${r['id']}');
+                              await _load();
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
     );
   }
 }

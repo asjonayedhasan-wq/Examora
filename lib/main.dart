@@ -278,9 +278,19 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               data: mq.copyWith(
                 textScaler: TextScaler.linear(Store.instance.fontScale),
               ),
-              child: WebZoomCentre(
-                background: pal.bg,
-                child: child ?? const SizedBox.shrink(),
+              // Root: inherited/fallback হলুদ double underline
+              // কোনো লেখায় আসবে না (akter 2026-12-29) —
+              // Practice/Self/Live/PDF সব একই নিয়ম।
+              child: DefaultTextStyle.merge(
+                style: TextStyle(
+                  decoration: TextDecoration.none,
+                  decorationColor: pal.ink,
+                  decorationStyle: TextDecorationStyle.solid,
+                ),
+                child: WebZoomCentre(
+                  background: pal.bg,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             );
           },

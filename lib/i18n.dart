@@ -143,6 +143,30 @@ String cleanSourceLabel(String label) {
 
 String cleanBoardName(String board) => cleanSourceLabel(board);
 
+/// Board label-এর সাল (akter 2026-12-29: "MB" সাল ছাড়া):
+/// year ঘর ফাঁকা/0 হলে board লেখার ভেতরে লুকানো সাল
+/// ("MB 2023", "ময়মনসিংহ বোর্ড ২০২৩", "Dhaka Board-24"
+/// নয় — শুধু পূর্ণ 19xx/20xx) বের করে। সাল কোথাও না
+/// থাকলে ফাঁকা — সাল বানানো হয় না (HOLD)।
+String boardYearOf(String board, String year) {
+  final String y = year.trim().replaceAllMapped(
+      RegExp(r'[\u09E6-\u09EF]'),
+      (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
+  if (RegExp(r'^(19|20)\d\d').hasMatch(y)) return y.substring(0, 4);
+  final String bn = board.replaceAllMapped(
+      RegExp(r'[\u09E6-\u09EF]'),
+      (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
+  final RegExpMatch? m = RegExp(r'(19|20)\d\d').firstMatch(bn);
+  return m?.group(0) ?? '';
+}
+
+/// "MB 2023" — board+সাল এক root থেকে, সব জায়গায় একই।
+String boardYearLabel(String board, String year) {
+  final String name = boardTitle(board);
+  final String y = boardYearOf(board, year);
+  return y.isEmpty ? name : '$name $y';
+}
+
 String boardLabel(String board) {
   final String cleaned = cleanBoardName(board);
   return isEn ? (_boardEn[cleaned] ?? cleaned) : cleaned;

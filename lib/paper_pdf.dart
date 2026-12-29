@@ -328,6 +328,8 @@ TextStyle _paperTextStyle(PaperFormat f,
     fontStyle: (italic ?? false) ? FontStyle.italic : FontStyle.normal,
     decoration:
         (underline ?? false) ? TextDecoration.underline : TextDecoration.none,
+    decorationColor: Colors.black,
+    decorationStyle: TextDecorationStyle.solid,
     // SolaimanLipi-তে একটাই weight: normal (w500) লেখা Word-এর
     // মতো সামান্য গাঢ় দেখাতে হালকা ink-shadow, layout/height
     // বদলায় না বলে pagination আগের মতোই থাকে। Bold-এ লাগে না।
@@ -767,7 +769,11 @@ double paperTextHeight(String text, TextStyle style, double width) {
             fontWeight: seg.bold ? FontWeight.w700 : style.fontWeight,
             fontStyle: seg.italic ? FontStyle.italic : style.fontStyle,
             decoration:
-                seg.underline ? TextDecoration.underline : style.decoration,
+                seg.underline
+                    ? TextDecoration.underline
+                    : TextDecoration.none,
+            decorationColor: style.color,
+            decorationStyle: TextDecorationStyle.solid,
           ),
           mathMaxWidth: width,
         ),
@@ -809,8 +815,7 @@ String paperSourceTag(Question q, PaperFormat f) {
   if (q.board.trim().isNotEmpty) {
     // dc: board ঘরে 'Extra' internal tag — paper-এ নয়।
     if (cleanBoardName(q.board).toLowerCase() == 'extra') return '';
-    final String name = boardTitle(q.board);
-    return q.year.isEmpty ? name : '$name ${q.year}';
+    return boardYearLabel(q.board, q.year);
   }
   // Internal Extra/lesson/Unit tag paper-এ নয়; শুধু
   // board+year (toggle ON থাকলে)।
