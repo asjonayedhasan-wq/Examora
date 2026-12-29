@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.29-cq';
+const String kBuildMarker = 'build 2026.12.29-cr';
 
 class AppPalette {
   const AppPalette({
@@ -141,22 +141,62 @@ class VersionMenu extends StatelessWidget {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
             onTap: on ? null : () => onChanged(value),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 11),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
               decoration: BoxDecoration(
-                color: on ? kAmber : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
+                color: on ? const Color(0xFFF5A400) : Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: on
+                    ? const <BoxShadow>[
+                        BoxShadow(
+                            color: Color(0x33F5A400),
+                            blurRadius: 10,
+                            offset: Offset(0, 4)),
+                      ]
+                    : const <BoxShadow>[],
               ),
-              child: Text(
-                count == null ? label : '$label · $count',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  color: on ? const Color(0xFF1F1A14) : kInk,
-                ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        color: on ? const Color(0xFF1F1A14) : kInk,
+                      ),
+                    ),
+                  ),
+                  if (count != null) ...<Widget>[
+                    const SizedBox(width: 7),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: on
+                            ? const Color(0xFF1F1A14)
+                            : kAmber.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$count',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                          color: on ? const Color(0xFFF5A400) : kInk,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
@@ -165,11 +205,15 @@ class VersionMenu extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(5),
       decoration: BoxDecoration(
         color: kSurface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: kBorder),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+              color: Color(0x14000000), blurRadius: 10, offset: Offset(0, 4)),
+        ],
       ),
       child: Row(
         children: <Widget>[

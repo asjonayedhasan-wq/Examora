@@ -802,9 +802,10 @@ double paperTextHeight(String text, TextStyle style, double width) {
 String paperSourceTag(Question q, PaperFormat f) {
   if (!f.boardTag) return '';
   if (q.classNo == 13) {
-    return q.board.isEmpty
+    final String name = cleanBoardName(q.board);
+    return name.isEmpty
         ? ''
-        : (q.year.isEmpty ? q.board : '${q.board} · ${q.year}');
+        : (q.year.isEmpty ? name : '$name · ${q.year}');
   }
   if (q.board.trim().isNotEmpty) {
     final String name = boardTitle(q.board);

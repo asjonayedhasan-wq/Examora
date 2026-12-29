@@ -88,13 +88,23 @@ const Map<String, String> _boardEn = <String, String>{
 };
 
 /// বোর্ডের দেখানোর নাম (ভিতরের মান বাংলাতেই থাকে)।
-String boardLabel(String board) => isEn ? (_boardEn[board] ?? board) : board;
+/// Board/university নামের আগের stray সংখ্যা/code বাদ
+/// (akter, 2026-12-29: "1DU" নয়, শুধু "DU") — সব label
+/// একই root থেকে পরিষ্কার হবে।
+String cleanBoardName(String board) => board
+    .trim()
+    .replaceFirst(RegExp(r'^[0-9\u09E6-\u09EF]+[\s._\-]*'), '')
+    .trim();
+
+String boardLabel(String board) =>
+    isEn ? (_boardEn[board] ?? cleanBoardName(board)) : cleanBoardName(board);
 
 /// Board নাম সব জায়গায় short form-এ (akter, 2026-12-26):
 /// DB, CTGB (Chattogram; CB নয়, CB Cumilla), RB, JB, BB,
 /// SB, DinB, MB, MadB — প্রতিটা আলাদা বোঝা যায় এমন।
 /// ভিতরের মান (database/filter) বদলায় না, শুধু দেখানো।
 String boardShortName(String board) {
+  board = cleanBoardName(board);
   final String b = board.toLowerCase();
   if (b.contains('dhaka') || b.contains('ঢাকা')) return 'DB';
   if (b.contains('chattogram') ||

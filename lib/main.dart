@@ -563,7 +563,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         return;
       }
       final int tab = (m['tab'] as num?)?.toInt() ?? 0;
-      if (tab < 0 || tab > 4 || !mounted) return;
+      if (tab < 0 || tab > 5 || !mounted) return;
       setState(() {
         _tab = tab;
         _visitedTabs
@@ -698,6 +698,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final List<String> labels = <String>[
       tr('হোম', 'Home'),
       tr('বইয়ের তাক', 'Bookshelf'),
+      tr('বোর্ড প্রশ্ন', 'Board'),
       tr('প্রশ্ন বানানো', 'Make'),
       tr('সংরক্ষিত', 'Saved'),
       'Settings',
@@ -705,6 +706,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     const List<IconData> icons = <IconData>[
       Icons.home,
       Icons.auto_stories,
+      Icons.assignment_rounded,
       Icons.edit_note_rounded,
       Icons.folder_special,
       Icons.settings,
@@ -826,14 +828,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             else
               const SizedBox.shrink(),
             if (_visitedTabs.contains(2))
-              const SetTab()
+              const BoardQuestionTab()
             else
               const SizedBox.shrink(),
             if (_visitedTabs.contains(3))
-              const SavedTab()
+              const SetTab()
             else
               const SizedBox.shrink(),
             if (_visitedTabs.contains(4))
+              const SavedTab()
+            else
+              const SizedBox.shrink(),
+            if (_visitedTabs.contains(5))
               const SettingsScreen(embedded: true)
             else
               const SizedBox.shrink(),
@@ -851,11 +857,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   ),
                   child: Row(
                     children: <Widget>[
-                      for (int i = 0; i < 5; i++)
+                      for (int i = 0; i < 6; i++)
                         Expanded(
                           child: InkWell(
                             onTap: () => _selectTab(i),
-                            child: i == 2
+                            child: i == 3
                                 ? Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: <Widget>[
