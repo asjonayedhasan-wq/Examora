@@ -153,24 +153,25 @@ class DownloadUnit {
         id: '${j['id'] ?? ''}',
         kind: '${j['kind'] ?? ''}',
         label: '${j['label'] ?? ''}',
-        classNo: (j['classNo'] as num?)?.toInt() ?? 0,
+        classNo: ((j['classNo'] as num?)?.toInt() ?? 0).clamp(0, 13),
         subject: '${j['subject'] ?? ''}',
         chapter: '${j['chapter'] ?? ''}',
         division: '${j['division'] ?? ''}',
         path: '${j['path'] ?? ''}',
         destName: '${j['destName'] ?? ''}',
-        count: (j['count'] as num?)?.toInt() ?? 0,
-        bytes: (j['bytes'] as num?)?.toInt() ?? 0,
+        count: ((j['count'] as num?)?.toInt() ?? 0).clamp(0, 10000000),
+        bytes: ((j['bytes'] as num?)?.toInt() ?? 0).clamp(0, 1 << 31),
         version: '${j['version'] ?? ''}',
         etag: '${j['etag'] ?? ''}',
         state: DownloadUnitState.values.firstWhere(
           (DownloadUnitState s) => s.name == '${j['state'] ?? ''}',
           orElse: () => DownloadUnitState.pending,
         ),
-        doneQuestions: (j['doneQuestions'] as num?)?.toInt() ?? 0,
-        partBytes: (j['partBytes'] as num?)?.toInt() ?? 0,
+        doneQuestions:
+            ((j['doneQuestions'] as num?)?.toInt() ?? 0).clamp(0, 10000000),
+        partBytes: ((j['partBytes'] as num?)?.toInt() ?? 0).clamp(0, 1 << 31),
         cursor: '${j['cursor'] ?? ''}',
-        attempts: (j['attempts'] as num?)?.toInt() ?? 0,
+        attempts: ((j['attempts'] as num?)?.toInt() ?? 0).clamp(0, 99),
         lastError: '${j['lastError'] ?? ''}',
         warning: '${j['warning'] ?? ''}',
       );
@@ -183,12 +184,22 @@ class DownloadJob {
     this.label = '',
     this.classNo = 0,
     this.state = DownloadJobState.queued,
-    this.units = const <DownloadUnit>[],
+    List<DownloadUnit> units = const <DownloadUnit>[],
     this.createdAt = 0,
     this.highWaterPercent = 0,
     this.updateMode = '',
     this.newQuestions = 0,
-  });
+  }) : units = _dedupeUnits(units);
+
+  // ei: defensive copy + id dedupe — caller-এর list পরে
+  // বদলালে queue বদলাবে না, একই unit দুবার চলবে না।
+  static List<DownloadUnit> _dedupeUnits(List<DownloadUnit> units) {
+    final Set<String> seen = <String>{};
+    return <DownloadUnit>[
+      for (final DownloadUnit u in units)
+        if (u.id.isNotEmpty && seen.add(u.id)) u,
+    ];
+  }
 
   final String id;
 
@@ -271,15 +282,17 @@ class DownloadJob {
       id: '${j['id'] ?? ''}',
       kind: '${j['kind'] ?? ''}',
       label: '${j['label'] ?? ''}',
-      classNo: (j['classNo'] as num?)?.toInt() ?? 0,
+      classNo: ((j['classNo'] as num?)?.toInt() ?? 0).clamp(0, 13),
       state: DownloadJobState.values.firstWhere(
         (DownloadJobState s) => s.name == '${j['state'] ?? ''}',
         orElse: () => DownloadJobState.queued,
       ),
-      createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
-      highWaterPercent: (j['highWaterPercent'] as num?)?.toInt() ?? 0,
+      createdAt: ((j['createdAt'] as num?)?.toInt() ?? 0).clamp(0, 1 << 62),
+      highWaterPercent:
+          ((j['highWaterPercent'] as num?)?.toInt() ?? 0).clamp(0, 100),
       updateMode: '${j['updateMode'] ?? ''}',
-      newQuestions: (j['newQuestions'] as num?)?.toInt() ?? 0,
+      newQuestions:
+          ((j['newQuestions'] as num?)?.toInt() ?? 0).clamp(0, 10000000),
       units: rawUnits is List
           ? rawUnits
               .whereType<Map<dynamic, dynamic>>()
@@ -485,25 +498,50 @@ DownloadUpdatePlan planDownloadUpdate({
 class DownloadEngine extends ChangeNotifier {
   DownloadEngine({
     DownloadQueuePersistence? persistence,
-    this.executor,
-    this.probe,
+    DownloadUnitExecutor? executor,
+    Future<bool> Function()? probe,
     this.probeDelays = const <Duration>[
       Duration(seconds: 5),
       Duration(seconds: 10),
       Duration(seconds: 30),
       Duration(seconds: 60),
     ],
-  }) : _persistence = persistence ?? FileDownloadQueuePersistence();
+  }) : _persistence = persistence ?? FileDownloadQueuePersistence() {
+    _executor = executor;
+    _probe = probe;
+  }
 
   static final DownloadEngine instance = DownloadEngine();
 
   final DownloadQueuePersistence _persistence;
 
   /// আসল transfer (auth_service বসায়)। Test-এ fake।
-  DownloadUnitExecutor? executor;
+  /// ei: setter kick করে — executor পরে বসলে queued job
+  /// বসে থাকবে না (আগে পরের enqueue পর্যন্ত অপেক্ষা)।
+  DownloadUnitExecutor? _executor;
+  DownloadUnitExecutor? get executor => _executor;
+  set executor(DownloadUnitExecutor? value) {
+    final bool changed = !identical(_executor, value);
+    _executor = value;
+    if (changed && value != null && _loaded) _kick();
+  }
 
   /// Net ফিরেছে কিনা যাচাই (ছোট request)। true হলে resume।
-  Future<bool> Function()? probe;
+  /// ei: setter waitingNetwork job-এর probe বসায়।
+  Future<bool> Function()? _probe;
+  Future<bool> Function()? get probe => _probe;
+  set probe(Future<bool> Function()? value) {
+    final bool changed = !identical(_probe, value);
+    _probe = value;
+    if (!changed) return;
+    if (value == null) {
+      _probeTimer?.cancel();
+    } else if (_loaded &&
+        jobs.any((DownloadJob j) =>
+            j.state == DownloadJobState.waitingNetwork)) {
+      _scheduleProbe();
+    }
+  }
   final List<Duration> probeDelays;
 
   final List<DownloadJob> jobs = <DownloadJob>[];
@@ -531,6 +569,7 @@ class DownloadEngine extends ChangeNotifier {
   bool _running = false;
   Timer? _probeTimer;
   int _probeStep = 0;
+  bool _probeInFlight = false;
   DateTime _lastPersist = DateTime.fromMillisecondsSinceEpoch(0);
   bool _persistQueued = false;
 
@@ -545,10 +584,16 @@ class DownloadEngine extends ChangeNotifier {
   /// একবারই চলে; বারবার ডাকলে একই কাজ।
   Future<void> ensureLoaded() {
     if (_loaded) return Future<void>.value();
-    return _loadJob ??= _loadQueue().whenComplete(() {
-      _loaded = true;
-      _loadJob = null;
-    });
+    // ei: loaded শুধু সফল load-এ — ব্যর্থ হলে job ছেড়ে
+    // পরের call-এ আবার চেষ্টা (খালি queue ধরে overwrite নয়)।
+    return _loadJob ??= () async {
+      try {
+        await _loadQueue();
+        _loaded = true;
+      } finally {
+        _loadJob = null;
+      }
+    }();
   }
 
   Future<void> _loadQueue() async {
@@ -561,6 +606,18 @@ class DownloadEngine extends ChangeNotifier {
           throw const FormatException('DL-QUEUE-CORRUPT');
         }
         if (decoded is Map && decoded['jobs'] is List) {
+          // ei: durable stop intent — pause/cancel চেপে app
+          // kill হলে restart-এ নিজে resume হবে না।
+          final Map<String, String> stopIntent = <String, String>{};
+          final Object? rawIntent = decoded['stopIntent'];
+          if (rawIntent is Map) {
+            rawIntent.forEach((Object? k, Object? v) {
+              final String value = '$v';
+              if (value == 'paused' || value == 'cancelled') {
+                stopIntent['$k'] = value;
+              }
+            });
+          }
           for (final Object? e in decoded['jobs'] as List) {
             if (e is Map) {
               final DownloadJob job =
@@ -579,6 +636,19 @@ class DownloadEngine extends ChangeNotifier {
                 if (u.state == DownloadUnitState.active) {
                   u.state = DownloadUnitState.pending;
                 }
+              }
+              _validateJob(job);
+              final String? intent = stopIntent[job.id];
+              if (intent == 'cancelled' &&
+                  job.state != DownloadJobState.done) {
+                job.state = DownloadJobState.cancelled;
+                _cancelRequested.add(job.id);
+              } else if (intent == 'paused' &&
+                  job.state != DownloadJobState.done &&
+                  job.state != DownloadJobState.cancelled &&
+                  job.state != DownloadJobState.failed) {
+                job.state = DownloadJobState.paused;
+                _pauseRequested.add(job.id);
               }
               jobs.add(job);
             }
@@ -608,6 +678,7 @@ class DownloadEngine extends ChangeNotifier {
       if (!backedUp) {
         _queuePersistBlocked = true;
         queuePersistFailed = true;
+        queuePersistError = 'DL-QUEUE-PERSIST-BLOCKED';
       }
     }
     _pruneFinishedJobs();
@@ -643,14 +714,115 @@ class DownloadEngine extends ChangeNotifier {
     }
   }
 
+  /// ei: queue validation — clamp + prune (ভাঙা/বাসি queue
+  /// file-এর অসম্ভব মান percent/resume নষ্ট করবে না)।
+  void _validateJob(DownloadJob job) {
+    job.classNo = job.classNo.clamp(0, 13);
+    job.highWaterPercent = job.highWaterPercent.clamp(0, 100);
+    job.newQuestions = job.newQuestions.clamp(0, 10000000);
+    if (job.createdAt < 0) job.createdAt = 0;
+    job.units = DownloadJob._dedupeUnits(job.units);
+    for (final DownloadUnit u in job.units) {
+      u.classNo = u.classNo.clamp(0, 13);
+      u.count = u.count.clamp(0, 10000000);
+      u.bytes = u.bytes.clamp(0, 1 << 31);
+      u.doneQuestions = u.count > 0
+          ? u.doneQuestions.clamp(0, u.count)
+          : u.doneQuestions.clamp(0, 10000000);
+      u.partBytes = u.bytes > 0
+          ? u.partBytes.clamp(0, u.bytes)
+          : u.partBytes.clamp(0, 1 << 31);
+      u.attempts = u.attempts.clamp(0, 99);
+      if (u.isDone && u.count > 0) u.doneQuestions = u.count;
+    }
+    if (job.state == DownloadJobState.done && job.failedUnits > 0) {
+      job.state = DownloadJobState.failed;
+    }
+  }
+
+  bool _sameManifest(DownloadJob a, DownloadJob b) {
+    if (a.units.length != b.units.length) return false;
+    final Map<String, DownloadUnit> byId = <String, DownloadUnit>{
+      for (final DownloadUnit u in a.units) u.id: u,
+    };
+    for (final DownloadUnit u in b.units) {
+      final DownloadUnit? old = byId[u.id];
+      if (old == null ||
+          old.kind != u.kind ||
+          old.version != u.version ||
+          old.path != u.path ||
+          old.destName != u.destName ||
+          old.count != u.count ||
+          old.bytes != u.bytes ||
+          old.classNo != u.classNo ||
+          old.subject != u.subject ||
+          old.chapter != u.chapter ||
+          old.division != u.division) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// পুরনো job-এর progress নতুন manifest-এ বহন (শুধু
+  /// version/path একই unit-এ; done শুধু count-ও মিললে)।
+  void _carryProgress(DownloadJob from, DownloadJob to) {
+    final Map<String, DownloadUnit> oldById = <String, DownloadUnit>{
+      for (final DownloadUnit u in from.units) u.id: u,
+    };
+    for (final DownloadUnit u in to.units) {
+      final DownloadUnit? old = oldById[u.id];
+      if (old == null) continue;
+      if (old.version != u.version || old.path != u.path) continue;
+      u.cursor = old.cursor;
+      u.doneQuestions = old.doneQuestions;
+      u.partBytes = old.partBytes;
+      u.etag = old.etag;
+      u.attempts = old.attempts;
+      if (old.isDone && old.count == u.count) {
+        u.state = old.state;
+      } else {
+        u.state = DownloadUnitState.pending;
+      }
+    }
+    if (from.highWaterPercent > to.highWaterPercent) {
+      to.highWaterPercent = from.highWaterPercent;
+    }
+  }
+
   /// Job queue-তে বসাও (একই id থাকলে সেটাই ফেরত —
   /// double tap-এ দুটো download নয়)। শেষ হলে Future
   /// complete হয় (done/failed/cancelled যাই হোক)।
   Future<DownloadJob> enqueue(DownloadJob job) async {
     await ensureLoaded();
+    _validateJob(job);
     final DownloadJob? existing = jobById(job.id);
     if (existing != null && existing.isRunning) {
-      return _waiterFor(existing).future;
+      // ei: manifest diff — চলমান job-এ নতুন manifest এলে
+      // পুরনোটাই ফেরত নয়। একই manifest হলে waiter-ই;
+      // বদলালে পুরনো executor stale করে (sink নিজেকে
+      // cancelled দেখবে) একই job object-এ নতুন units বসে
+      // আবার queued — waiter একই থাকে, progress বহন হয়।
+      if (_sameManifest(existing, job)) {
+        return _waiterFor(existing).future;
+      }
+      _carryProgress(existing, job);
+      existing.units = job.units;
+      existing.label = job.label;
+      existing.classNo = job.classNo;
+      existing.updateMode = job.updateMode;
+      existing.newQuestions = job.newQuestions;
+      existing.highWaterPercent = job.highWaterPercent;
+      _jobGenerations[existing.id] = ++_generationCounter;
+      _pauseRequested.remove(existing.id);
+      _cancelRequested.remove(existing.id);
+      existing.state = DownloadJobState.queued;
+      _validateJob(existing);
+      await _persistNow();
+      notifyListeners();
+      final Future<DownloadJob> done = _waiterFor(existing).future;
+      _kick();
+      return done;
     }
     if (existing != null) {
       // ef: paused/failed/cancelled job একই id-তে আবার
@@ -659,28 +831,7 @@ class DownloadEngine extends ChangeNotifier {
       if (existing.state == DownloadJobState.paused ||
           existing.state == DownloadJobState.failed ||
           existing.state == DownloadJobState.cancelled) {
-        final Map<String, DownloadUnit> oldById = <String, DownloadUnit>{
-          for (final DownloadUnit u in existing.units) u.id: u,
-        };
-        for (final DownloadUnit u in job.units) {
-          final DownloadUnit? old = oldById[u.id];
-          if (old == null) continue;
-          // Version/path বদলে গেলে পুরনো cursor নিরাপদ নয়।
-          if (old.version != u.version || old.path != u.path) continue;
-          u.cursor = old.cursor;
-          u.doneQuestions = old.doneQuestions;
-          u.partBytes = old.partBytes;
-          u.etag = old.etag;
-          u.attempts = old.attempts;
-          if (old.isDone && old.count == u.count) {
-            u.state = old.state;
-          } else {
-            u.state = DownloadUnitState.pending;
-          }
-        }
-        if (existing.highWaterPercent > job.highWaterPercent) {
-          job.highWaterPercent = existing.highWaterPercent;
-        }
+        _carryProgress(existing, job);
       }
       jobs.remove(existing);
     }
@@ -720,6 +871,9 @@ class DownloadEngine extends ChangeNotifier {
   }
 
   Future<void> pause(String jobId) async {
+    // ei: load শেষের আগে pause বসালে load পুরনো queue দিয়ে
+    // intent মুছে দিত — আগে ensureLoaded, তারপর mutate+persist।
+    await ensureLoaded();
     final DownloadJob? job = jobById(jobId);
     // eg: terminal (done/cancelled/failed) job pause করলে
     // state উল্টে paused হয়ে যেত — guard।
@@ -769,6 +923,7 @@ class DownloadEngine extends ChangeNotifier {
   /// Cancel: job থামবে, .part পরিষ্কার executor/UI-র দায়িত্ব;
   /// হয়ে যাওয়া unit-এর data থাকে (Delete আলাদা)।
   Future<void> cancel(String jobId) async {
+    await ensureLoaded();
     final DownloadJob? job = jobById(jobId);
     // eg: done/cancelled job cancel করলে done উল্টে
     // cancelled দেখাত — terminal guard।
@@ -789,6 +944,7 @@ class DownloadEngine extends ChangeNotifier {
 
   /// Job তালিকা থেকে সরাও (data মোছা caller-এর কাজ)।
   Future<void> removeJob(String jobId) async {
+    await ensureLoaded();
     final DownloadJob? job = jobById(jobId);
     // eh: generation বাতিল — চলমান পুরনো executor পরের
     // ধাপে নিজেকে cancelled দেখবে, একই id-র নতুন job
@@ -858,9 +1014,20 @@ class DownloadEngine extends ChangeNotifier {
   /// ef: queue disk-এ লেখা ব্যর্থ হলে true (UI সতর্কতা)।
   bool queuePersistFailed = false;
 
+  /// ei: persist ব্যর্থতার code (UI-তে দেখানোর জন্য);
+  /// সফল লেখায় ফাঁকা। নীরবে সফল ধরা হয় না।
+  String queuePersistError = '';
+
   Future<bool> _persistNow() {
     if (_queuePersistBlocked) {
-      queuePersistFailed = true;
+      // ei: persist guard — corrupt queue backup হয়নি বলে
+      // overwrite বন্ধ; ব্যর্থতা surface হয়, intent memory-তে
+      // থাকে (stop তবু কার্যকর)।
+      if (!queuePersistFailed || queuePersistError.isEmpty) {
+        queuePersistFailed = true;
+        queuePersistError = 'DL-QUEUE-PERSIST-BLOCKED';
+        notifyListeners();
+      }
       return Future<bool>.value(false);
     }
     // Parallel unit-এর persist একসঙ্গে file-এ লিখলে queue
@@ -871,12 +1038,23 @@ class DownloadEngine extends ChangeNotifier {
       // ব্যর্থ হলে flag + notify — নীরবে সফল নয়।
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
+          // ei: stop intent durable — active job pause/cancel
+          // চাওয়া অবস্থায় kill হলেও restart-এ resume নয়।
+          final Map<String, String> stopIntent = <String, String>{
+            for (final DownloadJob j in jobs)
+              if (_cancelRequested.contains(j.id))
+                j.id: 'cancelled'
+              else if (_pauseRequested.contains(j.id))
+                j.id: 'paused',
+          };
           await _persistence.write(jsonEncode(<String, dynamic>{
             'v': 1,
             'jobs': jobs.map((DownloadJob j) => j.toJson()).toList(),
+            'stopIntent': stopIntent,
           }));
-          if (queuePersistFailed) {
+          if (queuePersistFailed || queuePersistError.isNotEmpty) {
             queuePersistFailed = false;
+            queuePersistError = '';
             notifyListeners();
           }
           return true;
@@ -888,6 +1066,7 @@ class DownloadEngine extends ChangeNotifier {
         }
       }
       queuePersistFailed = true;
+      queuePersistError = 'DL-QUEUE-PERSIST';
       notifyListeners();
       return false;
     });
@@ -1052,6 +1231,11 @@ class DownloadEngine extends ChangeNotifier {
         job.highWaterPercent = 100;
       }
     }
+    if (job.state == DownloadJobState.done ||
+        job.state == DownloadJobState.failed) {
+      _pauseRequested.remove(job.id);
+      _cancelRequested.remove(job.id);
+    }
     _pruneFinishedJobs();
     await _persistNow();
     notifyListeners();
@@ -1062,9 +1246,15 @@ class DownloadEngine extends ChangeNotifier {
 
   void _scheduleProbe() {
     _probeTimer?.cancel();
-    if (probe == null || probeDelays.isEmpty) return;
-    final Duration delay =
+    if (probe == null || probeDelays.isEmpty || _probeInFlight) return;
+    // ei: backoff cap — delay যাই থাকুক ৬০ সেকেন্ডের বেশি
+    // অপেক্ষা নয়, net ফিরলে দ্রুত resume।
+    Duration delay =
         probeDelays[_probeStep.clamp(0, probeDelays.length - 1)];
+    if (delay > const Duration(seconds: 60)) {
+      delay = const Duration(seconds: 60);
+    }
+    if (delay.isNegative) delay = Duration.zero;
     _probeTimer = Timer(delay, () async {
       final bool anyWaiting = jobs
           .any((DownloadJob j) => j.state == DownloadJobState.waitingNetwork);
@@ -1087,10 +1277,15 @@ class DownloadEngine extends ChangeNotifier {
         notifyListeners();
       }
       bool ok = false;
+      _probeInFlight = true;
       try {
-        ok = await probe!();
+        // ei: probe timeout — ঝুলে থাকা probe resume চিরকাল
+        // আটকে রাখবে না।
+        ok = await probe!().timeout(const Duration(seconds: 10));
       } catch (_) {
         ok = false;
+      } finally {
+        _probeInFlight = false;
       }
       if (ok) {
         _probeStep = 0;
@@ -1098,6 +1293,14 @@ class DownloadEngine extends ChangeNotifier {
           if (j.state == DownloadJobState.waitingNetwork &&
               !_cancelRequested.contains(j.id) &&
               !_pauseRequested.contains(j.id)) {
+            // ei: probe resume-এ failed unit-ও reset — net
+            // ফেরার পর ব্যর্থ unit বাদ দিয়ে job failed হতো।
+            for (final DownloadUnit u in j.units) {
+              if (u.state == DownloadUnitState.failed) {
+                u.state = DownloadUnitState.pending;
+                u.attempts = 0;
+              }
+            }
             j.state = DownloadJobState.queued;
           }
         }

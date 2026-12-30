@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-ek';
+const String kBuildMarker = 'build 2026.12.30-el';
 
 class AppPalette {
   const AppPalette({
@@ -22,6 +22,9 @@ class AppPalette {
     required this.border,
     required this.soft,
     required this.amberSoft,
+    required this.notice,
+    required this.amberFill,
+    required this.onAmber,
     required this.brightness,
   });
   final Color primary;
@@ -35,6 +38,15 @@ class AppPalette {
   final Color border;
   final Color soft;
   final Color amberSoft;
+
+  /// নোটিশের রঙ (আগে author/main-এ hardcoded 0xFFB97A0B
+  /// ছিল — dark-এ প্রায় পড়া যেত না)।
+  final Color notice;
+
+  /// ভরা amber পৃষ্ঠ (logo/tab) আর তার ওপরের গাঢ় ink —
+  /// text-এর kAmber (contrast-এর জন্য গাঢ়) থেকে আলাদা।
+  final Color amberFill;
+  final Color onAmber;
   final Brightness brightness;
 }
 
@@ -52,6 +64,9 @@ const AppPalette kWhitePalette = AppPalette(
   border: Color(0xFFE3E3E3),
   soft: Color(0xFFF4F4F4),
   amberSoft: Color(0xFFFFF3D6),
+  notice: Color(0xFF9A6206),
+  amberFill: Color(0xFFF5A400),
+  onAmber: Color(0xFF1F1A14),
   brightness: Brightness.light,
 );
 
@@ -67,6 +82,9 @@ const AppPalette kDarkPalette = AppPalette(
   border: Color(0xFF23414A),
   soft: Color(0xFF142B32),
   amberSoft: Color(0xFF3B3320),
+  notice: Color(0xFFFFC65C),
+  amberFill: Color(0xFFF5A400),
+  onAmber: Color(0xFF1F1A14),
   brightness: Brightness.dark,
 );
 
@@ -82,6 +100,9 @@ const AppPalette kAmoledPalette = AppPalette(
   border: Color(0xFF1D343B),
   soft: Color(0xFF0D2027),
   amberSoft: Color(0xFF3B3320),
+  notice: Color(0xFFFFC65C),
+  amberFill: Color(0xFFF5A400),
+  onAmber: Color(0xFF1F1A14),
   brightness: Brightness.dark,
 );
 
@@ -100,6 +121,9 @@ const AppPalette kOceanPalette = AppPalette(
   border: Color(0xFF1D6A8A),
   soft: Color(0xFF0E4A68),
   amberSoft: Color(0xFF3B3320),
+  notice: Color(0xFFFFC65C),
+  amberFill: Color(0xFFF5A400),
+  onAmber: Color(0xFF1F1A14),
   brightness: Brightness.dark,
 );
 
@@ -120,10 +144,23 @@ String _countLabel(int count) => appIsEn
     : '$count'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
 
 AppPalette paletteFor(String themeName) {
-  if (themeName == 'dark') return kDarkPalette;
-  if (themeName == 'amoled') return kAmoledPalette;
-  if (themeName == 'ocean') return kOceanPalette;
-  return kWhitePalette;
+  // Normalize: save করা মানের case/ফাঁকা জায়গা/alias যাই
+  // হোক একই palette — ' Dark ' বা 'AMOLED' আগে White
+  // হয়ে যেত।
+  switch (themeName.trim().toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '')) {
+    case 'dark':
+      return kDarkPalette;
+    case 'amoled':
+    case 'black':
+      return kAmoledPalette;
+    case 'ocean':
+    case 'sea':
+      return kOceanPalette;
+    case 'white':
+    case 'light':
+    default:
+      return kWhitePalette;
+  }
 }
 
 Color get kPrimary => currentPalette.primary;
@@ -136,6 +173,9 @@ Color get kMuted => currentPalette.muted;
 Color get kBorder => currentPalette.border;
 Color get kSoft => currentPalette.soft;
 Color get kAmberSoft => currentPalette.amberSoft;
+Color get kNotice => currentPalette.notice;
+Color get kAmberFill => currentPalette.amberFill;
+Color get kOnAmber => currentPalette.onAmber;
 
 bool get kDarkMode => currentPalette.brightness == Brightness.dark;
 Color modeColor(Color light, Color dark) => kDarkMode ? dark : light;
@@ -147,6 +187,10 @@ Color get kGoodBg =>
     modeColor(const Color(0xFFE5F5E9), const Color(0xFF123B2D));
 Color get kBad => modeColor(const Color(0xFF8F3B32), const Color(0xFFF3B7B0));
 Color get kBadBg => modeColor(const Color(0xFFFBE9E7), const Color(0xFF3A2428));
+
+/// kBad ভরা বাটনের ওপরের লেখা: light-এ সাদা, dark-এ
+/// kBad হালকা গোলাপি বলে গাঢ় ink (legal delete বাটন)।
+Color get kOnBad => modeColor(Colors.white, const Color(0xFF3A1410));
 
 /// বাংলা Version / English Version menu (akter, ২০২৬-১২-২২):
 /// বিষয় তালিকার ওপরে দুটো menu, default বাংলা Version।
@@ -254,7 +298,7 @@ class VersionMenu extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w900,
-                          color: on ? const Color(0xFFF5A400) : kInk,
+                          color: on ? kAmberFill : kInk,
                         ),
                       ),
                     ),
@@ -362,8 +406,7 @@ class VersionMenu extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w900,
-                                color:
-                                    karigari ? const Color(0xFFF5A400) : kInk,
+                                color: karigari ? kAmberFill : kInk,
                               ),
                             ),
                           ),

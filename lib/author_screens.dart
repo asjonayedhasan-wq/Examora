@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'auth_service.dart';
 import 'data.dart';
@@ -44,6 +45,52 @@ List<int> visibleClassNos(int wantClassNo) {
 /// isolate-এ decode (web-এ compute একই thread-এ চললেও
 /// progress আগে দেখিয়ে তারপর কাজ শুরু হয়)।
 Object? _decodeImportJson(String clean) => jsonDecode(clean);
+
+/// বড় export JSON encode-ও isolate-এ (main thread নয়)।
+String _encodeImportJson(Object? value) =>
+    const JsonEncoder.withIndent('  ').convert(value);
+
+/// Raw error ('$e') user-কে নয়: পরিচিত বার্তা যেমন আছে,
+/// বাকি সব friendly রূপে (ভেতরের code/stack নয়)।
+String _friendlyAuthorError(Object e) {
+  if (e is FormatException && e.message.isNotEmpty) return e.message;
+  if (e is StateError && e.message.isNotEmpty) return e.message;
+  return friendlyAuthError(e);
+}
+
+/// সংখ্যার লেখা (দশমিক/percent/size-সহ) UI ভাষা অনুযায়ী:
+/// বাংলা মোডে বাংলা সংখ্যা, English মোডে ইংরেজি।
+String _bnDigits(String text) => isEn
+    ? text
+    : text.replaceAllMapped(
+        RegExp(r'[0-9]'), (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+
+/// ধ্বংসাত্মক/বদলে-দেওয়া কাজের আগে একই confirm dialog।
+Future<bool> _confirmAuthorAction(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String yesLabel,
+}) async {
+  final bool? yes = await showDialog<bool>(
+    context: context,
+    builder: (BuildContext c) => AlertDialog(
+      title: Text(title),
+      content: Text(body, style: const TextStyle(height: 1.45)),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(c).pop(false),
+          child: Text(tr('না, এখন না', 'Not now')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(c).pop(true),
+          child: Text(yesLabel),
+        ),
+      ],
+    ),
+  );
+  return yes == true;
+}
 
 /// Web/desktop-এ পরিচালনার তালিকা পুরো পর্দা জুড়ে বিশাল না হয়ে
 /// মাঝখানে মোবাইলের মতো অনুপাতে (সর্বোচ্চ 760px) থাকে।
@@ -93,6 +140,10 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   String _dashChildrenSig = '';
   bool _dashLoading = false;
   String? _dashError;
+  // Generation guard: পুরনো load-এর ফল নতুনটাকে
+  // overwrite করবে না (refresh পরপর চাপলে)।
+  int _loadGen = 0;
+  int _dashGen = 0;
 
   /// Supabase storage ব্যবহার (RPC; null = SQL setup বাকি)।
   Map<String, dynamic>? _storage;
@@ -105,11 +156,12 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   }
 
   Future<void> _load() async {
+    final int gen = ++_loadGen;
     _loadDashboard();
     AuthController.instance
         .authorStorageUsage()
         .then((Map<String, dynamic>? v) {
-      if (mounted) {
+      if (mounted && gen == _loadGen) {
         setState(() {
           _storage = v;
           _storageChecked = true;
@@ -118,19 +170,22 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     });
     try {
       final Map<String, int> c = await AuthController.instance.authorCounts();
-      if (mounted) {
+      if (mounted && gen == _loadGen) {
         setState(() {
           _counts = c;
           _error = null;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = friendlyAuthError(e));
+      if (mounted && gen == _loadGen) {
+        setState(() => _error = friendlyAuthError(e));
+      }
     }
   }
 
   Future<void> _loadDashboard() async {
     if (_dashLoading) return;
+    final int gen = ++_dashGen;
     _dashLoading = true;
     // আগের সেভ করা হিসাব থাকলে সঙ্গে সঙ্গে দেখাও; নতুন হিসাব
     // background-এ এসে বদলে যাবে। Server ধীর হলেও ফাঁকা
@@ -138,7 +193,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     if (_dash == null) {
       final List<DashboardRow>? cached =
           await AuthController.instance.cachedDashboardRows();
-      if (cached != null && cached.isNotEmpty && mounted) {
+      if (cached != null && cached.isNotEmpty && mounted && gen == _dashGen) {
         setState(() => _dash = cached);
       }
     }
@@ -146,7 +201,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     try {
       final List<DashboardRow> rows =
           await AuthController.instance.authorDashboardRows();
-      if (mounted) {
+      if (mounted && gen == _dashGen) {
         setState(() {
           _dash = rows;
           _dashError = null;
@@ -154,7 +209,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       }
     } catch (e) {
       // আগের হিসাব দেখানো থাকলে লাল error নয়, শুধু ছোট note।
-      if (mounted) {
+      if (mounted && gen == _dashGen) {
         setState(() => _dashError = _dash != null
             ? tr(
                 'সার্ভার ধীর — আগের হিসাবই দেখাচ্ছে, একটু পরে নিজে থেকে আবার চেষ্টা হবে।',
@@ -167,8 +222,10 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         if (mounted && !_dashLoading) _loadDashboard();
       });
     } finally {
-      _dashLoading = false;
-      if (mounted) setState(() {});
+      if (gen == _dashGen) {
+        _dashLoading = false;
+        if (mounted) setState(() {});
+      }
     }
   }
 
@@ -210,7 +267,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(r.subject,
+                Text(subjectLabel(r.subject),
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -440,7 +497,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    '$sub · ${tr('মোট', 'Total')}',
+                    '${subjectLabel(sub)} · ${tr('মোট', 'Total')}',
                     style: TextStyle(
                         fontSize: 13, fontWeight: FontWeight.w800, color: kInk),
                   ),
@@ -523,13 +580,13 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     if (b == null) return '—';
     final double v = b.toDouble();
     if (v >= 1024 * 1024 * 1024) {
-      return '${(v / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+      return _bnDigits('${(v / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB');
     }
     if (v >= 1024 * 1024) {
-      return '${(v / (1024 * 1024)).toStringAsFixed(1)} MB';
+      return _bnDigits('${(v / (1024 * 1024)).toStringAsFixed(1)} MB');
     }
-    if (v >= 1024) return '${(v / 1024).toStringAsFixed(1)} KB';
-    return '${v.toInt()} B';
+    if (v >= 1024) return _bnDigits('${(v / 1024).toStringAsFixed(1)} KB');
+    return _bnDigits('${v.toInt()} B');
   }
 
   /// Supabase জায়গা: database কত ভরেছে / কত ফাঁকা (Free plan
@@ -565,7 +622,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           children: <Widget>[
             Text(
               '$label: ${_fmtBytes(used)} / ${_fmtBytes(limit)}'
-              ' (${(pct * 100).toStringAsFixed(1)}%)'
+              ' (${_bnDigits((pct * 100).toStringAsFixed(1))}%)'
               ' · ${tr('ফাঁকা', 'free')} ${_fmtBytes(limit - used > 0 ? limit - used : 0)}',
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
@@ -573,7 +630,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             LinearProgressIndicator(
               value: pct,
               minHeight: 8,
-              color: pct > 0.85 ? Colors.red : kPrimary,
+              color: pct > 0.85 ? kBad : kPrimary,
             ),
           ],
         ),
@@ -613,8 +670,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
               Text(
                 tr('⚠ Database Free সীমা পার হয়ে গেছে — Supabase quota warning আসতে পারে।',
                     '⚠ Database is over the Free limit — a Supabase quota warning may come.'),
-                style: const TextStyle(
-                    color: Colors.red, fontWeight: FontWeight.w800),
+                style: TextStyle(color: kBad, fontWeight: FontWeight.w800),
               ),
           ],
         ),
@@ -782,7 +838,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           children: <Widget>[
             Icon(icon, color: kPrimary, size: 38),
             const SizedBox(height: 5),
-            Text(value == null ? '…' : '$value',
+            Text(value == null ? '…' : numStr(value),
                 style:
                     const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
             Text(label,
@@ -815,13 +871,13 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                Icon(icon, size: 19, color: on ? Colors.white : kMuted),
+                Icon(icon, size: 19, color: on ? kOnPrimary : kMuted),
                 const SizedBox(width: 7),
                 Text(label,
                     style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w900,
-                        color: on ? Colors.white : kMuted)),
+                        color: on ? kOnPrimary : kMuted)),
               ],
             ),
           ),
@@ -895,7 +951,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   push(const AuthorFirestoreImportScreen(translations: false))),
           action(
               Icons.translate,
-              tr('Translation', 'Translation'),
+              tr('অনুবাদ', 'Translation'),
               tr('Firestore "$kFirestoreTranslationsCollection" — import / দেখো',
                   'Firestore "$kFirestoreTranslationsCollection" — import / view'),
               kSky,
@@ -903,7 +959,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   push(const AuthorFirestoreImportScreen(translations: true))),
           action(
               Icons.swap_horiz,
-              tr('Database move', 'Database move'),
+              tr('ডাটাবেস সরানো', 'Database move'),
               tr('Firestore ⇄ Supabase — class/subject বেছে batch-এ',
                   'Firestore ⇄ Supabase — by class/subject, in batches'),
               modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
@@ -921,7 +977,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   'Firestore সংযোগ ঠিক আছে ✓ (পরীক্ষায় ${numStr(n)}টি document পাওয়া গেছে)',
                   'Firestore connection OK ✓ ($n document(s) in the test)');
             } catch (e) {
-              msg = '$e';
+              msg = _friendlyAuthorError(e);
             }
             if (mounted) {
               ScaffoldMessenger.of(context)
@@ -1066,7 +1122,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                           () => push(const AuthorFileStorageUploadScreen())),
                       action(
                           Icons.swap_horiz,
-                          tr('Database move', 'Database move'),
+                          tr('ডাটাবেস সরানো', 'Database move'),
                           tr('Supabase ⇄ Firestore — class/subject বেছে batch-এ',
                               'Supabase ⇄ Firestore — by class/subject, in batches'),
                           modeColor(
@@ -1118,7 +1174,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         tr('নোটিশ', 'Notice'),
                         tr('Home-এ সবার জন্য, সময় বেঁধে',
                             'On Home for everyone, timed'),
-                        const Color(0xFFB97A0B),
+                        kNotice,
                         () => push(const AuthorNoticeScreen())),
                     action(
                         Icons.groups,
@@ -1215,6 +1271,10 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   Future<void> _loadFacets() async {
     // ea: edit screen থেকে ফিরে আসার আগেই এই screen বন্ধ
     // হয়ে গেলে unmounted setState crash হতো।
+    // Pagination: edit/publish-এর পর refetch-এ যত page
+    // লোড ছিল ততটাই ফিরবে — শুধু প্রথম ১০০-তে ফিরে
+    // scroll-এর জায়গা হারাবে না।
+    final int keepRows = _rows.length;
     if (mounted) setState(() => _loading = true);
     try {
       _facets = await AuthController.instance.authorHiddenFacets();
@@ -1225,6 +1285,9 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     if (!mounted) return;
     setState(() => _loading = false);
     await _loadRows(reset: true);
+    while (mounted && _rows.length < keepRows && _more) {
+      await _loadRows();
+    }
   }
 
   bool _matches(Map<String, dynamic> f, {String except = ''}) {
@@ -1357,6 +1420,20 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   }
 
   Future<void> _download() async {
+    if (_busy) return;
+    // Confirm: filter-এ কতটি যাবে আগে জানিয়ে — ভুল
+    // filter-এ বিশাল download শুরু হয়ে যেত।
+    final bool ok = await _confirmAuthorAction(
+      context,
+      title: tr('লুকানো প্রশ্ন download করবে?', 'Download hidden questions?'),
+      body: tr(
+          'এই filter-এর ${numStr(_total)}টি লুকানো প্রশ্ন JSON '
+              'হিসেবে download হবে।',
+          '${numStr(_total)} hidden questions in this filter '
+              'will be downloaded as JSON.'),
+      yesLabel: tr('হ্যাঁ, download করো', 'Yes, download'),
+    );
+    if (!ok || !mounted) return;
     setState(() => _busy = true);
     try {
       final List<Map<String, dynamic>> all =
@@ -1382,10 +1459,12 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
             : <String, dynamic>{'status': 'uncertain', 'reason': ''};
         return j;
       }).toList();
+      // Encode isolate-এ: হাজার হাজার প্রশ্নের JSON main
+      // thread-এ বানালে screen আটকে যেত।
+      final String encoded = await compute(_encodeImportJson, json);
       final Uri? savedPath = await FilePicker.saveFile(
         fileName: 'examelia-hidden-filtered.json',
-        bytes: Uint8List.fromList(
-            utf8.encode(const JsonEncoder.withIndent('  ').convert(json))),
+        bytes: Uint8List.fromList(utf8.encode(encoded)),
         mimeType: 'application/json',
       );
       if (mounted) {
@@ -1484,7 +1563,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
               label: tr('বিষয়', 'Subject'),
               value: _subject,
               options: _options('subject', 'subject'),
-              labelOf: (String v) => v,
+              labelOf: subjectLabel,
               onChanged: (String v) => _changed(() {
                 _subject = v;
                 _chapter = '';
@@ -1584,7 +1663,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
         actions: <Widget>[
           fontSizeTopButton(),
           IconButton(
-            tooltip: 'Filter',
+            tooltip: tr('ফিল্টার', 'Filter'),
             icon: const Icon(Icons.filter_list),
             onPressed: _openHiddenFilter,
           ),
@@ -1654,7 +1733,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                         subtitle: Text(
                             '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 1))}'
                             '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
-                            ' • ${r['subject']} • ${r['chapter']}'
+                            ' • ${subjectLabel('${r['subject'] ?? ''}')} • ${r['chapter']}'
                             ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
                             ' • ${typeLabel((r['type'] ?? '').toString())}'
                             '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardYearLabel(r['board'].toString(), '${r['year'] ?? ''}')}'}'
@@ -1670,7 +1749,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
                               uncertainRow: r['_file'] == true ? r : null,
                             ),
                           ));
-                          _loadFacets();
+                          if (mounted) _loadFacets();
                         },
                       ),
                     );
@@ -1724,6 +1803,9 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   Future<void> _loadFacets() async {
     // ea: edit screen থেকে ফিরে আসার আগেই এই screen বন্ধ
     // হয়ে গেলে unmounted setState crash হতো।
+    // Pagination: mutation-এর পর refetch-এ লোড করা
+    // page-গুলো ফিরবে, শুধু প্রথম ১০০ নয়।
+    final int keepRows = _rows.length;
     if (mounted) setState(() => _loading = true);
     // Facets না এলেও (SQL চালানো হয়নি) filter চলবে —
     // তখন জানা তালিকা থেকে option, সংখ্যা ছাড়া।
@@ -1731,6 +1813,9 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     if (!mounted) return;
     setState(() => _loading = false);
     await _loadRows(reset: true);
+    while (mounted && _rows.length < keepRows && _more) {
+      await _loadRows();
+    }
   }
 
   bool _matches(Map<String, dynamic> f, {String except = ''}) {
@@ -2057,7 +2142,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
               label: tr('বিষয়', 'Subject'),
               value: _subject,
               options: _options('subject', 'subject'),
-              labelOf: (String v) => v,
+              labelOf: subjectLabel,
               onChanged: (String v) => _changed(() {
                 _subject = v;
                 _chapter = '';
@@ -2122,7 +2207,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
         actions: <Widget>[
           fontSizeTopButton(),
           IconButton(
-            tooltip: 'Filter',
+            tooltip: tr('ফিল্টার', 'Filter'),
             icon: const Icon(Icons.filter_list),
             onPressed: _openFilter,
           ),
@@ -2191,11 +2276,11 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                       subtitle: Text(
                         '${classLabel(normalizeClassNo((r['class_no'] as num?)?.toInt() ?? 9))}'
                         '${(r['division'] ?? '').toString().isEmpty ? '' : ' • ${divisionLabel(r['division'].toString())}'}'
-                        ' • ${r['subject']} • ${r['chapter']}'
+                        ' • ${subjectLabel('${r['subject'] ?? ''}')} • ${r['chapter']}'
                         ' • ${sourceLabelOf((r['source'] ?? '').toString())}'
                         ' • ${typeLabel((r['type'] ?? '').toString())}'
                         '${(r['board'] ?? '').toString().isEmpty ? '' : ' • ${boardYearLabel(r['board'].toString(), '${r['year'] ?? ''}')}'}'
-                        '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? ' • Publish' : tr(' • খসড়া', ' • Draft')}',
+                        '${deleted ? tr(' • মুছে ফেলা', ' • Deleted') : published ? tr(' • প্রকাশিত', ' • Published') : tr(' • খসড়া', ' • Draft')}',
                       ),
                       trailing: PopupMenuButton<String>(
                         onSelected: (String v) async {
@@ -2250,7 +2335,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                                       content: Text(friendlyAuthError(e))));
                             }
                           }
-                          _loadFacets();
+                          if (mounted) _loadFacets();
                         },
                         itemBuilder: (_) => <PopupMenuEntry<String>>[
                           PopupMenuItem<String>(
@@ -2295,8 +2380,9 @@ class AuthorQuestionFormScreen extends StatefulWidget {
 
 class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
   late int _classNo = normalizeClassNo(widget.existing?.classNo ?? 9);
-  late final TextEditingController _division =
-      TextEditingController(text: widget.existing?.division ?? '');
+  // Division free text নয়, dropdown — ভুল বানানে প্রশ্ন
+  // filter থেকে হারিয়ে যেত।
+  late String _division = widget.existing?.division ?? '';
   late final TextEditingController _subject =
       TextEditingController(text: widget.existing?.subject ?? '');
   late final TextEditingController _chapter =
@@ -2320,6 +2406,10 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
       widget.existing?.id ?? 'author-${DateTime.now().microsecondsSinceEpoch}';
   late final TextEditingController _answer =
       TextEditingController(text: widget.existing?.answer ?? '');
+  late final TextEditingController _explanation =
+      TextEditingController(text: widget.existing?.explanation ?? '');
+  late final TextEditingController _institution =
+      TextEditingController(text: widget.existing?.institution ?? '');
   late String _source = widget.existing?.source ?? 'textbook';
   late String _type = widget.existing?.type ?? 'mcq';
   late bool _published = widget.published;
@@ -2328,7 +2418,6 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
   @override
   void dispose() {
     for (final TextEditingController c in <TextEditingController>[
-      _division,
       _subject,
       _chapter,
       _sourceLabel,
@@ -2337,6 +2426,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
       _stem,
       _options,
       _answer,
+      _explanation,
+      _institution,
     ]) {
       c.dispose();
     }
@@ -2344,7 +2435,9 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
   }
 
   Widget _field(TextEditingController c, String label,
-      {int lines = 1, TextInputType? keyboard}) {
+      {int lines = 1,
+      TextInputType? keyboard,
+      List<TextInputFormatter>? formatters}) {
     // প্রশ্ন/অপশন/উত্তর edit-এ Enter = নতুন লাইন (akter,
     // ২০২৬-১২-২৮); বিষয়/অধ্যায়/সাল জাতীয় এক-মানের ঘর
     // আগের মতোই single-line।
@@ -2356,6 +2449,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
         minLines: multi ? lines : 1,
         maxLines: multi ? null : 1,
         keyboardType: keyboard ?? (multi ? TextInputType.multiline : null),
+        inputFormatters: formatters,
         textInputAction: multi ? TextInputAction.newline : null,
         decoration: InputDecoration(labelText: label),
       ),
@@ -2393,10 +2487,29 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
             ),
             const SizedBox(width: 10),
             Expanded(
-                child: _field(
-                    _division,
-                    tr('বিভাগ (সাধারণ/বিজ্ঞান/…)',
-                        'Division (সাধারণ/বিজ্ঞান/…)'))),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: DropdownButtonFormField<String>(
+                  initialValue: _division,
+                  isExpanded: true,
+                  decoration:
+                      InputDecoration(labelText: tr('বিভাগ', 'Division')),
+                  items: <DropdownMenuItem<String>>[
+                    DropdownMenuItem<String>(
+                        value: '', child: Text(tr('— নেই —', '— None —'))),
+                    for (final String d in divisions)
+                      DropdownMenuItem<String>(
+                          value: d,
+                          child: Text(divisionLabel(d),
+                              overflow: TextOverflow.ellipsis)),
+                    if (_division.isNotEmpty && !divisions.contains(_division))
+                      DropdownMenuItem<String>(
+                          value: _division, child: Text(_division)),
+                  ],
+                  onChanged: (String? v) => setState(() => _division = v ?? ''),
+                ),
+              ),
+            ),
           ]),
           _field(_subject, tr('বিষয়', 'Subject')),
           _field(_chapter, tr('অধ্যায়', 'Chapter')),
@@ -2448,7 +2561,14 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                     tr('বোর্ডের নাম (বোর্ড প্রশ্ন হলে)',
                         'Board name (for board questions)'))),
             const SizedBox(width: 10),
-            Expanded(child: _field(_year, tr('সাল', 'Year'))),
+            Expanded(
+                child: _field(_year, tr('সাল', 'Year'),
+                    keyboard: TextInputType.number,
+                    formatters: <TextInputFormatter>[
+                  // বাংলা/ইংরেজি সংখ্যা দুটোই চলবে, সর্বোচ্চ ৪ ঘর।
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9০-৯]')),
+                  LengthLimitingTextInputFormatter(4),
+                ])),
           ]),
           // Bold/Italic/Underline: লেখা select করে বাটন চাপলে
           // সেই অংশটাই প্রশ্নপত্রে বদলায়।
@@ -2488,6 +2608,11 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
               lines: 4),
           _field(_answer, tr('উত্তর / পুরো সমাধান', 'Answer / full solution'),
               lines: 4),
+          _field(_explanation, tr('ব্যাখ্যা', 'Explanation'), lines: 3),
+          _field(
+              _institution,
+              tr('প্রতিষ্ঠানের নাম (স্কুল/কলেজ প্রশ্ন হলে)',
+                  'Institution name (for school/college questions)')),
           if (widget.uncertainRow != null)
             Card(
               color: kSoft,
@@ -2519,6 +2644,69 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                               'Subject and question are required'))));
                       return;
                     }
+                    // Type/source যাচাই: অজানা মান (পুরনো
+                    // data) নিয়ে save হলে প্রশ্ন filter/
+                    // Practice থেকে হারাত — ঠিকটা বাছতে হবে।
+                    if (!questionTypes.containsKey(_type) ||
+                        !sourceNames.containsKey(_source)) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr(
+                              'প্রশ্নের ধরন আর উৎস তালিকা থেকে ঠিক করে বাছো',
+                              'Pick a valid question type and source'))));
+                      return;
+                    }
+                    // সাল যাচাই: বাংলা সংখ্যা ইংরেজিতে বদলে,
+                    // খালি অথবা 19xx/20xx পূর্ণ সাল।
+                    final String yearNorm = _year.text.trim().replaceAllMapped(
+                        RegExp(r'[০-৯]'),
+                        (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
+                    final int? yearVal = int.tryParse(yearNorm);
+                    if (yearNorm.isNotEmpty &&
+                        (yearVal == null ||
+                            yearNorm.length != 4 ||
+                            yearVal < 1900 ||
+                            yearVal > DateTime.now().year + 1)) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr(
+                              'সাল ঠিক করে লেখো (যেমন ২০২৬) অথবা খালি রাখো',
+                              'Enter a valid year (e.g. 2026) or leave it empty'))));
+                      return;
+                    }
+                    final List<String> parsedOptions =
+                        (_options.text.contains('\n---')
+                                ? _options.text
+                                    .replaceAll('\r\n', '\n')
+                                    .split(RegExp(r'\n---\n?'))
+                                : _options.text.split('\n'))
+                            .map((String e) => e.trim())
+                            .where((String e) => e.isNotEmpty)
+                            .toList();
+                    if (_type == 'mcq' && parsedOptions.length < 2) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr('MCQ-তে কমপক্ষে ২টা অপশন লাগবে',
+                              'An MCQ needs at least 2 options'))));
+                      return;
+                    }
+                    // Options warn: ৪টা না হলে বা duplicate
+                    // থাকলে সতর্ক করে, তবু চাইলে save হবে।
+                    if (_type == 'mcq' &&
+                        (parsedOptions.length != 4 ||
+                            parsedOptions.toSet().length !=
+                                parsedOptions.length)) {
+                      final bool proceed = await _confirmAuthorAction(
+                        context,
+                        title: tr('অপশন ঠিক আছে তো?', 'Check the options'),
+                        body: tr(
+                            'এই MCQ-তে ${numStr(parsedOptions.length)}টা অপশন আছে'
+                                '${parsedOptions.toSet().length != parsedOptions.length ? ' আর duplicate অপশনও আছে' : ''}। '
+                                'সাধারণত ৪টা অপশন থাকে। এভাবেই save করবে?',
+                            'This MCQ has ${numStr(parsedOptions.length)} options'
+                                '${parsedOptions.toSet().length != parsedOptions.length ? ' and duplicate options' : ''}. '
+                                'Usually there are 4. Save anyway?'),
+                        yesLabel: tr('হ্যাঁ, save করো', 'Yes, save'),
+                      );
+                      if (!proceed || !mounted) return;
+                    }
                     if (widget.confirmPublish && _published) {
                       final bool? ok = await showDialog<bool>(
                         context: context,
@@ -2548,7 +2736,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                       final Question q = Question(
                         id: _questionId,
                         classNo: _classNo,
-                        division: _division.text.trim(),
+                        division: _division.trim(),
                         subject: _subject.text.trim(),
                         chapter: _chapter.text.trim(),
                         source: _source,
@@ -2558,19 +2746,12 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         // (option-এর ভেতরের newline থাকে);
                         // না থাকলে পুরনো নিয়ম: প্রতি লাইনে
                         // একটা (backward compatible)।
-                        options: (_options.text.contains('\n---')
-                                ? _options.text
-                                    .replaceAll('\r\n', '\n')
-                                    .split(RegExp(r'\n---\n?'))
-                                : _options.text.split('\n'))
-                            .map((String e) => e.trim())
-                            .where((String e) => e.isNotEmpty)
-                            .toList(),
+                        options: parsedOptions,
                         board: _board.text.trim(),
-                        year: _year.text.trim(),
+                        year: yearNorm,
                         answer: _answer.text.trim(),
-                        explanation: widget.existing?.explanation ?? '',
-                        institution: widget.existing?.institution ?? '',
+                        explanation: _explanation.text.trim(),
+                        institution: _institution.text.trim(),
                         sourceLabel: _sourceLabel.text.trim(),
                         // Edit-এ উপ-অধ্যায় tag হারাবে না।
                         subChapter: widget.existing?.subChapter ?? '',
@@ -2835,8 +3016,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
                 '${uncertainError == null ? '' : ' — reason: ${importErrorDetail(uncertainError)}'}'));
       }
       if (skipped > 0) {
-        line.write(tr('; $skippedটি বাদ (id/stem নেই)',
-            '; $skipped skipped (missing id/stem)'));
+        line.write(tr('; ${numStr(skipped)}টি বাদ (id/stem নেই)',
+            '; ${numStr(skipped)} skipped (missing id/stem)'));
       }
       if (dbFailed <= 0 && uncertainFailed <= 0 && skipped == 0) {
         line.write(' ✓');
@@ -2848,11 +3029,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   }
 
   String _fmtSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024) return _bnDigits('$bytes B');
     if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+      return _bnDigits('${(bytes / 1024).toStringAsFixed(1)} KB');
     }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return _bnDigits('${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB');
   }
 
   void _setProgress({
@@ -3056,10 +3237,10 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         uncertainFailed == 0) {
       return tr(
           '${file.name} ($sizeText): ✗ কোনো প্রশ্ন পাওয়া যায়নি '
-              '($skippedটি বাদ গেছে — id/stem নেই)'
+              '(${numStr(skipped)}টি বাদ গেছে — id/stem নেই)'
               '${streamError == null ? '' : ' — ${_errorText(streamError)}'}',
           '${file.name} ($sizeText): ✗ No questions found '
-              '($skipped skipped — missing id/stem)'
+              '(${numStr(skipped)} skipped — missing id/stem)'
               '${streamError == null ? '' : ' — ${_errorText(streamError)}'}');
     }
     final StringBuffer line = StringBuffer(tr(
@@ -3095,8 +3276,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           '; ${numStr(duplicateCount)} duplicate id(s) (last one kept)'));
     }
     if (skipped > 0) {
-      line.write(tr('; $skippedটি বাদ (id/stem নেই)',
-          '; $skipped skipped (missing id/stem)'));
+      line.write(tr('; ${numStr(skipped)}টি বাদ (id/stem নেই)',
+          '; ${numStr(skipped)} skipped (missing id/stem)'));
     }
     if (streamError != null) {
       line.write(tr(
@@ -3282,7 +3463,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     return Scaffold(
       appBar: AppBar(
           leading: exameliaBackButton(context),
-          title: const Text('Bulk import (JSON)'),
+          title: Text(tr('একসাথে প্রশ্ন import (JSON)', 'Bulk import (JSON)')),
           actions: <Widget>[fontSizeTopButton()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -3317,7 +3498,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             Builder(builder: (BuildContext context) {
               final double frac =
                   (_progressDone / _progressTotal).clamp(0.0, 1.0);
-              final String percent = (frac * 100).toStringAsFixed(1);
+              final String percent = _bnDigits((frac * 100).toStringAsFixed(1));
               return Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -3615,7 +3796,8 @@ class _AuthorFileStorageUploadScreenState
         merge: _merge,
         onProgress: (int done, int total, String label) {
           if (mounted) {
-            setState(() => _progress = '$done/$total pack · $label');
+            setState(() =>
+                _progress = '${numStr(done)}/${numStr(total)} pack · $label');
           }
         },
       );
@@ -3646,7 +3828,25 @@ class _AuthorFileStorageUploadScreenState
     }
   }
 
+  /// Merge OFF = আগের pack পুরোপুরি বদলে যাবে — upload-এর
+  /// আগে confirm, ভুল করে বন্ধ থাকলে data হারাবে না।
+  Future<bool> _confirmMergeOff() async {
+    if (_merge) return true;
+    return _confirmAuthorAction(
+      context,
+      title: tr('Merge বন্ধ আছে — pack বদলে যাবে?',
+          'Merge is OFF — replace the pack?'),
+      body: tr(
+          'Merge বন্ধ থাকায় ওই subject-এর আগের pack পুরোপুরি '
+              'বদলে যাবে, আগের data থাকবে না। এভাবেই upload করবে?',
+          'With merge off, the existing pack for that subject '
+              'will be completely replaced. Upload anyway?'),
+      yesLabel: tr('হ্যাঁ, বদলে দাও', 'Yes, replace'),
+    );
+  }
+
   Future<void> _pickFiles() async {
+    if (!await _confirmMergeOff() || !mounted) return;
     setState(() {
       _busy = true;
       _progress = '';
@@ -3706,6 +3906,7 @@ class _AuthorFileStorageUploadScreenState
   }
 
   Future<void> _uploadPaste() async {
+    if (!await _confirmMergeOff() || !mounted) return;
     setState(() => _busy = true);
     await _uploadText(tr('Paste করা JSON', 'Pasted JSON'), _json.text);
     if (mounted) setState(() => _busy = false);
@@ -3826,7 +4027,7 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    if (mounted) setState(() => _loading = true);
     try {
       _users = await AuthController.instance.authorUsers();
     } catch (e) {
@@ -3880,6 +4081,37 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                                 ? null
                                 : () async {
                                     final String uid = u['id'].toString();
+                                    // Confirm: পরিচালক করা/সরানো
+                                    // এক tap-এ হবে না।
+                                    final String who =
+                                        (u['name'] ?? '').toString().isEmpty
+                                            ? '${u['email']}'
+                                            : '${u['name']}';
+                                    final bool ok = await _confirmAuthorAction(
+                                      context,
+                                      title: isAuthor
+                                          ? tr('পরিচালক সরাবে?',
+                                              'Remove manager?')
+                                          : tr(
+                                              'পরিচালক করবে?', 'Make manager?'),
+                                      body: isAuthor
+                                          ? tr(
+                                              '$who আর পরিচালনা screen '
+                                                  'ব্যবহার করতে পারবে না।',
+                                              '$who will no longer be able '
+                                                  'to use the management screen.')
+                                          : tr(
+                                              '$who পরিচালনা screen-এর '
+                                                  'সব ক্ষমতা পাবে (import, '
+                                                  'edit, delete)।',
+                                              '$who will get full management '
+                                                  'access (import, edit, delete).'),
+                                      yesLabel: isAuthor
+                                          ? tr('হ্যাঁ, সরাও', 'Yes, remove')
+                                          : tr('হ্যাঁ, পরিচালক করো',
+                                              'Yes, make manager'),
+                                    );
+                                    if (!ok || !mounted) return;
                                     if (!_toggling.add(uid)) return;
                                     if (mounted) setState(() {});
                                     try {
@@ -3927,7 +4159,10 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
   List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
   bool _loading = true;
   bool _saving = false;
+  String? _deletingId;
   String? _error;
+
+  bool get _busy => _saving || _deletingId != null;
 
   @override
   void initState() {
@@ -3964,8 +4199,8 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
     }
   }
 
-  String _fmt(DateTime d) =>
-      '${d.day}/${d.month}/${d.year}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  String _fmt(DateTime d) => _bnDigits(
+      '${d.day}/${d.month}/${d.year}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}');
 
   Future<DateTime?> _pick(DateTime initial) async {
     // eb: initialDate range-এর বাইরে হলে (পুরনো নোটিশ
@@ -3993,7 +4228,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
   }
 
   Future<void> _save() async {
-    if (_body.text.trim().isEmpty || _saving) return;
+    if (_body.text.trim().isEmpty || _busy) return;
     if (!_end.isAfter(_start)) {
       setState(() => _error = tr('শেষের সময় শুরুর পরে হতে হবে।',
           'End time must be after start time.'));
@@ -4039,7 +4274,8 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
         leading: exameliaBackButton(context),
         title: Text(tr('নোটিশ', 'Notice')),
         actions: <Widget>[
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          IconButton(
+              icon: const Icon(Icons.refresh), onPressed: _busy ? null : _load),
         ],
       ),
       body: _managementColumn(
@@ -4086,29 +4322,35 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                           icon: const Icon(Icons.play_arrow_rounded),
                           label:
                               Text('${tr('শুরু', 'Start')}: ${_fmt(_start)}'),
-                          onPressed: () async {
-                            final DateTime? v = await _pick(_start);
-                            if (v != null && mounted) {
-                              setState(() => _start = v);
-                            }
-                          },
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  final DateTime? v = await _pick(_start);
+                                  if (v != null && mounted) {
+                                    setState(() => _start = v);
+                                  }
+                                },
                         ),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.stop_rounded),
                           label: Text('${tr('শেষ', 'End')}: ${_fmt(_end)}'),
-                          onPressed: () async {
-                            final DateTime? v = await _pick(_end);
-                            if (v != null && mounted) {
-                              setState(() => _end = v);
-                            }
-                          },
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  final DateTime? v = await _pick(_end);
+                                  if (v != null && mounted) {
+                                    setState(() => _end = v);
+                                  }
+                                },
                         ),
                         for (final int d in <int>[1, 3, 7, 15, 30])
                           ChoiceChip(
-                            label: Text(tr('$d দিন', '$d days')),
+                            label: Text(tr('${numStr(d)} দিন', '$d days')),
                             selected: false,
-                            onSelected: (_) => setState(
-                                () => _end = _start.add(Duration(days: d))),
+                            onSelected: _busy
+                                ? null
+                                : (_) => setState(
+                                    () => _end = _start.add(Duration(days: d))),
                           ),
                       ],
                     ),
@@ -4127,12 +4369,15 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                         if (_editId != null) ...<Widget>[
                           const SizedBox(width: 8),
                           OutlinedButton(
-                            onPressed: () => setState(() {
-                              _editId = null;
-                              _body.clear();
-                              _start = DateTime.now();
-                              _end = _start.add(const Duration(days: 3));
-                            }),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() {
+                                      _editId = null;
+                                      _body.clear();
+                                      _start = DateTime.now();
+                                      _end =
+                                          _start.add(const Duration(days: 3));
+                                    }),
                             child: Text(tr('বাতিল', 'Cancel')),
                           ),
                         ],
@@ -4152,8 +4397,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
               for (final Map<String, dynamic> r in _rows)
                 Card(
                   child: ListTile(
-                    leading: const Icon(Icons.campaign_rounded,
-                        color: Color(0xFFB97A0B)),
+                    leading: Icon(Icons.campaign_rounded, color: kNotice),
                     title: Text('${r['body'] ?? ''}',
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text(
@@ -4163,51 +4407,72 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                       children: <Widget>[
                         IconButton(
                           icon: const Icon(Icons.edit_outlined),
-                          onPressed: () => setState(() {
-                            _editId = '${r['id']}';
-                            _body.text = '${r['body'] ?? ''}';
-                            _start = DateTime.tryParse('${r['starts_at']}')
-                                    ?.toLocal() ??
-                                DateTime.now();
-                            _end = DateTime.tryParse('${r['ends_at']}')
-                                    ?.toLocal() ??
-                                DateTime.now().add(const Duration(days: 7));
-                          }),
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() {
+                                    _editId = '${r['id']}';
+                                    _body.text = '${r['body'] ?? ''}';
+                                    _start =
+                                        DateTime.tryParse('${r['starts_at']}')
+                                                ?.toLocal() ??
+                                            DateTime.now();
+                                    _end = DateTime.tryParse('${r['ends_at']}')
+                                            ?.toLocal() ??
+                                        DateTime.now()
+                                            .add(const Duration(days: 7));
+                                  }),
                         ),
                         IconButton(
-                          icon: Icon(Icons.delete_outline, color: kBad),
-                          onPressed: () async {
-                            final bool? yes = await showDialog<bool>(
-                              context: context,
-                              builder: (BuildContext c) => AlertDialog(
-                                title: Text(
-                                    tr('নোটিশ মুছবে?', 'Delete this notice?')),
-                                actions: <Widget>[
-                                  TextButton(
-                                      onPressed: () => Navigator.pop(c, false),
-                                      child: Text(tr('না', 'No'))),
-                                  FilledButton(
-                                      onPressed: () => Navigator.pop(c, true),
-                                      child: Text(tr('মুছো', 'Delete'))),
-                                ],
-                              ),
-                            );
-                            if (yes == true) {
-                              // eb: delete fail হলে crash নয়,
-                              // বার্তা দেখাবে।
-                              try {
-                                await AuthController.instance
-                                    .authorDeleteNotice('${r['id']}');
-                                await _load();
-                              } catch (_) {
-                                if (mounted) {
-                                  setState(() => _error = tr(
-                                      'নোটিশ মোছা হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো।',
-                                      'Could not delete the notice — check internet and try again.'));
-                                }
-                              }
-                            }
-                          },
+                          icon: _deletingId == '${r['id']}'
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2))
+                              : Icon(Icons.delete_outline, color: kBad),
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  final bool? yes = await showDialog<bool>(
+                                    context: context,
+                                    builder: (BuildContext c) => AlertDialog(
+                                      title: Text(tr('নোটিশ মুছবে?',
+                                          'Delete this notice?')),
+                                      actions: <Widget>[
+                                        TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(c, false),
+                                            child: Text(tr('না', 'No'))),
+                                        FilledButton(
+                                            onPressed: () =>
+                                                Navigator.pop(c, true),
+                                            child: Text(tr('মুছো', 'Delete'))),
+                                      ],
+                                    ),
+                                  );
+                                  if (yes == true && mounted) {
+                                    // eb: delete fail হলে crash নয়,
+                                    // বার্তা দেখাবে। Busy guard:
+                                    // delete চলাকালে edit/save/
+                                    // আরেক delete বন্ধ।
+                                    setState(() => _deletingId = '${r['id']}');
+                                    try {
+                                      await AuthController.instance
+                                          .authorDeleteNotice('${r['id']}');
+                                      await _load();
+                                    } catch (_) {
+                                      if (mounted) {
+                                        setState(() => _error = tr(
+                                            'নোটিশ মোছা হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো।',
+                                            'Could not delete the notice — check internet and try again.'));
+                                      }
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() => _deletingId = null);
+                                      }
+                                    }
+                                  }
+                                },
                         ),
                       ],
                     ),
@@ -4328,34 +4593,53 @@ class _AuthorFirestoreImportScreenState
       if (skipped == 0) line.write(' ✓');
       return line.toString();
     } catch (e) {
-      return '$label: ✗ $e';
+      return '$label: ✗ ${_friendlyAuthorError(e)}';
     }
   }
 
   Future<void> _pickFiles() async {
     setState(() => _busy = true);
     try {
-      final List<PlatformFile> files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: <String>['json'],
-      );
+      // FileType.any: custom .json filter-এ web/Android-এ
+      // ফাইল ধূসর (select হয় না) হতে পারে — নাম যাচাই এখানে।
+      final List<PlatformFile> files =
+          await FilePicker.pickFiles(type: FileType.any);
       for (final PlatformFile file in files) {
-        String text;
-        final Uint8List? bytes = await file.readAsBytes();
-        if (bytes != null) {
-          text = utf8.decode(bytes);
-        } else {
-          final BytesBuilder bb = BytesBuilder();
-          await for (final List<int> chunk in file.readAsByteStream()) {
-            bb.add(chunk);
+        // Per-file try: একটা ফাইল ভাঙা হলে বাকিগুলো থামবে না।
+        try {
+          if (!file.name.toLowerCase().endsWith('.json')) {
+            if (mounted) {
+              setState(() => _results.insert(
+                  0,
+                  tr('${file.name}: ✗ শুধু .json ফাইল দাও',
+                      '${file.name}: ✗ Only .json files are allowed')));
+            }
+            continue;
           }
-          text = utf8.decode(bb.takeBytes());
+          String text;
+          final Uint8List? bytes = await file.readAsBytes();
+          if (bytes != null) {
+            text = utf8.decode(bytes);
+          } else {
+            final BytesBuilder bb = BytesBuilder();
+            await for (final List<int> chunk in file.readAsByteStream()) {
+              bb.add(chunk);
+            }
+            text = utf8.decode(bb.takeBytes());
+          }
+          final String line = await _importText(file.name, text);
+          if (mounted) setState(() => _results.insert(0, line));
+        } catch (e) {
+          if (mounted) {
+            setState(() => _results.insert(
+                0, '${file.name}: ✗ ${_friendlyAuthorError(e)}'));
+          }
         }
-        final String line = await _importText(file.name, text);
-        if (mounted) setState(() => _results.insert(0, line));
       }
     } catch (e) {
-      if (mounted) setState(() => _results.insert(0, '✗ $e'));
+      if (mounted) {
+        setState(() => _results.insert(0, '✗ ${_friendlyAuthorError(e)}'));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -4392,7 +4676,9 @@ class _AuthorFirestoreImportScreenState
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _results.insert(0, '✗ $e'));
+      if (mounted) {
+        setState(() => _results.insert(0, '✗ ${_friendlyAuthorError(e)}'));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -4513,7 +4799,7 @@ class _AuthorFirestoreImportScreenState
                                 style: TextStyle(
                                     fontWeight: FontWeight.w700, color: kInk)),
                           ),
-                          Text('${(frac * 100).toStringAsFixed(1)}%',
+                          Text('${_bnDigits((frac * 100).toStringAsFixed(1))}%',
                               style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w900,
@@ -4663,7 +4949,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
         content: Text(
           tr(
               '$_directionLabel\n'
-                  '${classLabel(_classNo!)} · $_effectiveSubject\n\n'
+                  '${classLabel(_classNo!)} · ${subjectLabel(_effectiveSubject)}\n\n'
                   'শুধু এই class/subject-এর প্রশ্ন batch-এ (২০০ করে) '
                   'copy হবে। মূল database থেকে কিছু delete হবে না। '
                   'একই id আগে থাকলে সেটা বদলে যাবে (upsert), '
@@ -4671,7 +4957,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
                   'যাওয়া অংশ copy হয়েই থাকবে, আবার চালালে বাকিটা '
                   'হবে (একই id বদলে যায়)।',
               '$_directionLabel\n'
-                  '${classLabel(_classNo!)} · $_effectiveSubject\n\n'
+                  '${classLabel(_classNo!)} · ${subjectLabel(_effectiveSubject)}\n\n'
                   'Only this class/subject is copied, in batches of 200. '
                   'Nothing is deleted from the source. Existing ids are '
                   'replaced (upsert), no duplicates. You can stop midway '
@@ -4725,7 +5011,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
         await _moveFirestoreToSupabase();
       }
     } catch (e) {
-      error = '$e';
+      error = _friendlyAuthorError(e);
     }
     if (!mounted) return;
     setState(() {
@@ -4736,15 +5022,19 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
               ? tr('Move শেষ', 'Move finished')
               : tr('Move মাঝপথে থেমেছে', 'Move stopped midway'));
       _status = '';
+      // Zero warn: ০টি copy হলে ✓ নয় — class/subject-এর
+      // নাম মেলেনি বলেই সাধারণত এমন হয়, সেটা জানাও।
+      final bool zeroWarn = error == null && !_cancel && _done == 0;
       _results.insert(
           0,
           '$_directionLabel · ${classLabel(_classNo!)} · '
-          '$_effectiveSubject: $head — '
+          '${subjectLabel(_effectiveSubject)}: $head — '
           '${tr('${numStr(_done)}টি copy হয়েছে', '${numStr(_done)} copied')}'
+          '${zeroWarn ? tr(' ⚠ একটাও পাওয়া যায়নি — class/subject-এর নাম হুবহু মিলেছে কিনা দেখো', ' ⚠ Nothing found — check the class/subject name matches exactly') : ''}'
           '${_skipped > 0 ? tr('; ${numStr(_skipped)}টি বাদ (id/stem নেই)', '; ${numStr(_skipped)} skipped (missing id/stem)') : ''}'
           '${_failed > 0 ? tr('; ${numStr(_failed)}টি ওঠেনি', '; ${numStr(_failed)} failed') : ''}'
           '${error == null ? '' : ' — $error'}'
-          '${error == null && !_cancel && _failed == 0 ? ' ✓' : ''}');
+          '${error == null && !_cancel && _failed == 0 && _done > 0 ? ' ✓' : ''}');
     });
     if (!_toFirestore && _done > 0) {
       unawaited(AuthController.instance.refreshQuestions(force: true));
@@ -4872,7 +5162,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: exameliaBackButton(context),
-        title: Text(tr('Database move', 'Database move')),
+        title: Text(tr('ডাটাবেস সরানো', 'Database move')),
         actions: <Widget>[fontSizeTopButton()],
       ),
       body: _managementColumn(
@@ -4930,7 +5220,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
             DropdownButtonFormField<int>(
               initialValue: _classNo,
               decoration: InputDecoration(
-                labelText: tr('Class বাছো', 'Pick a class'),
+                labelText: tr('ক্লাস বাছো', 'Pick a class'),
                 border: const OutlineInputBorder(),
               ),
               items: <DropdownMenuItem<int>>[
@@ -4948,7 +5238,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
             DropdownButtonFormField<String>(
               initialValue: subjects.contains(_subject) ? _subject : null,
               decoration: InputDecoration(
-                labelText: tr('Subject বাছো', 'Pick a subject'),
+                labelText: tr('বিষয় বাছো', 'Pick a subject'),
                 border: const OutlineInputBorder(),
               ),
               items: <DropdownMenuItem<String>>[

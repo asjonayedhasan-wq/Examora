@@ -55,7 +55,19 @@ class _LegalBodyState extends State<_LegalBody> {
       if (m.start > last) {
         spans.add(TextSpan(text: widget.text.substring(last, m.start)));
       }
-      final String link = m.group(0)!;
+      // বাক্যের শেষের যতিচিহ্ন link-এর অংশ নয়:
+      // '...contact: a@b.com.'-এ '.' copy হতো, URL-এর
+      // শেষে ')'/',' থাকলেও তাই।
+      String link = m.group(0)!;
+      while (link.isNotEmpty &&
+          '.,;:!?)\]}>\u201d\u2019'.contains(link[link.length - 1])) {
+        link = link.substring(0, link.length - 1);
+      }
+      if (link.isEmpty) {
+        spans.add(TextSpan(text: m.group(0)));
+        last = m.end;
+        continue;
+      }
       final TapGestureRecognizer recognizer = TapGestureRecognizer()
         ..onTap = () async {
           await Clipboard.setData(ClipboardData(text: link));
@@ -74,19 +86,35 @@ class _LegalBodyState extends State<_LegalBody> {
           decorationColor: kPrimary,
         ),
       ));
-      last = m.end;
+      // যতিচিহ্নটা পরের সাধারণ লেখা হিসেবেই থাকবে।
+      last = m.start + link.length;
     }
     if (last < widget.text.length) {
       spans.add(TextSpan(text: widget.text.substring(last)));
     }
-    return RichText(text: TextSpan(style: style, children: spans));
+    // Selectable: policy-র লেখা select/copy করা যাবে
+    // (আগে খালি RichText বলে select হতো না);
+    // SelectionArea-য় link tap-ও আগের মতোই কাজ করে।
+    return SelectionArea(
+      child: RichText(text: TextSpan(style: style, children: spans)),
+    );
   }
 }
 
 class _LegalScreen extends StatelessWidget {
-  const _LegalScreen({required this.title, required this.sections});
+  const _LegalScreen({
+    required this.title,
+    required this.sections,
+    required this.updatedBn,
+    required this.updatedEn,
+  });
   final String title;
   final List<_Section> sections;
+
+  /// প্রতি screen-এর নিজের হালনাগাদের তারিখ — একটা
+  /// বদলালে অন্যটার তারিখ ভুল করে বদলে যাবে না।
+  final String updatedBn;
+  final String updatedEn;
 
   @override
   Widget build(BuildContext context) {
@@ -100,8 +128,7 @@ class _LegalScreen extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             children: <Widget>[
               Text(
-                tr('শেষ হালনাগাদ: ৩০ ডিসেম্বর ২০২৬',
-                    'Last updated: 30 December 2026'),
+                tr('শেষ হালনাগাদ: $updatedBn', 'Last updated: $updatedEn'),
                 style: TextStyle(color: kMuted, fontSize: 12.5),
               ),
               const SizedBox(height: 8),
@@ -393,6 +420,8 @@ class PrivacyPolicyScreen extends StatelessWidget {
   Widget build(BuildContext context) => _LegalScreen(
         title: tr('Privacy Policy (গোপনীয়তা নীতি)', 'Privacy Policy'),
         sections: _privacySections,
+        updatedBn: '৩০ ডিসেম্বর ২০২৬',
+        updatedEn: '30 December 2026',
       );
 }
 
@@ -402,6 +431,8 @@ class TermsScreen extends StatelessWidget {
   Widget build(BuildContext context) => _LegalScreen(
         title: tr('Terms (ব্যবহারের শর্ত)', 'Terms of Use'),
         sections: _termsSections,
+        updatedBn: '৩০ ডিসেম্বর ২০২৬',
+        updatedEn: '30 December 2026',
       );
 }
 
@@ -494,8 +525,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red.shade700,
-                foregroundColor: Colors.white),
+                backgroundColor: kBad, foregroundColor: kOnBad),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(tr('হ্যাঁ, মুছে ফেলো', 'Yes, delete')),
           ),
@@ -567,14 +597,13 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
             padding: const EdgeInsets.all(16),
             children: <Widget>[
               Card(
-                color: Colors.red.shade50,
+                color: kBadBg,
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Icon(Icons.warning_amber_rounded,
-                          color: Colors.red.shade700),
+                      Icon(Icons.warning_amber_rounded, color: kBad),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -588,8 +617,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                                 'question sets, marks and your login '
                                 'account. This cannot be undone.',
                           ),
-                          style: TextStyle(
-                              color: Colors.red.shade900, height: 1.45),
+                          style: TextStyle(color: kBad, height: 1.45),
                         ),
                       ),
                     ],
@@ -625,15 +653,14 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
               const SizedBox(height: 20),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.red.shade700,
-                    foregroundColor: Colors.white),
+                    backgroundColor: kBad, foregroundColor: kOnBad),
                 onPressed: _busy ? null : _confirmAndDelete,
                 icon: _busy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
+                            strokeWidth: 2, color: kOnBad))
                     : const Icon(Icons.delete_forever_outlined),
                 label: Text(tr('অ্যাকাউন্ট স্থায়ীভাবে মুছে ফেলো',
                     'Permanently delete my account')),

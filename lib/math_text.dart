@@ -26,8 +26,13 @@ TextStyle mathTextEffectiveStyle(BuildContext context,
   // The maths widgets inside the spans are laid out at a fixed size, so
   // bake the system text scaling into the font size once here and turn
   // scaling off for the RichText itself (otherwise it would apply twice).
-  final double fontSize =
-      MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14);
+  // exactStyle (কাগজ): caller-এর fontSize হুবহু — system
+  // text scaler বসলে pagination-এর মাপের চেয়ে লেখা বড় হয়ে
+  // কলাম উপচে যেত (preview MediaQuery noScaling-এর বাইরে
+  // থাকলেও)। App-এ scaler bake হয় আগের মতোই।
+  final double fontSize = exactStyle
+      ? (base.fontSize ?? 14)
+      : MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14);
   // প্রশ্নপত্রের মতো সুন্দর বাংলা: SolaimanLipi (SIL OFL),
   // English Times-like LiberationSerif — Bangla glyph
   // fallback-এ SolaimanLipi। স্বাভাবিক ওজন, line height বেশি।
@@ -1252,6 +1257,18 @@ class MathText extends StatelessWidget {
           final String code = part.trim();
           if (code.isEmpty) continue;
           final ColorScheme scheme = Theme.of(context).colorScheme;
+          final TextStyle codeStyle = TextStyle(
+            fontFamily: 'monospace',
+            fontSize: math.max(
+                8,
+                mathTextEffectiveStyle(context,
+                            style: style, exactStyle: exactStyle)
+                        .fontSize! -
+                    1),
+            height: 1.4,
+            color: exactStyle ? Colors.black : scheme.onSurface,
+            decoration: TextDecoration.none,
+          );
           children.add(Container(
             width: double.infinity,
             margin: const EdgeInsets.symmetric(vertical: 6),
@@ -1263,19 +1280,22 @@ class MathText extends StatelessWidget {
               border: Border.all(
                   color: exactStyle ? Colors.black54 : scheme.outlineVariant),
             ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SelectableText(
-                code,
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: (style?.fontSize ?? 14) - 1,
-                  height: 1.4,
-                  color: exactStyle ? Colors.black : scheme.onSurface,
-                  decoration: TextDecoration.none,
-                ),
-              ),
-            ),
+            // কাগজে (exactStyle) horizontal scroll নয়: capture-এ
+            // লম্বা লাইন কেটে যেত — wrap হয়ে পুরোটা ছাপা হবে।
+            // App-এ আগের মতোই scroll + selectable।
+            child: exactStyle
+                ? Text(code,
+                    softWrap: true,
+                    textScaler: TextScaler.noScaling,
+                    style: codeStyle)
+                : SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SelectableText(
+                      code,
+                      textScaler: TextScaler.noScaling,
+                      style: codeStyle,
+                    ),
+                  ),
           ));
         } else if (part.trim().isNotEmpty) {
           children.add(MathText(part.trim(),
@@ -2719,6 +2739,14 @@ class _Parser {
 
   Color get _barColor => plainStyle.color ?? Colors.black;
 
+  /// চওড়া math widget (ভগ্নাংশ/root/lim/binomial) কলামের
+  /// প্রস্থ cap-এ অনুপাতে ছোট হবে, ডানদিকে উপচে কেটে যাবে
+  /// না — matrix-এর একই নিয়ম সবগুলোতে।
+  Widget _capped(Widget child) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: mathMaxWidth ?? double.infinity),
+        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+      );
+
   List<InlineSpan> parse() {
     final items = <_Item>[];
     while (i < s.length) {
@@ -3082,7 +3110,7 @@ class _Parser {
         denominatorRaw = '($denominatorRaw)${s.substring(scriptStart, k)}';
       }
     } else {
-      while (k < s.length && !')]}\u00d7=,;—÷+−<>≤≥:\n'.contains(s[k])) {
+      while (k < s.length && !')]}\u00d7=,;—÷+−-/<>:≤≥\n'.contains(s[k])) {
         k++;
       }
       denominatorRaw = s.substring(j, k).trim();
@@ -3189,7 +3217,7 @@ class _Parser {
     items.add(_Item(
       WidgetSpan(
         alignment: PlaceholderAlignment.middle,
-        child: Column(
+        child: _capped(Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Text('lim',
@@ -3204,7 +3232,7 @@ class _Parser {
               textScaler: TextScaler.noScaling,
             ),
           ],
-        ),
+        )),
       ),
       _Kind.text,
       s.substring(start, i),
@@ -3240,7 +3268,7 @@ class _Parser {
     items.add(_Item(
       WidgetSpan(
         alignment: PlaceholderAlignment.middle,
-        child: Row(
+        child: _capped(Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
@@ -3257,7 +3285,7 @@ class _Parser {
                     mathStyle.copyWith(fontSize: fontSize * 1.5, height: 1.0),
                 textScaler: TextScaler.noScaling),
           ],
-        ),
+        )),
       ),
       _Kind.operand,
       s.substring(start, i),
@@ -3403,35 +3431,28 @@ class _Parser {
         // সরু কলামে (৩/৪ কলাম) বড় matrix কলামের চেয়ে চওড়া
         // হলে ডানদিকে উপচে কেটে যেত — এখন অনুপাতে ছোট হয়ে
         // কলামের ভেতরেই থাকে।
-        child: ConstrainedBox(
-          constraints:
-              BoxConstraints(maxWidth: mathMaxWidth ?? double.infinity),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: IntrinsicHeight(
-              child: Row(
+        child: _capped(IntrinsicHeight(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              bracket(left: true),
+              Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  bracket(left: true),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      for (final List<String> row in rows)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            for (final String c in row) cell(c),
-                          ],
-                        ),
-                    ],
-                  ),
-                  bracket(left: false),
+                  for (final List<String> row in rows)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (final String c in row) cell(c),
+                      ],
+                    ),
                 ],
               ),
-            ),
+              bracket(left: false),
+            ],
           ),
-        ),
+        )),
       ),
       _Kind.operand,
       s.substring(start, i),
@@ -3454,9 +3475,43 @@ class _Parser {
       i = start;
       return null;
     }
+    // Radicand operand chain: √ab / √2x / √x²y² / √3π-তে
+    // গায়ে লেগে থাকা পরের operand-গুলোও radicand-এরই
+    // (আগে √2x-এ শুধু 2 দাগের নিচে, x বাইরে পড়ত)।
+    // Space/operator এলে থামে: √2 + x, √2 x-এ x বাইরেই।
+    // Bracketed radicand-এ chain নয়: √(a)b-তে b বাইরে।
+    String chainRaw = radicand.innerRaw ?? radicand.raw;
+    if (radicand.innerRaw == null) {
+      chainRaw += _attachedScripts().map((_Item e) => e.raw).join();
+      while (i < s.length &&
+          (_isLatin(s[i]) ||
+              _isDigit(s[i]) ||
+              _greekAndSymbols.contains(s[i]) ||
+              s[i] == '√' ||
+              s[i] == '∛' ||
+              s[i] == '∜')) {
+        final int save = i;
+        final _Item? extra = _parsePrimary();
+        if (extra == null || extra.kind != _Kind.operand) {
+          i = save;
+          break;
+        }
+        // Long English word radicand-এ টানা নয় (√2x + word)।
+        if (extra.raw.length > 3 &&
+            extra.raw.split('').every(_isLatin) &&
+            !_functions.any((String f) =>
+                extra.raw.toLowerCase().startsWith(f) &&
+                extra.raw.length <= f.length + 2)) {
+          i = save;
+          break;
+        }
+        chainRaw += extra.raw;
+        chainRaw += _attachedScripts().map((_Item e) => e.raw).join();
+      }
+    }
     // A bracketed radicand drops its brackets under the overline:
     // √(16/9) shows the fraction itself under the vinculum.
-    final radicandRaw = radicand.innerRaw ?? radicand.raw;
+    final radicandRaw = chainRaw;
     final radicandStyle = plainStyle.copyWith(height: 1.0);
     final thickness = (fontSize * 0.055).clamp(1.1, 2.2);
     // eh root-over (screenshot): আগে √ glyph ছোট/আলাদা,
@@ -3471,7 +3526,7 @@ class _Parser {
     final int rootIndex = rootChar == '∛' ? 3 : (rootChar == '∜' ? 4 : 0);
     final span = WidgetSpan(
       alignment: PlaceholderAlignment.middle,
-      child: IntrinsicHeight(
+      child: _capped(IntrinsicHeight(
         child: Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3513,7 +3568,7 @@ class _Parser {
             ),
           ],
         ),
-      ),
+      )),
     );
     return _Item(span, _Kind.operand, s.substring(start, i));
   }
@@ -3876,7 +3931,7 @@ class _Parser {
         );
     return WidgetSpan(
       alignment: PlaceholderAlignment.middle,
-      child: IntrinsicWidth(
+      child: _capped(IntrinsicWidth(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3886,7 +3941,7 @@ class _Parser {
             Center(child: part(denominatorRaw)),
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -4386,6 +4441,7 @@ class QuestionFigure extends StatelessWidget {
     if (s.startsWith('http://') || s.startsWith('https://')) {
       child = Image.network(
         s,
+        width: 220,
         height: 180,
         // পুরো বড় ছবি decode নয় — দেখানো মাপেই সীমা,
         // scroll-এর মাঝে decode-এ frame আটকায় না।
@@ -4400,6 +4456,7 @@ class QuestionFigure extends StatelessWidget {
           ? placeholder()
           : Image(
               image: ResizeImage(image, width: 480),
+              width: 220,
               height: 180,
               fit: BoxFit.contain,
               errorBuilder: (_, __, ___) => placeholder(),
@@ -5022,6 +5079,12 @@ List<(String, String?)> figureTextSegments(String text) {
 
 /// চিত্রের বর্ণনা থেকে আঁকার spec; চেনা না গেলে null (লেখা থাকবে)।
 String? figureSpecFromDescription(String desc) {
+  // Simple guard সব shape-এর জন্যই (ত্রিভুজসহ): লম্বা/জটিল
+  // বর্ণনায় অতিরিক্ত বিন্দু/মান থাকতে পারে — অনুমানে সরল
+  // চিত্র আঁকলে সেগুলো হারাত। Placeholder লেখাই থাকবে,
+  // আসল চিত্র data-তে [figure:draw:...] spec-এ আসবে।
+  final bool simple = desc.length <= 60 && !desc.contains(';');
+  if (!simple) return null;
   final RegExp tri = RegExp(r'([A-Z])([A-Z])([A-Z])');
   final RegExpMatch? tm = tri.firstMatch(desc);
   final String labels =
@@ -5033,14 +5096,6 @@ String? figureSpecFromDescription(String desc) {
       : ':${qm.group(1)},${qm.group(2)},${qm.group(3)},${qm.group(4)}';
   if (desc.contains('সমকোণী ত্রিভুজ')) return 'right-triangle$labels';
   if (desc.contains('ত্রিভুজ')) return 'triangle$labels';
-  // নতুন shape: শুধু ছোট/সরল বর্ণনায় auto-draw — লম্বা বর্ণনায়
-  // অতিরিক্ত বিন্দু/মান থাকতে পারে, সেটা [figure:draw:...] দিয়ে
-  // data-তে ঠিক করে দেওয়া হয়, অনুমানে আঁকা হয় না।
-  final bool simple = desc.length <= 60 && !desc.contains(';');
-  // ef: লম্বা/জটিল বর্ণনায় অনুমানে auto-draw নয় (আগে লম্বা
-  // বৃত্ত-বর্ণনায় খালি circle আঁকা হতো, বিন্দু/মান হারাত) —
-  // placeholder লেখাই থাকবে, আসল চিত্র data-তে draw spec-এ।
-  if (!simple) return null;
   if (desc.contains('সামান্তরিক')) return 'parallelogram$quad';
   if (desc.contains('ট্রাপিজিয়াম')) return 'trapezium$quad';
   if (desc.contains('রম্বস')) return 'rhombus$quad';

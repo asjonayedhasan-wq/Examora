@@ -24,43 +24,62 @@ const String kKarigariDivision = 'কারিগরি';
 /// ওই প্রশ্ন/বই সব filter থেকে হারিয়ে যেত। সব রূপ এক
 /// canonical নামে মিলবে (boardVariants-এর একই নিয়ম)।
 String canonicalDivision(String division) {
-  final String d = division.trim();
+  // Case/space/hyphen/zw-char ভেদে একই বিভাগ আলাদা হয়ে
+  // filter থেকে হারাবে না — আগে normalize, তারপর alias।
+  final String d = division
+      .trim()
+      .replaceAll(RegExp(r'[\u200b-\u200d\ufeff]'), '')
+      .replaceAll(RegExp(r'[\s\-_]+'), ' ')
+      .trim();
   if (d.isEmpty) return '';
   const Map<String, String> alias = <String, String>{
     'সাধারণ': 'সাধারণ',
+    'সাধারণ বিভাগ': 'সাধারণ',
     'general': 'সাধারণ',
-    'General': 'সাধারণ',
+    'general group': 'সাধারণ',
+    'common': 'সাধারণ',
     'বিজ্ঞান': 'বিজ্ঞান',
+    'বিজ্ঞান বিভাগ': 'বিজ্ঞান',
     'science': 'বিজ্ঞান',
-    'Science': 'বিজ্ঞান',
+    'science group': 'বিজ্ঞান',
+    'sci': 'বিজ্ঞান',
     'মানবিক': 'মানবিক',
+    'মানবিক বিভাগ': 'মানবিক',
     'humanities': 'মানবিক',
-    'Humanities': 'মানবিক',
+    'humanities group': 'মানবিক',
     'arts': 'মানবিক',
-    'Arts': 'মানবিক',
+    'arts group': 'মানবিক',
     'ব্যবসায় শিক্ষা': 'ব্যবসায় শিক্ষা',
+    'ব্যবসায় শিক্ষা': 'ব্যবসায় শিক্ষা',
     'ব্যবসায়': 'ব্যবসায় শিক্ষা',
+    'ব্যবসায়': 'ব্যবসায় শিক্ষা',
+    'ব্যবসায় বিভাগ': 'ব্যবসায় শিক্ষা',
     'commerce': 'ব্যবসায় শিক্ষা',
-    'Commerce': 'ব্যবসায় শিক্ষা',
+    'commerce group': 'ব্যবসায় শিক্ষা',
+    'business': 'ব্যবসায় শিক্ষা',
     'business studies': 'ব্যবসায় শিক্ষা',
-    'Business Studies': 'ব্যবসায় শিক্ষা',
+    'business group': 'ব্যবসায় শিক্ষা',
     'কারিগরি': 'কারিগরি',
     'কারিগরি বোর্ড': 'কারিগরি',
     'কারিগরি শিক্ষা': 'কারিগরি',
+    'কারিগরি শিক্ষা বোর্ড': 'কারিগরি',
+    'কারিগরি বিভাগ': 'কারিগরি',
     'ভোকেশনাল': 'কারিগরি',
+    'টেকনিক্যাল': 'কারিগরি',
     'technical': 'কারিগরি',
-    'Technical': 'কারিগরি',
     'technical board': 'কারিগরি',
-    'Technical Board': 'কারিগরি',
+    'technical education': 'কারিগরি',
     'vocational': 'কারিগরি',
-    'Vocational': 'কারিগরি',
-    'TB': 'কারিগরি',
-    'BM': 'কারিগরি',
+    'vocational board': 'কারিগরি',
+    'tb': 'কারিগরি',
+    'bm': 'কারিগরি',
     'বিএম': 'কারিগরি',
     'english version': 'English Version',
-    'English Version': 'English Version',
+    'english medium': 'English Version',
+    'ev': 'English Version',
+    'ইংরেজি ভার্সন': 'English Version',
   };
-  return alias[d] ?? d;
+  return alias[d] ?? alias[d.toLowerCase()] ?? d;
 }
 
 bool isKarigariDivision(String division) =>
@@ -70,51 +89,89 @@ bool isKarigariDivision(String division) =>
 /// 'Board'/'board প্রশ্ন'/'text book' জাতীয় রূপ এলে exact
 /// filter-এ প্রশ্ন হারাত। অজানা source ছোট হাতের
 /// underscore রূপেই থাকে (নাম বানানো নয়)।
+String _canonicalKey(String raw) => raw
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'[\u200b-\u200d\ufeff]'), '')
+    .replaceAll(RegExp(r'[\s\-/]+'), '_')
+    .replaceAll(RegExp(r'_+'), '_')
+    .replaceAll(RegExp(r'^_|_$'), '');
+
 String canonicalSource(String source) {
   final String t = source.trim();
   if (t.isEmpty) return 'general';
   const Map<String, String> alias = <String, String>{
-    'সাধারণ প্রশ্ন': 'general',
-    'বইয়ের প্রশ্ন': 'book',
-    'টেক্সটবুক প্রশ্ন': 'textbook',
-    'বোর্ড প্রশ্ন': 'board',
-    'স্কুল প্রশ্ন': 'school',
-    'কলেজ প্রশ্ন': 'college',
-    'এক্সট্রা প্রশ্ন': 'extra',
+    'সাধারণ_প্রশ্ন': 'general',
+    'সাধারণ': 'general',
+    'বইয়ের_প্রশ্ন': 'book',
+    'বই': 'book',
+    'টেক্সটবুক_প্রশ্ন': 'textbook',
+    'টেক্সটবুক': 'textbook',
+    'বোর্ড_প্রশ্ন': 'board',
+    'বোর্ড': 'board',
+    'স্কুল_প্রশ্ন': 'school',
+    'স্কুল': 'school',
+    'কলেজ_প্রশ্ন': 'college',
+    'কলেজ': 'college',
+    'এক্সট্রা_প্রশ্ন': 'extra',
+    'এক্সট্রা': 'extra',
     'গাইড': 'extra',
     'guide': 'extra',
-    'text book': 'textbook',
+    'guidebook': 'extra',
+    'guide_book': 'extra',
+    'model_test': 'extra',
+    'model_question': 'extra',
     'text_book': 'textbook',
-    'english version': 'english_version',
-    'board question': 'board',
-    'school question': 'school',
-    'college question': 'college',
+    'textbook_question': 'textbook',
+    'book_question': 'book',
+    'board_question': 'board',
+    'board_questions': 'board',
+    'school_question': 'school',
+    'school_test': 'school',
+    'college_question': 'college',
+    'college_test': 'college',
+    'extra_question': 'extra',
+    'general_question': 'general',
+    'admission_question': 'admission',
+    'admission_questions': 'admission',
+    'university': 'admission',
+    'university_question': 'admission',
+    'english_version': 'english_version',
+    'ev': 'english_version',
   };
-  final String? hit = alias[t] ?? alias[t.toLowerCase()];
-  if (hit != null) return hit;
-  return t.toLowerCase().replaceAll(RegExp(r'[\s\-]+'), '_');
+  final String key = _canonicalKey(t);
+  return alias[key] ?? key;
 }
 
 /// eh: type-এর canonical রূপ ('MCQ'/'SQ'/'creative' জাতীয়
-/// রূপ এক নামে)। অজানা type ছোট হাতের underscore রূপে থাকে।
+/// রূপ এক নামে)। ফাঁকা type MCQ নয় — অজানা type ফাঁকাই
+/// থাকে, নাহলে type-ছাড়া প্রশ্ন MCQ count-এ ঢুকে যেত।
+/// অজানা type ছোট হাতের underscore রূপে থাকে।
 String canonicalQuestionType(String type) {
   final String t = type.trim();
-  if (t.isEmpty) return 'mcq';
+  if (t.isEmpty) return '';
   const Map<String, String> alias = <String, String>{
-    'multiple choice': 'mcq',
     'multiple_choice': 'mcq',
+    'multiple_choice_question': 'mcq',
+    'objective': 'mcq',
+    'বহুনির্বাচনি': 'mcq',
+    'বহুনির্বাচনী': 'mcq',
     'creative': 'cq',
-    'creative question': 'cq',
     'creative_question': 'cq',
-    'sq': 'short',
-    'short question': 'short',
-    'short_question': 'short',
-    'সংক্ষিপ্ত': 'short',
     'সৃজনশীল': 'cq',
+    'সৃজনশীল_প্রশ্ন': 'cq',
+    'sq': 'short',
+    'short_question': 'short',
+    'short_questions': 'short',
+    'সংক্ষিপ্ত': 'short',
+    'সংক্ষিপ্ত_প্রশ্ন': 'short',
+    'written': 'written',
+    'descriptive': 'written',
+    'true_false': 'true_false',
+    'truefalse': 'true_false',
   };
-  final String? hit = alias[t] ?? alias[t.toLowerCase()];
-  if (hit != null) return hit;
-  return t.toLowerCase().replaceAll(RegExp(r'[\s\-]+'), '_');
+  final String key = _canonicalKey(t);
+  return alias[key] ?? key;
 }
 
 /// ক্লাস অনুযায়ী বিভাগ তালিকা: ক্লাস ১-৮-এ বিভাগ নেই,
@@ -139,8 +196,16 @@ const List<String> karigariSubjects = <String>[
   'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস',
 ];
 
-bool isKarigariSubject(String subject) =>
-    karigariSubjects.contains(canonicalSubject(subject).trim());
+bool isKarigariSubject(String subject) {
+  final String t = canonicalSubject(subject).trim();
+  if (karigariSubjects.contains(t)) return true;
+  // '-2'/'-২'/' ২' রূপ আর ট্রেড নামের case ভেদও কারিগরি।
+  final String flat = t.replaceAll('2', '২').toLowerCase();
+  return karigariSubjects.any((String k) =>
+      k.toLowerCase() == flat ||
+      (flat.endsWith('-২') &&
+          k.toLowerCase() == flat.replaceAll(RegExp(r'\s*-২$'), '-২')));
+}
 
 /// ক্লাসের সব বিভাগের সব বিষয় একসঙ্গে (সূত্র/download/author/
 /// shelf হিসাবের জন্য) — কোনো বিভাগের বই বাদ নয়।
@@ -154,6 +219,14 @@ List<String> allSubjectsFor(int classNo) {
       out.addAll(subjectsFor(c, d));
     }
   }
+  // English Version নামও — নাহলে EV বইয়ের প্রশ্ন/সূত্র
+  // author/download/shelf হিসাবে বাদ পড়ত (count কম)।
+  final List<String> base = out.toList();
+  for (final String sub in base) {
+    final String? ev = englishVersionName(sub);
+    if (ev != null) out.add(ev);
+  }
+  if (base.contains('তথ্য ও যোগাযোগ প্রযুক্তি')) out.add('ICT');
   return out.toList();
 }
 
@@ -287,6 +360,19 @@ bool subjectVisibleInDivision(
   String stored = canonicalDivision(storedDivision);
   if (stored.isEmpty) stored = 'সাধারণ';
   if (stored == want) return true;
+  // কারিগরি leak guard: common বিষয় বলে কারিগরির প্রশ্ন
+  // সাধারণ/বিজ্ঞান বিভাগে, বা সাধারণ বিভাগের সব common
+  // বই কারিগরিতে ঢুকবে না। কারিগরিতে শুধু তার নিজের
+  // তালিকার বিষয় (নিচে), কারিগরি থেকে বাইরে কিছুই নয়।
+  if (stored == kKarigariDivision && want != kKarigariDivision) {
+    return false;
+  }
+  if (want == kKarigariDivision &&
+      !isKarigariSubject(subject) &&
+      !subjectsFor(classNo, kKarigariDivision)
+          .contains(canonicalSubject(subject).trim())) {
+    return false;
+  }
   // কারিগরির নিজস্ব বিষয় (-২/ট্রেড) অন্য বিভাগে ঢুকবে না,
   // আর কারিগরিতে ওই বিষয় যেকোনো stored বিভাগেই দেখাবে
   // (database-এ সাধারণ নামে তোলা থাকলেও হারাবে না)।
@@ -301,9 +387,7 @@ bool subjectVisibleInDivision(
   if (isCommonDivisionSubject(subject, classNo: classNo)) return true;
   final List<String>? shared =
       sharedSubjectDivisions['${normalizeClassNo(classNo)}|$subject'];
-  if (shared != null &&
-      shared.contains(stored) &&
-      shared.contains(want)) {
+  if (shared != null && shared.contains(stored) && shared.contains(want)) {
     return true;
   }
   // Database-এ 'সাধারণ' নামে তোলা বিভাগীয় বিষয় (যেমন
@@ -312,8 +396,7 @@ bool subjectVisibleInDivision(
   // দেখাত (akter, ২০২৬-১২-২৪)। নিজের বিভাগ = ওই
   // বিভাগের বিষয়-তালিকায় নাম আছে।
   if (stored == 'সাধারণ' &&
-      subjectsFor(classNo, want)
-          .contains(canonicalSubject(subject).trim())) {
+      subjectsFor(classNo, want).contains(canonicalSubject(subject).trim())) {
     return true;
   }
   return false;
@@ -378,6 +461,40 @@ bool chapterMatches(String stored, String filter) {
   final String b = normalizeChapterDigits(filter);
   if (b.isEmpty) return true;
   if (a == b) return true;
+  // গদ্য/পদ্য prefix: stored 'সাহিত্য (গদ্য): সুভা — লেখক'
+  // vs filter 'গদ্য: সুভা' / 'সুভা' / 'গদ্য সুভা' মিলবে,
+  // কিন্তু গদ্য আর পদ্য একে অন্যের সঙ্গে মিলবে না।
+  (String, String)? goddoPoddo(String x) {
+    final RegExpMatch? m = RegExp(
+            r'^(?:সাহিত্য\s*)?\(?\s*(গদ্য|পদ্য|সহপাঠ)\s*\)?\s*[:\-–—]?\s*(.+)$')
+        .firstMatch(x.trim());
+    if (m == null) return null;
+    String title = m.group(2)!.trim();
+    // লেখকের নাম অংশ (' — রবীন্দ্রনাথ ঠাকুর') title নয়।
+    title = title.split(RegExp(r'\s+[—–-]\s+')).first.trim();
+    return title.isEmpty ? null : (m.group(1)!, title);
+  }
+
+  final (String, String)? ga = goddoPoddo(a);
+  final (String, String)? gb = goddoPoddo(b);
+  if (ga != null || gb != null) {
+    final String titleA =
+        ga?.$2 ?? a.split(RegExp(r'\s+[—–-]\s+')).first.trim();
+    final String titleB =
+        gb?.$2 ?? b.split(RegExp(r'\s+[—–-]\s+')).first.trim();
+    final bool kindOk = ga == null || gb == null || ga.$1 == gb.$1;
+    if (kindOk &&
+        (titleA == titleB ||
+            titleA.startsWith('$titleB ') ||
+            titleA.startsWith('$titleB:') ||
+            titleB.startsWith('$titleA ') ||
+            titleB.startsWith('$titleA:'))) {
+      return true;
+    }
+    // দুই পাশেই গদ্য/পদ্য থাকলে kind/title না মিললে
+    // নিচের generic contains-এ ভুল match নয়।
+    if (ga != null && gb != null) return false;
+  }
   bool boundary(String longer, String shorter) {
     if (longer.length <= shorter.length || !longer.startsWith(shorter)) {
       return false;
@@ -392,6 +509,7 @@ bool chapterMatches(String stored, String filter) {
     }
     return true;
   }
+
   if (boundary(a, b) || boundary(b, a)) return true;
   // eg root access: plain topic ('পরিমিতি', 'পরিমিতি (ঘনবস্তু)')
   // vs full name ('অধ্যায় ১৬: পরিমিতি') দুই দিকেই মিলবে।
@@ -399,6 +517,7 @@ bool chapterMatches(String stored, String filter) {
     final int i = x.indexOf(':');
     return (i >= 0 ? x.substring(i + 1) : x).trim();
   }
+
   final String ta = topicOf(a), tb = topicOf(b);
   if (ta.isNotEmpty && tb.isNotEmpty) {
     // eh: topic-এর parenthetical অংশ আলাদা অধ্যায় চেনায় —
@@ -466,17 +585,36 @@ String normalizeSubChapter(Object? raw) {
   };
   bn.forEach((String k, String v) => t = t.replaceAll(k, v));
   final String low = t.toLowerCase();
-  if (low == kSubChapterGeneral || low == 'general' || t == 'সাধারণ') {
+  if (low == kSubChapterGeneral ||
+      low == 'general' ||
+      t == 'সাধারণ' ||
+      low == 'untagged' ||
+      t == '-') {
     return '';
+  }
+  // 'অধ্যায় 8 অনুশীলনী 1' / 'Chapter 8 Exercise 1' -> '8.1'।
+  final RegExpMatch? chapterEx = RegExp(
+          r'^(?:অধ্যায়|অধ্যায়|chapter|unit|পাঠ)\s*(\d+)\s*(?:অনুশীলনী|অনুশীলন|exercise|ex\.?)\s*(\d+)$',
+          caseSensitive: false)
+      .firstMatch(t);
+  if (chapterEx != null) {
+    return '${int.parse(chapterEx.group(1)!)}.${int.parse(chapterEx.group(2)!)}';
   }
   // 'অনুশীলনী 8.1' / 'Exercise 8B' জাতীয় prefix বাদ।
   t = t
       .replaceFirst(
-          RegExp(r'^(অনুশীলনী|অনুশীলন|exercise|ex\.?|unit)\s*[:\-]?\s*',
+          RegExp(
+              r'^(অনুশীলনী|অনুশীলন|exercise|ex\.?|unit|অধ্যায়|অধ্যায়|chapter|পাঠ)\s*[:\-]?\s*',
               caseSensitive: false),
           '')
       .trim();
-  final String compact = t.replaceAll(RegExp(r'\s+'), '');
+  // শেষে title থাকলে ('8.1 ত্রিকোণমিতি') সংখ্যা অংশটাই tag।
+  final RegExpMatch? leadingNum =
+      RegExp(r'^(\d+(?:[.\-/:\s]\d+){1,2})(?:\s+[:\-–—]?\s*\S.*)?$')
+          .firstMatch(t);
+  final String compact = (leadingNum?.group(1) ?? t)
+      .replaceAll(RegExp(r'[\s/:_]'), '.')
+      .replaceAll(RegExp(r'\.+'), '.');
   final RegExpMatch? dotted =
       RegExp(r'^(\d+)[.\-](\d+)(?:[.\-](\d+))?$').firstMatch(compact);
   if (dotted != null) {
@@ -491,6 +629,13 @@ String normalizeSubChapter(Object? raw) {
   if (letter != null) {
     final int n = letter.group(2)!.toUpperCase().codeUnitAt(0) - 64;
     if (n >= 1 && n <= 26) return '${int.parse(letter.group(1)!)}.$n';
+  }
+  // বাংলা অক্ষর রূপ: '8ক' -> '8.1', '8খ' -> '8.2'…
+  final RegExpMatch? bnLetter =
+      RegExp(r'^(\d+)([কখগঘঙচছজঝঞ])$').firstMatch(compact);
+  if (bnLetter != null) {
+    const String letters = 'কখগঘঙচছজঝঞ';
+    return '${int.parse(bnLetter.group(1)!)}.${letters.indexOf(bnLetter.group(2)!) + 1}';
   }
   if (RegExp(r'^\d+$').hasMatch(compact)) {
     return '${int.parse(compact)}';
@@ -524,6 +669,11 @@ String subChapterLabel(String value, {bool english = false}) {
 /// সংখ্যার উপ-অধ্যায় সংখ্যা ধরে সাজানো (8.2 < 8.10), নামের
 /// উপ-অধ্যায় সংখ্যার পরে বর্ণানুক্রমে।
 int compareSubChapters(String a, String b) {
+  a = normalizeSubChapter(a);
+  b = normalizeSubChapter(b);
+  if (a.isEmpty && b.isEmpty) return 0;
+  if (a.isEmpty) return -1; // সাধারণ সবার আগে।
+  if (b.isEmpty) return 1;
   List<int>? nums(String v) {
     final List<String> parts = v.split('.');
     final List<int> out = <int>[];
@@ -638,10 +788,13 @@ List<String> sortChapterNames(Iterable<String> names) {
 /// filter '' = সবাই, [kSubChapterGeneral] = শুধু untagged,
 /// নির্দিষ্ট মান = শুধু হুবহু ওই tag।
 bool subChapterMatches(String questionSubChapter, String filter) {
-  if (filter.isEmpty) return true;
+  if (filter.trim().isEmpty) return true;
   final String q = normalizeSubChapter(questionSubChapter);
-  if (filter == kSubChapterGeneral) return q.isEmpty;
-  return q == normalizeSubChapter(filter);
+  // 'সাধারণ'/'general' filter = শুধু untagged; নির্দিষ্ট
+  // মানের সব রূপ (8/1, ৮.১, Exercise 8.1) এক tag-এ মিলবে।
+  final String f = normalizeSubChapter(filter);
+  if (filter == kSubChapterGeneral || f.isEmpty) return q.isEmpty;
+  return q == f;
 }
 
 /// Stage 1 scope: Class 6–8 গণিত, SSC গণিত + উচ্চতর গণিত,
@@ -744,47 +897,95 @@ List<int> visibleClassNos(int wantClassNo) {
 /// রসায়ন ১ম পত্রের ভেতরে source filter-এ 'Admission প্রশ্ন'
 /// বাছলেই ওই প্রশ্ন পাওয়া যাবে। একই নিয়ম সব HSC বিষয়ে।
 List<String> admissionSubjectsForHsc(String hscSubject) {
-  String base = hscSubject.trim();
+  String base = canonicalSubject(hscSubject).trim();
+  // EV নাম এলে বাংলা base-এ ফিরিয়ে alias খোঁজা।
+  base = banglaSubjectForEnglishVersion(base) ?? base;
   for (final String suffix in const <String>[
     ' ১ম পত্র',
     ' ২য় পত্র',
     ' 1st Paper',
     ' 2nd Paper',
+    ' ১ম',
+    ' ২য়',
+    ' 1st',
+    ' 2nd',
   ]) {
-    if (base.endsWith(suffix)) {
+    if (base.toLowerCase().endsWith(suffix.toLowerCase())) {
       base = base.substring(0, base.length - suffix.length).trim();
       break;
     }
   }
   const Map<String, List<String>> alias = <String, List<String>>{
     'English': <String>['English', 'ইংরেজি'],
-    'তথ্য ও যোগাযোগ প্রযুক্তি': <String>['তথ্য ও যোগাযোগ প্রযুক্তি', 'ICT'],
-    'পৌরনীতি ও সুশাসন': <String>['পৌরনীতি ও সুশাসন', 'পৌরনীতি'],
+    'ইংরেজি': <String>['English', 'ইংরেজি'],
+    'বাংলা': <String>['বাংলা', 'Bangla'],
+    'তথ্য ও যোগাযোগ প্রযুক্তি': <String>[
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'ICT',
+      'Information and Communication Technology'
+    ],
+    'ICT': <String>[
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'ICT',
+      'Information and Communication Technology'
+    ],
+    'গণিত': <String>['গণিত', 'Mathematics', 'Math'],
+    'উচ্চতর গণিত': <String>[
+      'উচ্চতর গণিত',
+      'Higher Mathematics',
+      'Higher Math',
+      'গণিত'
+    ],
+    'পদার্থবিজ্ঞান': <String>['পদার্থবিজ্ঞান', 'Physics'],
+    'রসায়ন': <String>['রসায়ন', 'Chemistry'],
+    'জীববিজ্ঞান': <String>['জীববিজ্ঞান', 'Biology'],
+    'সাধারণ জ্ঞান': <String>['সাধারণ জ্ঞান', 'General Knowledge', 'GK'],
+    'পৌরনীতি ও সুশাসন': <String>[
+      'পৌরনীতি ও সুশাসন',
+      'পৌরনীতি',
+      'Civics and Good Governance'
+    ],
     'ব্যবসায় সংগঠন ও ব্যবস্থাপনা': <String>[
       'ব্যবসায় সংগঠন ও ব্যবস্থাপনা',
-      'ব্যবসায় সংগঠন'
+      'ব্যবসায় সংগঠন',
+      'Business Organization and Management'
     ],
     'ফিন্যান্স, ব্যাংকিং ও বিমা': <String>[
       'ফিন্যান্স, ব্যাংকিং ও বিমা',
-      'ফিন্যান্স'
+      'ফিন্যান্স',
+      'Finance, Banking and Insurance'
     ],
     'উৎপাদন ব্যবস্থাপনা ও বিপণন': <String>[
       'উৎপাদন ব্যবস্থাপনা ও বিপণন',
-      'বিপণন'
+      'বিপণন',
+      'Production Management and Marketing'
     ],
   };
-  return alias[base] ?? <String>[base];
+  final List<String> out = <String>[base, ...?alias[base]];
+  final String? ev = englishVersionName(base);
+  if (ev != null) out.add(ev);
+  return out.toSet().toList();
 }
 
 /// প্রশ্নের বিষয় [wantSubject]-এর ভেতরে দেখাবে কিনা।
-/// সাধারণত হুবহু মিল; শুধু Admission (13) প্রশ্ন HSC (11)
-/// বিষয়ের ভেতরে পত্র-ছাড়া নামেও মিলবে (উপরে দেখো)।
+/// সাধারণত হুবহু মিল (case/alias ভেদে নয়); শুধু Admission
+/// (13) প্রশ্ন HSC (11) বিষয়ের ভেতরে পত্র-ছাড়া/EV নামেও
+/// মিলবে (উপরে দেখো)।
 bool subjectMatchesInClass(int storedClassNo, String storedSubject,
     int wantClassNo, String wantSubject) {
-  if (storedSubject == wantSubject) return true;
+  final String stored = canonicalSubject(storedSubject).trim();
+  final String want = canonicalSubject(wantSubject).trim();
+  if (stored.toLowerCase() == want.toLowerCase()) return true;
+  // EV নাম আর বাংলা নাম একই বই।
+  final String? storedBn = banglaSubjectForEnglishVersion(stored);
+  final String? wantBn = banglaSubjectForEnglishVersion(want);
+  if ((storedBn ?? stored).toLowerCase() == (wantBn ?? want).toLowerCase()) {
+    return true;
+  }
   if (normalizeClassNo(storedClassNo) == 13 &&
       normalizeClassNo(wantClassNo) == 11) {
-    return admissionSubjectsForHsc(wantSubject).contains(storedSubject);
+    return admissionSubjectsForHsc(want)
+        .any((String a) => a.toLowerCase() == stored.toLowerCase());
   }
   return false;
 }
@@ -842,30 +1043,94 @@ const Map<String, String> _englishVersionBase = <String, String>{
   'সাধারণ জ্ঞান': 'General Knowledge',
 };
 
-/// বাংলা বিষয়ের English Version নাম; না থাকলে null।
-String? englishVersionName(String subject) {
-  String base = subject.trim();
-  String paper = '';
-  if (base.endsWith(' ১ম পত্র')) {
-    paper = ' 1st Paper';
-    base = base.substring(0, base.length - ' ১ম পত্র'.length).trim();
-  } else if (base.endsWith(' ২য় পত্র')) {
-    paper = ' 2nd Paper';
-    base = base.substring(0, base.length - ' ২য় পত্র'.length).trim();
+/// EV নামের বাড়তি alias (case ভেদে নয়): 'Higher Math',
+/// 'ICT', 'BGS' জাতীয় stored নামও EV বই হিসেবে চেনা যাবে।
+const Map<String, String> _englishVersionAlias = <String, String>{
+  'math': 'গণিত',
+  'maths': 'গণিত',
+  'mathematics': 'গণিত',
+  'higher math': 'উচ্চতর গণিত',
+  'higher mathematics': 'উচ্চতর গণিত',
+  'ict': 'তথ্য ও যোগাযোগ প্রযুক্তি',
+  'information & communication technology': 'তথ্য ও যোগাযোগ প্রযুক্তি',
+  'bgs': 'বাংলাদেশ ও বিশ্বপরিচয়',
+  'bangladesh and global studies': 'বাংলাদেশ ও বিশ্বপরিচয়',
+  'islamic studies': 'ইসলাম শিক্ষা',
+  'agriculture': 'কৃষি শিক্ষা',
+  'home science': 'গার্হস্থ্য বিজ্ঞান',
+  'gk': 'সাধারণ জ্ঞান',
+};
+
+/// নাম থেকে '(English Version)'/'EV' চিহ্ন আর পত্র অংশ আলাদা।
+(String, String, bool) _splitPaperAndVersion(String subject) {
+  String t = canonicalSubject(subject).trim();
+  bool markedEv = false;
+  final RegExp evMark = RegExp(
+      r'[\s\-–—]*\(?\s*(english version|english medium|ev)\s*\)?\s*$',
+      caseSensitive: false);
+  if (evMark.hasMatch(t) && t.toLowerCase() != 'english version') {
+    markedEv = true;
+    t = t.replaceAll(evMark, '').trim();
   }
-  final String? en = _englishVersionBase[base];
-  return en == null ? null : '$en$paper';
+  if (RegExp(r'^english version\s+', caseSensitive: false).hasMatch(t)) {
+    markedEv = true;
+    t = t
+        .replaceFirst(RegExp(r'^english version\s+', caseSensitive: false), '')
+        .trim();
+  }
+  String paper = '';
+  final List<(RegExp, String)> papers = <(RegExp, String)>[
+    (
+      RegExp(r'\s+(১ম পত্র|1st paper|first paper|paper 1|১ম|1st)$',
+          caseSensitive: false),
+      '1'
+    ),
+    (
+      RegExp(r'\s+(২য় পত্র|2nd paper|second paper|paper 2|২য়|2nd)$',
+          caseSensitive: false),
+      '2'
+    ),
+  ];
+  for (final (RegExp re, String no) in papers) {
+    if (re.hasMatch(t)) {
+      paper = no;
+      t = t.replaceAll(re, '').trim();
+      break;
+    }
+  }
+  return (t, paper, markedEv);
+}
+
+/// বাংলা বিষয়ের English Version নাম; না থাকলে null।
+/// পত্রের সব রূপ (১ম পত্র/১ম/1st) একই EV নামে যাবে।
+String? englishVersionName(String subject) {
+  final (String base, String paper, bool _) = _splitPaperAndVersion(subject);
+  final String? en =
+      _englishVersionBase[base] ?? _englishVersionBase[canonicalSubject(base)];
+  if (en == null) return null;
+  return paper.isEmpty ? en : '$en ${paper == '1' ? '1st' : '2nd'} Paper';
 }
 
 /// English Version নামের বাংলা বিষয়; English Version না হলে null।
+/// Case, alias ('Higher Math 1st Paper'), '(English Version)'
+/// চিহ্ন — সব রূপেই চেনা যাবে।
 String? banglaSubjectForEnglishVersion(String subject) {
-  final String t = subject.trim();
-  for (final MapEntry<String, String> e in _englishVersionBase.entries) {
-    if (t == e.value) return e.key;
-    if (t == '${e.value} 1st Paper') return '${e.key} ১ম পত্র';
-    if (t == '${e.value} 2nd Paper') return '${e.key} ২য় পত্র';
+  final (String base, String paper, bool markedEv) =
+      _splitPaperAndVersion(subject);
+  final String low = base.toLowerCase();
+  String? bn = _englishVersionAlias[low];
+  if (bn == null) {
+    for (final MapEntry<String, String> e in _englishVersionBase.entries) {
+      if (low == e.value.toLowerCase()) {
+        bn = e.key;
+        break;
+      }
+    }
   }
-  return null;
+  // বাংলা নামে EV চিহ্ন থাকলেও সেটা EV বই-ই।
+  bn ??= markedEv && _englishVersionBase.containsKey(base) ? base : null;
+  if (bn == null) return null;
+  return paper.isEmpty ? bn : '$bn ${paper == '1' ? '১ম' : '২য়'} পত্র';
 }
 
 bool isEnglishVersionSubject(String subject) =>
@@ -880,36 +1145,52 @@ bool isEnglishVersionSubject(String subject) =>
 /// - বাংলা নামের বই যার English Version নাম আছে (রসায়ন ১ম পত্র)
 ///   শুধু বাংলা Version-এ; English Version menu-তে তার English
 ///   নামটাই আসবে।
-/// - বাংলা/English পত্রের বই দুই version-এই একই বই, তাই দুই
-///   menu-তেই থাকবে (বাংলা ১ম/২য় পত্র, English 1st/2nd Paper)।
+/// - বাংলা/English/ICT পত্রের বই দুই version-এই একই বই, তাই
+///   দুই menu-তেই থাকবে।
+/// - অজানা বিষয় কোনো menu থেকেই হারাবে না (দুটোতেই থাকে) —
+///   আগে অজানা বাংলা বই EV menu-তে, অজানা English বই
+///   বাংলা menu-তে পুরোপুরি হারিয়ে যেত (count কম)।
 bool subjectInVersion(String subject, {required bool englishVersion}) {
   final String t = subject.trim();
   if (t.isEmpty) return false;
   // ee: কারিগরি বই বাংলা মাধ্যমেরই — English Version menu
   // on থাকলেও কারিগরি বই হারাবে না (সব জায়গায় access)।
   if (isKarigariSubject(t)) return true;
-  if (isEnglishVersionSubject(t)) return englishVersion;
-  final bool common = t == 'বাংলা' ||
+  final String low = t.toLowerCase();
+  final bool common = low == 'ict' ||
+      low.startsWith('ict ') ||
+      low == 'information and communication technology' ||
+      low.startsWith('information and communication technology ') ||
+      t == 'বাংলা' ||
       t.startsWith('বাংলা ') ||
       t == 'ইংরেজি' ||
       t.startsWith('ইংরেজি ') ||
-      t == 'English' ||
-      t.startsWith('English ') ||
-      t == 'ICT';
+      low == 'english' ||
+      low.startsWith('english ') ||
+      low == 'bangla' ||
+      low.startsWith('bangla ');
   if (common) return true;
+  if (isEnglishVersionSubject(t)) return englishVersion;
   if (englishVersionName(t) != null) return !englishVersion;
-  // বাংলা হরফের অজানা বিষয় বাংলা Version-এর; English হরফের
-  // অজানা বিষয় English Version-এর।
-  final bool banglaScript = RegExp(r'[\u0980-\u09FF]').hasMatch(t);
-  return banglaScript ? !englishVersion : englishVersion;
+  // অজানা বিষয়: দুই version-এই রাখা (হারানো নয়)।
+  return true;
 }
 
 /// এক version-এর বিষয় তালিকা। English Version-এ বাংলা বইয়ের
 /// English নামটাই আসবে (তালিকায় আগে থেকে না থাকলেও), যাতে
 /// কোনো বই হারিয়ে না যায়; বাংলা Version-এ English বই বাদ।
+/// একই বইয়ের দুই রূপ (ICT + Information and Communication
+/// Technology, Chemistry + রসায়ন) একবারই আসবে — duplicate
+/// tile/count নয়। অজানা বিষয় দুই version-এই থাকে।
 List<String> subjectsForVersion(List<String> subjects,
     {required bool englishVersion}) {
+  String identity(String sub) {
+    final String bn = banglaSubjectForEnglishVersion(sub) ?? sub;
+    return bn.trim().toLowerCase();
+  }
+
   final List<String> out = <String>[];
+  final Set<String> seen = <String>{};
   for (final String sub in subjects) {
     final String? candidate;
     if (!englishVersion) {
@@ -919,7 +1200,8 @@ List<String> subjectsForVersion(List<String> subjects,
     } else {
       candidate = englishVersionName(sub);
     }
-    if (candidate != null && !out.contains(candidate)) out.add(candidate);
+    if (candidate == null || candidate.trim().isEmpty) continue;
+    if (seen.add(identity(candidate))) out.add(candidate);
   }
   return out;
 }
@@ -937,11 +1219,27 @@ String? versionCounterpart(String subject, {required bool englishVersion}) {
 }
 
 /// প্রশ্নটা English Version কিনা (উপরের নিয়মে)।
+/// sourceLabel/division-এর case/alias রূপও ('english
+/// version', 'EV', 'English Medium') চেনা যাবে।
 bool questionIsEnglishVersion(
     String subject, String sourceLabel, String division) {
-  return isEnglishVersionSubject(subject) ||
-      sourceLabel.contains('English Version') ||
-      canonicalDivision(division) == 'English Version';
+  // ICT/বাংলা/English দুই version-এরই বই — নাম দেখে EV নয়,
+  // শুধু label/division চিহ্ন থাকলেই EV।
+  final String lowSub = subject.trim().toLowerCase();
+  final bool commonBook = lowSub == 'ict' ||
+      lowSub.startsWith('information and communication technology') ||
+      lowSub == 'english' ||
+      lowSub.startsWith('english ') ||
+      subject.trim().startsWith('বাংলা') ||
+      subject.trim().startsWith('ইংরেজি');
+  if (!commonBook && isEnglishVersionSubject(subject)) return true;
+  final String label = sourceLabel.toLowerCase();
+  if (label.contains('english version') ||
+      label.contains('english medium') ||
+      RegExp(r'(^|[^a-z])ev([^a-z]|$)').hasMatch(label)) {
+    return true;
+  }
+  return canonicalDivision(division) == 'English Version';
 }
 
 /// পুরনো duplicate built-in id (…-c10-… / …-c12-…) মূল SSC/HSC id-তে বদলায়,
@@ -971,10 +1269,20 @@ const List<String> boards = <String>[
 /// কিছু board-এর প্রশ্ন বাদ পড়ত/ board-ই আসত না (akter de)।
 /// সব রূপ এক canonical নামে মিলবে, filter-এ সব রূপ যাবে।
 const Map<String, List<String>> boardVariants = <String, List<String>>{
-  'ঢাকা': <String>['ঢাকা', 'ঢাকা বোর্ড', 'Dhaka', 'Dhaka Board', 'DB'],
+  'ঢাকা': <String>[
+    'ঢাকা',
+    'ঢাকা বোর্ড',
+    'ঢা.বো.',
+    'Dhaka',
+    'Dhaka Board',
+    'Dhaka Education Board',
+    'BISE Dhaka',
+    'DB'
+  ],
   'রাজশাহী': <String>[
     'রাজশাহী',
     'রাজশাহী বোর্ড',
+    'রা.বো.',
     'Rajshahi',
     'Rajshahi Board',
     'RB'
@@ -982,6 +1290,7 @@ const Map<String, List<String>> boardVariants = <String, List<String>>{
   'কুমিল্লা': <String>[
     'কুমিল্লা',
     'কুমিল্লা বোর্ড',
+    'কু.বো.',
     'Cumilla',
     'Comilla',
     'Cumilla Board',
@@ -991,6 +1300,7 @@ const Map<String, List<String>> boardVariants = <String, List<String>>{
   'যশোর': <String>[
     'যশোর',
     'যশোর বোর্ড',
+    'য.বো.',
     'Jashore',
     'Jessore',
     'Jashore Board',
@@ -1000,6 +1310,7 @@ const Map<String, List<String>> boardVariants = <String, List<String>>{
   'চট্টগ্রাম': <String>[
     'চট্টগ্রাম',
     'চট্টগ্রাম বোর্ড',
+    'চ.বো.',
     'Chattogram',
     'Chittagong',
     'Chattogram Board',
@@ -1009,16 +1320,25 @@ const Map<String, List<String>> boardVariants = <String, List<String>>{
   'বরিশাল': <String>[
     'বরিশাল',
     'বরিশাল বোর্ড',
+    'ব.বো.',
     'Barishal',
     'Barisal',
     'Barishal Board',
     'Barisal Board',
     'BB'
   ],
-  'সিলেট': <String>['সিলেট', 'সিলেট বোর্ড', 'Sylhet', 'Sylhet Board', 'SB'],
+  'সিলেট': <String>[
+    'সিলেট',
+    'সিলেট বোর্ড',
+    'সি.বো.',
+    'Sylhet',
+    'Sylhet Board',
+    'SB'
+  ],
   'দিনাজপুর': <String>[
     'দিনাজপুর',
     'দিনাজপুর বোর্ড',
+    'দি.বো.',
     'Dinajpur',
     'Dinajpur Board',
     'DinB'
@@ -1026,6 +1346,7 @@ const Map<String, List<String>> boardVariants = <String, List<String>>{
   'ময়মনসিংহ': <String>[
     'ময়মনসিংহ',
     'ময়মনসিংহ বোর্ড',
+    'ম.বো.',
     'Mymensingh',
     'Mymensingh Board',
     'MB'
@@ -1044,7 +1365,10 @@ const Map<String, List<String>> boardVariants = <String, List<String>>{
   'কারিগরি': <String>[
     'কারিগরি',
     'কারিগরি বোর্ড',
+    'কারিগরি শিক্ষা বোর্ড',
     'Technical',
+    'Vocational',
+    'Vocational Board',
     'Technical Board',
     'TB'
   ],
@@ -1058,12 +1382,9 @@ String _boardBase(String board) {
   for (int i = 0; i < 3; i++) {
     final String next = s
         .replaceFirst(
-            RegExp(
-                r'[\s\-–—,]*\(?((19|20)[0-9]{2}|[০-৯]{4})\)?\s*$'),
-            '')
+            RegExp(r'[\s\-–—,]*\(?((19|20)[0-9]{2}|[০-৯]{4})\)?\s*$'), '')
         .replaceFirst(
-            RegExp(r'\s+(board|বোর্ড|পরীক্ষা)\s*$', caseSensitive: false),
-            '')
+            RegExp(r'\s+(board|বোর্ড|পরীক্ষা)\s*$', caseSensitive: false), '')
         .trim()
         .replaceFirst(RegExp(r'[\s\-–—,]+$'), '');
     if (next == s || next.isEmpty) break;
@@ -1088,12 +1409,36 @@ bool boardMatches(Set<String> selected, String stored) =>
     stored.trim().isNotEmpty &&
     selected.map(canonicalBoard).contains(canonicalBoard(stored));
 
-List<String> expandBoards(Set<String> selected) => <String>{
-      for (final String b in selected) ...<String>[
-        if (b.trim().isNotEmpty) b.trim(),
-        ...(boardVariants[canonicalBoard(b)] ?? const <String>[]),
-      ],
-    }.toList();
+/// Server filter-এ board-এর সব stored রূপ: canonical,
+/// বাংলা/English বোর্ড-সহ রূপ, abbreviation-এর case রূপ —
+/// একটা রূপ বাদ গেলেই ওই board-এর প্রশ্ন count থেকে হারাত।
+List<String> expandBoards(Set<String> selected) {
+  final Set<String> out = <String>{};
+  for (final String b in selected) {
+    final String t = b.trim();
+    if (t.isEmpty) continue;
+    out.add(t);
+    final String canon = canonicalBoard(t);
+    out.add(canon);
+    final List<String>? variants = boardVariants[canon];
+    if (variants != null) {
+      out.addAll(variants);
+      for (final String v in variants) {
+        // English রূপের case variant-ও stored থাকতে পারে।
+        if (RegExp(r'^[A-Za-z. ]+$').hasMatch(v)) {
+          out.add(v.toLowerCase());
+          out.add(v.toUpperCase());
+        }
+      }
+    } else {
+      // অজানা board: বোর্ড-সহ দুই রূপই filter-এ যাবে।
+      out.add('$canon বোর্ড');
+      out.add('$canon Board');
+      out.add('${canon.toLowerCase()} board');
+    }
+  }
+  return out.toList();
+}
 
 /// সালের canonical রূপ (dz audit): database-এ সাল বাংলা
 /// ('২০২৫') ও English ('2025') দুই রূপেই আছে — exact
@@ -1103,16 +1448,22 @@ List<String> expandBoards(Set<String> selected) => <String>{
 /// 19xx/20xx না পেলে আসল লেখাটাই (সাল বানানো নয়)।
 String canonicalYear(String year) {
   final String y = year.trim().replaceAllMapped(
-      RegExp(r'[০-৯]'),
-      (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
-  final RegExpMatch? m = RegExp(r'(19|20)\d\d').firstMatch(y);
+      RegExp(r'[০-৯]'), (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
+  // শুধু standalone সাল: লম্বা সংখ্যার ভেতরের অংশ
+  // ('12025', '20255', id/ফোন নম্বর) সাল নয়।
+  final RegExpMatch? m =
+      RegExp(r'(?<![0-9])(19|20)\d\d(?![0-9])').firstMatch(y);
   return m?.group(0) ?? y;
 }
 
 /// Server filter-এ সালের সব রূপ (canonical + বাংলা digit)।
+/// সাল না হলে শুধু আসল লেখাটাই — ভুয়া সাল বানানো নয়।
 List<String> yearVariants(String year) {
   final String c = canonicalYear(year);
   if (c.isEmpty) return const <String>[];
+  if (!RegExp(r'^(19|20)\d\d$').hasMatch(c)) {
+    return <String>{year.trim()}.toList();
+  }
   const String bn = '০১২৩৪৫৬৭৮৯';
   final String bangla = c.split('').map((String ch) {
     final int? d = int.tryParse(ch);
@@ -1159,17 +1510,32 @@ const Map<String, String> sourceNames = <String, String>{
 /// (akter, ২০২৬-১২-২৫) — শুধু board + test-paper
 /// (school/college) + extra। Data server-এ থাকবে,
 /// app-এ filter। Class 1-5 unit textbook প্রশ্ন আগের মতোই।
+bool _isEnglishPaperName(String subject, {bool? first}) {
+  final String sub = canonicalSubject(subject).trim().toLowerCase();
+  final bool isFirst = sub == 'english 1st paper' ||
+      sub == 'english first paper' ||
+      sub == 'english paper 1' ||
+      sub == 'english 1st' ||
+      sub.contains('ইংরেজি ১ম') ||
+      sub.contains('english ১ম') ||
+      sub == 'ইংরেজি-১' ||
+      sub == 'english-1';
+  final bool isSecond = sub == 'english 2nd paper' ||
+      sub == 'english second paper' ||
+      sub == 'english paper 2' ||
+      sub == 'english 2nd' ||
+      sub.contains('ইংরেজি ২য়') ||
+      sub.contains('english ২য়') ||
+      sub == 'ইংরেজি-২' ||
+      sub == 'english-2';
+  if (first == true) return isFirst;
+  if (first == false) return isSecond;
+  return isFirst || isSecond;
+}
+
 bool isEnglishPaperSubject(int classNo, String subject) {
   if (normalizeClassNo(classNo) < 6) return false;
-  final String sub = canonicalSubject(subject).trim().toLowerCase();
-  return sub == 'english 1st paper' ||
-      sub == 'english first paper' ||
-      sub == 'english 2nd paper' ||
-      sub == 'english second paper' ||
-      sub.contains('ইংরেজি ১ম') ||
-      sub.contains('ইংরেজি ২য়') ||
-      sub.contains('english ১ম') ||
-      sub.contains('english ২য়');
+  return _isEnglishPaperName(subject);
 }
 
 const List<String> kEnglishPaperSources = <String>[
@@ -1179,8 +1545,13 @@ const List<String> kEnglishPaperSources = <String>[
   'extra',
 ];
 
-bool isTextbookInternalSource(String source) =>
-    source == 'textbook' || source == 'book' || source == 'general';
+/// Source policy সব জায়গায় canonical রূপে মিলবে —
+/// 'Text Book'/'text_book'/'বইয়ের প্রশ্ন' যেন textbook
+/// নিষেধাজ্ঞা ফাঁকি দিয়ে ঢুকতে না পারে।
+bool isTextbookInternalSource(String source) {
+  final String c = canonicalSource(source);
+  return c == 'textbook' || c == 'book' || c == 'general';
+}
 
 /// English 1st Paper শুধু SSC/HSC/Admission-এ (akter, ২০২৬-১২-২৫):
 /// এই তিন স্তরে textbook প্রশ্ন নিষেধ — dashboard-এ Textbook
@@ -1189,11 +1560,7 @@ bool isTextbookInternalSource(String source) =>
 bool isEnglishFirstPaperSubject(int classNo, String subject) {
   final int c = normalizeClassNo(classNo);
   if (c != 9 && c != 11 && c != 13) return false;
-  final String sub = canonicalSubject(subject).trim().toLowerCase();
-  return sub == 'english 1st paper' ||
-      sub == 'english first paper' ||
-      sub.contains('ইংরেজি ১ম') ||
-      sub.contains('english ১ম');
+  return _isEnglishPaperName(subject, first: true);
 }
 
 /// পরিচালনা dashboard-এ এই সারি দেখানো যাবে না:
@@ -1203,9 +1570,9 @@ bool isEnglishFirstPaperSubject(int classNo, String subject) {
 ///   (textbook/book/general) সারি নয়, database-এ থাকলেও নয়।
 bool dashboardSourceHidden(int classNo, String subject, String source) {
   final int c = normalizeClassNo(classNo);
-  if (c <= 8 && (source == 'school' || source == 'college')) return true;
-  if (isEnglishFirstPaperSubject(c, subject) &&
-      isTextbookInternalSource(source)) {
+  final String src = canonicalSource(source);
+  if (c <= 8 && (src == 'school' || src == 'college')) return true;
+  if (isEnglishFirstPaperSubject(c, subject) && isTextbookInternalSource(src)) {
     return true;
   }
   return false;
@@ -1214,12 +1581,18 @@ bool dashboardSourceHidden(int classNo, String subject, String source) {
 /// Source filter-এ option দেখাবে কিন্তু disabled (ধূসর, select
 /// করা যাবে না, default-এও selected নয়): ক্লাস ১-৮-এ
 /// School/College (akter, ২০২৬-১২-২৫)।
-bool sourceFilterDisabled(int classNo, String source) =>
-    normalizeClassNo(classNo) <= 8 &&
-    (source == 'school' || source == 'college');
+bool sourceFilterDisabled(int classNo, String source) {
+  final String src = canonicalSource(source);
+  return normalizeClassNo(classNo) <= 8 &&
+      (src == 'school' || src == 'college');
+}
 
 List<String> sourcesForSubject(int classNo, String subject) {
   classNo = normalizeClassNo(classNo);
+  // EV/alias নামেও একই source policy (Higher Math = উচ্চতর
+  // গণিত, ICT = তথ্য ও যোগাযোগ প্রযুক্তি)।
+  final String base =
+      banglaSubjectForEnglishVersion(subject) ?? canonicalSubject(subject);
   if (isEnglishPaperSubject(classNo, subject)) {
     // Class 6-8 pool textbook/general/school-এ থাকে —
     // board+extra only হলে সব slot 0 (bw live audit)।
@@ -1229,7 +1602,7 @@ List<String> sourcesForSubject(int classNo, String subject) {
     return kEnglishPaperSources;
   }
   if (classNo >= 11 &&
-      (subject == 'উচ্চতর গণিত ১ম পত্র' || subject == 'উচ্চতর গণিত ২য় পত্র')) {
+      (base == 'উচ্চতর গণিত ১ম পত্র' || base == 'উচ্চতর গণিত ২য় পত্র')) {
     return const <String>[
       'akkharpatra',
       'board',
@@ -1240,7 +1613,7 @@ List<String> sourcesForSubject(int classNo, String subject) {
       'general'
     ];
   }
-  if (classNo >= 11 && subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
+  if (classNo >= 11 && base == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
     return const <String>[
       'mahbub',
       'board',
@@ -1321,33 +1694,28 @@ class EnglishSection {
 
 bool _isEnglishSubjectName(String subject) {
   final String sub = canonicalSubject(subject).trim().toLowerCase();
+  // Word-boundary: 'English Version Chemistry'/'English
+  // Literature' English বিষয় নয়; শুধু English/ইংরেজি
+  // নিজে বা তার paper রূপ।
   return sub == 'english' ||
+      sub == 'english for today' ||
       sub == 'ইংরেজি' ||
-      sub.startsWith('english ') ||
-      sub.contains('ইংরেজি ১ম') ||
-      sub.contains('ইংরেজি ২য়');
+      _isEnglishPaperName(subject) ||
+      RegExp(r'^english (1st|2nd|first|second)( paper)?$').hasMatch(sub);
 }
 
 bool isEnglishFirstPaperName(int classNo, String subject) {
   if (!const <int>[6, 7, 8, 9, 11].contains(normalizeClassNo(classNo))) {
     return false;
   }
-  final String sub = canonicalSubject(subject).trim().toLowerCase();
-  return sub == 'english 1st paper' ||
-      sub == 'english first paper' ||
-      sub.contains('ইংরেজি ১ম') ||
-      sub.contains('english ১ম');
+  return _isEnglishPaperName(subject, first: true);
 }
 
 bool isEnglishSecondPaperName(int classNo, String subject) {
   if (!const <int>[6, 7, 8, 9, 11].contains(normalizeClassNo(classNo))) {
     return false;
   }
-  final String sub = canonicalSubject(subject).trim().toLowerCase();
-  return sub == 'english 2nd paper' ||
-      sub == 'english second paper' ||
-      sub.contains('ইংরেজি ২য়') ||
-      sub.contains('english ২য়');
+  return _isEnglishPaperName(subject, first: false);
 }
 
 /// Admission English (class 13, subject শুধু 'English'):
@@ -1883,10 +2251,10 @@ class EnglishPatternSlot {
 /// শুধু board name+year একদম ডানদিকে।
 bool hideHeaderMarksForChapter(String chapter, {String subject = ''}) {
   final String c = chapter.toLowerCase();
-  final String sub = subject.toLowerCase();
   // English সব প্রশ্নে per-question marks নয় (10BB2023 / 0.5x10=5
-  // জাতীয়) — marks শুধু section-এর ওপরে একবার।
-  if (sub.contains('english') || subject.contains('ইংরেজি')) return true;
+  // জাতীয়) — marks শুধু section-এর ওপরে একবার। শুধু আসল
+  // English বিষয়ে, 'English Version Chemistry'-তে নয়।
+  if (_isEnglishSubjectName(subject)) return true;
   return c.contains('matching') ||
       c.contains('rearrang') ||
       c.contains('re-arrang');
@@ -2131,23 +2499,34 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
     out.addAll(<EnglishPatternSlot>[
       slot('Q1', 'Seen Passage · MCQ', 7, 7,
           section: partA,
+          chapter: 'Seen Passage MCQ',
+          keywords: const <String>['seen passage mcq', 'seen mcq'],
           passageKind: 'seen',
           passageSection: 'Q1',
           marksExpression: '1×7=7',
           instruction: 'Choose the correct answer from the alternatives.'),
       slot('Q2', 'Seen Passage · Answering Questions', 10, 5,
           section: partA,
+          chapter: 'Seen Passage Answering Questions',
+          keywords: const <String>[
+            'seen passage answering',
+            'answering questions'
+          ],
           passageKind: 'seen',
           passageSection: 'Q2',
           marksExpression: '2×5=10',
           instruction: 'Answer the following questions from the passage.'),
       slot('Q3', 'Seen Passage · Gap Filling', 5, 1,
           section: partA,
+          chapter: 'Seen Passage Gap Filling',
+          keywords: const <String>['seen passage gap', 'gap filling'],
           passageKind: 'seen',
           passageSection: 'Q3',
           marksExpression: '1×5=5'),
       slot('Q4', 'Seen Passage · Vocabulary', 5, 5,
           section: partA,
+          chapter: 'Seen Passage Vocabulary',
+          keywords: const <String>['vocabulary', 'synonym', 'antonym'],
           passageKind: 'seen',
           passageSection: 'Q4',
           marksExpression: '1×5=5',
@@ -2164,11 +2543,14 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
               'Complete the table below with information from the passage.'),
       slot('Q6', 'Unseen Passage · True/False', 5, 5,
           section: partA,
+          chapter: 'Unseen Passage True/False',
+          keywords: const <String>['true/false', 'true false'],
           passageKind: 'unseen',
           passageSection: 'Q6',
           marksExpression: '1×5=5'),
       slot('Q7', 'Unseen Passage · Summary', 10, 1,
           section: partA,
+          chapter: 'Unseen Passage Summary',
           keywords: const <String>['summary'],
           passageKind: 'unseen',
           passageSection: 'Q7',
@@ -2227,12 +2609,19 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
     out.addAll(<EnglishPatternSlot>[
       slot('Q1', 'Seen Passage · MCQ', 5, 5,
           section: partA,
+          chapter: 'Seen Passage MCQ',
+          keywords: const <String>['seen passage mcq', 'seen mcq'],
           passageKind: 'seen',
           passageSection: 'Q1A',
           marksExpression: '1×5=5',
           instruction: 'A. Choose the correct answer from the alternatives.'),
       slot('Q1', 'Seen Passage · Answering Questions', 10, 5,
           section: partA,
+          chapter: 'Seen Passage Answering Questions',
+          keywords: const <String>[
+            'seen passage answering',
+            'answering questions'
+          ],
           passageKind: 'seen',
           passageSection: 'Q1B',
           marksExpression: '2×5=10',
@@ -2542,7 +2931,7 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
 /// Story-তে Paragraph, Paragraph-এ Story ইত্যাদি থাকবে না।
 /// শুধু স্পষ্ট stem-এ retag, অস্পষ্টে chapter হুবহু।
 // eb: pattern মেলানোর RegExp একবারই compile (static) —
- // আগে প্রতি প্রশ্নে প্রতি build-এ আবার compile হতো।
+// আগে প্রতি প্রশ্নে প্রতি build-এ আবার compile হতো।
 final RegExp _writingChapterRe = RegExp(
     r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report');
 final RegExp _storyStemRe = RegExp(
@@ -2553,8 +2942,7 @@ final RegExp _dialogueStemRe = RegExp(r'write a dialogue|dialogue between');
 final RegExp _letterStemRe = RegExp(
     r'write an application|write a (formal |complaint )?letter|application to the|letter to the');
 final RegExp _emailStemRe = RegExp(r'write an? e-?mail|send an? e-?mail');
-final RegExp _compositionStemRe =
-    RegExp(r'write a composition|composition on');
+final RegExp _compositionStemRe = RegExp(r'write a composition|composition on');
 final RegExp _graphStemRe = RegExp(r'graph|chart|diagram');
 final RegExp _graphVerbRe = RegExp(r'describ|interpret|analys');
 final RegExp _summaryStemRe =
@@ -2566,10 +2954,8 @@ final RegExp _narrationIndirectRe = RegExp(
 final RegExp _blankGapRe = RegExp(r'_{2,}|\(\s*[a-j]\s*\)\s*[—–-]');
 final RegExp _themePoemRe =
     RegExp(r'theme of (the|this) poem', caseSensitive: false);
-final RegExp _stdChapterRe =
-    RegExp(r'^(q\d+)\s*·\s*(.*?)(?:\s*\[[\d.]+\])?$');
+final RegExp _stdChapterRe = RegExp(r'^(q\d+)\s*·\s*(.*?)(?:\s*\[[\d.]+\])?$');
 final RegExp _nonAlnumSpaceRe = RegExp(r'[^a-z0-9]+');
-final RegExp _nonAlnumRe = RegExp(r'[^a-z0-9]');
 final RegExp _chapterQNumRe = RegExp(r'q\.?\s*(\d+)', caseSensitive: false);
 
 String englishWritingChapterForStem(String chapter, String stem) {
@@ -2578,8 +2964,7 @@ String englishWritingChapterForStem(String chapter, String stem) {
   // Flow Chart (HSC Q2) writing নয়: passage-এর ভেতরে
   // graph/describe শব্দ থাকলেই Q10 Graph হয়ে যেত।
   bool writingChapter() =>
-      !ch.contains('flow chart') &&
-      _writingChapterRe.hasMatch(ch);
+      !ch.contains('flow chart') && _writingChapterRe.hasMatch(ch);
   if (!writingChapter()) return chapter;
   String? want;
   // Story আগে (2026-12-27-ba): 'Complete the following
@@ -2612,9 +2997,9 @@ String englishWritingChapterForStem(String chapter, String stem) {
 }
 
 // eb: slot মেলানো LRU cache-এ (সর্বোচ্চ ৫১২) — Practice/
- // প্রশ্ন বানানো/PDF-তে একই প্রশ্ন বারবার মেলানো হতো
- // (regex + slot scan প্রতি build-এ)। Null ফলও cache হয়
- // (containsKey দিয়ে), নাহলে slot-হীন প্রশ্নই বারবার scan।
+// প্রশ্ন বানানো/PDF-তে একই প্রশ্ন বারবার মেলানো হতো
+// (regex + slot scan প্রতি build-এ)। Null ফলও cache হয়
+// (containsKey দিয়ে), নাহলে slot-হীন প্রশ্নই বারবার scan।
 final Map<String, EnglishPatternSlot?> _englishSlotCache =
     <String, EnglishPatternSlot?>{};
 
@@ -2651,19 +3036,15 @@ EnglishPatternSlot? _englishPatternSlotForUncached({
   // (akter, 2026-12-27-br: পুরনো pattern paper-এ নয়)।
   // eg audit: HOLD পুরো token হলেই — 'Holding…' জাতীয় আসল
   // chapter নাম hold ভেবে বাদ যাবে না।
-  if (RegExp(r'^hold(?=$|[^a-z])')
-      .hasMatch(chapter.trim().toLowerCase())) {
+  if (RegExp(r'^hold(?=$|[^a-z])').hasMatch(chapter.trim().toLowerCase())) {
     return null;
   }
   // Live data guard (2026-12-28-bv): পুরনো pattern item
   // SQL hide-এর আগেও standard slot পাবে না।
   // SSC Eng2 Q6/Q7 board 2026: 1×5, gap (a)-(e) — ৯/১০-gap
   // পুরনো item (আগের SQL শুধু (j) ধরত, ৯-gap পালাত)।
-  final int gapCount = _gapLetterRe
-      .allMatches(stem)
-      .map((m) => m.group(1))
-      .toSet()
-      .length;
+  final int gapCount =
+      _gapLetterRe.allMatches(stem).map((m) => m.group(1)).toSet().length;
   final String chLow = chapter.toLowerCase();
   if (normalizeClassNo(classNo) == 9 &&
       (chLow.contains('suffix') || chLow.contains('preposition')) &&
@@ -2672,10 +3053,19 @@ EnglishPatternSlot? _englishPatternSlotForUncached({
   }
   // HSC Eng2 Q1 Articles: 0.5×10 পুরো passage — এক বাক্য/
   // এক blank item slot পাবে না (HOLD, data audit বাকি)।
+  // Numbered blank রূপও ('(1) ___ (2) ___…', '1. ___')
+  // পুরো passage-ই — শুধু (a)-(j) গুনলে সেগুলো বাদ যেত।
+  final int numberedBlankCount = RegExp(
+          r'\(\s*(?:[1-9]|10)\s*\)\s*(?:_{2,}|—|–|-)|(?:^|\s)(?:[1-9]|10)\s*[.)]\s*_{2,}')
+      .allMatches(stem)
+      .length;
+  final int underscoreCount = RegExp(r'_{2,}').allMatches(stem).length;
   if (normalizeClassNo(classNo) == 11 &&
       chLow.contains('article') &&
       stem.isNotEmpty &&
-      gapCount < 5) {
+      gapCount < 5 &&
+      numberedBlankCount < 5 &&
+      underscoreCount < 5) {
     return null;
   }
   // HSC Eng2 Q7 Narration: প্রশ্নই indirect হলে ভুল data।
@@ -2703,12 +3093,32 @@ EnglishPatternSlot? _englishPatternSlotForUncached({
       gapCount < 10 &&
       !chLow.contains('question no 5')) return null;
   // HSC Q4 with-clues vs Q5 without-clues আলাদা (marks 5/10)।
-  if (normalizeClassNo(classNo) == 11 && chLow.contains('cloze')) {
-    final bool without = chLow.contains('without');
+  // Chapter-এ with/without কোনোটাই না থাকলে অনুমান নয় —
+  // stem-এ box/clues-এর স্পষ্ট চিহ্ন থাকলেই with, নাহলে
+  // ambiguous বলে null (ভুল marks-এর slot নয়)।
+  if (normalizeClassNo(classNo) == 11 &&
+      isEnglishFirstPaperName(classNo, subject) &&
+      (chLow.contains('cloze') ||
+          (chLow.contains('fill in the blank') &&
+              !chLow.contains('article') &&
+              !chLow.contains('preposition')))) {
+    final String stemLow = stem.toLowerCase();
+    final bool? without =
+        chLow.contains('without') || stemLow.contains('without clues')
+            ? true
+            : (chLow.contains('with clues') ||
+                    chLow.contains('with box') ||
+                    stemLow.contains('words from the box') ||
+                    stemLow.contains('words in the box') ||
+                    stemLow.contains('given in the box'))
+                ? false
+                : null;
+    if (without == null) return null;
     for (final EnglishPatternSlot s in slots) {
       if (s.chapter.toLowerCase().contains('cloze') &&
           s.chapter.toLowerCase().contains('without') == without) return s;
     }
+    return null;
   }
   // HSC Q11 Theme: chapter 'Poem/Appreciating/Theme' যাই হোক,
   // stem-এ theme নির্দেশ থাকলেই Q11 (numbered 12 নয়)।
@@ -2771,8 +3181,12 @@ EnglishPatternSlot? _englishPatternSlotForUncached({
       if (s.q.toLowerCase() == std.group(1)) return s;
     }
   }
-  String norm(String x) => x.toLowerCase().replaceAll(_nonAlnumRe, '');
-  final String chNorm = norm(chapter);
+  // Word-boundary মিল: 'tag' যেন 'stage'-এ, 'verb' যেন
+  // 'adverb'-এ, 'letter' যেন 'newsletter'-এ না মেলে —
+  // substring মিলে ভুল slot/count হতো।
+  String flat(String x) =>
+      ' ${x.toLowerCase().replaceAll(_nonAlnumSpaceRe, ' ').trim()} ';
+  final String chFlat = flat(chapter);
   EnglishPatternSlot? best;
   int bestLen = 0;
   for (final EnglishPatternSlot s in slots) {
@@ -2780,23 +3194,22 @@ EnglishPatternSlot? _englishPatternSlotForUncached({
       s.chapter,
       s.label,
       ...s.keywords,
-      // পুরোনো stored chapter নাম (data retag-এর আগের
-      // cache/DB row): 'Completing a Story (Part C)' →
-      // Completing Story slot, 'Appreciating Short
-      // Story/Poem (Part C)' → Theme of Poem slot।
-      if (norm(s.label).contains('completingstory')) 'completing a story',
-      if (norm(s.label).contains('theme')) 'appreciating',
+      if (s.label.toLowerCase().contains('completing story'))
+        'completing a story',
+      if (s.label.toLowerCase().contains('theme')) 'appreciating',
     ];
     for (final String name in names) {
-      final String n = norm(name);
+      final String n = flat(name).trim();
       if (n.length < 4) continue;
-      if (chNorm == n ||
-          chNorm.contains(n) ||
-          (n.length >= 8 && n.contains(chNorm) && chNorm.length >= 6)) {
-        if (n.length > bestLen) {
-          bestLen = n.length;
-          best = s;
-        }
+      final bool hit = chFlat.trim() == n ||
+          chFlat.contains(' $n ') ||
+          chFlat.contains(' $n') && chFlat.trim().endsWith(n) ||
+          (n.length >= 8 &&
+              ' $n '.contains(chFlat) &&
+              chFlat.trim().length >= 6);
+      if (hit && n.length > bestLen) {
+        bestLen = n.length;
+        best = s;
       }
     }
   }
@@ -2824,8 +3237,10 @@ final Map<String, String> _normalizeEnglishStemCache = <String, String>{};
 
 String normalizeEnglishStem(String stem,
     {required String subject, String chapter = '', int classNo = 0}) {
-  final String sub = subject.toLowerCase();
-  if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;
+  // Strict subject: শুধু আসল English/ইংরেজি বিষয়েই stem
+  // পরিষ্কার হবে — 'English Version Chemistry'-র stem-এ
+  // English নিয়ম চললে আসল লেখা কেটে যেত।
+  if (!_isEnglishSubjectName(subject)) return stem;
   final String key = '$classNo\u0000$subject\u0000$chapter\u0000$stem';
   final String? hit = _normalizeEnglishStemCache.remove(key);
   if (hit != null) {
@@ -2843,8 +3258,7 @@ String normalizeEnglishStem(String stem,
 
 String _normalizeEnglishStemUncached(String stem,
     {required String subject, String chapter = '', int classNo = 0}) {
-  final String sub = subject.toLowerCase();
-  if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;
+  if (!_isEnglishSubjectName(subject)) return stem;
   String s = stem.trim();
   s = s.replaceFirst(
       RegExp(r'^\s*(?:\[)?Special Model Test \d+[^\].\n]*[\].]\s*',
@@ -3981,40 +4395,58 @@ String resolveEnglishTopicChapter(
   // বাদ দিয়ে মেলানো হয়, যাতে Q.8 = Q8 = q 8 একই হয়।
   String norm(String x) =>
       x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0980-\u09ff]'), '');
+  // Word-boundary alias: 'verb' যেন 'adverb'-এ, 'letter'
+  // যেন 'newsletter'-এ, 'poem' যেন অন্য শব্দের ভেতরে না
+  // মেলে — substring মিলে ভুল chapter খুলত। Q.8/Q8/q 8
+  // একই ধরতে flat রূপে 'q 8' -> 'q8' করা হয়।
+  String flat(String x) => x
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9\u0980-\u09ff]+'), ' ')
+      .trim()
+      .replaceAllMapped(RegExp(r'\bq (\d+)\b'), (Match m) => 'q${m.group(1)}');
+  bool phraseHit(String chapterFlat, String phrase) {
+    final String ph = flat(phrase);
+    if (ph.length < 2) return false;
+    return ' $chapterFlat '.contains(' $ph ') ||
+        ' $chapterFlat '.contains(' ${ph}s ');
+  }
+
   final String wantNorm = norm(want);
   final List<String> aliases = <String>[
-    wantNorm,
-    ...topic.keywords.map(norm),
-    if (wantNorm.contains('matching')) ...<String>['matching'],
-    if (wantNorm.contains('rearrang')) ...<String>['rearrang'],
+    want,
+    ...topic.keywords,
+    if (wantNorm.contains('matching')) 'matching',
+    if (wantNorm.contains('rearrang')) ...<String>[
+      'rearranging',
+      're arranging',
+      'rearrange'
+    ],
     if ((wantNorm.contains('cloze') || wantNorm.contains('fillintheblanks')) &&
         wantNorm.contains('without')) ...<String>[
-      'clozewithout',
-      'gapfillingwithout',
-      'withoutclues'
+      'cloze without',
+      'gap filling without',
+      'without clues'
     ],
     if ((wantNorm.contains('cloze') || wantNorm.contains('fillintheblanks')) &&
         !wantNorm.contains('without')) ...<String>[
-      'clozewith',
-      'gapfillingwith',
-      'withclues'
+      'cloze with',
+      'gap filling with',
+      'with clues'
     ],
-    if (wantNorm.contains('poem')) ...<String>['poems'],
-    // শুধু SSC 'Stories' topic-ই Q9 alias পাবে —
-    // 'Completing Story' (HSC Q8) যেন Q9 E-mail-এ না যায়
-    // (আগে 'stor' মিললেই stories/q9 alias চলত)।
+    if (wantNorm.contains('poem')) ...<String>['poems', 'poem'],
     if (wantNorm == 'stories') ...<String>['stories', 'q9'],
-    if (wantNorm.contains('dialogue')) ...<String>['dialogue'],
-    if (wantNorm.contains('stories')) ...<String>['stories', 'storyquestions'],
+    if (wantNorm.contains('dialogue')) 'dialogue',
+    if (wantNorm.contains('stories')) ...<String>['stories', 'story questions'],
     if (wantNorm.contains('completing') &&
         wantNorm.contains('story')) ...<String>[
-      'completingastory',
-      'completingstory'
+      'completing a story',
+      'completing story'
     ],
-  ].where((String a) => a.length >= 2).toList();
+  ];
   String? aliasHit;
   for (final String ch in availableChapters) {
     final String chNorm = norm(ch);
+    final String chFlat = flat(ch);
     // Cloze with/without আলাদা রাখা: without-এর chapter
     // with-এর item-এ আসবে না, উল্টোটাও নয়।
     if (wantNorm.contains('cloze')) {
@@ -4024,13 +4456,10 @@ String resolveEnglishTopicChapter(
         continue;
       }
     }
-    if (aliases.any((String a) => chNorm.contains(a))) {
-      // Exact plural নাম ('Changing Sentences') singular
-      // decoy-র ('Changing Sentence') আগে (cd)।
+    if (aliases.any((String a) => phraseHit(chFlat, a))) {
       int score(String x) {
-        final String xn = norm(x);
-        if (xn == wantNorm) return 3;
-        if (xn.contains(wantNorm)) return 2;
+        if (flat(x) == flat(want)) return 3;
+        if (phraseHit(flat(x), want)) return 2;
         return 1;
       }
 
@@ -4057,8 +4486,10 @@ String resolveEnglishTopicChapter(
     final String low = ch.toLowerCase();
     int score = 0;
     for (final String kw in kws) {
-      if (low.contains(kw.trim().toLowerCase())) {
-        score += kw.trim().length;
+      final String k = kw.trim().toLowerCase();
+      // Word-boundary: keyword অন্য শব্দের ভেতরে মিললে নয়।
+      if (RegExp('(^|[^a-z])${RegExp.escape(k)}s?([^a-z]|\$)').hasMatch(low)) {
+        score += k.length;
       }
     }
     if (score > bestScore ||
@@ -4427,9 +4858,31 @@ const Map<String, List<String>> subjectChapters = <String, List<String>>{
 /// জানা অধ্যায়ের তালিকা; HSC-র তালিকা Admission-এও (আর উল্টোটা) মিলবে।
 List<String>? knownChapters(String subject, int classNo) {
   final int c = normalizeClassNo(classNo);
-  return subjectChapters['$subject|$c'] ??
-      (c == 13 ? subjectChapters['$subject|11'] : null) ??
-      (c == 11 ? subjectChapters['$subject|13'] : null);
+  List<String>? lookup(String sub, int cls) =>
+      subjectChapters['$sub|$cls'] ??
+      (cls == 13 ? subjectChapters['$sub|11'] : null) ??
+      (cls == 11 ? subjectChapters['$sub|13'] : null);
+  final String t = canonicalSubject(subject).trim();
+  final List<String>? direct = lookup(t, c);
+  if (direct != null) return direct;
+  // English Version নামে একই বইয়ের অধ্যায় (Chemistry 1st
+  // Paper নয়, রসায়ন-এর তালিকা থাকলে সেটা; ICT/Higher
+  // Mathematics-এর ক্ষেত্রে আসল তালিকা)।
+  final String? bn = banglaSubjectForEnglishVersion(t);
+  if (bn != null) {
+    final List<String>? ev = lookup(bn, c);
+    if (ev != null) return ev;
+  }
+  // কারিগরি -২ বিষয়: মূল বইয়ের অধ্যায় তালিকাই (গণিত-২ =
+  // গণিত, পদার্থবিজ্ঞান-২ = পদার্থবিজ্ঞান…) — আগে ফাঁকা
+  // এসে অধ্যায় filter-ই হারাত।
+  if (isKarigariSubject(t)) {
+    final String base = t.replaceAll(RegExp(r'[\s\-–—]*[২2]$'), '').trim();
+    final List<String>? kar = lookup(base, c) ?? lookup(base, 9);
+    if (kar != null) return kar;
+    if (base == 'বাংলা') return banglaChapters910;
+  }
+  return null;
 }
 
 List<String> chaptersFor(String subject, [int classNo = 0]) {

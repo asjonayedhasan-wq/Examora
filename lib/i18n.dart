@@ -67,9 +67,27 @@ const Map<String, String> _sourceEn = <String, String>{
 /// করা নামটাই দেখায় (dc: '2extra'/'oneExtra' → Extra)।
 String sourceLabelOf(String source) {
   final String cleaned = cleanSourceLabel(source);
-  final String key = cleaned.toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
-  if (isEn) return _sourceEn[key] ?? sourceNames[key] ?? cleaned;
+  // canonical রূপ ('Board Question'/'বোর্ড প্রশ্ন' → board)
+  // — আগে key মিলত না, English UI-তে বাংলা label আসত।
+  final String key = canonicalSource(cleaned);
+  if (isEn) {
+    // Fallback-এ sourceNames (বাংলা) নয় — key-টাই
+    // মানুষের পড়ার মতো করে ('test_paper' → 'Test Paper')।
+    return _sourceEn[key] ?? _humanizeKey(key);
+  }
   return sourceNames[key] ?? cleaned;
+}
+
+/// অজানা key-র পড়ার মতো রূপ: underscore/hyphen বাদ,
+/// প্রতি শব্দের প্রথম অক্ষর বড়।
+String _humanizeKey(String key) {
+  final String t = key.replaceAll(RegExp(r'[_-]+'), ' ').trim();
+  if (t.isEmpty) return key;
+  return t
+      .split(RegExp(r'\s+'))
+      .map((String w) =>
+          w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+      .join(' ');
 }
 
 const Map<String, String> _typeEn = <String, String>{
@@ -82,13 +100,22 @@ const Map<String, String> _typeEn = <String, String>{
 };
 
 const Map<String, String> _typeBn = <String, String>{
+  'mcq': 'MCQ',
+  'cq': 'সৃজনশীল',
+  'short': 'সংক্ষিপ্ত',
+  'textbook': 'টেক্সটবুক প্রশ্ন',
   'passage': 'অনুচ্ছেদ',
 };
 
 /// প্রশ্নের ধরনের দেখানোর নাম।
-String typeLabel(String type) => isEn
-    ? (_typeEn[type] ?? questionTypes[type] ?? type)
-    : (_typeBn[type] ?? questionTypes[type] ?? type);
+String typeLabel(String type) {
+  // canonical রূপ ('creative'/'SQ' → cq/short); English
+  // fallback-এ questionTypes (বাংলা) নয়।
+  final String key = canonicalQuestionType(type);
+  return isEn
+      ? (_typeEn[key] ?? _humanizeKey(key))
+      : (_typeBn[key] ?? questionTypes[key] ?? type);
+}
 
 const Map<String, String> _boardEn = <String, String>{
   'ঢাকা': 'Dhaka',
@@ -101,6 +128,11 @@ const Map<String, String> _boardEn = <String, String>{
   'দিনাজপুর': 'Dinajpur',
   'ময়মনসিংহ': 'Mymensingh',
   'আলিম': 'Alim',
+  'মাদরাসা': 'Madrasa',
+  'মাদ্রাসা': 'Madrasa',
+  'দাখিল': 'Dakhil',
+  'কারিগরি': 'Technical',
+  'ভোকেশনাল': 'Vocational',
 };
 
 /// বোর্ডের দেখানোর নাম (ভিতরের মান বাংলাতেই থাকে)।
@@ -189,7 +221,18 @@ String boardYearLabel(String board, String year) {
 
 String boardLabel(String board) {
   final String cleaned = cleanBoardName(board);
-  return isEn ? (_boardEn[cleaned] ?? cleaned) : cleaned;
+  if (!isEn) return cleaned;
+  // Suffix strip: 'ঢাকা বোর্ড'/'মাদরাসা শিক্ষা বোর্ড'/
+  // 'Dhaka Education Board' — suffix বাদ দিয়ে মূল নামের
+  // English রূপ, নাহলে পুরো বাংলা নামটাই English UI-তে
+  // থেকে যেত।
+  String base = cleaned
+      .replaceAll(RegExp(r'\s*(শিক্ষা\s*)?বোর্ড\s*$'), '')
+      .replaceAll(
+          RegExp(r'\s*(education\s+)?board\s*$', caseSensitive: false), '')
+      .trim();
+  if (base.isEmpty) base = cleaned;
+  return _boardEn[base] ?? _boardEn[cleaned] ?? base;
 }
 
 /// Board নাম সব জায়গায় short form-এ (akter, 2026-12-26):
@@ -240,6 +283,24 @@ String boardShortName(String board) {
   if (b.contains('university') || board.contains('বিশ্ববিদ্যালয়')) {
     return board;
   }
+  // মাদরাসা/কারিগরি আগে: 'ঢাকা মাদরাসা বোর্ড' শহরের নামে
+  // DB হয়ে যেত, 'কারিগরি বোর্ড, ঢাকা'-ও তাই।
+  if (b.contains('madrasah') ||
+      b.contains('madrasa') ||
+      b.contains('মাদরাসা') ||
+      b.contains('মাদ্রাসা') ||
+      b.contains('আলিম') ||
+      b.contains('alim') ||
+      b.contains('দাখিল') ||
+      b.contains('dakhil')) {
+    return 'MadB';
+  }
+  if (b.contains('technical') ||
+      b.contains('vocational') ||
+      b.contains('কারিগরি') ||
+      b.contains('ভোকেশনাল')) {
+    return 'TB';
+  }
   if (b.contains('dhaka') || b.contains('ঢাকা')) return 'DB';
   if (b.contains('chattogram') ||
       b.contains('chittagong') ||
@@ -261,14 +322,6 @@ String boardShortName(String board) {
   if (b.contains('sylhet') || b.contains('সিলেট')) return 'SB';
   if (b.contains('dinajpur') || b.contains('দিনাজপুর')) return 'DinB';
   if (b.contains('mymensingh') || b.contains('ময়মনসিংহ')) return 'MB';
-  if (b.contains('madrasah') ||
-      b.contains('madrasa') ||
-      b.contains('মাদরাসা') ||
-      b.contains('আলিম') ||
-      b.contains('alim')) {
-    return 'MadB';
-  }
-  if (b.contains('technical') || b.contains('কারিগরি')) return 'TB';
   final List<String> words = board
       .replaceAll(RegExp(r'board', caseSensitive: false), '')
       .replaceAll('বোর্ড', '')
@@ -434,6 +487,19 @@ const Map<String, String> _subjectEn = <String, String>{
   'সংস্কৃত': 'Sanskrit',
   'সংগীত': 'Music',
   'সঙ্গীত': 'Music',
+  // data.dart-র তালিকায় থাকা কিন্তু আগে এখানে না থাকা
+  // বিষয় — English UI-তে বাংলাই থেকে যেত।
+  'কর্ম ও জীবনমুখী শিক্ষা': 'Work & Life-Oriented Education',
+  'ভূগোল ও পরিবেশ': 'Geography & Environment',
+  'পৌরনীতি ও নাগরিকতা': 'Civics & Citizenship',
+  'কম্পিউটার অ্যাপ্লিকেশন': 'Computer Application',
+  'আত্মকর্মসংস্থান ও ব্যবসায় উদ্যোগ':
+      'Self-Employment & Business Entrepreneurship',
+  'জেনারেল ইলেকট্রনিক্স': 'General Electronics',
+  'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস': 'General Electrical Works',
+  'মানসিক দক্ষতা': 'Mental Ability',
+  'পরিবেশ পরিচিতি': 'Introduction to Environment',
+  'চারুকারু': 'Arts & Crafts',
 };
 
 /// বিষয়ের দেখানোর নাম; ভিতরের মান (database/filter) বদলায় না।
@@ -441,20 +507,47 @@ String subjectLabel(String subject) {
   if (!isEn) return subject;
   String s = subject.trim();
   String suffix = '';
+  // Paren strip: 'গণিত (সাধারণ)'/'বাংলা (১ম পত্র)' —
+  // বন্ধনীর অংশ আলাদা করে মূল নাম অনুবাদ হয়, নাহলে
+  // পুরো নামটাই বাংলায় থেকে যেত। বন্ধনীর ভেতরটা
+  // পরিচিত হলে অনুবাদ, নাহলে যেমন আছে তেমনই থাকে।
+  final RegExpMatch? paren = RegExp(r'^(.*?)\s*\(([^()]*)\)\s*$').firstMatch(s);
+  if (paren != null && paren.group(1)!.trim().isNotEmpty) {
+    final String inner = paren.group(2)!.trim();
+    const Map<String, String> innerEn = <String, String>{
+      '১ম পত্র': '1st Paper',
+      '২য় পত্র': '2nd Paper',
+      'সাধারণ': 'General',
+      'বিজ্ঞান': 'Science',
+      'মানবিক': 'Humanities',
+      'ব্যবসায় শিক্ষা': 'Business Studies',
+      'কারিগরি': 'Vocational',
+      'English Version': 'English Version',
+    };
+    suffix = ' (${innerEn[inner] ?? inner})';
+    s = paren.group(1)!.trim();
+  }
+  // কারিগরি '-২' রূপ ('বাংলা-২'): মূল নাম অনুবাদ + -2।
+  if (suffix.isEmpty && (s.endsWith('-২') || s.endsWith('-2'))) {
+    suffix = '-2';
+    s = s.substring(0, s.length - 2).trim();
+  }
   // eh: মেশানো রূপও ('পদার্থবিজ্ঞান 1st Paper') — আগে
   // suffix না মিলে পুরো বাংলা নাম English UI-তে থাকত।
-  for (final e in const {
-    ' ১ম পত্র': ' 1st Paper',
-    ' ২য় পত্র': ' 2nd Paper',
-    ' 1st Paper': ' 1st Paper',
-    ' 2nd Paper': ' 2nd Paper',
-    ' 1st paper': ' 1st Paper',
-    ' 2nd paper': ' 2nd Paper',
-    ' ১ম': ' 1st',
-    ' ২য়': ' 2nd',
-    ' 1st': ' 1st',
-    ' 2nd': ' 2nd'
-  }.entries) {
+  for (final e in (suffix.isNotEmpty
+      ? const <String, String>{}
+      : const <String, String>{
+          ' ১ম পত্র': ' 1st Paper',
+          ' ২য় পত্র': ' 2nd Paper',
+          ' 1st Paper': ' 1st Paper',
+          ' 2nd Paper': ' 2nd Paper',
+          ' 1st paper': ' 1st Paper',
+          ' 2nd paper': ' 2nd Paper',
+          ' ১ম': ' 1st',
+          ' ২য়': ' 2nd',
+          ' 1st': ' 1st',
+          ' 2nd': ' 2nd'
+        }).entries) {
     if (s.endsWith(e.key)) {
       suffix = e.value;
       s = s.substring(0, s.length - e.key.length).trim();
@@ -496,9 +589,18 @@ Widget fontSizeTopButton() {
                     size: 18,
                     color: kPrimary),
                 const SizedBox(width: 10),
-                Text(label,
-                    style: TextStyle(
-                        fontSize: 14 * v / 1.35, fontWeight: FontWeight.w700)),
+                // Global textScaler ইতিমধ্যে cur দিয়ে গুণ
+                // করে — preview-র মাপ v অনুযায়ী দেখাতে
+                // cur দিয়ে ভাগ, নাহলে দ্বিগুণ scale-এ
+                // menu-র লেখা কাটা/বিশাল হতো।
+                Flexible(
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 14 * v / 1.35 / cur.clamp(0.5, 2.0),
+                          fontWeight: FontWeight.w700)),
+                ),
               ]),
             ),
         ],

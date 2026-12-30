@@ -23,10 +23,20 @@ import 'web_update_stub.dart'
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SpeedMeter.instance.start();
-  ErrorWidget.builder = (FlutterErrorDetails details) => Material(
+  // Crash screen দুই ভাষাতেই: settings load হওয়ার আগেই
+  // crash হলে tr() default বাংলায় আটকে থাকত, English
+  // user বুঝত না।
+  ErrorWidget.builder = (FlutterErrorDetails details) => const Material(
         child: Center(
-            child: Text(tr('একটু সমস্যা হয়েছে, app আবার খোলো।',
-                'Something went wrong. Please reopen the app.'))),
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'একটু সমস্যা হয়েছে, app আবার খোলো।\n'
+              'Something went wrong. Please reopen the app.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
       );
   // আগে login করা থাকলে প্রথম frame-এই Home: cached login flag
   // screen আঁকার আগেই পড়া হয়, তাই long loading বা login
@@ -35,6 +45,9 @@ Future<void> main() async {
   // কোনো কারণে আটকালে timeout-এ screen তবু আসবে।
   // দুটো local পড়া পাশাপাশি — পরপর অপেক্ষায় startup
   // দ্বিগুণ দেরি হতো (perf audit, ২০২৬-১২-২৪)।
+  // Startup cap: local পড়া যাই আটকাক, প্রথম frame
+  // ৪ সেকেন্ডের বেশি আটকে থাকবে না (ভেতরের পড়া
+  // background-এ চলতে থাকে, শেষ হলে UI নিজে বদলায়)।
   await Future.wait<void>(<Future<void>>[
     () async {
       try {
@@ -69,7 +82,7 @@ Future<void> main() async {
             .timeout(const Duration(milliseconds: 1200));
       } catch (_) {}
     }(),
-  ]);
+  ]).timeout(const Duration(seconds: 4), onTimeout: () => <void>[]);
   if (kIsWeb) {
     // Browser pinch zoom বন্ধ, app-এর centre-anchored pinch
     // zoom চালু (WebZoomCentre) — zoom হবে, pan drift নয়।
@@ -166,6 +179,7 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _cancelUpdateTimer();
     Store.instance.removeListener(_onStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -180,7 +194,11 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
       unawaited(AuthController.instance.checkSession());
     }
     if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      // Background-এ periodic update check চলবে না —
+      // timer cancel; resumed-এ check আবার timer বসায়।
+      _cancelUpdateTimer();
       unawaited(Store.instance.flushRemoteCache());
     }
   }
@@ -419,6 +437,11 @@ class WebZoomCentreState extends State<WebZoomCentre> {
   Offset _startOffset = Offset.zero;
   Offset _startMidpoint = Offset.zero;
   Size _viewport = Size.zero;
+  // Double-tap reset-এর হিসাব (শুধু zoom করা অবস্থায়)।
+  DateTime? _lastTapAt;
+  Offset? _lastTapPos;
+  Offset? _downPos;
+  DateTime? _downAt;
 
   double get _distance {
     final List<Offset> v = _pts.values.toList();
@@ -440,6 +463,10 @@ class WebZoomCentreState extends State<WebZoomCentre> {
 
   void _down(PointerDownEvent e) {
     if (_pts.length >= 2) return;
+    if (_pts.isEmpty) {
+      _downPos = e.position;
+      _downAt = DateTime.now();
+    }
     _pts[e.pointer] = e.position;
     if (_pts.length == 2) {
       _startDistance = _distance;
@@ -484,6 +511,30 @@ class WebZoomCentreState extends State<WebZoomCentre> {
   }
 
   void _up(PointerEvent e) {
+    // Double-tap (zoom করা অবস্থায়): দুটো ছোট, কাছাকাছি
+    // tap হলে scale/offset হুবহু reset — pinch out করে
+    // 1-এ ফেরার ঝামেলা ছাড়াই full fit।
+    if (_pts.length == 1 &&
+        _pinchScale.value > 1.02 &&
+        _downPos != null &&
+        _downAt != null &&
+        (e.position - _downPos!).distance < 24 &&
+        DateTime.now().difference(_downAt!) <
+            const Duration(milliseconds: 300)) {
+      final DateTime now = DateTime.now();
+      if (_lastTapAt != null &&
+          _lastTapPos != null &&
+          now.difference(_lastTapAt!) < const Duration(milliseconds: 400) &&
+          (e.position - _lastTapPos!).distance < 48) {
+        _pinchScale.value = 1;
+        _pinchOffset.value = Offset.zero;
+        _lastTapAt = null;
+        _lastTapPos = null;
+      } else {
+        _lastTapAt = now;
+        _lastTapPos = e.position;
+      }
+    }
     _pts.remove(e.pointer);
     if (_pts.length < 2) {
       _pinching.value = false;
@@ -676,8 +727,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (_tabHistory.length > 30) _tabHistory.removeAt(0);
     }
     _lastHomeBackAt = null;
-    SpeedMeter.instance.mark(
-        const <String>['Home','Bookshelf','Board','Make','Saved','Settings'][i]);
+    SpeedMeter.instance.mark(const <String>[
+      'Home',
+      'Bookshelf',
+      'Board',
+      'Make',
+      'Saved',
+      'Settings'
+    ][i]);
     setState(() {
       _tab = i;
       _visitedTabs.add(i);
@@ -807,12 +864,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                  color: kAmber,
+                  color: kAmberFill,
                   borderRadius: BorderRadius.circular(10),
                 ),
+                // Amber পৃষ্ঠে সব theme-এই গাঢ় ink —
+                // dark-এ kPrimary2 (হালকা teal) amber-এর
+                // ওপরে প্রায় মিশে যেত।
                 child: Icon(
                   Icons.check,
-                  color: kPrimary2,
+                  color: kOnAmber,
                   size: 20,
                 ),
               ),
@@ -863,9 +923,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 // ঢেকে না ফেলে — tab ভেতরের দিকে, drawer-এর পাশে।
                 // ef: margin শুধু drawer খোলা থাকলেই — আগে স্থায়ী
                 // 300 ফাঁকায় 900px-এ content চেপে যেত।
-                margin:
-                    EdgeInsets.fromLTRB(
-                        _drawerOpen && _tab == 0 ? 300 : 12, 12, 0, 12),
+                margin: EdgeInsets.fromLTRB(
+                    _drawerOpen && _tab == 0 ? 300 : 12, 12, 0, 12),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
                 decoration: BoxDecoration(
@@ -887,9 +946,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Material(
-                          color: _tab == i
-                              ? const Color(0xFFF5A400)
-                              : Colors.transparent,
+                          color: _tab == i ? kAmberFill : Colors.transparent,
                           borderRadius: BorderRadius.circular(16),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(16),
@@ -901,9 +958,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                 children: <Widget>[
                                   Icon(icons[i],
                                       size: 22,
-                                      color: _tab == i
-                                          ? const Color(0xFF1F1A14)
-                                          : kPrimary),
+                                      color: _tab == i ? kOnAmber : kPrimary),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Text(labels[i],
@@ -912,9 +967,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                         style: TextStyle(
                                             fontSize: 15.5,
                                             fontWeight: FontWeight.w900,
-                                            color: _tab == i
-                                                ? const Color(0xFF1F1A14)
-                                                : kInk)),
+                                            color:
+                                                _tab == i ? kOnAmber : kInk)),
                                   ),
                                 ],
                               ),
@@ -981,7 +1035,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                           width: 56,
                                           height: 56,
                                           decoration: BoxDecoration(
-                                            color: const Color(0xFFF5A400),
+                                            color: kAmberFill,
                                             shape: BoxShape.circle,
                                             border: Border.all(
                                                 color: kSurface, width: 4),
@@ -992,22 +1046,32 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                                   offset: Offset(0, 4)),
                                             ],
                                           ),
-                                          child: const Icon(
-                                              Icons.edit_note_rounded,
-                                              color: Color(0xFF1F1A14),
-                                              size: 28),
+                                          child: Icon(Icons.edit_note_rounded,
+                                              color: kOnAmber, size: 28),
                                         ),
                                       ),
                                       Transform.translate(
                                         offset: const Offset(0, -12),
-                                        child: Text(labels[i],
-                                            maxLines: 1,
-                                            style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w900,
-                                                color: _tab == i
-                                                    ? kPrimary
-                                                    : kMuted)),
+                                        // বড় font-এ label কাটা/
+                                        // overflow নয়: FittedBox
+                                        // ছোট করে, তবু না ধরলে
+                                        // ellipsis।
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 2),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(labels[i],
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: _tab == i
+                                                        ? kPrimary
+                                                        : kMuted)),
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   )
@@ -1018,17 +1082,24 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                           size: 24,
                                           color: _tab == i ? kPrimary : kMuted),
                                       const SizedBox(height: 3),
-                                      Text(labels[i],
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: _tab == i
-                                                  ? FontWeight.w900
-                                                  : FontWeight.w600,
-                                              color: _tab == i
-                                                  ? kPrimary
-                                                  : kMuted)),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 2),
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(labels[i],
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: _tab == i
+                                                      ? FontWeight.w900
+                                                      : FontWeight.w600,
+                                                  color: _tab == i
+                                                      ? kPrimary
+                                                      : kMuted)),
+                                        ),
+                                      ),
                                     ],
                                   ),
                           ),
@@ -1087,8 +1158,11 @@ Future<void> _watchUpdateDownloadEnd() async {
           .invokeMapMethod<String, Object?>('updateProgress');
       if (r == null) break;
       final String st = '${r['state']}';
-      if (st == 'done' || st == 'error' || st == 'installing' ||
-          st == 'idle' || st == 'cancelled') {
+      if (st == 'done' ||
+          st == 'error' ||
+          st == 'installing' ||
+          st == 'idle' ||
+          st == 'cancelled') {
         break;
       }
     } catch (_) {
@@ -1097,9 +1171,17 @@ Future<void> _watchUpdateDownloadEnd() async {
   }
   _updateDownloadRunning = false;
 }
+
 bool _updateChecking = false;
 DateTime _lastUpdateCheck = DateTime.fromMillisecondsSinceEpoch(0);
 Timer? _updateTimer;
+
+/// Periodic update timer বন্ধ (app background/dispose)।
+/// Resumed-এ checkExameliaUpdate আবার timer বসায়।
+void _cancelUpdateTimer() {
+  _updateTimer?.cancel();
+  _updateTimer = null;
+}
 
 Future<void> checkExameliaUpdate() async {
   await _checkUpdateOnce();
@@ -1307,8 +1389,8 @@ void _showUpdateRequiredDialog(
                 final SharedPreferences prefs =
                     await SharedPreferences.getInstance();
                 await prefs.setInt('upd_snooze_build', build);
-                await prefs.setInt('upd_snooze_at',
-                    DateTime.now().millisecondsSinceEpoch);
+                await prefs.setInt(
+                    'upd_snooze_at', DateTime.now().millisecondsSinceEpoch);
               } catch (_) {}
               if (c.mounted) Navigator.of(c).pop();
             },
@@ -1377,8 +1459,7 @@ Future<void> _downloadUpdate(
   // চিরকাল চলত, dialog বন্ধের কোনো পথ ছিল না (native
   // download আটকে গেলে app-ই আটকে থাকত)।
   bool cancelled = false;
-  final DateTime deadline =
-      DateTime.now().add(const Duration(minutes: 3));
+  final DateTime deadline = DateTime.now().add(const Duration(minutes: 3));
   StateSetter? setDlg;
   unawaited(showDialog<void>(
     context: ctx,
@@ -1394,7 +1475,7 @@ Future<void> _downloadUpdate(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 LinearProgressIndicator(
-                value: pct < 0 ? null : (pct / 100).clamp(0.0, 1.0)),
+                    value: pct < 0 ? null : (pct / 100).clamp(0.0, 1.0)),
                 const SizedBox(height: 12),
                 Text(
                   failed.isNotEmpty
