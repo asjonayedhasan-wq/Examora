@@ -576,8 +576,7 @@ class PeriodicTableCard extends StatelessWidget {
           decoration: BoxDecoration(
             // cz: alpha gradient-এর বদলে solid tint — scroll-এ
             // পেছনের dot layer-এর সাথে blend লাগে না।
-            color: modeColor(
-                const Color(0xFFF3EAD2), const Color(0xFF14302B)),
+            color: modeColor(const Color(0xFFF3EAD2), const Color(0xFF14302B)),
             borderRadius: BorderRadius.circular(22),
             border: Border.all(color: kBorder),
           ),
@@ -655,6 +654,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     _centreAnimDisposed[anim] = true;
     anim.dispose();
   }
+
   String? _cat;
   // null = পুরো সারণী screen-এ fit (সব মৌল একসঙ্গে দেখা
   // যায়); zoom বাটনে manual আকার (akter, ২০২৬-১২-২৪)।
@@ -690,13 +690,45 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   }
 
   Future<void> _loadOverrides() async {
-    final Map<int, Map<String, dynamic>> loaded =
-        await AuthController.instance.loadPeriodicOverrides();
-    if (mounted && loaded.isNotEmpty) {
+    // eh: load fail হলে unhandled async error নয় —
+    // built-in সারণীই থাকবে, app চলবে।
+    try {
+      final Map<int, Map<String, dynamic>> loaded =
+          await AuthController.instance.loadPeriodicOverrides();
+      if (!mounted || loaded.isEmpty) return;
+      // eh override collision: দুটো মৌল একই group/period-এ
+      // গেলে byPos-এ একটা হারাত — সংঘর্ষের override-এর
+      // group/period বাদ, মৌল নিজের জায়গাতেই থাকবে।
+      final Map<String, int> occupied = <String, int>{};
+      final Map<int, Map<String, dynamic>> clean =
+          <int, Map<String, dynamic>>{};
+      for (final _El raw in _elements) {
+        final Map<String, dynamic>? o = loaded[raw.z];
+        final int row = raw.cat == 'lanthanide'
+            ? 9
+            : raw.cat == 'actinide'
+                ? 10
+                : ((o?['period'] as num?)?.toInt() ?? raw.period);
+        final int group = (o?['group'] as num?)?.toInt() ?? raw.group;
+        final String pos = '$row-$group';
+        if (o != null && occupied.containsKey(pos)) {
+          clean[raw.z] = <String, dynamic>{...o}
+            ..remove('group')
+            ..remove('period');
+          occupied[
+                  '${raw.cat == 'lanthanide' ? 9 : raw.cat == 'actinide' ? 10 : raw.period}-${raw.group}'] =
+              raw.z;
+        } else {
+          if (o != null) clean[raw.z] = o;
+          occupied[pos] = raw.z;
+        }
+      }
       setState(() {
-        _overrides = loaded;
+        _overrides = clean;
         _effCache = null;
       });
+    } catch (_) {
+      // Built-in data-ই যথেষ্ট; override পরে আবার আসবে।
     }
   }
 
@@ -739,7 +771,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                    labelText: tr('পারমাণবিক ভর (decimal)', 'Atomic mass (decimal)')),
+                    labelText:
+                        tr('পারমাণবিক ভর (decimal)', 'Atomic mass (decimal)')),
               ),
               TextField(
                 controller: enCtl,
@@ -797,10 +830,40 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
         period < 1 ||
         period > 7) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr(
-              'গ্রুপ ১–১৮ আর পর্যায় ১–৭-এর মধ্যে লেখো',
+          content: Text(tr('গ্রুপ ১–১৮ আর পর্যায় ১–৭-এর মধ্যে লেখো',
               'Group must be 1-18 and period 1-7'))));
       return;
+    }
+    // eh: ফাঁকা নাম সেভ নয় (আগে ফাঁকা সেভ হয়ে পুরনো
+    // নামই দেখাত, বিভ্রান্তি)।
+    if (enCtl.text.trim().isEmpty || bnCtl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('English ও বাংলা নাম দুটোই লেখো',
+              'Enter both the English and Bangla names'))));
+      return;
+    }
+    // eh override collision: অন্য মৌলের জায়গায় বসালে
+    // সেটা সারণী থেকে হারাত — সেভের আগেই আটকাও।
+    final int targetRow = e.cat == 'lanthanide'
+        ? 9
+        : e.cat == 'actinide'
+            ? 10
+            : period;
+    for (final _El otherRaw in _elements) {
+      if (otherRaw.z == e.z) continue;
+      final _El other = _eff(otherRaw);
+      final int otherRow = otherRaw.cat == 'lanthanide'
+          ? 9
+          : otherRaw.cat == 'actinide'
+              ? 10
+              : other.period;
+      if (otherRow == targetRow && other.group == group) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'ওই জায়গায় ${other.sym} আছে — অন্য group/period দাও',
+                '${other.sym} is already there — choose another group/period'))));
+        return;
+      }
     }
     final Map<String, dynamic> fields = <String, dynamic>{
       'mass': mass,
@@ -964,10 +1027,15 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   bool _match(_El e, String q) {
     if (_cat != null && e.cat != _cat) return false;
     if (q.isEmpty) return true;
-    return e.sym.toLowerCase() == q ||
-        e.en.toLowerCase().contains(q) ||
+    // eh: বাংলা সংখ্যায় খোঁজা (২৬) — আগে মিলত না।
+    String asciiDigits(String t) => t.replaceAllMapped(
+        RegExp(r'[০-৯]'), (Match m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}');
+    final String qq = asciiDigits(q);
+    return e.sym.toLowerCase() == qq ||
+        e.en.toLowerCase().contains(qq) ||
         e.bn.contains(_q) ||
-        '${e.z}' == q;
+        asciiDigits(e.bn).contains(qq) ||
+        '${e.z}' == qq;
   }
 
   /// মৌলের বিস্তারিত (item 7): bottom sheet নয়, মাঝখানে
@@ -1092,7 +1160,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                       const SizedBox(height: 8),
                       _row(
                           tr('পারমাণবিক সংখ্যা', 'Atomic number'), numStr(e.z)),
-                      _row(tr('পারমাণবিক ভর', 'Atomic mass'), _massLabel(e.mass)),
+                      _row(tr('পারমাণবিক ভর', 'Atomic mass'),
+                          _massLabel(e.mass)),
                       // ef: f-block-এ display column-কে group
                       // বলে দেখানো নয়।
                       if (!e.isFBlock)
@@ -1420,8 +1489,19 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               tooltip: tr('ছোট করো', 'Zoom out'),
               icon: const Icon(Icons.remove_circle_outline),
               onPressed: () => setState(() {
+                    // eh zoom-out to fit: আগে fit-এ পৌঁছালে
+                    // manual null হয়ে আবার 1.3×fit বড় হতো,
+                    // পুরো সারণী fit-এ ফেরাই যেত না। এখন
+                    // fitCell-এই থামে আর pan/zoom reset।
                     final double next = _cell - 8;
-                    _cellManual = next <= fitCell ? null : next;
+                    if (next <= fitCell) {
+                      _cellManual = fitCell;
+                      _viewCtl.value = Matrix4.identity();
+                      if (_webHScroll.hasClients) _webHScroll.jumpTo(0);
+                      if (_webVScroll.hasClients) _webVScroll.jumpTo(0);
+                    } else {
+                      _cellManual = next;
+                    }
                   })),
           IconButton(
               tooltip: tr('বড় করো', 'Zoom in'),

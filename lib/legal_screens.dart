@@ -3,7 +3,9 @@
 // web/privacy.html আর web/terms.html-এও আছে — এক জায়গায় বদলালে
 // অন্য জায়গাতেও বদলাতে হবে।
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'auth_service.dart';
 import 'i18n.dart';
@@ -17,6 +19,70 @@ class _Section {
   final String bodyEn;
 }
 
+/// eh: policy লেখার ভেতরের link/email tappable — tap-এ
+/// copy হয় (app-এ বাইরের browser খোলার package নেই,
+/// তাই copy + বার্তা, ভুয়া 'খুলবে' দাবি নয়)।
+class _LegalBody extends StatefulWidget {
+  const _LegalBody(this.text);
+  final String text;
+  @override
+  State<_LegalBody> createState() => _LegalBodyState();
+}
+
+class _LegalBodyState extends State<_LegalBody> {
+  final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+
+  @override
+  void dispose() {
+    for (final TapGestureRecognizer r in _recognizers) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    for (final TapGestureRecognizer r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+    final TextStyle style = TextStyle(fontSize: 14, height: 1.55, color: kInk);
+    final RegExp linkRe = RegExp(
+        r'(https?://[^\s]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})');
+    final List<InlineSpan> spans = <InlineSpan>[];
+    int last = 0;
+    for (final RegExpMatch m in linkRe.allMatches(widget.text)) {
+      if (m.start > last) {
+        spans.add(TextSpan(text: widget.text.substring(last, m.start)));
+      }
+      final String link = m.group(0)!;
+      final TapGestureRecognizer recognizer = TapGestureRecognizer()
+        ..onTap = () async {
+          await Clipboard.setData(ClipboardData(text: link));
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(tr('Copy হয়েছে: $link', 'Copied: $link'))));
+          }
+        };
+      _recognizers.add(recognizer);
+      spans.add(TextSpan(
+        text: link,
+        recognizer: recognizer,
+        style: TextStyle(
+          color: kPrimary,
+          decoration: TextDecoration.underline,
+          decorationColor: kPrimary,
+        ),
+      ));
+      last = m.end;
+    }
+    if (last < widget.text.length) {
+      spans.add(TextSpan(text: widget.text.substring(last)));
+    }
+    return RichText(text: TextSpan(style: style, children: spans));
+  }
+}
+
 class _LegalScreen extends StatelessWidget {
   const _LegalScreen({required this.title, required this.sections});
   final String title;
@@ -25,7 +91,8 @@ class _LegalScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title), actions: <Widget>[fontSizeTopButton()]),
+      appBar:
+          AppBar(title: Text(title), actions: <Widget>[fontSizeTopButton()]),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -33,8 +100,8 @@ class _LegalScreen extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             children: <Widget>[
               Text(
-                tr('শেষ হালনাগাদ: ১৮ ডিসেম্বর ২০২৬',
-                    'Last updated: 18 December 2026'),
+                tr('শেষ হালনাগাদ: ৩০ ডিসেম্বর ২০২৬',
+                    'Last updated: 30 December 2026'),
                 style: TextStyle(color: kMuted, fontSize: 12.5),
               ),
               const SizedBox(height: 8),
@@ -47,10 +114,7 @@ class _LegalScreen extends StatelessWidget {
                         fontSize: 16, fontWeight: FontWeight.w800, color: kInk),
                   ),
                 ),
-                Text(
-                  tr(s.bodyBn, s.bodyEn),
-                  style: TextStyle(fontSize: 14, height: 1.55, color: kInk),
-                ),
+                _LegalBody(tr(s.bodyBn, s.bodyEn)),
               ],
               const SizedBox(height: 24),
             ],
@@ -179,6 +243,25 @@ const List<_Section> _privacySections = <_Section>[
         'If you have any problem, contact: rajonayed@gmail.com',
   ),
   _Section(
+    'Live Exam, Customize আর notification',
+    'Live Exam, Customize and notifications',
+    'Live Exam-এ শিক্ষক code দিয়ে পরীক্ষা চালালে তোমার নাম/username '
+        'আর জমা দেওয়া উত্তর ওই শিক্ষক দেখতে পাবেন, আর ফলাফল তোমার '
+        'অ্যাকাউন্টে থাকতে পারে। Customize-এ তুমি নিজের ক্লাস/বিভাগ '
+        'বেছে নিলে সেই বাছাই অ্যাপে সেভ থাকে, যাতে শুধু তোমার '
+        'বিষয়গুলো দেখায়; Settings থেকে যেকোনো সময় বদলানো বা বন্ধ '
+        'করা যায়। Notification অ্যাপের ভেতরেই আসে (যেমন Live Exam '
+        'বা নতুন প্রশ্নের খবর) — বিজ্ঞাপনের notification পাঠানো হয় না।',
+    'In a Live Exam, when a teacher runs an exam with a code, that '
+        'teacher can see your name/username and the answers you '
+        'submit, and your result may stay on your account. If you '
+        'use Customize to pick your class/group, that choice is '
+        'saved in the app so only your subjects are shown; you can '
+        'change or turn it off any time in Settings. Notifications '
+        'appear inside the app (for example Live Exam or new '
+        'question news) — we do not send advertising notifications.',
+  ),
+  _Section(
     'শিশুদের ব্যবহার',
     'Use by children',
     'Examelia মূলত শিক্ষক ও বড় শিক্ষার্থীদের জন্য। কম বয়সী '
@@ -244,6 +327,20 @@ const List<_Section> _termsSections = <_Section>[
         'study and teaching. You may not sell the app\'s questions '
         'commercially or copy the whole question bank into another app '
         'or website.',
+  ),
+  _Section(
+    'Live Exam ও Customize',
+    'Live Exam and Customize',
+    'Live Exam-এ নিজের উত্তর নিজেই দেবে — অন্যের উত্তর copy করা বা '
+        'code অন্যের সঙ্গে ভাগ করে পরীক্ষায় গোলমাল করা যাবে না; '
+        'শিক্ষক চাইলে তোমার জমা দেওয়া উত্তর দেখতে পারবেন। '
+        'Customize শুধু তোমার দেখার বিষয় বাছাই করে, প্রশ্নের '
+        'বিষয়বস্তু বদলায় না।',
+    'In a Live Exam, submit your own answers — do not copy '
+        'someone else\'s answers or share the code to disrupt an '
+        'exam; the teacher can see the answers you submit. '
+        'Customize only chooses which subjects you see; it does '
+        'not change the questions themselves.',
   ),
   _Section(
     'নিষিদ্ধ ব্যবহার',
@@ -460,7 +557,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     final AuthController auth = AuthController.instance;
     final bool hasPassword = auth.hasPasswordIdentity;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Delete account', 'Delete account')), actions: <Widget>[fontSizeTopButton()]),
+      appBar: AppBar(
+          title: Text(tr('Delete account', 'Delete account')),
+          actions: <Widget>[fontSizeTopButton()]),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
@@ -503,10 +602,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                 obscureText: hasPassword,
                 decoration: InputDecoration(
                   labelText: hasPassword
-                      ? tr('তোমার Examelia Password',
-                          'Your Examelia password')
-                      : tr('নিশ্চিত করতে DELETE লেখো',
-                          'Type DELETE to confirm'),
+                      ? tr('তোমার Examelia Password', 'Your Examelia password')
+                      : tr(
+                          'নিশ্চিত করতে DELETE লেখো', 'Type DELETE to confirm'),
                   prefixIcon: const Icon(Icons.lock_outline),
                   helperText: hasPassword
                       ? tr(

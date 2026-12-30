@@ -12,6 +12,9 @@ Future<String?> readPackFile(String name) async => null;
 
 Future<bool> deletePackFile(String name) async => false;
 
+/// Web-এ pack file নেই: missing-ই (false), unreadable নয়।
+Future<bool?> packFileExists(String name) async => false;
+
 Future<List<String>> listPackFileNames() async => <String>[];
 
 Future<(bool, String)> appendPackFile(String name, String contents) async =>

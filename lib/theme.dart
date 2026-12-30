@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-eh';
+const String kBuildMarker = 'build 2026.12.30-ei';
 
 class AppPalette {
   const AppPalette({
@@ -43,7 +43,8 @@ const AppPalette kWhitePalette = AppPalette(
   primary: Color(0xFF1F8271),
   primary2: Color(0xFF146B5A),
   appBar: Color(0xFFFFFFFF),
-  amber: Color(0xFFB97A0B),
+  // eh: সাদায় contrast বাড়াতে গাঢ় amber।
+  amber: Color(0xFF8F5E06),
   bg: Color(0xFFFFFFFF),
   surface: Color(0xFFFFFFFF),
   ink: Color(0xFF1F1A14),
@@ -111,6 +112,12 @@ AppPalette currentPalette = kWhitePalette;
 bool appIsEn = false;
 
 String _trTheme(String bn, String en) => appIsEn ? en : bn;
+
+/// eh: count বাংলা মোডে বাংলা সংখ্যায় (theme i18n import
+/// করলে cycle, তাই appIsEn flag দিয়েই)।
+String _countLabel(int count) => appIsEn
+    ? '$count'
+    : '$count'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
 
 AppPalette paletteFor(String themeName) {
   if (themeName == 'dark') return kDarkPalette;
@@ -186,17 +193,23 @@ class VersionMenu extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
               decoration: BoxDecoration(
                 gradient: on
-                    ? const LinearGradient(colors: <Color>[
-                        Color(0xFF146B5A),
-                        Color(0xFF1F8271)
-                      ])
+                    ? const LinearGradient(
+                        colors: <Color>[Color(0xFF146B5A), Color(0xFF1F8271)])
                     : null,
-                color: on ? null : Colors.white.withValues(alpha: 0.55),
+                // eh dark contrast: unselected সাদা-আভা bg-তে
+                // হালকা kInk পড়া যেত না — dark-এ গাঢ় surface।
+                color: on
+                    ? null
+                    : kDarkMode
+                        ? kSurface.withValues(alpha: 0.85)
+                        : Colors.white.withValues(alpha: 0.55),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                     color: on
                         ? const Color(0xFF146B5A)
-                        : Colors.white.withValues(alpha: 0.9),
+                        : kDarkMode
+                            ? Colors.white.withValues(alpha: 0.35)
+                            : Colors.white.withValues(alpha: 0.9),
                     width: on ? 2 : 1),
                 boxShadow: on
                     ? const <BoxShadow>[
@@ -237,7 +250,7 @@ class VersionMenu extends StatelessWidget {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '$count',
+                        _countLabel(count),
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w900,
@@ -255,7 +268,7 @@ class VersionMenu extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
+      padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         // eg: সাদা white glass, সিঁড়ির মতো tab।
         color: Colors.white.withValues(alpha: kDarkMode ? 0.10 : 0.72),
@@ -269,7 +282,8 @@ class VersionMenu extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          tab(_trTheme('বাংলা ভার্সন', 'Bangla Version'), false, banglaCount, stair: 8),
+          tab(_trTheme('বাংলা ভার্সন', 'Bangla Version'), false, banglaCount,
+              stair: 8),
           const SizedBox(width: 4),
           tab('English Version', true, englishCount, stair: 4),
           if (onKarigari != null) ...<Widget>[
@@ -285,7 +299,7 @@ class VersionMenu extends StatelessWidget {
                     curve: Curves.easeOut,
                     margin: const EdgeInsets.only(top: 0),
                     padding:
-                        const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+                        const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
                     decoration: BoxDecoration(
                       gradient: karigari
                           ? const LinearGradient(colors: <Color>[
@@ -295,12 +309,16 @@ class VersionMenu extends StatelessWidget {
                           : null,
                       color: karigari
                           ? null
-                          : Colors.white.withValues(alpha: 0.55),
+                          : kDarkMode
+                              ? kSurface.withValues(alpha: 0.85)
+                              : Colors.white.withValues(alpha: 0.55),
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                           color: karigari
                               ? const Color(0xFF146B5A)
-                              : Colors.white.withValues(alpha: 0.9),
+                              : kDarkMode
+                                  ? Colors.white.withValues(alpha: 0.35)
+                                  : Colors.white.withValues(alpha: 0.9),
                           width: karigari ? 2 : 1),
                       boxShadow: karigari
                           ? const <BoxShadow>[
@@ -340,7 +358,7 @@ class VersionMenu extends StatelessWidget {
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              '$karigariCount',
+                              _countLabel(karigariCount!),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w900,

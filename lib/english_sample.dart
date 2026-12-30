@@ -606,7 +606,8 @@ class EnglishSampleEntryCard extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           decoration: BoxDecoration(
-            color: Colors.white,
+            // eh: theme surface — dark mode-এ সাদা card নয়।
+            color: kSurface,
             border: Border.all(
               color: const Color(0xFF00A6C8),
               width: 2.5,
@@ -646,16 +647,17 @@ class EnglishSampleEntryCard extends StatelessWidget {
                           ? tr('নম্বর বণ্টন + নমুনা প্রশ্ন',
                               'Marks Distribution + Sample Question')
                           : 'Marks Distribution + Sample Question',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontWeight: FontWeight.w900,
-                          color: Color(0xFF073B4C),
+                          color: kInk,
                           fontSize: 17.5,
                           height: 1.25),
                     ),
                     const SizedBox(height: 4),
                     Text(paperMarksLabel,
-                        style: const TextStyle(
-                            color: Color(0xFF0077B6),
+                        style: TextStyle(
+                            color: modeColor(const Color(0xFF0077B6),
+                                const Color(0xFF7DD3FC)),
                             fontSize: 13,
                             fontWeight: FontWeight.w800)),
                   ],
@@ -760,10 +762,50 @@ bool _isSampleInstruction(String line) {
   return false;
 }
 
+/// eh word box columns: ৯ শব্দ = ৩×৩, ১০ শব্দ = ৫×২ —
+/// শেষ সারিতে খালি cell নয় (board রূপ)। অন্য সংখ্যায়
+/// caller-এর পছন্দের কলামই।
+List<List<String>> _wordBoxRows(List<String> words, int preferredCols) {
+  final int cols = words.length == 9
+      ? 3
+      : words.length == 10
+          ? 5
+          : preferredCols;
+  return <List<String>>[
+    for (int r = 0; r < words.length; r += cols)
+      <String>[
+        for (int c = 0; c < cols; c++) r + c < words.length ? words[r + c] : '',
+      ],
+  ];
+}
+
+// eh parse cache: build-এ প্রতি rebuild পুরো sample আবার
+// parse হতো — একই লেখায় আগের ফলই।
+final Map<String, List<SampleBlock>> _sampleBlocksCache =
+    <String, List<SampleBlock>>{};
+
 List<SampleBlock> parseSampleBlocks(String raw) {
+  final List<SampleBlock>? hit = _sampleBlocksCache.remove(raw);
+  if (hit != null) {
+    _sampleBlocksCache[raw] = hit;
+    return hit;
+  }
+  final List<SampleBlock> out = _parseSampleBlocksUncached(raw);
+  _sampleBlocksCache[raw] = out;
+  while (_sampleBlocksCache.length > 4) {
+    _sampleBlocksCache.remove(_sampleBlocksCache.keys.first);
+  }
+  return out;
+}
+
+List<SampleBlock> _parseSampleBlocksUncached(String raw) {
   final List<SampleBlock> out = <SampleBlock>[];
   final List<String> lines = raw.replaceAll('(text cut off)', '').split('\n');
   int i = 0;
+  // eh: arrow লাইন শুধু flow chart context-এই বাক্স হবে —
+  // আগের লাইনে flow chart নির্দেশ, বা লাইন নিজেই
+  // 'Flow chart:' / নম্বর-বাক্স রূপ (1. … → 2 → 3)।
+
   void addText(String text, {String marks = '', bool bold = false}) {
     final String t = text.trim();
     if (t.isEmpty && marks.isEmpty) return;
@@ -778,6 +820,8 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     bool bold = line.contains('**');
     line = line.replaceAll('**', '').replaceAll(RegExp(r'^#+\s*'), '');
     if (line.isEmpty) continue;
+    final bool thisFlowLine = line.toLowerCase().contains('flow chart') ||
+        line.toLowerCase().contains('flowchart');
 
     // শুধু নম্বরের লাইন ($.5x10=05$): আগের প্রশ্নের ডানে যাবে।
     final RegExpMatch? only = _sampleMarksOnlyRe.firstMatch(line);
@@ -837,7 +881,10 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     // এক লাইনে, বা Column A-এর নিচে item তারপর Column B…
     // (column-major)। আগের code শুধু পরপর আলাদা heading
     // লাইন ধরত (akter, build 171)।
-    if (RegExp(r'columns?\s*[-–—:]?\s*a\b', caseSensitive: false)
+    // eh: বাক্যের ভেতরের 'columns A' heading নয় — লাইন
+    // Column দিয়ে শুরু হলেই matching chunk (নইলে পরের
+    // ২২ লাইন টেবিলে ঢুকে যেত)।
+    if (RegExp(r'^columns?\s*[-–—:]?\s*a\b', caseSensitive: false)
         .hasMatch(line)) {
       final List<String> chunk = <String>[line];
       int j = i;
@@ -888,7 +935,15 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     // HSC Q5 top verb box 'Box: reign | speak | …'
     // (2026-12-27-bo): 'Box:' label cell নয়, প্রথম verb-এর
     // গায়ে লেগে থাকবে না।
-    if (line.contains('|') && !line.startsWith('[')) {
+    // eh table guard: একটা '|' ওয়ালা সাধারণ লেখা/গণিত
+    // টেবিল নয় — সারি '|' দিয়ে শুরু/শেষ, অন্তত ২টা '|',
+    // বা Box: থাকলেই টেবিল পথ।
+    if (line.contains('|') &&
+        !line.startsWith('[') &&
+        (line.trim().startsWith('|') ||
+            line.trim().endsWith('|') ||
+            '|'.allMatches(line).length >= 2 ||
+            RegExp(r'^Box\s*:', caseSensitive: false).hasMatch(line))) {
       line =
           line.replaceFirst(RegExp(r'^Box\s*:\s*', caseSensitive: false), '');
       final List<List<String>> rawRows = <List<String>>[];
@@ -918,15 +973,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         }
         if (rawRows.length == 1 && cols > 5) {
           // Word box: ৫ কলামে ভাগ করে টেবিল।
-          final List<String> words = rawRows.first;
-          final List<List<String>> rows = <List<String>>[];
-          for (int r = 0; r < words.length; r += 5) {
-            rows.add(<String>[
-              for (int c = 0; c < 5; c++)
-                r + c < words.length ? words[r + c] : '',
-            ]);
-          }
-          out.add(SampleBlock('', rows: rows));
+          out.add(SampleBlock('', rows: _wordBoxRows(rawRows.first, 5)));
         } else if (cols >= 2 && cols <= 7) {
           // Ragged সারি ফাঁকা cell দিয়ে পূরণ — ৩/৪/৫ কলাম
           // হুবহু grid-এ, flatten নয় (akter, 2026-12-27-av)।
@@ -958,14 +1005,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           .where((String e) => e.isNotEmpty)
           .toList();
       if (words.length >= 5) {
-        final List<List<String>> rows = <List<String>>[];
-        for (int r = 0; r < words.length; r += 3) {
-          rows.add(<String>[
-            for (int c = 0; c < 3; c++)
-              r + c < words.length ? words[r + c] : '',
-          ]);
-        }
-        out.add(SampleBlock('', rows: rows));
+        out.add(SampleBlock('', rows: _wordBoxRows(words, 3)));
         continue;
       }
     }
@@ -1054,14 +1094,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           if (rows.length == 1 && cols > 5) {
             // এক সারির word/verb box: ৫ কলামে ভাগ করে
             // টেবিল (সাধারণ pipe পথের মতোই), চাপা নয়।
-            final List<String> words = rows.first;
-            out.add(SampleBlock('', rows: <List<String>>[
-              for (int r = 0; r < words.length; r += 5)
-                <String>[
-                  for (int c = 0; c < 5; c++)
-                    r + c < words.length ? words[r + c] : '',
-                ],
-            ]));
+            out.add(SampleBlock('', rows: _wordBoxRows(rows.first, 5)));
             handled = true;
           } else if (cols >= 2 &&
               rows.every((List<String> r) => r.length == cols)) {
@@ -1080,13 +1113,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
               .where((String e) => e.isNotEmpty && e.length <= 32)
               .toList();
           if (words.length >= 5) {
-            out.add(SampleBlock('', rows: <List<String>>[
-              for (int r = 0; r < words.length; r += 5)
-                <String>[
-                  for (int c = 0; c < 5; c++)
-                    r + c < words.length ? words[r + c] : ''
-                ],
-            ]));
+            out.add(SampleBlock('', rows: _wordBoxRows(words, 5)));
             handled = true;
           }
         }
@@ -1205,14 +1232,17 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           .where((String e) => e.isNotEmpty)
           .toList();
       if (words.length >= 5) {
-        final int cols = words.any((String w) => w.length > 16) ? 2 : 5;
-        out.add(SampleBlock('', rows: <List<String>>[
-          for (int r = 0; r < words.length; r += cols)
-            <String>[
-              for (int c = 0; c < cols; c++)
-                r + c < words.length ? words[r + c] : '',
-            ],
-        ]));
+        final bool longPhrase = words.any((String w) => w.length > 16);
+        out.add(SampleBlock('',
+            rows: longPhrase
+                ? <List<String>>[
+                    for (int r = 0; r < words.length; r += 2)
+                      <String>[
+                        for (int c = 0; c < 2; c++)
+                          r + c < words.length ? words[r + c] : '',
+                      ],
+                  ]
+                : _wordBoxRows(words, 5)));
         continue;
       }
     }
@@ -1220,7 +1250,19 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     // Flow Chart arrow লাইন: "1. text → 2 → 3 → 4" /
     // "text -> 2 -> 3" — বাক্সের টেবিলে (প্রথমটা করা,
     // বাকি ফাঁকা, HSC Q2 2026-12-27-bp)।
-    if ((line.contains('->') || line.contains('→')) &&
+    bool prevFlow = false;
+    for (int k = i - 2; k >= 0; k--) {
+      final String prev = lines[k].trim().toLowerCase();
+      if (prev.isEmpty) continue;
+      prevFlow = prev.contains('flow chart') || prev.contains('flowchart');
+      break;
+    }
+    final bool numberedBoxes = RegExp(
+            r'^(?:flow\s*chart\s*:\s*)?1\s*[.)]\s*[^→]+(?:→|->)\s*2\b',
+            caseSensitive: false)
+        .hasMatch(line);
+    if ((prevFlow || thisFlowLine || numberedBoxes) &&
+        (line.contains('->') || line.contains('→')) &&
         line.split(RegExp(r'->|→')).length >= 3) {
       final List<String> parts = line
           .replaceFirst(
@@ -1252,8 +1294,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
             r'^(section|part|time|subject|class|grade|full marks|সময়|বিষয়|বোর্ড প্রশ্ন|sample question|english|বাংলা|set \d)',
             caseSensitive: false)
         .hasMatch(line);
-    final bool instructionContext =
-        headingLine || _isSampleInstruction(line);
+    final bool instructionContext = headingLine || _isSampleInstruction(line);
     String marks = '';
     final RegExpMatch? mm = _sampleMarksRe.firstMatch(line);
     final bool mmExplicit = mm != null &&
@@ -1272,8 +1313,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           .firstMatch(line);
       if (pm != null &&
           pm.start > 8 &&
-          (instructionContext ||
-              pm.group(0)!.toLowerCase().contains('mark'))) {
+          (instructionContext || pm.group(0)!.toLowerCase().contains('mark'))) {
         marks = pm.group(1)!;
         line = line.substring(0, pm.start).trim();
       } else {

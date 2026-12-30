@@ -252,8 +252,10 @@ int paperDefaultColumns(List<Question> questions) {
           // ২ কলাম হয়ে যেত)।
           (normalizeClassNo(q.classNo) >= 6 &&
               normalizeClassNo(q.classNo) <= 8 &&
-              const <String>{'english', 'ইংরেজি'}
-                  .contains(canonicalSubject(q.subject).trim().toLowerCase()))));
+              const <String>{
+                'english',
+                'ইংরেজি'
+              }.contains(canonicalSubject(q.subject).trim().toLowerCase()))));
   return english ? 1 : 2;
 }
 
@@ -333,9 +335,7 @@ double paperPreviewScale({
 }
 
 /// কাগজের মাঝখানে Examelia watermark: print-এর পরেও
-/// একটু গাঢ়/দৃশ্যমান (akter, ২০২৬-১২-২৫: alpha 0.08
-/// ছাপায় প্রায় দেখাই যেত না, এখন 0.14 — তবু হালকা,
-/// লেখা পড়তে বাধা নয়)।
+/// দেখা যায়, তবু হালকা — লেখা পড়তে বাধা নয়।
 /// সব PDF-এর watermark গাঢ়ত্ব (akter, ২০২৬-১২-২৫ রাত:
 /// ছাপায় আগেরটা প্রায় দেখা যেত না — আরেকটু গাঢ়, তবু
 /// লেখা পড়তে বাধা নয়)। Preview/PDF/note/OMR/periodic
@@ -553,6 +553,9 @@ Size _spanSize(InlineSpan span, TextStyle style) {
 /// root, lim, binomial, script — প্রতিটা তার আসল মাপে।
 Size _widgetSize(Widget w, TextStyle style) {
   final double fs = style.fontSize ?? 14;
+  // eh: root sign CustomPaint — নিজের মাপ নেই, radicand
+  // block-এর উচ্চতাই আসল (আগে default বাক্সে height ফুলত)।
+  if (w is CustomPaint) return Size.zero;
   if (w is RichText) return _spanSize(w.text, style);
   if (w is Text) {
     return _spanSize(TextSpan(text: w.data ?? '', style: w.style), style);
@@ -655,8 +658,11 @@ PlaceholderDimensions _placeholderFor(WidgetSpan span, TextStyle style) {
 /// রেখেই পরের পেজে চলে যেত (akter, ২০২৬-১২-২১)।
 double paperTextHeight(String text, TextStyle style, double width) {
   if (text.trim().isEmpty || width <= 0) return 0;
-  final String key =
-      '${width.round()}|${style.fontSize}|${style.height}|${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|$text';
+  final String key = '${width.round()}|${style.fontSize}|${style.height}|'
+      '${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|'
+      '${style.decorationColor?.toARGB32()}|${style.fontFamily}|'
+      '${style.fontFamilyFallback?.join(',')}|${style.letterSpacing}|'
+      '${style.color?.toARGB32()}|$text';
   final double? hit = _paperTextHeightCache.remove(key);
   if (hit != null) {
     _paperTextHeightCache[key] = hit;
@@ -817,6 +823,10 @@ double paperTextHeight(String text, TextStyle style, double width) {
           h += rowH + matchingTableCellVPadding * 2 + 1;
         }
       }
+      // eh: টেবিলের পরের লেখার height-ও মাপে।
+      if (matching.after.isNotEmpty) {
+        h += paperTextHeight(matching.after, style, width);
+      }
       continue;
     }
     final String display = formatCqStem(part.trim());
@@ -866,6 +876,16 @@ double paperTextHeight(String text, TextStyle style, double width) {
 /// Widget আর height মাপ — দুটোই এখান থেকে, যাতে মাপ না মেলে না।
 String paperSourceTag(Question q, PaperFormat f) {
   if (!f.boardTag) return '';
+  // eh: non-board source আগে — textbook/school/extra
+  // প্রশ্নের board ঘরে stray মান থাকলেও বোর্ড tag নয়
+  // (আগে board আগে দেখে ভুল tag ছাপত)।
+  final String src = q.source.trim().toLowerCase();
+  if (normalizeClassNo(q.classNo) != 13 &&
+      src.isNotEmpty &&
+      src != 'board' &&
+      src != 'admission') {
+    return '';
+  }
   if (q.classNo == 13) {
     final String name = cleanBoardName(q.board);
     if (name.toLowerCase() == 'extra') return '';
@@ -987,17 +1007,47 @@ const double paperSectionHeadingHeight = 32;
 /// গুনে বানানো পূর্ণমান (যেমন ৫৫) আর নয়।
 ({int cq, int mcq, int cqMarks, int mcqMarks, String time}) boardPaperPattern(
     int classNo, String subject) {
+  final int cls = normalizeClassNo(classNo);
   final String s = subject.toLowerCase();
   final bool ict = s.contains('ict') ||
       subject.contains('তথ্য ও যোগাযোগ') ||
       subject.contains('তথ্য প্রযুক্তি');
-  final bool hscPractical = classNo == 11 &&
+  // eh: SSC ICT-তে CQ নেই — MCQ ২৫ (২৫) + ব্যবহারিক ২৫,
+  // পূর্ণমান ৫০। cqMarks-এ ব্যবহারিকের ২৫ (cq=0 বলে CQ
+  // heading আসে না, মোট ২৫+২৫=৫০ ঠিক থাকে)।
+  if (cls == 9 && ict) {
+    return (
+      cq: 0,
+      mcq: 25,
+      cqMarks: 25,
+      mcqMarks: 25,
+      time: tr('সময়: ২৫ মিনিট', 'Time: 25 minutes')
+    );
+  }
+  // SSC ব্যবহারিক বিষয় (পদার্থ/রসায়ন/জীববিজ্ঞান/কৃষি/
+  // গার্হস্থ্য): CQ ৮টি থেকে ৫টি (৫০) + MCQ ২৫ (২৫),
+  // ব্যবহারিক ২৫ আলাদা — HSC ব্যবহারিকের একই কাঠামো।
+  final bool sscPractical = cls == 9 &&
       (subject.contains('পদার্থ') ||
           subject.contains('রসায়ন') ||
           subject.contains('জীববিজ্ঞান') ||
+          subject.contains('কৃষি') ||
+          subject.contains('গার্হস্থ্য') ||
+          s.contains('physics') ||
+          s.contains('chemistry') ||
+          s.contains('biology') ||
+          s.contains('agriculture') ||
+          s.contains('home science'));
+  final bool hscPractical = cls == 11 &&
+      (ict ||
+          subject.contains('পদার্থ') ||
+          subject.contains('রসায়ন') ||
+          subject.contains('জীববিজ্ঞান') ||
           subject.contains('উদ্ভিদ') ||
-          subject.contains('প্রাণি'));
-  if (classNo == 8) {
+          subject.contains('প্রাণি') ||
+          subject.contains('কৃষি') ||
+          subject.contains('গার্হস্থ্য'));
+  if (cls == 8) {
     return (
       cq: 9,
       mcq: 40,
@@ -1006,7 +1056,7 @@ const double paperSectionHeadingHeight = 32;
       time: tr('সময়: ৩ ঘণ্টা', 'Time: 3 hours')
     );
   }
-  if (ict || hscPractical) {
+  if (sscPractical || hscPractical) {
     return (
       cq: 8,
       mcq: 25,
@@ -1188,6 +1238,50 @@ double _headerTextHeight(String text, TextStyle style, double width) {
   return h;
 }
 
+/// eh English header fields: editable time/exam/date/
+/// instructions field-ই ব্যবহার হবে, hardcoded নয়।
+/// Default placeholder (Model Test/সাধারণ নির্দেশনা) board
+/// header-এ বাড়তি লাইন নয়।
+String _englishHeaderTime(Map<String, String> h) {
+  final String raw = (h['time'] ?? '').trim();
+  if (raw.isEmpty) return 'Time: 3 hours';
+  String ascii(String t) => t.replaceAllMapped(
+      RegExp(r'[০-৯]'), (Match m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}');
+  final String a = ascii(raw);
+  final RegExpMatch? bn =
+      RegExp(r'(\d+)\s*ঘণ্টা(?:\s*(\d+)\s*মিনিট)?').firstMatch(a);
+  if (bn != null) {
+    final String mins = bn.group(2) == null ? '' : ' ${bn.group(2)} minutes';
+    return 'Time: ${bn.group(1)} hours$mins';
+  }
+  if (raw.contains('সময়'))
+    return 'Time: ${a.replaceAll(RegExp(r'^[^:ঃ]*[:ঃ]\s*'), '')}';
+  return a;
+}
+
+String _englishHeaderExam(Map<String, String> h) {
+  final String raw = (h['exam'] ?? '').trim();
+  if (raw.isEmpty || raw == 'মডেল টেস্ট' || raw == 'Model Test') return '';
+  return raw;
+}
+
+String _englishHeaderDate(Map<String, String> h) {
+  final String raw = (h['date'] ?? '').trim();
+  final String rest =
+      raw.replaceAll(RegExp(r'^(তারিখ|Date)\s*[:ঃ]\s*'), '').trim();
+  return rest.isEmpty ? '' : 'Date: $rest';
+}
+
+String _englishHeaderInstructions(Map<String, String> h) {
+  final String raw = (h['instructions'] ?? '').trim();
+  if (raw.isEmpty ||
+      raw == 'নির্দেশনা: সব প্রশ্নের উত্তর দাও।' ||
+      raw == 'Instructions: Answer all questions.') {
+    return '';
+  }
+  return raw;
+}
+
 /// Header-এর আসল উচ্চতা — লেখা মেপে (ef: আগে fixed estimate,
 /// লম্বা institution/instructions-এ overflow/clip হতো)।
 /// [width] পৃষ্ঠার content প্রস্থ; না দিলে A4 default ধরা হয়।
@@ -1227,6 +1321,9 @@ double paperHeaderHeight(Map<String, String> h,
     if (setLabel.isNotEmpty) {
       height += line(setLabel, 14, FontWeight.w800, width);
     }
+    if (visible('exam') && _englishHeaderExam(h).isNotEmpty) {
+      height += line(_englishHeaderExam(h), 14, FontWeight.w700, width);
+    }
     height += line('ENGLISH', 22, FontWeight.w800, width, letterSpacing: 2);
     height += line(
         answerKeyOnly
@@ -1237,19 +1334,32 @@ double paperHeaderHeight(Map<String, String> h,
         width,
         letterSpacing: 1);
     if (_isSscOnlySecondHeader(h)) {
-      height += line('[According to the Syllabus of 2026]', 13,
-          FontWeight.normal, width,
+      height += line(
+          '[According to the Syllabus of 2026]', 13, FontWeight.normal, width,
           italic: true);
     }
     height += 4;
     // Time সারি: code box থাকলে উচ্চতা box-এর (24)।
-    final double timeH = line('Time: 3 hours', 14, FontWeight.normal,
+    final double timeH = line(
+        visible('time') ? _englishHeaderTime(h) : 'Time: 3 hours',
+        14,
+        FontWeight.normal,
         _isClass68EnglishHeader(h) ? width : width - 180);
     height += timeH > 24 ? timeH : 24;
+    if (visible('date') && _englishHeaderDate(h).isNotEmpty) {
+      height += line(_englishHeaderDate(h), 14, FontWeight.normal, width);
+    }
     height += line('Full marks: 100', 14, FontWeight.normal, width);
     height += line('N.B. The figures in the right margin indicate full marks.',
         13, FontWeight.normal, width,
         italic: true);
+    if (visible('instructions') &&
+        !answerKeyOnly &&
+        _englishHeaderInstructions(h).isNotEmpty) {
+      height += line('[${_englishHeaderInstructions(h)}]', 13,
+              FontWeight.normal, width) +
+          6;
+    }
     height += 15 + 8; // divider + ফাঁক
     return height;
   }
@@ -1277,13 +1387,12 @@ double paperHeaderHeight(Map<String, String> h,
     if (visible('subject')) h['subject']!,
     if (visible('classLine')) h['classLine']!,
   ].join('  ·  ');
-  double rowH = line(visible('time') ? h['time']! : '', 14,
-      FontWeight.normal, width / 4);
-  final double midH =
-      line(subjectClass, 14, FontWeight.w700, width / 2);
+  double rowH =
+      line(visible('time') ? h['time']! : '', 14, FontWeight.normal, width / 4);
+  final double midH = line(subjectClass, 14, FontWeight.w700, width / 2);
   if (midH > rowH) rowH = midH;
-  final double marksH = line(visible('marks') ? h['marks']! : '', 14,
-      FontWeight.normal, width / 4);
+  final double marksH = line(
+      visible('marks') ? h['marks']! : '', 14, FontWeight.normal, width / 4);
   if (marksH > rowH) rowH = marksH;
   if (rowH == 0) rowH = line('X', 14, FontWeight.normal, width / 4);
   height += rowH;
@@ -1344,6 +1453,10 @@ Widget paperHeaderWidget(Map<String, String> h,
           Text(setLabel,
               textAlign: TextAlign.center,
               style: black.copyWith(fontSize: 14, fontWeight: FontWeight.w800)),
+        if (visible('exam') && _englishHeaderExam(h).isNotEmpty)
+          Text(_englishHeaderExam(h),
+              textAlign: TextAlign.center,
+              style: black.copyWith(fontSize: 14, fontWeight: FontWeight.w700)),
         Text('ENGLISH',
             textAlign: TextAlign.center,
             style: black.copyWith(
@@ -1363,8 +1476,9 @@ Widget paperHeaderWidget(Map<String, String> h,
         Row(
           children: <Widget>[
             Expanded(
-                child:
-                    Text('Time: 3 hours', style: black.copyWith(fontSize: 14))),
+                child: Text(
+                    visible('time') ? _englishHeaderTime(h) : 'Time: 3 hours',
+                    style: black.copyWith(fontSize: 14))),
             if (!_isClass68EnglishHeader(h)) ...<Widget>[
               Text('Subject Code: ', style: black.copyWith(fontSize: 14)),
               codeBox('1'),
@@ -1373,6 +1487,8 @@ Widget paperHeaderWidget(Map<String, String> h,
             ],
           ],
         ),
+        if (visible('date') && _englishHeaderDate(h).isNotEmpty)
+          Text(_englishHeaderDate(h), style: black.copyWith(fontSize: 14)),
         Text(
             // আসল selected marks (header defaults থেকে);
             // incomplete paper-এ ভুয়া 100 নয় (bx)।
@@ -1381,6 +1497,14 @@ Widget paperHeaderWidget(Map<String, String> h,
             style: black.copyWith(fontSize: 14)),
         Text('N.B. The figures in the right margin indicate full marks.',
             style: black.copyWith(fontSize: 13, fontStyle: FontStyle.italic)),
+        if (visible('instructions') &&
+            !answerKeyOnly &&
+            _englishHeaderInstructions(h).isNotEmpty) ...<Widget>[
+          Text('[${_englishHeaderInstructions(h)}]',
+              textAlign: TextAlign.justify,
+              style: black.copyWith(fontSize: 13)),
+          const SizedBox(height: 6),
+        ],
         const Divider(color: Colors.black, thickness: 1.2, height: 15),
         const SizedBox(height: 8),
       ],
@@ -1462,8 +1586,7 @@ double paperUsableHeight(PaperFormat f,
 /// Math interval [0, 1] থাকবে (comma আছে বলে মিলবে না)।
 // ea: RegExp প্রতি call-এ compile নয় — static final, আর
 // ফল ছোট LRU cache-এ (প্রশ্নের কার্ড প্রতি build-এ ডাকে)।
-final RegExp _cqMarksRe =
-    RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\]');
+final RegExp _cqMarksRe = RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\]');
 final RegExp _cqMarksWordRe = RegExp(r'\s*\[নম্বর[^\]]*\]');
 final Map<String, String> _stripCqMarksCache = <String, String>{};
 
@@ -1477,8 +1600,7 @@ String stripCqMarks(String stem) {
   // শেষের marks bracket: ক/খ/গ/ঘ marker থাকলে অংশের শেষে
   // (পরের marker/লাইন-শেষ/stem-শেষের আগে), আর মোট
   // [১+২+৩+৪]/[নম্বর…] stem-এর শেষে।
-  final bool hasCqParts =
-      RegExp(r'(?:^|\n)\s*[কখগঘ][.)]\s').hasMatch(stem);
+  final bool hasCqParts = RegExp(r'(?:^|\n)\s*[কখগঘ][.)]\s').hasMatch(stem);
   String out = stem;
   if (hasCqParts) {
     out = out.replaceAll(
@@ -1487,8 +1609,7 @@ String stripCqMarks(String stem) {
         '');
   }
   out = out
-      .replaceAll(
-          RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)+\]\s*$'), '')
+      .replaceAll(RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)+\]\s*$'), '')
       .replaceAll(RegExp(r'\s*\[নম্বর[^\]]*\](?=\s*(?:\n|$))'), '');
   _stripCqMarksCache[stem] = out;
   while (_stripCqMarksCache.length > 256) {
@@ -1534,13 +1655,115 @@ String stripEmbeddedBoardTag(String stem, int classNo) {
   return out;
 }
 
+/// eh: admission tag শুধু whitelist university code-এই
+/// বাদ যাবে — আগে [Figure 2020]/[sin 2021] জাতীয় যেকোনো
+/// [ABC সাল] মুছে যেত।
+const Set<String> _admTagWhitelist = <String>{
+  'DU',
+  'CU',
+  'RU',
+  'JU',
+  'KU',
+  'NU',
+  'BUET',
+  'KUET',
+  'RUET',
+  'CUET',
+  'GST',
+  'BAU',
+  'SAU',
+  'HSTU',
+  'MBSTU',
+  'NSTU',
+  'PSTU',
+  'BRUR',
+  'COU',
+  'IU',
+  'JKKNIU',
+  'BSMRSTU',
+  'RMSTU',
+  'BUTEX',
+  'SUST',
+  'JUST',
+  'PUST',
+  'HABIPROBIBI',
+  'BSFMSTU',
+  'EXIM',
+  'DMC',
+  'SSMC',
+  'RMC',
+  'CMC',
+};
+
+bool _isAdmTagCode(String raw) {
+  final String code =
+      raw.replaceAll(RegExp(r'^[0-9\u09E6-\u09EF]+'), '').toUpperCase();
+  return _admTagWhitelist.contains(code);
+}
+
+String _stripAdmTags(String stem) {
+  String out = stem.replaceAllMapped(_admTagRe, (Match m) {
+    final String inner = m.group(0)!;
+    final RegExpMatch? code = RegExp(r'[A-Za-z]{2,10}').firstMatch(inner);
+    return code != null && _isAdmTagCode(code.group(0)!) ? '' : inner;
+  });
+  out = out.replaceAllMapped(_admTagTailRe, (Match m) {
+    final String inner = m.group(0)!;
+    final RegExpMatch? code = RegExp(r'[A-Za-z]{2,10}').firstMatch(inner);
+    return code != null && _isAdmTagCode(code.group(0)!) ? '' : inner;
+  });
+  return out;
+}
+
+/// eh: stem-এর ভেতরে ঢুকে থাকা উত্তর/সমাধান block বাদ —
+/// বহু-লাইন হলেও। শুধু লাইনের শুরুতে 'উত্তর:'/'সমাধান:'/
+/// 'Answer:'/'Solution:' থাকলে; passage/stimulus-এর
+/// মাঝখানে থাকলে পরের প্রশ্ন-marker (a)/(i)/ক. পর্যন্তই
+/// বাদ, তারপরের প্রশ্ন থাকে। 'উত্তর দাও' নির্দেশ বাদ নয়।
+String stripEmbeddedAnswer(String stem) {
+  final List<String> lines = stem.split('\n');
+  final RegExp answerLine = RegExp(
+      r'^\s*(?:নমুনা\s*)?(?:সঠিক\s*)?(উত্তর|সমাধান|Answer|Solution|Ans)\s*[:ঃ]',
+      caseSensitive: false);
+  final RegExp questionLine = RegExp(
+      r'^\s*(?:\([a-lA-L]\)|\((?:i{1,3}|iv|v)\)|[কখগঘ][.)]|[0-9\u09E6-\u09EF]{1,2}[.)])\s+\S');
+  int start = -1;
+  for (int i = 0; i < lines.length; i++) {
+    if (answerLine.hasMatch(lines[i])) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) {
+    // একই লাইনের শেষে '... উত্তর: ক' রূপ।
+    return stem.replaceAll(
+        RegExp(
+            r'\s+(?:সঠিক\s*)?(?:উত্তর|সমাধান|Answer|Solution|Ans)\s*[:ঃ][^\n]*$',
+            caseSensitive: false),
+        '');
+  }
+  // উত্তর block-এর পরে আবার প্রশ্ন থাকলে শুধু block-টাই
+  // বাদ (passage-এর মাঝের উত্তর), নইলে শেষ পর্যন্ত বাদ।
+  int end = lines.length;
+  for (int i = start + 1; i < lines.length; i++) {
+    if (questionLine.hasMatch(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  final List<String> kept = <String>[
+    ...lines.sublist(0, start),
+    ...lines.sublist(end),
+  ];
+  return kept.join('\n').trim();
+}
+
 String _stripEmbeddedBoardTagUncached(String stem, int classNo) {
   // cw: Admission (13)-এর stem-এ embedded "[1NU 2014-15]" /
   // "[DU 2016-17]" tag — board label ডানদিকে আলাদা থাকেই,
   // stem-এর ভেতরেরটা বাদ। Math interval [0, 1] মুছবে না
   // (abbreviation + সাল দুটোই লাগবে)।
-  String adm = stem.replaceAll(_admTagRe, '');
-  adm = adm.replaceAll(_admTagTailRe, '');
+  String adm = _stripAdmTags(stem);
   if (classNo > 12) {
     return adm.replaceAll(_multiSpaceRe, ' ').trim();
   }
@@ -1551,14 +1774,8 @@ String _stripEmbeddedBoardTagUncached(String stem, int classNo) {
 }
 
 String cleanPaperStem(String stem, {int classNo = 0}) {
-  String s =
-      stripEmbeddedBoardTag(stripCqMarks(stem.replaceAll('�', '')), classNo);
-  // শুধু শেষের আলাদা "উত্তর: ..." লাইন বাদ — প্রশ্নের মাঝখানে
-  // "উত্তর:" থাকলে পুরো প্রশ্ন কেটে যাবে না।
-  s = s.replaceAll(
-      RegExp(r'\n\s*(নমুনা\s*)?(উত্তর|Answer|Ans)\s*[:ঃ][^\n]*$',
-          caseSensitive: false),
-      '');
+  String s = stripEmbeddedAnswer(
+      stripEmbeddedBoardTag(stripCqMarks(stem.replaceAll('�', '')), classNo));
   // Source main number (12./13./Q4.) নয় — serial selection order-এ।
   // ef: Bengali stem-এও serial কাটবে (আগে শুধু A-Z/| lookahead
   // বলে duplicate serial থাকত)।
@@ -1572,11 +1789,8 @@ String cleanPaperStem(String stem, {int classNo = 0}) {
 /// CQ-র জন্য stem — board tag বাদ, কিন্তু অংশের [নম্বর] থাকে
 /// যাতে ডানদিকে আসল নম্বরটাই বসে।
 String paperStemKeepMarks(Question q) {
-  String s = stripEmbeddedBoardTag(q.stem.replaceAll('�', ''), q.classNo);
-  s = s.replaceAll(
-      RegExp(r'\n\s*(নমুনা\s*)?(উত্তর|Answer|Ans)\s*[:ঃ][^\n]*$',
-          caseSensitive: false),
-      '');
+  final String s = stripEmbeddedAnswer(
+      stripEmbeddedBoardTag(q.stem.replaceAll('�', ''), q.classNo));
   return s.trim();
 }
 
@@ -2275,15 +2489,8 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
           !answerOnly &&
           !hideHeaderMarksForChapter(b.q.chapter, subject: b.q.subject);
       h += paperTextHeight(b.text, stemStyle, shortMarks ? stemW - 28 : stemW);
-      // Figure-এর জায়গা main block-এই (আগের মাপের মতো)।
-      if (!b.continuation) {
-        final (String _, List<String> figs) =
-            splitFigures(cleanPaperStem(b.q.stem, classNo: b.q.classNo));
-        for (final String fig in figs) {
-          final String s = fig.trim();
-          h += (s.startsWith('http') || s.startsWith('data:image')) ? 196 : 176;
-        }
-      }
+    // eh: figure আলাদা 'figure' block-এ (নিজের heightসহ)
+    // — main-এ reserve থাকলে দ্বিগুণ ফাঁক হতো।
     case 'cq':
       h = 3 +
           paperTextHeight(b.continuation ? b.text : '${b.letter}. ${b.text}',
@@ -2310,13 +2517,10 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
       h = 6 + paperAnswerTextHeight(b.text, f, colW - 34);
     case 'stimulus':
       h = 4 + paperTextHeight(b.text, stemStyle, colW);
-      if (!b.continuation) {
-        final (String _, List<String> figs) = splitFigures(b.text);
-        for (final String fig in figs) {
-          final String s = fig.trim();
-          h += (s.startsWith('http') || s.startsWith('data:image')) ? 196 : 176;
-        }
-      }
+    case 'figure':
+      // QuestionFigure: ছবি 180+16 padding, আঁকা 160+16।
+      final String fig = b.text.trim();
+      h = (fig.startsWith('http') || fig.startsWith('data:image')) ? 196 : 176;
   }
   if (b.lastOfQuestion) h += 10;
   return h * 1.03 * b.scale + b.spaceBefore + b.spaceAfter;
@@ -2384,7 +2588,7 @@ List<PaperBlock> paperQuestionBlocks(
       }
     }
   }
-  final (String clean, List<String> _) =
+  final (String clean, List<String> figs) =
       splitFigures(cleanPaperStem(stemNorm, classNo: q.classNo));
   final (String stimulus, List<(String, String, String)> cqParts) =
       q.type == 'cq' && !answerOnly
@@ -2427,6 +2631,19 @@ List<PaperBlock> paperQuestionBlocks(
         groupKey: groupKey,
         serialLabel: serialLabel,
         hideBoardTag: hideMainBoardTag));
+  }
+  // eh figure block flow path-এ: আগে splitFigures-এ চিত্র
+  // বাদ যেত, height reserve থাকলেও paper/PDF-তে চিত্র
+  // আসত না। এখন main-এর পরেই নিজের block (column ভাগে
+  // পুরোটা একসঙ্গে, ভাঙে না)।
+  for (final String fig in figs) {
+    out.add(PaperBlock(
+        qIndex: qIndex,
+        serial: serial,
+        kind: 'figure',
+        q: q,
+        text: fig,
+        groupKey: groupKey));
   }
   for (final (String letter, String body, String marks) in cqParts) {
     out.add(PaperBlock(
@@ -2511,7 +2728,9 @@ List<PaperBlock> paperQuestionBlocks(
     }
     return null;
   }
-  if (b.kind == 'heading' || b.text.trim().isEmpty) return null;
+  if (b.kind == 'heading' || b.kind == 'figure' || b.text.trim().isEmpty) {
+    return null;
+  }
   // Pipe টেবিল (Q4 Information Transfer) শব্দ ধরে কাটলে
   // newline ভেঙে flattened/merged cell হতো — পুরো
   // টেবিল একসঙ্গে পরের column-এ যাবে, ভাঙবে না।
@@ -2740,14 +2959,26 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
               for (int k = 0; k < item.questions.length; k++) qi + k + 1,
             ];
       if (!answerOnly) {
+        final (String stimClean, List<String> stimFigs) =
+            splitFigures(item.stimulus);
         blocks.add(PaperBlock(
           qIndex: qi,
           serial: qi + 1,
           kind: 'stimulus',
           q: item.questions.first,
-          text: '${stimulusHeading(numbers, english: isEn)}\n${item.stimulus}',
+          text: '${stimulusHeading(numbers, english: isEn)}\n$stimClean',
           groupKey: gk,
         ));
+        for (final String fig in stimFigs) {
+          blocks.add(PaperBlock(
+            qIndex: qi,
+            serial: qi + 1,
+            kind: 'figure',
+            q: item.questions.first,
+            text: fig,
+            groupKey: gk,
+          ));
+        }
       }
       for (int k = 0; k < item.questions.length; k++) {
         final Question gq =
@@ -2826,13 +3057,24 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
               text: passageInstruction,
             ));
           }
+          final (String passClean, List<String> passFigs) =
+              splitFigures(item.stem);
           blocks.add(PaperBlock(
             qIndex: qi,
             serial: qi + 1,
             kind: 'stimulus',
             q: item,
-            text: item.stem,
+            text: passClean,
           ));
+          for (final String fig in passFigs) {
+            blocks.add(PaperBlock(
+              qIndex: qi,
+              serial: qi + 1,
+              kind: 'figure',
+              q: item,
+              text: fig,
+            ));
+          }
         }
       }
     } else {
@@ -3223,6 +3465,10 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
                     ? paperNormalWeight
                     : FontWeight.w600)),
       ),
+    'figure' => Padding(
+        padding: const EdgeInsets.only(left: serialW),
+        child: QuestionFigure(b.text, ink: Colors.black),
+      ),
     'answer' => Padding(
         padding: const EdgeInsets.only(top: 6, left: serialW),
         child: MathText(b.text,
@@ -3300,8 +3546,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
   Widget shown = inner;
   if (b.scale < 1) {
     final double colW = paperColumnInnerWidth(f);
-    final double naturalH = _paperBlockHeight(b.copyWith(scale: 1), f,
-        answerOnly: answerOnly);
+    final double naturalH =
+        _paperBlockHeight(b.copyWith(scale: 1), f, answerOnly: answerOnly);
     shown = SizedBox(
       width: colW,
       height: naturalH * b.scale,
@@ -3472,10 +3718,29 @@ Future<Map<String, String>> _loadHeader(
   return header;
 }
 
+/// eh filename sanitize: illegal/control অক্ষর, শুরু/শেষের
+/// dot-space, দ্বিগুণ .pdf, অতিরিক্ত লম্বা নাম — সব ঠিক
+/// করে একটাই .pdf নাম। বাংলা নাম অক্ষত থাকে।
+String sanitizePdfFilename(String filename) {
+  String base = filename
+      .replaceAll(RegExp(r'[\\/:*?"<>|\u0000-\u001F\u007F]'), '_')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'^\.+|\.+$'), '')
+      .trim();
+  if (base.toLowerCase().endsWith('.pdf')) {
+    base = base.substring(0, base.length - 4).trim();
+    base = base.replaceAll(RegExp(r'\.+$'), '').trim();
+  }
+  if (base.isEmpty || base == '.' || base == '..') base = 'Examelia';
+  if (base.length > 120) base = base.substring(0, 120).trim();
+  return '$base.pdf';
+}
+
 String _fileName(String title, bool answerKeyOnly) {
-  String base = title.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-  if (base.isEmpty) base = 'Examelia';
-  return answerKeyOnly ? '$base-uttarmala.pdf' : '$base.pdf';
+  final String base = sanitizePdfFilename(title);
+  final String stem = base.substring(0, base.length - 4);
+  return answerKeyOnly ? '$stem-uttarmala.pdf' : base;
 }
 
 /// PDF বানিয়ে download/share করে। [answerKeyOnly] হলে শুধু
@@ -3578,9 +3843,10 @@ Future<Uint8List> buildOmrPdfBytes({
   String n(int v) => en
       ? '$v'
       : '$v'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
+  // eh: ৫ option-এর প্রশ্নেও bubble (ঙ/E) — আগে ৪-এ কাটত।
   final List<String> letters = en
-      ? const <String>['A', 'B', 'C', 'D']
-      : const <String>['ক', 'খ', 'গ', 'ঘ'];
+      ? const <String>['A', 'B', 'C', 'D', 'E']
+      : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
   pw.TextStyle st(double size, {bool b = false}) => pw.TextStyle(
       font: b ? fontBold : font, fontSize: size, color: PdfColors.black);
   pw.Widget bubble(String label, double size) => pw.Container(
@@ -3651,7 +3917,7 @@ Future<Uint8List> buildOmrPdfBytes({
               width: 30,
               child: pw.Text('${n(number)}.',
                   style: st(bubbleSize * 0.73, b: true))),
-          for (int j = 0; j < opts.clamp(2, 4); j++) ...<pw.Widget>[
+          for (int j = 0; j < opts.clamp(2, 5); j++) ...<pw.Widget>[
             bubble(letters[j], bubbleSize),
             pw.SizedBox(width: 30),
           ],
@@ -3713,7 +3979,8 @@ Future<Uint8List> buildOmrPdfBytes({
                                 child: pw.Text(options.setLabel,
                                     style: st(10, b: true))))),
                     pw.SizedBox(height: 7),
-                    for (final String l in letters)
+                    for (final String l in letters
+                        .take(optionCounts.any((int c) => c >= 5) ? 5 : 4))
                       pw.Padding(
                           padding: const pw.EdgeInsets.only(bottom: 8),
                           child: pw.SizedBox(
@@ -3830,17 +4097,18 @@ pw.Widget exameliaPdfWatermark({pw.Font? font}) =>
     !Store.instance.watermarkEnabled
         ? pw.SizedBox.shrink()
         : pw.Transform.rotate(
-      angle: -0.42,
-      child: pw.Text('Examelia',
-          style: pw.TextStyle(
-            font: font,
-            fontSize: 64,
-            fontWeight: pw.FontWeight.bold,
-            color: const PdfColor(
-                0.820, 0.897, 0.888), // teal alpha .19 সাদায় মেশানো
-            letterSpacing: 4,
-          )),
-    );
+            angle: -0.42,
+            child: pw.Text('Examelia',
+                style: pw.TextStyle(
+                  font: font,
+                  fontSize: 64,
+                  fontWeight: pw.FontWeight.bold,
+                  // eh: preview-র kExameliaWatermarkAlpha (0.10)
+                  // হুবহু — teal 0x0E7569 alpha .10 সাদায় মেশানো।
+                  color: const PdfColor(0.905, 0.946, 0.941),
+                  letterSpacing: 4,
+                )),
+          );
 
 /// Note PDF-এর লেখা পরিষ্কার: math markup ($...$, \frac)
 /// ছাপার মতো সাধারণ লেখায়, যাতে vector PDF-এ ভাঙা
@@ -4629,6 +4897,7 @@ Future<void> savePdfBytes(
   required String filename,
   bool printMode = false,
 }) async {
+  filename = sanitizePdfFilename(filename);
   if (printMode) {
     try {
       await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)
@@ -4856,9 +5125,17 @@ Future<void> downloadPaperPdf(
       await PaperFormat.load()
           .timeout(const Duration(seconds: 3), onTimeout: PaperFormat.new)
           .catchError((Object _) => PaperFormat());
-  // Preview ছাড়া সরাসরি PDF-তেও English default ১ কলাম।
+  // Preview ছাড়া সরাসরি PDF-তেও English default ১ কলাম —
+  // eh: user-এর সেভ করা column বাছাই overwrite নয়; সেভ
+  // করা format থাকলে সেটাই থাকবে।
   if (formatOverride == null && paperDefaultColumns(questions) == 1) {
-    loaded.columns = 1;
+    bool hasSaved = false;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 2));
+      hasSaved = (prefs.getString('examelia_paper_format_v1') ?? '').isNotEmpty;
+    } catch (_) {}
+    if (!hasSaved) loaded.columns = 1;
   }
   // উত্তরমালায় margin সবদিকে কমপক্ষে 0.5 inch (default-ও
   // তাই) — paper-এর ছোট বাছাই উত্তরমালায় কাটবে না।
@@ -5060,7 +5337,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
             : <int>[
                 for (final Question q in widget.questions)
                   if (q.type.trim().toLowerCase() == 'mcq')
-                    q.options.length.clamp(2, 4),
+                    q.options.length.clamp(2, 5),
               ],
       ).timeout(const Duration(seconds: 25));
       if (!mounted) return;
@@ -5325,8 +5602,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         ? '$v'
         : '$v'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
     final List<String> letters = en
-        ? const <String>['A', 'B', 'C', 'D']
-        : const <String>['ক', 'খ', 'গ', 'ঘ'];
+        ? const <String>['A', 'B', 'C', 'D', 'E']
+        : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
     const TextStyle ink = TextStyle(color: Colors.black);
     Widget bubble(String label, double size) => Container(
           width: size,
@@ -5411,7 +5688,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         omrPreviewRowMetrics(page.length);
     Widget questionRow(int idx) {
       final int opts =
-          o.count != null ? 4 : page[idx].options.length.clamp(2, 4);
+          o.count != null ? 4 : page[idx].options.length.clamp(2, 5);
       return Padding(
         padding: EdgeInsets.symmetric(vertical: omrVPad),
         child: Row(children: <Widget>[
@@ -5496,7 +5773,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                       fontWeight: FontWeight.w800,
                                       height: 1.15))))),
                   const SizedBox(height: 8),
-                  for (final String l in letters)
+                  for (final String l in letters.take(
+                      page.any((Question q) => q.options.length >= 5) ? 5 : 4))
                     Padding(
                         padding: const EdgeInsets.only(bottom: 9),
                         child: SizedBox(
@@ -5762,8 +6040,14 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                     _flowPages[pi].every(
                                         (List<PaperBlock> c) => c.isEmpty))
                                   Text(
-                                    tr('এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
-                                        'No answers are given in the book for this set’s questions.'),
+                                    // eh: ফাঁকা পৃষ্ঠার লেখা অবস্থা অনুযায়ী —
+                                    // উত্তরমালা ছাড়া 'উত্তর নেই' নয়।
+                                    widget.answerKeyOnly
+                                        ? tr(
+                                            'এই সেটের কোনো প্রশ্নের উত্তর বইয়ে দেওয়া নেই।',
+                                            'No answers are given in the book for this set’s questions.')
+                                        : tr('এই সেটে কোনো প্রশ্ন নেই।',
+                                            'There are no questions in this set.'),
                                     style: const TextStyle(color: Colors.black),
                                   ),
                                 paperFlowPageBody(

@@ -582,26 +582,34 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (raw == null) return;
       final dynamic m = jsonDecode(raw);
       if (m is! Map) return;
-      final int at = (m['at'] as num?)?.toInt() ?? 0;
+      final Object? atRaw = m['at'];
+      final int at = atRaw is num ? atRaw.toInt() : 0;
       final int ageMs = DateTime.now().millisecondsSinceEpoch - at;
       if (ageMs < 0 || ageMs > const Duration(hours: 2).inMilliseconds) {
         return;
       }
-      int tab = (m['tab'] as num?)?.toInt() ?? 0;
-      if (tab < 0 || tab > 5 || !mounted) return;
+      // Tab clamp + whereType: save করা data-তে ভুল type/
+      // range-এর বাইরের মান থাকলেও restore crash/বাতিল
+      // নয় — কাছের বৈধ tab-এ ফিরবে।
+      final Object? tabRaw = m['tab'];
+      int tab = (tabRaw is num ? tabRaw.toInt() : 0).clamp(0, 5);
+      if (!mounted) return;
       if (tab == 1) tab = 0; // eh: Bookshelf tab নেই — Home
+      List<int> navList(Object? raw) => raw is List
+          ? raw
+              .whereType<num>()
+              .map((num e) => e.toInt().clamp(0, 5))
+              .where((int i) => i != 1)
+              .toList()
+          : <int>[];
       setState(() {
         _tab = tab;
         _visitedTabs
           ..add(tab)
-          ..addAll(((m['visited'] as List<dynamic>?) ?? <dynamic>[])
-              .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 5 && i != 1));
+          ..addAll(navList(m['visited']));
         _tabHistory
           ..clear()
-          ..addAll(((m['history'] as List<dynamic>?) ?? <dynamic>[])
-              .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 5 && i != 1));
+          ..addAll(navList(m['history']));
       });
       if (exameliaTab.value != tab) {
         _syncingTab = true;
@@ -660,6 +668,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   void _selectTab(int i, {bool record = true}) {
+    i = i.clamp(0, 5);
     if (i == 1) i = 0; // eh: Bookshelf tab সরানো
     if (i == _tab) return;
     if (record && (_tabHistory.isEmpty || _tabHistory.last != _tab)) {
@@ -1099,7 +1108,7 @@ Future<void> checkExameliaUpdate() async {
 /// একবার update check: 1=নতুন popup, 0=up to date,
 /// -1=network/parse fail, -2=check চলছে/throttle,
 /// -3=build তথ্য নেই (ef: আগে সব -1 হয়ে UI internet বলত)।
-Future<int> _checkUpdateOnce() async {
+Future<int> _checkUpdateOnce({bool forceDialog = false}) async {
   if (kIsWeb || kExameliaBuild <= 0) return -3;
   if (_updateChecking) return -2;
   _updateTimer ??= Timer.periodic(
@@ -1144,7 +1153,23 @@ Future<int> _checkUpdateOnce() async {
         await prefs.setInt('upd_notified_build', build);
       }
     } catch (_) {}
-    _showUpdateRequiredDialog(build, version, notes, apkArm64, apkArm32);
+    // Snooze: এই build-এর জন্য "পরে" চাপা থাকলে ২৪ ঘণ্টা
+    // popup আর নয় (প্রতি ৫ মিনিটে ফিরে আসত)। Manual
+    // check-এ সবসময় দেখাবে; নতুন build এলে snooze খাটে না।
+    bool snoozed = false;
+    if (!forceDialog) {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        final int snoozeBuild = prefs.getInt('upd_snooze_build') ?? 0;
+        final int snoozeAt = prefs.getInt('upd_snooze_at') ?? 0;
+        snoozed = snoozeBuild == build &&
+            DateTime.now().millisecondsSinceEpoch - snoozeAt <
+                const Duration(hours: 24).inMilliseconds;
+      } catch (_) {}
+    }
+    if (!snoozed) {
+      _showUpdateRequiredDialog(build, version, notes, apkArm64, apkArm32);
+    }
     return 1;
   } catch (_) {
     // Internet না থাকলে চুপচাপ; পরের check-এ আবার হবে।
@@ -1212,7 +1237,7 @@ Future<void> checkExameliaUpdateManual() async {
     return;
   }
   _lastUpdateCheck = DateTime.fromMillisecondsSinceEpoch(0);
-  final int st = await _checkUpdateOnce();
+  final int st = await _checkUpdateOnce(forceDialog: true);
   if (st == 0) {
     say('তুমি সর্বশেষ version-এই আছো (build $kExameliaBuild)।',
         'You are on the latest version (build $kExameliaBuild).');
@@ -1276,7 +1301,17 @@ void _showUpdateRequiredDialog(
         ),
         actions: <Widget>[
           TextButton(
-            onPressed: () => Navigator.of(c).pop(),
+            onPressed: () async {
+              // এই build-এর জন্য ২৪ ঘণ্টা snooze persist।
+              try {
+                final SharedPreferences prefs =
+                    await SharedPreferences.getInstance();
+                await prefs.setInt('upd_snooze_build', build);
+                await prefs.setInt('upd_snooze_at',
+                    DateTime.now().millisecondsSinceEpoch);
+              } catch (_) {}
+              if (c.mounted) Navigator.of(c).pop();
+            },
             child: Text(tr('পরে', 'Later')),
           ),
           FilledButton(
@@ -1358,7 +1393,8 @@ Future<void> _downloadUpdate(
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                LinearProgressIndicator(value: pct < 0 ? null : pct / 100),
+                LinearProgressIndicator(
+                value: pct < 0 ? null : (pct / 100).clamp(0.0, 1.0)),
                 const SizedBox(height: 12),
                 Text(
                   failed.isNotEmpty
@@ -1429,7 +1465,8 @@ Future<void> _downloadUpdate(
       final Map<String, Object?>? r = await _updateChannel
           .invokeMapMethod<String, Object?>('updateProgress');
       if (r == null) break;
-      pct = (r['pct'] as num?)?.toInt() ?? pct;
+      final int? rawPct = (r['pct'] as num?)?.toInt();
+      if (rawPct != null) pct = rawPct.clamp(0, 100);
       final String st = '${r['state']}';
       if (st == 'installing' || st == 'done') break;
       if (cancelled) return;

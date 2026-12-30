@@ -32,18 +32,32 @@ TextStyle mathTextEffectiveStyle(BuildContext context,
   // English Times-like LiberationSerif — Bangla glyph
   // fallback-এ SolaimanLipi। স্বাভাবিক ওজন, line height বেশি।
   final FontWeight w = base.fontWeight ?? FontWeight.normal;
+  // eh: exactStyle (কাগজ) caller-এর family/decoration হুবহু
+  // থাকবে — আগে LiberationSerif জোর করে বসত আর underline
+  // toggle decoration:none-এ মুছে যেত। কাগজ সাদা: dark
+  // palette-এর হালকা ink exactStyle-এ কালো হবে (নইলে
+  // সাদা কাগজে অদৃশ্য), গাঢ় রঙ caller দিলে সেটাই থাকে।
+  final Color? baseColor = base.color;
+  final Color ink =
+      exactStyle && (baseColor == null || baseColor.computeLuminance() > 0.6)
+          ? Colors.black
+          : (baseColor ?? Theme.of(context).colorScheme.onSurface);
   return base.copyWith(
     fontStyle:
         exactStyle ? (base.fontStyle ?? FontStyle.normal) : FontStyle.normal,
     fontSize: fontSize,
-    fontFamily: 'LiberationSerif',
-    fontFamilyFallback: const <String>[
-      'SolaimanLipi',
-      'HindSiliguri',
-      'Noto Serif Bengali',
-      'Noto Sans Bengali',
-      'serif',
-    ],
+    fontFamily: exactStyle && base.fontFamily != null
+        ? base.fontFamily
+        : 'LiberationSerif',
+    fontFamilyFallback: exactStyle && base.fontFamilyFallback != null
+        ? base.fontFamilyFallback
+        : const <String>[
+            'SolaimanLipi',
+            'HindSiliguri',
+            'Noto Serif Bengali',
+            'Noto Sans Bengali',
+            'serif',
+          ],
     fontWeight: exactStyle
         ? w
         : (w.value > FontWeight.w500.value ? FontWeight.w500 : w),
@@ -54,14 +68,19 @@ TextStyle mathTextEffectiveStyle(BuildContext context,
     height: answerSteps && !exactStyle
         ? ((base.height ?? 1.55) < 2.0 ? 2.0 : base.height)
         : base.height ?? 1.55,
-    color: base.color ?? Theme.of(context).colorScheme.onSurface,
+    color: ink,
     // হলুদ double দাগ (akter 2026-12-29): inherited/default
     // decoration প্রশ্নের লেখায় আসবে না — root-এ বন্ধ।
     // শুধু __underline__ markup-এর অংশেই দাগ, তাও লেখার
     // নিজের রঙে, হলুদ নয়। Practice/Self/Live/PDF সব একই।
-    decoration: TextDecoration.none,
-    decorationColor: base.color ?? Theme.of(context).colorScheme.onSurface,
-    decorationStyle: TextDecorationStyle.solid,
+    // eh: exactStyle-এ caller-এর decoration (কাগজের
+    // Underline toggle) হুবহু থাকবে।
+    decoration: exactStyle ? base.decoration : TextDecoration.none,
+    decorationColor:
+        exactStyle && base.decorationColor != null ? base.decorationColor : ink,
+    decorationStyle:
+        exactStyle ? base.decorationStyle : TextDecorationStyle.solid,
+    decorationThickness: exactStyle ? base.decorationThickness : null,
   );
 }
 
@@ -129,9 +148,13 @@ TextAlign mathTextAlignFor(String text,
 /// এই parser-ই ব্যবহার করে, তাই preview/PDF-এ কাটে না।
 class MatchingColumns {
   const MatchingColumns(this.intro, this.columns,
-      {this.headers = const <String>[]});
+      {this.headers = const <String>[], this.after = ''});
   final String intro;
   final List<List<String>> columns;
+
+  /// eh: টেবিলের পরের লেখা (পরের নির্দেশ/প্রশ্ন) — আগে
+  /// parser সেটা ফেলে দিত, sample/paper-এ হারাত।
+  final String after;
 
   /// Header নাম: Matching-এ Column A/B/C, Substitution
   /// Column 1/2/3 রূপে Column 1/2/3-ই।
@@ -142,14 +165,17 @@ const double matchingTableCellHPadding = 6;
 const double matchingTableCellVPadding = 4;
 const double matchingTableVerticalMargin = 6;
 
-final Map<int, MatchingColumns?> _matchingCache = <int, MatchingColumns?>{};
+// eh: cache key পুরো লেখা — int hash collision-এ অন্য
+// প্রশ্নের টেবিল ফিরত।
+final Map<String, MatchingColumns?> _matchingCache =
+    <String, MatchingColumns?>{};
 
 MatchingColumns? parseMatchingColumns(String text) {
   if (!RegExp(r'columns?\s*[-–—:]?\s*[abc123]\b', caseSensitive: false)
       .hasMatch(text)) {
     return null;
   }
-  final int cacheKey = Object.hash(text.length, text.hashCode);
+  final String cacheKey = text;
   if (_matchingCache.containsKey(cacheKey)) {
     final MatchingColumns? hit = _matchingCache.remove(cacheKey);
     _matchingCache[cacheKey] = hit;
@@ -303,10 +329,15 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
   if (hCount >= 2) {
     // Sample/board রূপ: heading পরপর, তারপর row ধরে cell।
     List<String> cells = lines.sublist(firstHeading + hCount);
-    // পরের প্রশ্ন শুরু হলে টেবিল সেখানেই শেষ।
+    // পরের প্রশ্ন শুরু হলে টেবিল সেখানেই শেষ; বাকিটা
+    // after-এ থাকবে, হারাবে না (eh)।
+    String rowAfter = '';
     final int tailAt = cells.indexWhere(
         (String e) => nextQuestionRe.hasMatch(e) && !itemRe.hasMatch(e));
-    if (tailAt >= 0) cells = cells.sublist(0, tailAt);
+    if (tailAt >= 0) {
+      rowAfter = cells.sublist(tailAt).join('\n').trim();
+      cells = cells.sublist(0, tailAt);
+    }
     // Cell-এর লেখা পরের লাইনে গড়ালে (label ছাড়া
     // continuation) আগের cell-এর সঙ্গেই থাকবে — আলাদা
     // cell হয়ে পুরো row সরে যাবে না (2026-12-27-aw)।
@@ -363,7 +394,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       }
       return MatchingColumns(
           lines.sublist(0, firstHeading).join('\n').trim(), cols,
-          headers: headers);
+          headers: headers, after: rowAfter);
     }
   }
   // Column-major রূপ: Column A-এর নিচে তার item, তারপর
@@ -372,10 +403,11 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
   // টেবিলই বাদ যেত।
   final List<List<String>> columns = <List<String>>[];
   final List<String> intro = <String>[];
+  final List<String> afterLines = <String>[];
   List<String>? current;
   for (final String raw in lines) {
     final RegExpMatch? h = headLineRe.firstMatch(raw.trim());
-    if (h != null) {
+    if (h != null && afterLines.isEmpty) {
       final int idx = headingIndex(h.group(1)!);
       if (idx != columns.length) return null;
       current = <String>[];
@@ -386,11 +418,17 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       intro.add(raw);
       continue;
     }
-    // পরের প্রশ্নের instruction/গল্প টেবিলে নয়।
+    // পরের প্রশ্নের instruction/গল্প টেবিলে নয় — after-এ
+    // থাকবে, বাকি লাইনসহ (eh: আগে break-এ হারাত)।
     if (current.length >= 3 &&
         nextQuestionRe.hasMatch(raw) &&
         !itemRe.hasMatch(raw)) {
-      break;
+      afterLines.add(raw);
+      continue;
+    }
+    if (afterLines.isNotEmpty) {
+      afterLines.add(raw);
+      continue;
     }
     // শুধু চিহ্ন/OCR আবর্জনা লাইন বাদ।
     if (!RegExp(r'[A-Za-z\u0980-\u09FF0-9]').hasMatch(raw)) continue;
@@ -420,7 +458,8 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       c.add('');
     }
   }
-  return MatchingColumns(intro.join('\n').trim(), columns, headers: headers);
+  return MatchingColumns(intro.join('\n').trim(), columns,
+      headers: headers, after: afterLines.join('\n').trim());
 }
 
 /// Substitution Table / Matching / Information Transfer-এর
@@ -637,6 +676,26 @@ PipeTable? _parsePipeTableUncached(String text) {
     if (r.length > cols) cols = r.length;
   }
   if (cols < 2 || cols > 7) return null;
+  // eh pipe guard: গণিতের |...| লাইন (মান/সমীকরণ) টেবিল
+  // নয় — সব cell-এ গণিত চিহ্ন আর কোনো শব্দ-শিরোনাম না
+  // থাকলে, বা কোনো সারিই '|' দিয়ে শুরু/শেষ না হলে এবং
+  // cell লম্বা বাক্য হলে plain লেখাই থাকবে।
+  {
+    final bool anyBordered = lines
+        .sublist(start, end + 1)
+        .any((String l) => l.trim().startsWith('|') || l.trim().endsWith('|'));
+    final List<String> allCells = <String>[
+      for (final List<String> r in rows) ...r
+    ];
+    final bool mathOnly = allCells.every((String c) =>
+        c.trim().isEmpty ||
+        RegExp(r'^[0-9০-৯A-Za-z\s=+\-−*/^√<>≤≥().,]+$').hasMatch(c.trim()));
+    final bool hasWordHeader = rows.first.any((String c) =>
+        RegExp(r'[A-Za-z\u0980-\u09FF]{3,}').hasMatch(c) &&
+        !RegExp(r'[=+^√<>]').hasMatch(c));
+    if (!anyBordered && mathOnly && !hasWordHeader) return null;
+    if (rows.length < 2 && !anyBordered) return null;
+  }
   rows = <List<String>>[
     for (final List<String> r in rows)
       if (r.length == cols)
@@ -771,7 +830,7 @@ int clozeBoxColumns(double width, List<String> words) {
   return clozeTableColumns(width);
 }
 
-final Map<int, ClozeBox?> _clozeCache = <int, ClozeBox?>{};
+final Map<String, ClozeBox?> _clozeCache = <String, ClozeBox?>{};
 
 ClozeBox? parseClozeBox(String text) {
   if (!text.contains('[') &&
@@ -780,7 +839,7 @@ ClozeBox? parseClozeBox(String text) {
       !text.toLowerCase().contains('box:')) {
     return null;
   }
-  final int key = Object.hash(text.length, text.hashCode);
+  final String key = text;
   if (_clozeCache.containsKey(key)) {
     final ClozeBox? hit = _clozeCache.remove(key);
     _clozeCache[key] = hit;
@@ -1157,7 +1216,7 @@ class MathText extends StatelessWidget {
           children: <Widget>[
             for (final (String segText, String? fig) in segments)
               if (fig != null)
-                QuestionFigure(fig)
+                QuestionFigure(fig, ink: exactStyle ? Colors.black : null)
               else if (segText.trim().isNotEmpty)
                 MathText(segText.trim(),
                     style: style,
@@ -1198,9 +1257,11 @@ class MathText extends StatelessWidget {
             margin: const EdgeInsets.symmetric(vertical: 6),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
+              // eh: কাগজে (exactStyle) dark palette নয়।
+              color: exactStyle ? Colors.white : scheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: scheme.outlineVariant),
+              border: Border.all(
+                  color: exactStyle ? Colors.black54 : scheme.outlineVariant),
             ),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -1210,7 +1271,7 @@ class MathText extends StatelessWidget {
                   fontFamily: 'monospace',
                   fontSize: (style?.fontSize ?? 14) - 1,
                   height: 1.4,
-                  color: scheme.onSurface,
+                  color: exactStyle ? Colors.black : scheme.onSurface,
                   decoration: TextDecoration.none,
                 ),
               ),
@@ -1270,13 +1331,18 @@ class MathText extends StatelessWidget {
                   vertical: matchingTableVerticalMargin),
               child: Table(
                 columnWidths: widths,
-                border: TableBorder.all(color: scheme.outline, width: 1.1),
+                border: TableBorder.all(
+                    color: exactStyle ? Colors.black54 : scheme.outline,
+                    width: 1.1),
                 defaultVerticalAlignment: TableCellVerticalAlignment.top,
                 children: <TableRow>[
                   for (int r = 0; r < pipeTable.rows.length; r++)
                     TableRow(
                       decoration: pipeTable.header && r == 0
-                          ? BoxDecoration(color: scheme.surfaceContainerHighest)
+                          ? BoxDecoration(
+                              color: exactStyle
+                                  ? const Color(0xFFF0F0F0)
+                                  : scheme.surfaceContainerHighest)
                           : null,
                       children: <Widget>[
                         for (int c = 0; c < cols; c++)
@@ -1339,7 +1405,9 @@ class MathText extends StatelessWidget {
                   margin: const EdgeInsets.symmetric(
                       vertical: clozeTableVerticalMargin),
                   child: Table(
-                    border: TableBorder.all(color: scheme.outline, width: 1.1),
+                    border: TableBorder.all(
+                        color: exactStyle ? Colors.black54 : scheme.outline,
+                        width: 1.1),
                     defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                     children: <TableRow>[
                       for (int r = 0; r < rows; r++)
@@ -1400,7 +1468,9 @@ class MathText extends StatelessWidget {
               margin: const EdgeInsets.symmetric(
                   vertical: matchingTableVerticalMargin),
               child: Table(
-                border: TableBorder.all(color: scheme.outline, width: 1.1),
+                border: TableBorder.all(
+                    color: exactStyle ? Colors.black54 : scheme.outline,
+                    width: 1.1),
                 defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                 children: <TableRow>[
                   for (int r = 0; r < rows; r++)
@@ -1491,13 +1561,18 @@ class MathText extends StatelessWidget {
                               child: Container(
                                 decoration: BoxDecoration(
                                     border: Border.all(
-                                        color: scheme.outline, width: 1.1)),
+                                        color: exactStyle
+                                            ? Colors.black54
+                                            : scheme.outline,
+                                        width: 1.1)),
                                 child: Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: <Widget>[
                                     Container(
-                                      color: scheme.surfaceContainerHighest,
+                                      color: exactStyle
+                                          ? const Color(0xFFF0F0F0)
+                                          : scheme.surfaceContainerHighest,
                                       child: cell(
                                           c < matching.headers.length
                                               ? matching.headers[c]
@@ -1512,7 +1587,9 @@ class MathText extends StatelessWidget {
                                           decoration: BoxDecoration(
                                               border: Border(
                                                   top: BorderSide(
-                                                      color: scheme.outline,
+                                                      color: exactStyle
+                                                          ? Colors.black54
+                                                          : scheme.outline,
                                                       width: 1.1))),
                                           child: cell(item),
                                         ),
@@ -1525,13 +1602,16 @@ class MathText extends StatelessWidget {
                       ),
                     )
                   : Table(
-                      border:
-                          TableBorder.all(color: scheme.outline, width: 1.1),
+                      border: TableBorder.all(
+                          color: exactStyle ? Colors.black54 : scheme.outline,
+                          width: 1.1),
                       defaultVerticalAlignment: TableCellVerticalAlignment.top,
                       children: <TableRow>[
                         TableRow(
                             decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHighest),
+                                color: exactStyle
+                                    ? const Color(0xFFF0F0F0)
+                                    : scheme.surfaceContainerHighest),
                             children: <Widget>[
                               for (int c = 0; c < matching.columns.length; c++)
                                 cell(
@@ -1548,6 +1628,12 @@ class MathText extends StatelessWidget {
                       ],
                     ),
             ),
+            if (matching.after.isNotEmpty)
+              MathText(matching.after,
+                  style: style,
+                  textAlign: textAlign,
+                  exactStyle: exactStyle,
+                  formula: formula),
           ],
         );
       }
@@ -1575,8 +1661,8 @@ class MathText extends StatelessWidget {
               fontStyle: seg.italic ? FontStyle.italic : effective.fontStyle,
               decoration: seg.underline
                   ? TextDecoration.underline
-                  : TextDecoration.none,
-              decorationColor: effective.color,
+                  : (exactStyle ? effective.decoration : TextDecoration.none),
+              decorationColor: effective.decorationColor ?? effective.color,
               decorationStyle: TextDecorationStyle.solid,
             ),
             equationContext: formula ? true : null,
@@ -1644,7 +1730,12 @@ List<MarkupSegment> _markupSegmentsUncached(String textIn) {
     final bool isBold = m.group(1) != null;
     final bool isUnderline = m.group(2) != null;
     final String inner = m.group(1) ?? m.group(2) ?? m.group(3)!;
+    // eh: গণিতের * italic নয় — 'a * b + c * d'-তে মাঝের
+    // অংশ italic হয়ে যেত। Italic-এর ভেতরে operator/
+    // সমীকরণ চিহ্ন থাকলে, বা দুই পাশে ফাঁক থাকলে নয়।
     final bool italicOk = inner.trim().length >= 2 &&
+        inner == inner.trim() &&
+        !RegExp(r'[=+\-−/<>^×÷]').hasMatch(inner) &&
         RegExp(r'[\u0980-\u09FEA-Za-z]').hasMatch(inner);
     if (!isBold && !isUnderline && !italicOk) continue;
     if (m.start > last) out.add(MarkupSegment(text.substring(last, m.start)));
@@ -1714,8 +1805,7 @@ String formatCqStem(String text) {
     _cqStemCache[text] = hit;
     return hit;
   }
-  final String clean =
-      text.replaceAll(RegExp(r'[\u0332\u0333]'), '');
+  final String clean = text.replaceAll(RegExp(r'[\u0332\u0333]'), '');
   final String out =
       _formatCqStemInner(_formatRearrangeItems(_formatRomanItems(clean)));
   if (_cqStemCache.length >= 300) {
@@ -2225,6 +2315,29 @@ final RegExp _rearrangeOrderRe = RegExp(
 
 bool isRearrangeOrderText(String text) {
   String t = text.trim();
+  // eh: বীজগণিত 'a-b-c' / 'x-x-x' rearrange order নয় —
+  // বন্ধনী/arrow/comma ছাড়া শুধু hyphen-এ কমপক্ষে ৬টা
+  // আলাদা item লাগবে (আসল rearranging ৮-১০টা)।
+  {
+    final String bare = t.replaceFirst(
+        RegExp(r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
+            caseSensitive: false),
+        '');
+    if (!bare.contains('(') &&
+        !bare.contains('→') &&
+        !bare.contains('->') &&
+        !bare.contains(',') &&
+        !bare.contains('>')) {
+      final List<String> parts = bare
+          .split(RegExp(r'\s*[-–]\s*'))
+          .map((String e) => e.trim().toLowerCase())
+          .where((String e) => e.isNotEmpty)
+          .toList();
+      if (parts.length < 6 || parts.toSet().length != parts.length) {
+        return false;
+      }
+    }
+  }
   // 'উত্তর:' / 'Answer:' / 'সঠিক উত্তর:' label থাকলে বাদ দিয়ে দেখা।
   t = t.replaceFirst(
       RegExp(r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
@@ -2448,10 +2561,18 @@ const int _mathSpanCacheMax = 1500;
 
 List<InlineSpan> mathSpans(String text, TextStyle style,
     {bool? equationContext, double? mathMaxWidth}) {
+  // eh: key-তে পুরো style (letterSpacing/fallback/background/
+  // shadow/decorationThickness-সহ) + পুরো লেখা — আগে
+  // letterSpacing বদলালে পুরনো span ফিরত, মাপ মিলত না।
   final String key = '${style.fontSize}|${style.color?.toARGB32()}|'
+      '${style.backgroundColor?.toARGB32()}|'
       '${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|'
       '${style.decorationColor?.toARGB32()}|${style.decorationStyle}|'
-      '${style.fontFamily}|${style.height}|$equationContext|${mathMaxWidth?.round()}|$text';
+      '${style.decorationThickness}|${style.fontFamily}|'
+      '${style.fontFamilyFallback?.join(',')}|${style.height}|'
+      '${style.letterSpacing}|${style.wordSpacing}|'
+      '${style.shadows?.length}|$equationContext|'
+      '${mathMaxWidth?.round()}|$text';
   final List<InlineSpan>? hit = _mathSpanCache.remove(key);
   if (hit != null) {
     _mathSpanCache[key] = hit; // সবচেয়ে নতুন হিসেবে রাখা
@@ -2492,6 +2613,65 @@ class _Item {
   /// For bracket groups: the source inside the brackets, so a group used
   /// as a whole numerator/denominator/radicand can drop its brackets.
   final String? innerRaw;
+}
+
+/// Root sign (√/∛/∜) আঁকা: বাঁয়ের ছোট hook থেকে নিচের
+/// বিন্দু, সেখান থেকে খাড়া উঠে vinculum-এর top-এ মেশে।
+/// উচ্চতা radicand block-এর সমান (stretch), তাই ভগ্নাংশ
+/// radicand-এও sign ছোট/আলাদা হয় না। ∛/∜-এ index
+/// সংখ্যা hook-এর ভাঁজে বসে।
+class _RootSignPainter extends CustomPainter {
+  const _RootSignPainter({
+    required this.color,
+    required this.thickness,
+    required this.index,
+    required this.indexStyle,
+  });
+  final Color color;
+  final double thickness;
+  final int index;
+  final TextStyle indexStyle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = thickness
+      ..strokeCap = StrokeCap.square
+      ..strokeJoin = StrokeJoin.miter;
+    final double w = size.width;
+    final double h = size.height;
+    // Vinculum-এর top border-এর মাঝ বরাবর শেষ বিন্দু —
+    // ডান প্রান্তে গিয়ে দাগের সঙ্গে এক হয়ে যায়।
+    final double topY = thickness / 2;
+    final Path path = Path()
+      // hook: বাঁয়ে ছোট অনুভূমিক শুরু, তারপর ঢালু নেমে
+      // নিচের বিন্দু, তারপর খাড়া উঠে top, শেষে ডানে
+      // vinculum-এর সঙ্গে মেশা।
+      ..moveTo(0, h * 0.58)
+      ..lineTo(w * 0.30, h * 0.58)
+      ..lineTo(w * 0.52, h - thickness)
+      ..lineTo(w * 0.92, topY)
+      ..lineTo(w, topY);
+    canvas.drawPath(path, paint);
+    if (index > 0) {
+      final TextPainter tp = TextPainter(
+        text: TextSpan(text: '$index', style: indexStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: TextScaler.noScaling,
+      )..layout();
+      tp.paint(canvas, Offset(w * 0.02, h * 0.30));
+      tp.dispose();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RootSignPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.thickness != thickness ||
+      oldDelegate.index != index ||
+      oldDelegate.indexStyle != indexStyle;
 }
 
 class _Parser {
@@ -2919,9 +3099,23 @@ class _Parser {
     }
     if (begin == end) return false;
     final List<_Item> numeratorItems = items.sublist(begin, end);
-    final String numeratorRaw = numeratorItems.length == 1
+    String numeratorRaw = numeratorItems.length == 1
         ? (numeratorItems.single.innerRaw ?? numeratorItems.single.raw)
         : numeratorItems.map((_Item e) => e.raw).join().trim();
+    // eh: numerator সীমা — আগের পুরো বাক্য ('উত্তর হলো
+    // লম্ব') numerator হয়ে যেত। বাংলা phrase হলে শেষ
+    // সর্বোচ্চ ৪ শব্দই numerator, আগের অংশ বাইরে থাকবে।
+    String numeratorPrefix = '';
+    if (_hasBengali(numeratorRaw)) {
+      final List<String> words = numeratorRaw
+          .split(RegExp(r'\s+'))
+          .where((String e) => e.isNotEmpty)
+          .toList();
+      if (words.length > 4) {
+        numeratorPrefix = '${words.sublist(0, words.length - 4).join(' ')} ';
+        numeratorRaw = words.sublist(words.length - 4).join(' ');
+      }
+    }
     final bool numBn = _hasBengali(numeratorRaw);
     final bool denBn = _hasBengali(denominatorRaw);
     if (!numBn && !denBn) return false;
@@ -2968,6 +3162,10 @@ class _Parser {
     // plain হয়ে যেত (a/b=c/d হলে b/a=d/c)।
     final int rawStart = _rawStartOf(items, begin).clamp(0, slash);
     items.removeRange(begin, items.length);
+    if (numeratorPrefix.isNotEmpty) {
+      items.add(_Item(TextSpan(text: numeratorPrefix, style: plainStyle),
+          _Kind.text, numeratorPrefix));
+    }
     items.add(_Item(fraction, _Kind.operand, s.substring(rawStart, i)));
     return true;
   }
@@ -3260,50 +3458,61 @@ class _Parser {
     // √(16/9) shows the fraction itself under the vinculum.
     final radicandRaw = radicand.innerRaw ?? radicand.raw;
     final radicandStyle = plainStyle.copyWith(height: 1.0);
-    final thickness = (fontSize * 0.045).clamp(1.0, 2.0);
+    final thickness = (fontSize * 0.055).clamp(1.1, 2.2);
+    // eh root-over (screenshot): আগে √ glyph ছোট/আলাদা,
+    // vinculum ভাসমান, ভগ্নাংশ radicand-এর numerator
+    // দাগের বাইরে পড়ত। এখন root sign CustomPaint-এ
+    // radicand-এর পুরো উচ্চতায় টানা (hook → নিচের বিন্দু
+    // → ওপরে), আর vinculum একই top থেকে পুরো radicand
+    // (numerator+denominator) জুড়ে — দুটো একই দাগে মেশে।
+    // IntrinsicHeight+stretch: sign-এর উচ্চতা = radicand
+    // block-এর উচ্চতা (সাধারণ a, ab, ভগ্নাংশ, বড় radicand
+    // সব ক্ষেত্রেই), তাই কোনোটাতেই ছোট/ভাসমান হয় না।
+    final int rootIndex = rootChar == '∛' ? 3 : (rootChar == '∜' ? 4 : 0);
     final span = WidgetSpan(
       alignment: PlaceholderAlignment.middle,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: EdgeInsets.only(top: fontSize * 0.10),
-            child: Text(
-            rootChar,
-            style: mathStyle.copyWith(
-              fontSize: fontSize * 1.08,
-              height: 1.0,
-            ),
-            textScaler: TextScaler.noScaling,
-            ),
-          ),
-          // du: vinculum পুরো radicand জুড়ে, ভগ্নাংশের ওপরে
-          // যথেষ্ট ফাঁক — আগে দাগ numerator কেটে যেত, বড়
-          // radicand-এ দাগ ছোট পড়ত। IntrinsicWidth-এ দাগ
-          // সবচেয়ে চওড়া অংশ (numerator) পর্যন্ত যায়।
-          IntrinsicWidth(
-            child: Container(
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(width: thickness, color: _barColor),
+      child: IntrinsicHeight(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: fontSize * 0.62,
+              child: CustomPaint(
+                painter: _RootSignPainter(
+                  color: _barColor,
+                  thickness: thickness,
+                  index: rootIndex,
+                  indexStyle: mathStyle.copyWith(
+                    fontSize: fontSize * 0.52,
+                    height: 1.0,
+                  ),
+                ),
               ),
             ),
-            padding: EdgeInsets.fromLTRB(
-                fontSize * 0.08, fontSize * 0.20, fontSize * 0.10, 0),
-            child: RichText(
-              text: TextSpan(
-                style: radicandStyle,
-                children: _Parser(radicandRaw, radicandStyle,
-                        equationContext: equationContext)
-                    .parse(),
+            IntrinsicWidth(
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(width: thickness, color: _barColor),
+                  ),
+                ),
+                padding: EdgeInsets.fromLTRB(
+                    fontSize * 0.06, fontSize * 0.16, fontSize * 0.08, 0),
+                child: RichText(
+                  text: TextSpan(
+                    style: radicandStyle,
+                    children: _Parser(radicandRaw, radicandStyle,
+                            equationContext: equationContext)
+                        .parse(),
+                  ),
+                  softWrap: false,
+                  textScaler: TextScaler.noScaling,
+                ),
               ),
-              softWrap: false,
-              textScaler: TextScaler.noScaling,
             ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
     return _Item(span, _Kind.operand, s.substring(start, i));
@@ -4149,12 +4358,30 @@ MemoryImage? _figureDataUriImage(String spec) {
 }
 
 class QuestionFigure extends StatelessWidget {
-  const QuestionFigure(this.spec, {super.key});
+  const QuestionFigure(this.spec, {super.key, this.ink});
   final String spec;
+
+  /// কাগজে কালো (exactStyle) — dark palette-এর হালকা
+  /// ink সাদা কাগজে অদৃশ্য হতো (eh)।
+  final Color? ink;
 
   @override
   Widget build(BuildContext context) {
     final String s = spec.trim();
+    final Color figureInk = ink ?? Theme.of(context).colorScheme.onSurface;
+    // eh: ছবি load না হলে ফাঁকা জায়গা নয় — 'চিত্র'
+    // placeholder box, যাতে বোঝা যায় চিত্র ছিল।
+    Widget placeholder() => Container(
+          width: 220,
+          height: 160,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: Border.all(color: figureInk.withValues(alpha: 0.5)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child:
+              Text('চিত্র', style: TextStyle(color: figureInk, fontSize: 16)),
+        );
     Widget child;
     if (s.startsWith('http://') || s.startsWith('https://')) {
       child = Image.network(
@@ -4164,30 +4391,42 @@ class QuestionFigure extends StatelessWidget {
         // scroll-এর মাঝে decode-এ frame আটকায় না।
         cacheWidth: 480,
         fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        errorBuilder: (_, __, ___) => placeholder(),
       );
     } else if (s.startsWith('data:image')) {
       final int comma = s.indexOf(',');
       final MemoryImage? image = comma < 0 ? null : _figureDataUriImage(s);
       child = image == null
-          ? const SizedBox.shrink()
+          ? placeholder()
           : Image(
               image: ResizeImage(image, width: 480),
               height: 180,
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              errorBuilder: (_, __, ___) => placeholder(),
             );
     } else {
       // ef: theme ink — Dark/AMOLED-এ কালো চিত্র অদৃশ্য হতো।
       child = CustomPaint(
         size: const Size(220, 160),
-        painter: _FigurePainter(s,
-            ink: Theme.of(context).colorScheme.onSurface),
+        painter: _FigurePainter(s, ink: figureInk),
       );
     }
+    // eh responsive: সরু কলাম/ফোনে 220px চিত্র উপচে
+    // কাটত — জায়গা অনুযায়ী অনুপাতে ছোট হবে, বড় জায়গায়
+    // আগের মাপই (scaleDown, বড় করা নয়)।
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Center(child: child),
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) {
+          final double maxW = box.maxWidth.isFinite ? box.maxWidth : 220;
+          return Center(
+            child: SizedBox(
+              width: maxW < 220 ? maxW : null,
+              child: FittedBox(fit: BoxFit.scaleDown, child: child),
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -4734,8 +4973,7 @@ List<(String, String?)> figureTextSegments(String text) {
   bool hasFig = false;
   for (final RegExpMatch m in re.allMatches(text)) {
     if (m.group(1) != null) hasFig = true;
-    if (m.group(2) != null &&
-        figureSpecFromDescription(m.group(2)!) != null) {
+    if (m.group(2) != null && figureSpecFromDescription(m.group(2)!) != null) {
       hasFig = true;
     }
   }
@@ -4743,9 +4981,7 @@ List<(String, String?)> figureTextSegments(String text) {
   int cursor = 0;
   for (final RegExpMatch m in re.allMatches(text)) {
     final String? spec = m.group(1) ??
-        (m.group(2) == null
-            ? null
-            : figureSpecFromDescription(m.group(2)!));
+        (m.group(2) == null ? null : figureSpecFromDescription(m.group(2)!));
     if (spec == null && hasFig) {
       // dc: আসল চিত্র থাকলে খালি/চেনা-না-যাওয়া placeholder
       // লেখা stem-এ দেখাবে না — চিত্রটাই থাকবে।
@@ -4895,9 +5131,19 @@ bool formulaTopicIsFragment(String topic) {
   if (RegExp(r'[=²³√^θ∫<>]').hasMatch(t)) return true;
   if (RegExp(r'^\(').hasMatch(t)) return true;
   const Set<String> frag = <String>{
-    'sin', 'cos', 'tan', 'cot', 'sec', 'cosec',
-    'sin2A', 'cos2A', 'tan2A', 'বিস্তৃতি', 'বর্গের সূত্র',
-    'ঘন সূত্র', 'বীজগাণিতিক সূত্র',
+    'sin',
+    'cos',
+    'tan',
+    'cot',
+    'sec',
+    'cosec',
+    'sin2A',
+    'cos2A',
+    'tan2A',
+    'বিস্তৃতি',
+    'বর্গের সূত্র',
+    'ঘন সূত্র',
+    'বীজগাণিতিক সূত্র',
   };
   if (frag.contains(t)) return true;
   if (t.endsWith('বিস্তৃতি') && !t.contains('দ্বিপদী')) return true;

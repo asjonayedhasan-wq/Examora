@@ -1203,6 +1203,14 @@ class AuthController extends ChangeNotifier {
     // একবারই চলবে; Google tap-সহ সবাই এই একই কাজের জন্য অপেক্ষা করে,
     // তাই initialize শেষ হওয়ার আগে login চাপলেও ভাঙবে না।
     final Future<void> job = _initJob ??= _initInner();
+    // Poison clear: _initInner throw করলে ব্যর্থ Future-টাই
+    // চিরকাল cache হয়ে প্রতিটা init() একই error ফেরত দিত,
+    // retry-র পথই ছিল না। Error হলেই cache ছাড়ো — পরের
+    // init() নতুন করে চেষ্টা করবে। সফল পথ/session restore
+    // একদম আগের মতোই।
+    unawaited(job.then((_) {}, onError: (Object _) {
+      if (identical(_initJob, job)) _initJob = null;
+    }));
     // Init ঝুলে থাকলেও login button চিরকাল busy থাকবে না;
     // init background-এ চলবে, session এলে listener ধরবে।
     return job.timeout(const Duration(seconds: 20), onTimeout: () {});
@@ -2324,9 +2332,10 @@ class AuthController extends ChangeNotifier {
     // ফোনে cache থাকা নিজের সেট/marks-ও সরিয়ে দেওয়া হয়
     // (প্রশ্নের cache থাকে, সেটা ব্যক্তিগত তথ্য নয়)।
     _lastPushedHash = '';
-    await Store.instance.applySyncedSets(<QuestionSet>[]);
+    await Store.instance.applySyncedSets(<QuestionSet>[], replaceAll: true);
     await Store.instance.applySyncedMarks(
-        <String, String>{}, <String, String>{}, <String, int>{});
+        <String, String>{}, <String, String>{}, <String, int>{},
+        replaceAll: true);
     _userSignedOut = true;
     await forgetSavedAccount();
     await _clearStoredSession();
@@ -3432,6 +3441,16 @@ class AuthController extends ChangeNotifier {
   /// (এসেছে, মোট) — download popup-এ percent দেখানোর জন্য।
   final ValueNotifier<(int, int)> packProgress =
       ValueNotifier<(int, int)>((0, 0));
+
+  /// packProgress-এর বর্তমান মালিক (class|division|subject|chapter):
+  /// একসঙ্গে একাধিক download চললে অন্য unit-এর progress
+  /// নিজের বলে forward হবে না (cross-talk guard)।
+  String _packProgressOwner = '';
+
+  void _reportPackProgress(String owner, int done, int total) {
+    _packProgressOwner = owner;
+    packProgress.value = (done, total);
+  }
   bool isDownloadingPack(int classNo, String subject) =>
       _packJobs.keys.any((String k) =>
           k.startsWith('${normalizeClassNo(classNo)}|') &&
@@ -3565,7 +3584,8 @@ class AuthController extends ChangeNotifier {
         // chapter/count থেকে যাবে না — clear হবে। আংশিক
         // scan-এ fetchedAt বসবে না, পরেরবার আবার চেষ্টা।
         if (authoritative) _taxonomyFetchedAt[key] = now;
-        Store.instance.setChapterTaxonomy(classNo, subject, counts);
+        Store.instance.setChapterTaxonomy(classNo, subject, counts,
+            authoritative: authoritative);
       }
     } catch (_) {
       // Offline/server ধীর: cache-এর taxonomy-ই চলবে।
@@ -4216,7 +4236,8 @@ class AuthController extends ChangeNotifier {
     void reportProgress({int nextPage = 0}) {
       final int pct =
           first.total == 0 ? 100 : (seenIds.length * 100) ~/ first.total;
-      packProgress.value = (seenIds.length, first.total);
+      _reportPackProgress(
+          '$classNo|$division|$subject|$chapter', seenIds.length, first.total);
       packDownloaded.value = seenIds.length;
       sink?.report(
         doneQuestions: seenIds.length,
@@ -4312,7 +4333,8 @@ class AuthController extends ChangeNotifier {
       await Store.instance.ensureChapterPackLoaded(classNo, subject, chapter);
     }
     notifyListeners();
-    packProgress.value = (stored > 0 ? stored : seenIds.length, first.total);
+    _reportPackProgress('$classNo|$division|$subject|$chapter',
+        stored > 0 ? stored : seenIds.length, first.total);
     packDownloaded.value = stored > 0 ? stored : seenIds.length;
     final int present = persisted
         ? Store.instance.chapterQuestionCount(classNo, subject, chapter)
@@ -4794,7 +4816,18 @@ class AuthController extends ChangeNotifier {
     sink.throwIfStopped();
     // Database পথের আসল progress engine-এ: percent 0%-এ
     // আটকে থেকে হঠাৎ শেষ নয়, প্রশ্ন আসার সঙ্গে সঙ্গে বাড়বে।
+    final String ownKey =
+        '${unit.classNo}|${unit.division}|${unit.subject}|';
     void forward() {
+      // শুধু নিজের unit-এর progress forward — অন্য subject/
+      // chapter download-এর সংখ্যা এই unit-এর বলে যাবে না।
+      // Pack-file পথে owner-এ division থাকে না
+      // (class||subject|), সেটাও নিজেরই।
+      final String owner = _packProgressOwner;
+      if (owner != ownKey &&
+          owner != '${unit.classNo}||${unit.subject}|') {
+        return;
+      }
       final (int done, int total) = packProgress.value;
       if (total > 0) {
         sink.report(doneQuestions: done, totalQuestions: total);
@@ -4874,8 +4907,14 @@ class AuthController extends ChangeNotifier {
   Future<void> _downloadPackFileUnit(
       DownloadUnit unit, DownloadProgressSink sink) async {
     if (!packFilesSupported) {
-      // Web: আগের streaming পথই (online-only)।
-      final String? json = await _downloadPackStreaming(unit.path);
+      // Web: আগের streaming পথই (online-only)। Byte progress
+      // sink-এও যাবে — আগে onProgress না দেওয়ায় web-এ
+      // percent 0%-এ আটকে থেকে হঠাৎ শেষ হতো।
+      final String? json = await _downloadPackStreaming(unit.path,
+          onProgress: (int received, int? total) {
+        if (total != null && total > 0) unit.bytes = total;
+        sink.report(partBytes: received);
+      });
       if (json == null || json.isEmpty) throw StateError('DL-EMPTY');
       _packFileMemoryCache[unit.destName] = json;
       return;
@@ -5381,7 +5420,7 @@ class AuthController extends ChangeNotifier {
     final Future<int>? running = _packJobs[key];
     if (running != null) return running;
     packDownloaded.value = 0;
-    packProgress.value = (0, 0);
+    _reportPackProgress(key, 0, 0);
     final Future<int> job =
         _downloadPack(classNo, subject, division: division, chapter: chapter);
     _packJobs[key] = job;
@@ -5757,14 +5796,14 @@ class AuthController extends ChangeNotifier {
         if (response.statusCode != 200) return null;
         final int? totalBytes =
             response.contentLength ?? (entry['bytes'] as num?)?.toInt();
-        packProgress.value = (0, totalCount);
+        _reportPackProgress('$classNo||$subject|', 0, totalCount);
         await for (final List<int> chunk
             in response.stream.timeout(const Duration(seconds: 60))) {
           bytes.addAll(chunk);
           if (totalBytes != null && totalBytes > 0) {
             final int est =
                 (bytes.length * totalCount ~/ totalBytes).clamp(0, totalCount);
-            packProgress.value = (est, totalCount);
+            _reportPackProgress('$classNo||$subject|', est, totalCount);
             packDownloaded.value = est;
           }
         }
@@ -5791,7 +5830,7 @@ class AuthController extends ChangeNotifier {
       // বসত — এখন failure, database পথে চেষ্টা হবে।
       if (!persisted) return null;
       notifyListeners();
-      packProgress.value = (pack.length, pack.length);
+      _reportPackProgress('$classNo||$subject|', pack.length, pack.length);
       packDownloaded.value = pack.length;
       // Stamp: কোন pack version নামানো হলো — নতুন pack এলে
       // আবার download চাপলেই নতুনটা নামবে।
@@ -6074,7 +6113,8 @@ class AuthController extends ChangeNotifier {
             await (cq as Future<int>).timeout(const Duration(seconds: 6));
         countKnown = true;
         if (n > packTotal) packTotal = n;
-        packProgress.value = (alreadyFetched, packTotal);
+        _reportPackProgress(
+            '$classNo|$division|$subject|$chapter', alreadyFetched, packTotal);
       } catch (_) {}
     }
 
@@ -6292,7 +6332,8 @@ class AuthController extends ChangeNotifier {
       lastId = (rows.last as Map)['id'].toString();
       collected.addAll(pack);
       packDownloaded.value = alreadyFetched + fetched;
-      packProgress.value = (alreadyFetched + fetched, packTotal);
+      _reportPackProgress('$classNo|$division|$subject|$chapter',
+          alreadyFetched + fetched, packTotal);
       final bool lastPage = rows.length < want;
       // প্রতি ~১৬০০ প্রশ্নে disk-এ save (প্রতি page-এ পুরো
       // cache আবার লিখলে ফোন আটকে যাবে); শেষ page-এও save।
@@ -6328,7 +6369,8 @@ class AuthController extends ChangeNotifier {
       // বার্তা + retry (UI PackDownloadException ধরবে)।
       await flushCollected(markComplete: false);
       _packFailAt['$classNo|$subject'] = DateTime.now().millisecondsSinceEpoch;
-      packProgress.value = (alreadyFetched + fetched, packTotal);
+      _reportPackProgress('$classNo|$division|$subject|$chapter',
+          alreadyFetched + fetched, packTotal);
       if (packZeroIsFailure(
         fetched: fetched,
         alreadyFetched: alreadyFetched,
@@ -6386,7 +6428,8 @@ class AuthController extends ChangeNotifier {
     }
     final bool markComplete = chapter.isEmpty && complete;
     await flushCollected(markComplete: markComplete);
-    packProgress.value = (
+    _reportPackProgress(
+      '$classNo|$division|$subject|$chapter',
       alreadyFetched + fetched,
       packTotal > 0 ? packTotal : alreadyFetched + fetched
     );
@@ -6607,25 +6650,16 @@ class AuthController extends ChangeNotifier {
       final int end =
           start + chunk > questions.length ? questions.length : start + chunk;
       try {
-        try {
-          await _db.from('questions').upsert(questions
-              .sublist(start, end)
-              .map((Question q) => questionToRow(q))
-              .toList());
-        } catch (e) {
-          if (!_subColMissing && isSubChapterColumnMissingError(e)) {
-            _subColMissing = true;
-          } else if (!_explColMissing && _isExplColMissingError(e)) {
-            _explColMissing = true;
-          } else if (!_passageColMissing && _isPassageColMissingError(e)) {
-            _passageColMissing = true;
-          } else {
-            rethrow;
-          }
-          await _db.from('questions').upsert(questions
-              .sublist(start, end)
-              .map((Question q) => questionToRow(q))
-              .toList());
+        // _upsertPart দিয়েই: passage_id mixed batch ভাগ,
+        // column-missing retry, স্থায়ী error-এ সঙ্গে সঙ্গে
+        // ফেরত, লেখা যাচাই — সরাসরি upsert-এ এসব ছিল না।
+        final (int up, List<Question> fail, Object? err) =
+            await _upsertPart(questions.sublist(start, end));
+        if (fail.isNotEmpty) {
+          throw err ?? StateError('migrate: ${fail.length} not written');
+        }
+        if (up != end - start) {
+          throw StateError('migrate: $up/${end - start} written');
         }
       } catch (e) {
         throw StateError(Store.instance.language == 'en'
@@ -7208,25 +7242,37 @@ class AuthController extends ChangeNotifier {
     final List<Map<String, dynamic>> filePage =
         file.skip(offset).take(limit).toList();
     if (filePage.length >= limit) return filePage;
-    final int dbOffset = offset > file.length ? offset - file.length : 0;
-    final List<Map<String, dynamic>> db = await _authorHiddenFilteredDb(
-        classNo: classNo,
-        division: division,
-        subject: subject,
-        chapter: chapter,
-        source: source,
-        board: board,
-        year: year,
-        type: type,
-        offset: dbOffset,
-        limit: limit - filePage.length);
+    // Overfetch: file-এর সঙ্গে duplicate id DB page থেকে বাদ
+    // গেলে page limit-এর কম হয়ে UI ভাবত আর নেই (_more
+    // false) — অথচ DB-তে আরও ছিল। ভরা না পর্যন্ত পরের
+    // DB অংশ টেনে আনা হয়।
     final Set<String> seen =
         file.map((Map<String, dynamic> r) => r['id'].toString()).toSet();
-    return <Map<String, dynamic>>[
-      ...filePage,
-      ...db.where(
-          (Map<String, dynamic> r) => !seen.contains(r['id'].toString())),
-    ];
+    final List<Map<String, dynamic>> out =
+        List<Map<String, dynamic>>.of(filePage);
+    int dbOffset = offset > file.length ? offset - file.length : 0;
+    while (out.length < limit) {
+      final int want = limit - out.length + 16;
+      final List<Map<String, dynamic>> db = await _authorHiddenFilteredDb(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          chapter: chapter,
+          source: source,
+          board: board,
+          year: year,
+          type: type,
+          offset: dbOffset,
+          limit: want);
+      if (db.isEmpty) break;
+      dbOffset += db.length;
+      for (final Map<String, dynamic> r in db) {
+        if (out.length >= limit) break;
+        if (seen.add(r['id'].toString())) out.add(r);
+      }
+      if (db.length < want) break;
+    }
+    return out;
   }
 
   Future<List<Map<String, dynamic>>> _authorHiddenFilteredDb({
@@ -7295,6 +7341,18 @@ class AuthController extends ChangeNotifier {
   final Map<String, List<Map<String, dynamic>>> _uncertainChunks =
       <String, List<Map<String, dynamic>>>{};
 
+  /// Uncertain file-storage লেখা একটার পর একটা (serialize):
+  /// দুটো import/remove একসঙ্গে চললে দুজনেই পুরনো manifest/
+  /// chunk পড়ে একজনের লেখা আরেকজন overwrite করে দিত।
+  Future<void> _uncertainWriteChain = Future<void>.value();
+
+  Future<T> _serializeUncertainWrite<T>(Future<T> Function() op) {
+    final Future<T> result = _uncertainWriteChain.then((_) => op());
+    _uncertainWriteChain =
+        result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   /// Import JSON-এর একটা entry অনিশ্চিত/ভুল কিনা (auto split)।
   static bool isUncertainRaw(Map<String, dynamic> j) {
     if (j['_uncertain'] != null || j['uncertain'] == true) return true;
@@ -7344,8 +7402,18 @@ class AuthController extends ChangeNotifier {
     if (cn is num) classNo = cn.toInt();
     if (classNo == 0) classNo = int.tryParse(cn.toString()) ?? 0;
     final String stem = v(<String>['stem', 'stem_ocr', 'question']);
+    final String subject = v(<String>['subject']).isEmpty
+        ? 'অজানা বিষয়'
+        : canonicalSubject(v(<String>['subject']));
+    final String board = v(<String>['board']);
+    final String year = v(<String>['year']);
     String id = v(<String>['id']);
-    if (id.isEmpty) id = 'uncertain-${_uncertainHash(stem)}';
+    // খালি id: শুধু stem hash নয় — একই stem অন্য subject/
+    // board/year-এ থাকলে আলাদা প্রশ্ন, একটা আরেকটাকে
+    // replace করবে না।
+    if (id.isEmpty) {
+      id = 'uncertain-${_uncertainHash('$stem|$subject|$board|$year')}';
+    }
     final dynamic unc = j['_uncertain'];
     final Map<String, dynamic> meta =
         unc is Map ? Map<String, dynamic>.from(unc) : <String, dynamic>{};
@@ -7357,9 +7425,7 @@ class AuthController extends ChangeNotifier {
       'id': id,
       'class_no': classNo == 0 ? 0 : normalizeClassNo(classNo),
       'division': v(<String>['division']),
-      'subject': v(<String>['subject']).isEmpty
-          ? 'অজানা বিষয়'
-          : canonicalSubject(v(<String>['subject'])),
+      'subject': subject,
       'chapter': v(<String>['chapter']),
       'sub_chapter':
           normalizeSubChapter(v(<String>['subChapter', 'sub_chapter'])),
@@ -7369,13 +7435,19 @@ class AuthController extends ChangeNotifier {
       'type': v(<String>['type']).isEmpty ? 'mcq' : v(<String>['type']),
       'stem': stem,
       'options': options,
-      'board': v(<String>['board']),
-      'year': v(<String>['year']),
+      'board': board,
+      'year': year,
       'institution': v(<String>['institution']),
       'answer': v(<String>['answer', 'ans_ocr']),
       'explanation': v(<String>['explanation']),
       'is_published': false,
       'is_deleted': false,
+      // Passage linkage preserve: raw-তে key থাকলেই (খালি
+      // মানসহ) রাখা হয়; key না থাকলে বসানো হয় না, যাতে
+      // পরে publish-এ unknown linkage '' দিয়ে মুছে না যায়।
+      if ((j.containsKey('passage_id') || j.containsKey('passageId')) &&
+          v(<String>['passage_id', 'passageId']) != kUnknownPassageId)
+        'passage_id': v(<String>['passage_id', 'passageId']),
       '_file': true,
       '_uncertain': meta,
     };
@@ -7524,6 +7596,12 @@ class AuthController extends ChangeNotifier {
 
   /// অনিশ্চিত entry গুলো file storage-এ (একই id replace, duplicate নয়)।
   Future<int> authorImportUncertainRaw(List<Map<String, dynamic>> raw,
+          {String origin = ''}) =>
+      _serializeUncertainWrite(
+          () => _authorImportUncertainRawInner(raw, origin: origin));
+
+  Future<int> _authorImportUncertainRawInner(
+      List<Map<String, dynamic>> raw,
       {String origin = ''}) async {
     final Map<String, List<Map<String, dynamic>>> byChunk =
         <String, List<Map<String, dynamic>>>{};
@@ -7537,14 +7615,17 @@ class AuthController extends ChangeNotifier {
     for (final MapEntry<String, List<Map<String, dynamic>>> e
         in byChunk.entries) {
       final String legacy = _legacyChunkPath(e.value.first);
+      // Legacy আগে, নতুন chunk পরে: একই id দুই জায়গায়
+      // থাকলে নতুনটাই জিতবে — আগে legacy (পুরনো) নতুনকে
+      // overwrite করে দিত।
       final Map<String, Map<String, dynamic>> merged =
           <String, Map<String, dynamic>>{
-        for (final Map<String, dynamic> r in await _loadUncertainChunk(e.key))
-          r['id'].toString(): r,
         if (legacy != e.key)
           for (final Map<String, dynamic> r
               in await _loadUncertainChunk(legacy))
             r['id'].toString(): r,
+        for (final Map<String, dynamic> r in await _loadUncertainChunk(e.key))
+          r['id'].toString(): r,
       };
       for (final Map<String, dynamic> r in e.value) {
         merged[r['id'].toString()] = r;
@@ -7613,11 +7694,20 @@ class AuthController extends ChangeNotifier {
       }
       return out;
     } catch (_) {
+      // Export (all=true)-এ error চাপা নয়: চুপচাপ খালি
+      // ফিরলে download অসম্পূর্ণ হয়েও সফল দেখাত। তালিকার
+      // জন্য আগের মতোই খালি (screen আটকাবে না)।
+      if (all) rethrow;
       return <Map<String, dynamic>>[];
     }
   }
 
   Future<bool> authorRemoveUncertain(String id,
+          {Map<String, dynamic>? hint}) =>
+      _serializeUncertainWrite(
+          () => _authorRemoveUncertainInner(id, hint: hint));
+
+  Future<bool> _authorRemoveUncertainInner(String id,
       {Map<String, dynamic>? hint}) async {
     final Map<String, dynamic> m = await _loadUncertainManifest();
     final List<Map<String, dynamic>> chunks = _manifestChunks(m);
@@ -7646,21 +7736,29 @@ class AuthController extends ChangeNotifier {
 
   /// Draft: edit করা প্রশ্ন file-এই সেভ (publish নয়)।
   Future<void> authorSaveUncertainDraft(Question q,
-      {Map<String, dynamic>? original}) async {
-    if (original != null &&
-        (original['subject'] != q.subject ||
-            normalizeClassNo((original['class_no'] as num?)?.toInt() ?? -1) !=
-                normalizeClassNo(q.classNo))) {
-      await authorRemoveUncertain(q.id, hint: original);
-    }
-    final Map<String, dynamic> raw = q.toJson();
-    raw['_uncertain'] = <String, dynamic>{
-      'reason': ((original?['_uncertain'] as Map?)?['reason'] ?? '').toString(),
-      'status': 'draft',
-    };
-    await authorImportUncertainRaw(<Map<String, dynamic>>[raw],
-        origin: 'dashboard-draft');
-  }
+          {Map<String, dynamic>? original}) =>
+      _serializeUncertainWrite(() async {
+        if (original != null &&
+            (original['subject'] != q.subject ||
+                normalizeClassNo(
+                        (original['class_no'] as num?)?.toInt() ?? -1) !=
+                    normalizeClassNo(q.classNo))) {
+          await _authorRemoveUncertainInner(q.id, hint: original);
+        }
+        final Map<String, dynamic> raw = q.toJson();
+        // Passage linkage draft-এও preserve (toJson খালি/
+        // unknown বাদ দেয়; জানা মান থাকলে স্পষ্ট করে রাখা)।
+        if (q.passageId != kUnknownPassageId) {
+          raw['passage_id'] = q.passageId;
+        }
+        raw['_uncertain'] = <String, dynamic>{
+          'reason':
+              ((original?['_uncertain'] as Map?)?['reason'] ?? '').toString(),
+          'status': 'draft',
+        };
+        await _authorImportUncertainRawInner(<Map<String, dynamic>>[raw],
+            origin: 'dashboard-draft');
+      });
 
   /// Publish: আগে database main bank, সফল হলে file থেকে সরানো।
   Future<void> authorPublishUncertain(Question q,
@@ -7766,7 +7864,33 @@ class AuthController extends ChangeNotifier {
     if (!await _ensurePackSession(forceRefresh: true)) {
       throw StateError('DL-PERIODIC-SESSION');
     }
-    final Map<int, Map<String, dynamic>> all = await loadPeriodicOverrides();
+    // Fresh server copy ছাড়া save নয়: cache (পুরনো হতে
+    // পারে) merge করে upload করলে server-এর নতুন override
+    // গুলো পুরনো দিয়ে overwrite হয়ে যেত। Server থেকে
+    // এখনই পড়া না গেলে abort — কিছুই লেখা হবে না।
+    // 404 = server-এ file-ই নেই, খালি থেকে শুরু ঠিক আছে।
+    Map<int, Map<String, dynamic>>? fresh;
+    try {
+      final http.Response res = await http.get(
+        Uri.parse(
+            '$kSupabaseUrl/storage/v1/object/public/$formulasBucket/$periodicOverridesPath?v=${DateTime.now().millisecondsSinceEpoch}'),
+        headers: <String, String>{'apikey': kSupabaseAnonKey},
+      ).timeout(const Duration(seconds: 15));
+      if (res.statusCode == 404) {
+        fresh = <int, Map<String, dynamic>>{};
+      } else if (res.statusCode == 200) {
+        final Object? decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map && decoded['elements'] is Map) {
+          fresh = _parsePeriodicOverrides(decoded);
+        }
+      }
+    } catch (_) {
+      fresh = null;
+    }
+    if (fresh == null) {
+      throw StateError('DL-PERIODIC-NOFRESH');
+    }
+    final Map<int, Map<String, dynamic>> all = fresh;
     all[z] = <String, dynamic>{...?all[z], ...fields};
     final String raw = jsonEncode(<String, dynamic>{
       'type': 'periodic_overrides',
@@ -7935,6 +8059,18 @@ class AuthController extends ChangeNotifier {
     return false;
   }
 
+  /// Multi-pack upload মাঝপথে fail হলে আগের pack গুলো
+  /// উঠে গেছে — error-এ সেগুলোর লাইনসহ জানানো হয়, যাতে
+  /// কোনটা হয়েছে/হয়নি পরিষ্কার থাকে (আবার দিলে একই pack
+  /// replace হবে, duplicate নয়)।
+  StateError _multiPackError(Object e, List<String> completed) {
+    final String reason = e is StateError ? e.message.toString() : '$e';
+    if (completed.isEmpty) return StateError(reason);
+    return StateError(
+        '$reason\nআগে উঠে গেছে (${completed.length}টা pack):\n'
+        '${completed.join('\n')}');
+  }
+
   /// Grammar rules pack upload: packs[]-এর প্রতিটা class+subject
   /// আলাদা grammar/ path-এ; merge=true হলে topic title ধরে
   /// পুরনো topic থাকে, নতুনটা বদলে/যোগ হয়; merge=false হলে
@@ -7959,6 +8095,7 @@ class AuthController extends ChangeNotifier {
     final List<String> lines = <String>[];
     int totalTopics = 0;
     int done = 0;
+    try {
     for (final Map<dynamic, dynamic> pack in packs) {
       final int c = normalizeClassNo((pack['classNo'] as num?)?.toInt() ??
           int.tryParse('${pack['classNo']}') ??
@@ -7978,14 +8115,36 @@ class AuthController extends ChangeNotifier {
               await _db.storage.from(formulasBucket).download(path);
           final dynamic old = jsonDecode(utf8.decode(bytes));
           if (old is Map && old['topics'] is List) {
-            String titleOf(dynamic e) =>
-                e is Map ? '${e['title'] ?? ''}'.trim().toLowerCase() : '';
+            // Merge key: title + body hash। শুধু title হলে
+            // একই নামের আলাদা topic মুছে যেত; খালি title/
+            // body কখনো match নয় (খালি-খালি মিলে সব
+            // untitled topic একটা হয়ে যেত)।
+            String? keyOf(dynamic e) {
+              if (e is! Map) return null;
+              final String title =
+                  '${e['title'] ?? ''}'.trim().toLowerCase();
+              final dynamic body =
+                  e['rules'] ?? e['body'] ?? e['content'] ?? e['text'];
+              final String bodyText =
+                  body == null ? '' : jsonEncode(body).trim();
+              if (title.isEmpty ||
+                  bodyText.isEmpty ||
+                  bodyText == '[]' ||
+                  bodyText == '""') {
+                return null;
+              }
+              return '$title|${_uncertainHash(bodyText)}';
+            }
+
             final List<dynamic> merged = <dynamic>[
               for (final dynamic e in old['topics'] as List<dynamic>)
                 if (e is Map) e,
             ];
             for (final dynamic e in topics) {
-              merged.removeWhere((dynamic x) => titleOf(x) == titleOf(e));
+              final String? k = keyOf(e);
+              if (k != null) {
+                merged.removeWhere((dynamic x) => keyOf(x) == k);
+              }
               merged.add(e);
             }
             outTopics = merged;
@@ -8016,6 +8175,9 @@ class AuthController extends ChangeNotifier {
       totalTopics += outTopics.length;
       lines.add('$path — ${outTopics.length}টি topic ✓');
       onProgress?.call(done, packs.length, path);
+    }
+    } catch (e) {
+      throw _multiPackError(e, lines);
     }
     if (lines.isEmpty) {
       throw StateError('কোনো grammar topic পাওয়া যায়নি '
@@ -8108,6 +8270,7 @@ class AuthController extends ChangeNotifier {
             ? 'id:${e['id']}'
             : '${e['unit']}|${e['chapter']}|${e['lesson']}|${e['title']}|'
                 '${(e['passage'] as String).hashCode}';
+    try {
     for (final Map<String, dynamic> pack in packs.values) {
       final int c = pack['classNo'] as int;
       final String sub = pack['subject'] as String;
@@ -8161,6 +8324,9 @@ class AuthController extends ChangeNotifier {
       final int n = (out['passages'] as List<dynamic>).length;
       lines.add('$path — $nটি passage ✓');
       onProgress?.call(done, packs.length, path);
+    }
+    } catch (e) {
+      throw _multiPackError(e, lines);
     }
     lines.insert(
         0,
@@ -8232,6 +8398,7 @@ class AuthController extends ChangeNotifier {
       }
       final List<String> cqLines = <String>[];
       int totalAnswers = 0;
+      try {
       for (int pi = 0; pi < parsed.length; pi++) {
         final ({
           int classNo,
@@ -8285,6 +8452,9 @@ class AuthController extends ChangeNotifier {
             .add('${pack.subject}: CQ উত্তর ${outAnswers.length}টি → $path ✓');
         onProgress?.call(pi + 1, parsed.length, path);
       }
+      } catch (e) {
+        throw _multiPackError(e, cqLines);
+      }
       if (parsed.length == 1) {
         return <String>[
           'CQ উত্তর $totalAnswersটি → file storage '
@@ -8313,8 +8483,13 @@ class AuthController extends ChangeNotifier {
           ? decoded['packs'] as List<dynamic>
           : <dynamic>[decoded];
       final List<String> sampleLines = <String>[];
+      int sampleSkipped = 0;
+      try {
       for (final dynamic raw in packs) {
-        if (raw is! Map) continue;
+        if (raw is! Map) {
+          sampleSkipped++;
+          continue;
+        }
         final int c = normalizeClassNo((raw['classNo'] as num?)?.toInt() ??
             int.tryParse('${raw['classNo']}') ??
             0);
@@ -8329,6 +8504,7 @@ class AuthController extends ChangeNotifier {
         if (c == 0 ||
             !const <String>['1st', '2nd', 'admission'].contains(paper) ||
             sampleText.isEmpty) {
+          sampleSkipped++;
           continue;
         }
         final String path = samplePackPathFor(kind, c, paper);
@@ -8348,12 +8524,17 @@ class AuthController extends ChangeNotifier {
             );
         sampleLines.add('$path ✓');
       }
+      } catch (e) {
+        throw _multiPackError(e, sampleLines);
+      }
       if (sampleLines.isEmpty) {
         throw StateError('Sample pack চেনা গেল না '
-            '(packs[]-এ classNo + paper + sampleText লাগবে)।');
+            '(packs[]-এ classNo + paper + sampleText লাগবে; '
+            '$sampleSkippedটা বাদ গেছে)।');
       }
       return <String>[
-        'Sample ${sampleLines.length}টা pack file storage-এ উঠেছে ✓',
+        'Sample ${sampleLines.length}টা pack file storage-এ উঠেছে'
+            '${sampleSkipped > 0 ? ' ($sampleSkippedটা বাদ: classNo/paper/sampleText নেই)' : ' ✓'}',
         ...sampleLines,
       ];
     }
@@ -8514,6 +8695,7 @@ class AuthController extends ChangeNotifier {
     }
 
     int done = 0;
+    try {
     for (final Map<String, dynamic> pack in packs.values) {
       final int c = pack['classNo'] as int;
       final String sub = pack['subject'] as String;
@@ -8548,8 +8730,16 @@ class AuthController extends ChangeNotifier {
               final List<Map<String, dynamic>> list =
                   ch['formulas'] as List<Map<String, dynamic>>;
               for (final Map<String, dynamic> f in formulas) {
-                list.removeWhere((Map<String, dynamic> e) =>
-                    e['title'] == f['title'] && e['formula'] == f['formula']);
+                // Merge key: chapter + title — একই অধ্যায়ে
+                // একই নামের সূত্র নতুনটা দিয়ে replace (আগে
+                // formula-ও মিলতে হতো বলে বদলানো সূত্রের
+                // পুরনোটা থেকে duplicate হতো)। খালি title
+                // কখনো match নয়।
+                final String t = '${f['title'] ?? ''}'.trim();
+                if (t.isNotEmpty) {
+                  list.removeWhere((Map<String, dynamic> e) =>
+                      '${e['title'] ?? ''}'.trim() == t);
+                }
                 list.add(f);
               }
             }
@@ -8606,6 +8796,9 @@ class AuthController extends ChangeNotifier {
               a + ((ch as Map)['formulas'] as List<dynamic>).length);
       lines.add('$path — $nটি সূত্র ✓');
       onProgress?.call(done, packs.length, path);
+    }
+    } catch (e) {
+      throw _multiPackError(e, lines);
     }
     lines.insert(
         0,
@@ -8709,26 +8902,38 @@ class AuthController extends ChangeNotifier {
   Question questionFromRowPublic(Map<String, dynamic> r) => _questionFromRow(r);
 
   Future<void> authorUpsertQuestion(Question q, bool published) async {
-    try {
-      await _db.from('questions').upsert(
-            questionToRow(q, published: published),
-          );
-    } catch (e) {
-      // SQL চালানোর আগে sub_chapter column নেই: tag ছাড়া
-      // আবার — প্রশ্নটা উঠবে, শুধু tag database-এ যাবে না
-      // (local cache-এ tag থাকবে)। অন্য error হলে throw।
-      if (!_subColMissing && isSubChapterColumnMissingError(e)) {
-        _subColMissing = true;
-      } else if (!_explColMissing && _isExplColMissingError(e)) {
-        _explColMissing = true;
-      } else if (!_passageColMissing && _isPassageColMissingError(e)) {
-        _passageColMissing = true;
-      } else {
-        rethrow;
+    // Unpublish = is_deleted-ও true: শুধু unpublished থাকলে
+    // কিছু query-তে (pack/sync) খসড়া হিসেবে থেকে যেত।
+    // লুকানো তালিকা (is_deleted OR unpublished) তবু দেখায়,
+    // republish-এ is_deleted=false হয়ে ফিরে আসে।
+    while (true) {
+      try {
+        final List<dynamic> written = await _db
+            .from('questions')
+            .upsert(questionToRow(q,
+                published: published, deleted: !published))
+            .select('id')
+            .timeout(const Duration(seconds: 20));
+        final bool ok = written.any((dynamic r) =>
+            (r as Map)['id'].toString() == remapQuestionId(q.id));
+        if (!ok) {
+          throw StateError(
+              'authorUpsertQuestion: server did not write ${q.id}');
+        }
+        break;
+      } catch (e) {
+        // SQL চালানোর আগে column নেই: flag বসিয়ে column
+        // ছাড়া আবার — প্রশ্নটা উঠবে। অন্য error হলে throw।
+        if (!_subColMissing && isSubChapterColumnMissingError(e)) {
+          _subColMissing = true;
+        } else if (!_explColMissing && _isExplColMissingError(e)) {
+          _explColMissing = true;
+        } else if (!_passageColMissing && _isPassageColMissingError(e)) {
+          _passageColMissing = true;
+        } else {
+          rethrow;
+        }
       }
-      await _db.from('questions').upsert(
-            questionToRow(q, published: published),
-          );
     }
     if (published) {
       // eg: republish — local tombstone সরাও (server-এ
@@ -8751,7 +8956,10 @@ class AuthController extends ChangeNotifier {
         .from('questions')
         .update(<String, dynamic>{
           'is_published': published,
-          if (published) 'is_deleted': false,
+          // Unpublish-এ is_deleted=true-ও (লুকানো তালিকায়
+          // তবু থাকবে: is_deleted OR unpublished query);
+          // republish-এ দুটোই ফিরে আসে।
+          'is_deleted': !published,
         })
         .eq('id', id)
         .select('id')
@@ -8842,6 +9050,26 @@ class AuthController extends ChangeNotifier {
     List<Question> part, {
     void Function(int uploadedInPart)? onUploaded,
   }) async {
+    // passage_id mixed batch: জানা linkage-ওয়ালা row-তে key
+    // থাকে, unknown-এ থাকে না। এক batch-এ মিশলে PostgREST
+    // key-ছাড়া row-তে NULL বসায় (linkage মুছে যাওয়া /
+    // NOT NULL fail)। তাই key-থাকা/না-থাকা আলাদা batch —
+    // unknown-এর linkage server-এ যেমন আছে তেমনই থাকে।
+    if (!_passageColMissing && part.length > 1) {
+      final List<Question> known = part
+          .where((Question q) => q.passageId != kUnknownPassageId)
+          .toList();
+      if (known.isNotEmpty && known.length < part.length) {
+        final List<Question> unknown = part
+            .where((Question q) => q.passageId == kUnknownPassageId)
+            .toList();
+        final (int upA, List<Question> failA, Object? errA) =
+            await _upsertPart(known, onUploaded: onUploaded);
+        final (int upB, List<Question> failB, Object? errB) =
+            await _upsertPart(unknown, onUploaded: onUploaded);
+        return (upA + upB, <Question>[...failA, ...failB], errB ?? errA);
+      }
+    }
     Object? err;
     for (int attempt = 0; attempt < 3; attempt++) {
       try {
@@ -8874,27 +9102,34 @@ class AuthController extends ChangeNotifier {
         err = e;
         // উপ-অধ্যায় SQL চালানোর আগে column নেই: flag বসিয়ে
         // একই part tag ছাড়া আবার — import আটকাবে না।
+        // Column-missing retry আসল attempt খায় না (attempt--):
+        // তিনটা column-ই missing থাকলে আগের code-এ retry
+        // budget শেষ হয়ে আসল চেষ্টাই হতো না। Flag একবারই
+        // বসে, তাই loop অসীম নয়।
         if (!_subColMissing && isSubChapterColumnMissingError(e)) {
           _subColMissing = true;
+          attempt--;
           continue;
         }
-        // dz: explanation column না থাকলেও একই — flag বসিয়ে
-        // column ছাড়া retry, import আটকায় না।
         if (!_explColMissing && _isExplColMissingError(e)) {
           _explColMissing = true;
+          attempt--;
           continue;
         }
         if (!_passageColMissing && _isPassageColMissingError(e)) {
           _passageColMissing = true;
+          attempt--;
           continue;
         }
         final String low = e.toString().toLowerCase();
-        // অনুমতি/column-জাতীয় স্থায়ী error-এ retry করে লাভ নেই।
+        // স্থায়ী error (RLS/অজানা column): সব row-তেই একই
+        // হবে — অর্ধেক ভেঙে recursive retry করে শুধু সময়
+        // নষ্ট, সঙ্গে সঙ্গে ফেরত।
         if (low.contains('42501') ||
             low.contains('row-level security') ||
             low.contains('pgrst204') ||
             low.contains('42703')) {
-          break;
+          return (0, part, err);
         }
         // Timeout/network হলে একই part-ই আবার চেষ্টা; অর্ধেক ভেঙে
         // গেলে ধীর network-এ সময় বহুগুণ বেড়ে percent আটকে থাকে।
@@ -9046,7 +9281,8 @@ class AuthController extends ChangeNotifier {
         .from('app_notices')
         .select('id,body,starts_at,ends_at,created_at')
         .order('starts_at', ascending: false)
-        .limit(50);
+        .limit(50)
+        .timeout(const Duration(seconds: 20));
     return rows
         .map((dynamic r) => Map<String, dynamic>.from(r as Map))
         .toList();
@@ -9063,25 +9299,69 @@ class AuthController extends ChangeNotifier {
       'ends_at': endsAt.toUtc().toIso8601String(),
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
+    // Select দিয়ে যাচাই + timeout: RLS-এ চুপচাপ 0 row
+    // বদলালে ভুয়া সফল দেখাত।
     if (id == null || id.isEmpty) {
-      await _db.from('app_notices').insert(row);
+      final List<dynamic> inserted = await _db
+          .from('app_notices')
+          .insert(row)
+          .select('id')
+          .timeout(const Duration(seconds: 20));
+      if (inserted.isEmpty) {
+        throw StateError('authorSaveNotice: insert wrote no row');
+      }
     } else {
-      await _db.from('app_notices').update(row).eq('id', id);
+      final List<dynamic> updated = await _db
+          .from('app_notices')
+          .update(row)
+          .eq('id', id)
+          .select('id')
+          .timeout(const Duration(seconds: 20));
+      if (updated.isEmpty) {
+        throw StateError('authorSaveNotice: no row updated for $id');
+      }
     }
   }
 
   Future<void> authorDeleteNotice(String id) async {
-    await _db.from('app_notices').delete().eq('id', id);
+    final List<dynamic> deleted = await _db
+        .from('app_notices')
+        .delete()
+        .eq('id', id)
+        .select('id')
+        .timeout(const Duration(seconds: 20));
+    if (deleted.isEmpty) {
+      throw StateError('authorDeleteNotice: no row deleted for $id');
+    }
   }
 
   Future<List<Map<String, dynamic>>> authorUsers() async {
-    final List<dynamic> rows = await _db
-        .from('profiles')
-        .select('id,email,name,username,created_at')
-        .order('created_at', ascending: false)
-        .limit(500);
-    final List<dynamic> authorRows =
-        await _db.from('authors').select('user_id');
+    // Pagination: 500-র বেশি user থাকলে বাকিরা তালিকাতেই
+    // আসত না। created_at tie-তে page সীমানায় duplicate/
+    // missing এড়াতে id-ও order-এ।
+    final List<dynamic> rows = <dynamic>[];
+    for (int from = 0;; from += 500) {
+      final List<dynamic> page = await _db
+          .from('profiles')
+          .select('id,email,name,username,created_at')
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, from + 499)
+          .timeout(const Duration(seconds: 20));
+      rows.addAll(page);
+      if (page.length < 500) break;
+    }
+    final List<dynamic> authorRows = <dynamic>[];
+    for (int from = 0;; from += 500) {
+      final List<dynamic> page = await _db
+          .from('authors')
+          .select('user_id')
+          .order('user_id')
+          .range(from, from + 499)
+          .timeout(const Duration(seconds: 20));
+      authorRows.addAll(page);
+      if (page.length < 500) break;
+    }
     final Set<String> authorIds =
         authorRows.map((dynamic r) => (r as Map)['user_id'].toString()).toSet();
     return rows.map((dynamic r) {
@@ -9092,10 +9372,12 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> authorSetAuthor(String userId, bool makeAuthor) async {
-    await _db.rpc<dynamic>('set_author', params: <String, dynamic>{
-      'target_user': userId,
-      'make_author': makeAuthor,
-    });
+    await _db
+        .rpc<dynamic>('set_author', params: <String, dynamic>{
+          'target_user': userId,
+          'make_author': makeAuthor,
+        })
+        .timeout(const Duration(seconds: 20));
   }
 }
 

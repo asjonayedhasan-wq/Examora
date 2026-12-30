@@ -922,10 +922,15 @@ Future<T> showFilePackDownloading<T>(
   bool done = false;
   bool cancelled = false;
   bool timedOut = false;
+  // eh: dialog বন্ধ/dispose-এর পর পেছনের job progress পাঠালে
+  // disposed notifier ছুঁয়ে error হতো — alive flag-এ gate।
+  bool progressAlive = true;
   BuildContext? dialogCtx;
+  // eh: timeout future-এর গায়েই — dialog কোনো পথে বন্ধ হলেও
+  // caller ১৮০ সেকেন্ডের বেশি ঝুলবে না।
   final Future<T> future = job((int received, int? total) {
-    progress.value = (received, total);
-  });
+    if (progressAlive) progress.value = (received, total);
+  }).timeout(const Duration(seconds: 180));
   void closeDialog() {
     final BuildContext? dc = dialogCtx;
     if (dc != null && dc.mounted && (ModalRoute.of(dc)?.isCurrent ?? false)) {
@@ -942,8 +947,11 @@ Future<T> showFilePackDownloading<T>(
   // ছিল না: job আটকে গেলে dialog + caller চিরকাল hang।
   // Cancel/timeout-এ পেছনের job চলতে থাকে, UI আটকায় না।
   if (!context.mounted) {
-    Future<void>.delayed(const Duration(milliseconds: 600), progress.dispose);
-    return future.timeout(const Duration(seconds: 180));
+    Future<void>.delayed(const Duration(milliseconds: 600), () {
+      progressAlive = false;
+      progress.dispose();
+    });
+    return future;
   }
   final Timer timeoutTimer = Timer(const Duration(seconds: 180), () {
     if (!done) {
@@ -951,93 +959,100 @@ Future<T> showFilePackDownloading<T>(
       closeDialog();
     }
   });
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (BuildContext c) {
-      dialogCtx = c;
-      // Race (2026-12-28-bv): cached job dialog ওঠার আগেই
-      // শেষ হলে whenComplete pop মিস হতো, dialog checkbox
-      // আটকে রাখত নীরবে। Done থাকলে সঙ্গে সঙ্গে বন্ধ।
-      if (done) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (c.mounted && (ModalRoute.of(c)?.isCurrent ?? false)) {
-            Navigator.of(c).pop();
-          }
-        });
-      }
-      return PopScope(
-        canPop: false,
-        child: AlertDialog(
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const CircularProgressIndicator(),
-              const SizedBox(height: 16),
-              Text(tr('download হচ্ছে…', 'Downloading…'),
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              Text(title, textAlign: TextAlign.center),
-              const SizedBox(height: 10),
-              ValueListenableBuilder<(int, int?)>(
-                valueListenable: progress,
-                builder: (BuildContext c, (int, int?) pr, Widget? _) {
-                  final int? pct = packDownloadPercent(pr.$1, pr.$2);
-                  final int kb = (pr.$1 / 1024).ceil();
-                  final int? totalKb =
-                      pr.$2 == null ? null : (pr.$2! / 1024).ceil();
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      LinearProgressIndicator(
-                          value: pct == null ? null : pct / 100, minHeight: 8),
-                      const SizedBox(height: 8),
-                      Text(
-                        pct != null
-                            ? tr(
-                                '${numStr(pct)}% · ${numStr(kb)}/${numStr(totalKb!)} KB',
-                                '$pct% · $kb/$totalKb KB')
-                            : kb > 0
-                                ? tr('${numStr(kb)} KB এসেছে',
-                                    '$kb KB downloaded')
-                                : tr('প্রথমবারই download হবে, পরে offline চলবে',
-                                    'First time only, then it works offline'),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w800, fontSize: 14),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                  );
+  try {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext c) {
+        dialogCtx = c;
+        // Race (2026-12-28-bv): cached job dialog ওঠার আগেই
+        // শেষ হলে whenComplete pop মিস হতো, dialog checkbox
+        // আটকে রাখত নীরবে। Done থাকলে সঙ্গে সঙ্গে বন্ধ।
+        if (done) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (c.mounted && (ModalRoute.of(c)?.isCurrent ?? false)) {
+              Navigator.of(c).pop();
+            }
+          });
+        }
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                Text(tr('download হচ্ছে…', 'Downloading…'),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(title, textAlign: TextAlign.center),
+                const SizedBox(height: 10),
+                ValueListenableBuilder<(int, int?)>(
+                  valueListenable: progress,
+                  builder: (BuildContext c, (int, int?) pr, Widget? _) {
+                    final int? pct = packDownloadPercent(pr.$1, pr.$2);
+                    final int kb = (pr.$1 / 1024).ceil();
+                    final int? totalKb =
+                        pr.$2 == null ? null : (pr.$2! / 1024).ceil();
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        LinearProgressIndicator(
+                            value: pct == null ? null : pct / 100,
+                            minHeight: 8),
+                        const SizedBox(height: 8),
+                        Text(
+                          pct != null
+                              ? tr(
+                                  '${numStr(pct)}% · ${numStr(kb)}/${numStr(totalKb!)} KB',
+                                  '$pct% · $kb/$totalKb KB')
+                              : kb > 0
+                                  ? tr('${numStr(kb)} KB এসেছে',
+                                      '$kb KB downloaded')
+                                  : tr(
+                                      'প্রথমবারই download হবে, পরে offline চলবে',
+                                      'First time only, then it works offline'),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w800, fontSize: 14),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () {
+                  cancelled = true;
+                  Navigator.of(c).pop();
                 },
+                child: Text(tr('বাতিল করো', 'Cancel')),
               ),
             ],
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () {
-                cancelled = true;
-                Navigator.of(c).pop();
-              },
-              child: Text(tr('বাতিল করো', 'Cancel')),
-            ),
-          ],
-        ),
-      );
-    },
-  );
-  timeoutTimer.cancel();
-  try {
+        );
+      },
+    );
     if (cancelled && !done) throw StateError('DL-CANCELLED');
     if (timedOut && !done) {
       throw TimeoutException('file pack download timeout');
     }
     return await future;
   } finally {
+    // eh: timer/dispose সব পথেই finally-তে — showDialog throw
+    // করলেও timer ঝুলবে না, notifier leak হবে না।
+    timeoutTimer.cancel();
     if (!done) closeDialog();
     // Dialog pop animation শেষ হওয়ার আগে dispose করলে
     // builder disposed notifier ছুঁয়ে generic error ছোড়ে।
-    Future<void>.delayed(const Duration(milliseconds: 600), progress.dispose);
+    Future<void>.delayed(const Duration(milliseconds: 600), () {
+      progressAlive = false;
+      progress.dispose();
+    });
   }
 }
 
@@ -3419,22 +3434,21 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
   // ec (akter): board + সাল এক panel-এ পাশাপাশি dropdown —
   // subject বাছলেই সঙ্গে সঙ্গে কাছে, অনেক নিচে scroll নয়।
   Widget _boardYearDropdowns(bool karigari) {
-    final List<String> boardItems = _boardCounts.isEmpty
-        ? (karigari
-            ? const <String>['কারিগরি']
-            : boards.where((String b) => b != 'কারিগরি').toList())
-        : boards.where((String b) => (_boardCounts[b] ?? 0) > 0).toList();
+    // eh: dropdown শুধু counted board — count fail/খালি হলে
+    // সব board/বানানো সাল নয়, নিচে retry/empty state।
+    final List<String> boardItems = <String>[
+      ...boards.where((String b) => (_boardCounts[b] ?? 0) > 0),
+      ...(_boardCounts.keys
+          .where(
+              (String b) => !boards.contains(b) && (_boardCounts[b] ?? 0) > 0)
+          .toList()
+        ..sort()),
+    ];
     final List<String> yearItems = _board == null
         ? const <String>[]
-        : _yearCounts.isEmpty
-            ? <String>[
-                for (int y = _classNo == 8 ? 2018 : DateTime.now().year;
-                    y >= (_classNo == 8 ? 2014 : 2015);
-                    y--)
-                  '$y'
-              ]
-            : (_yearCounts.keys.toList()
-              ..sort((String a, String b) => b.compareTo(a)));
+        : (_yearCounts.keys.toList()
+          ..sort((String a, String b) => (int.tryParse(canonicalYear(b)) ?? 0)
+              .compareTo(int.tryParse(canonicalYear(a)) ?? 0)));
     InputDecoration deco(String label) => InputDecoration(
           labelText: label,
           isDense: true,
@@ -3465,9 +3479,39 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
               padding: EdgeInsets.only(bottom: 10),
               child: LinearProgressIndicator(),
             ),
+          if (!_loadingBoards && _subject != null && boardItems.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      tr('এই বিষয়ে board প্রশ্নের হিসাব পাওয়া যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো।',
+                          'Board counts could not be loaded for this subject — check internet and retry.'),
+                      style: TextStyle(color: kMuted, fontSize: 12.5),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _pickSubject(_subject!),
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: Text(tr('আবার চেষ্টা', 'Retry')),
+                  ),
+                ],
+              ),
+            ),
+          if (_board != null && yearItems.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                tr('এই board-এর কোনো সালের প্রশ্ন পাওয়া যায়নি।',
+                    'No years found for this board.'),
+                style: TextStyle(color: kMuted, fontSize: 12.5),
+              ),
+            ),
           LayoutBuilder(
             builder: (BuildContext context, BoxConstraints box) {
               final Widget boardDrop = DropdownButtonFormField<String>(
+                key: ValueKey<String>('board-${boardItems.join(',')}-$_board'),
                 initialValue: boardItems.contains(_board) ? _board : null,
                 isExpanded: true,
                 decoration: deco(tr('৩. বোর্ড বেছে নাও', '3. Choose board')),
@@ -3485,6 +3529,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                 },
               );
               final Widget yearDrop = DropdownButtonFormField<String>(
+                key: ValueKey<String>('year-${yearItems.join(',')}-$_year'),
                 initialValue: yearItems.contains(_year) ? _year : null,
                 isExpanded: true,
                 decoration: deco(tr('৪. সাল বেছে নাও', '4. Choose year')),
@@ -3718,6 +3763,9 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   String _error = '';
   // ds: assembled paper-এর label (Q1 (a)…) আর ঘাটতির note।
   final Map<String, String> _labels = <String, String>{};
+  // eh: উত্তরমালার label (Q নম্বরসহ) — paper-এর (a)(b)
+  // label থেকে আলাদা করে রাখা, renumber নয়।
+  final Map<String, String> _answerLabels = <String, String>{};
   String _completeness = '';
 
   @override
@@ -3815,9 +3863,12 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
     final List<Question> uniq = <Question>[];
     for (final Question q in all) {
       if (q.id.isNotEmpty && !seenIds.add(q.id)) continue;
-      if (q.type != 'passage' && q.type != 'heading') {
+      if (q.type != 'heading') {
+        // eh: dedupe key-তে options-ও — একই stem কিন্তু
+        // আলাদা option-এর প্রশ্ন বৈধভাবে আলাদা; passage
+        // block-ও একবারই।
         final String stemKey =
-            '${q.type}|${q.passageId}|${q.stem.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ')}';
+            '${q.type}|${q.passageId}|${q.stem.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ')}|${q.options.map((String o) => o.trim().toLowerCase()).join('\u0001')}';
         if (q.stem.trim().isNotEmpty && !seenStems.add(stemKey)) continue;
       }
       uniq.add(q);
@@ -3988,7 +4039,10 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
         if (best != null && bestN > 0) {
           final Map<dynamic, dynamic> pg = best;
           final String text = _pStr(pg, <String>['passage', 'text', 'content']);
-          if (passageDone.add(slot.passageKind) && text.isNotEmpty) {
+          // eh: প্রতি kind (seen/unseen) passage একবারই;
+          // খালি text-এ kind খরচ হবে না — পরের slot-এ
+          // আসল passage এলে সেটাই বসবে।
+          if (text.isNotEmpty && passageDone.add(slot.passageKind)) {
             out.add(_passageBlockQuestion(pg, widget.classNo, widget.subject));
           }
           final List<Map<dynamic, dynamic>> qs = passageQuestionsOf(pg)
@@ -4036,6 +4090,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
       }
       for (int i = 0; i < items.length; i++) {
         _labels[items[i].id] = slot.count > 1 ? slot.subLabel(i) : slot.q;
+        _answerLabels[items[i].id] =
+            slot.count > 1 ? '${slot.q}${slot.subLabel(i)}' : slot.q;
         out.add(items[i]);
       }
     }
@@ -4181,7 +4237,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
     final List<String> letters = optionLettersForSubject(widget.subject);
     final List<String> cells = <String>[
       for (int i = 0; i < mcqs.length; i++)
-        '${numStr(i + 1)}. ${correctOptionIndex(mcqs[i]) != null && correctOptionIndex(mcqs[i])! < letters.length ? letters[correctOptionIndex(mcqs[i])!] : '—'}',
+        '${_answerLabels[mcqs[i].id] ?? _labels[mcqs[i].id] ?? numStr(i + 1)}. ${correctOptionIndex(mcqs[i]) != null && correctOptionIndex(mcqs[i])! < letters.length ? letters[correctOptionIndex(mcqs[i])!] : '—'}',
     ];
     final StringBuffer b = StringBuffer(tr('MCQ উত্তরমালা', 'MCQ Answer Key'));
     for (int i = 0; i < cells.length; i += 5) {
@@ -5885,8 +5941,11 @@ class _HomeTabState extends State<HomeTab> {
                   animated: true),
               const SizedBox(width: 8),
               // বিষয় → প্র্যাকটিস ট্যাব (ক্লাস/বিষয় বেছে পড়া)
-              stat(Icons.menu_book_outlined, showSubjects,
-                  tr('বিষয়', 'Subjects'), kAmber,
+              stat(
+                  Icons.menu_book_outlined,
+                  showSubjects,
+                  tr('বিষয়', 'Subjects'),
+                  kAmber,
                   () => openBookshelf(context, ShelfMode.browse)),
               const SizedBox(width: 8),
               // আমার সেট → সেভ করা ট্যাব
@@ -5898,8 +5957,11 @@ class _HomeTabState extends State<HomeTab> {
                   () => exameliaTab.value = kSavedTab),
               const SizedBox(width: 8),
               // অধ্যায় → প্র্যাকটিস ট্যাব (বিষয়ের ভেতরে অধ্যায়ের তালিকা)
-              stat(Icons.bookmark_outline, showChapters,
-                  tr('অধ্যায়', 'Chapters'), kSky,
+              stat(
+                  Icons.bookmark_outline,
+                  showChapters,
+                  tr('অধ্যায়', 'Chapters'),
+                  kSky,
                   () => openBookshelf(context, ShelfMode.browse)),
             ],
           ),
@@ -8131,8 +8193,15 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   int get _localFilteredCount => _filtered.where(_writingOk).length;
 
-  List<Question> _computeDisplayQuestions() {
-    bool writingOk(Question q) => _writingOk(q);
+  // eh: reveal-truncate ছাড়া পুরো পেজ — select-all আর
+  // Practice এটাই নেবে (আগে reveal চলাকালে প্রথম ৫টাই
+  // select/practice হতো)।
+  List<Question> get _untruncatedPageQuestions =>
+      _computeDisplayQuestions(truncate: false);
+
+  List<Question> _computeDisplayQuestions({bool truncate = true}) {
+    bool writingOk(Question q) =>
+        _writingOk(q) && !Store.instance.tombstoneIds.contains(q.id);
     if (_localFilterActive || _localDisplay) {
       final List<Question> local = _filtered.where(writingOk).toList();
       final int page = clampQuestionPage(_page, local.length);
@@ -8142,12 +8211,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
           ? local.length
           : start + kQuestionsPerPage;
       final List<Question> slice = local.sublist(start, end);
-      return slice.length > _revealCount
+      return truncate && slice.length > _revealCount
           ? slice.sublist(0, _revealCount)
           : slice;
     }
     final List<Question> page = _pageQuestions.where(writingOk).toList();
-    return page.length > _revealCount ? page.sublist(0, _revealCount) : page;
+    return truncate && page.length > _revealCount
+        ? page.sublist(0, _revealCount)
+        : page;
   }
 
   /// প্রথম ৫টা দেখিয়ে বাকিটা frame ধরে যোগ (render খরচ
@@ -8265,6 +8336,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
           if (item is StimulusMcqGroup)
             for (final Question q in item.questions) q.id,
       };
+      // Cap note (eh): পেজপ্রতি সর্বোচ্চ ৩টা একক উদ্দীপকের
+      // sibling খোঁজা হয় (প্রতিটা limit 10) — first paint
+      // আটকানো নয়; বাকি একক পরের পেজ/load-এ সম্পূর্ণ হবে।
       final List<Question> singles = qs
           .where((Question q) => isStimulusMcq(q) && !groupedIds.contains(q.id))
           .take(3)
@@ -8294,8 +8368,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 chapter: single.chapter,
                 sources: <String>{single.source},
                 type: 'mcq',
-                boards: const <String>{},
-                year: '',
+                // eh: single-এর board/year থাকলে সেটাই —
+                // অন্য board/সালের একই-রকম উদ্দীপক মিশবে না।
+                boards: single.board.trim().isEmpty
+                    ? const <String>{}
+                    : <String>{single.board},
+                year: single.year,
                 search: words,
                 page: 1,
                 limit: 10,
@@ -8308,23 +8386,37 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       isStimulusMcq(q))
                   .toList();
               if (siblings.isEmpty) return const <Question>[];
-              // Group হয় কিনা যাচাই: না হলে যোগ নয়।
+              // eh: শুধু single-এর নিজের group-এর সদস্যরাই
+              // আসবে — search-এ পাওয়া অন্য উদ্দীপকের প্রশ্ন
+              // এই group-এর সঙ্গে জুড়ে যাবে না।
               final List<Object> test =
                   groupStimulusItems(<Question>[single, ...siblings]);
-              if (!test.any((Object e) => e is StimulusMcqGroup)) {
-                return const <Question>[];
+              for (final Object e in test) {
+                if (e is StimulusMcqGroup &&
+                    e.questions.any((Question q) => q.id == single.id)) {
+                  return e.questions
+                      .where((Question q) => q.id != single.id)
+                      .toList();
+                }
               }
-              return siblings;
+              return const <Question>[];
             } catch (_) {
               return const <Question>[];
             }
           }(),
       ]);
       // উল্টো দিক থেকে insert — আগের index নড়বে না।
+      // eh: একই sibling দুই single-এর set-এ এলে একবারই
+      // বসবে (id dedupe সব set জুড়ে)।
+      final Set<String> claimed = <String>{
+        for (final Question q in qs) q.id,
+      };
       for (int i = singles.length - 1; i >= 0; i--) {
-        if (siblingSets[i].isEmpty) continue;
+        final List<Question> fresh =
+            siblingSets[i].where((Question q) => claimed.add(q.id)).toList();
+        if (fresh.isEmpty) continue;
         final int at = qs.indexWhere((Question q) => q.id == singles[i].id);
-        if (at >= 0) qs.insertAll(at + 1, siblingSets[i]);
+        if (at >= 0) qs.insertAll(at + 1, fresh);
       }
       if (qs.length == result.questions.length) return result;
       return QuestionPageResult(
@@ -8340,6 +8432,23 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// TTL কখনো শেষ হতো না, পুরনো পেজই চিরকাল চলত।
   void _putPageCache(String cacheKey, QuestionPageResult result,
       {bool freshFromServer = true}) {
+    // eh: tombstone (মোছা/merge-হওয়া) প্রশ্ন cache পেজে
+    // থেকে আবার দেখাবে না।
+    final Set<String> tombs = Store.instance.tombstoneIds;
+    if (tombs.isNotEmpty &&
+        result.questions.any((Question q) => tombs.contains(q.id))) {
+      final List<Question> kept = result.questions
+          .where((Question q) => !tombs.contains(q.id))
+          .toList();
+      final int removed = result.questions.length - kept.length;
+      result = QuestionPageResult(
+        questions: kept,
+        total: result.total - removed < kept.length
+            ? kept.length
+            : result.total - removed,
+        page: result.page,
+      );
+    }
     // LRU ক্রম: hit-এও শেষে সরাও, timestamp অপরিবর্তিত।
     _pageCache.remove(cacheKey);
     _pageCache[cacheKey] = result;
@@ -8499,6 +8608,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
         });
         _startReveal();
         _prefetchNextPage(sig, hit.page, hit.total);
+        // eh: TTL (২ মিনিট) পেরোনো cache hit পেছনে refresh
+        // হবে — পুরনো পেজ চিরকাল নয়, display আটকাবেও না।
+        final int cacheAt = _sharedPageCacheAt[cacheKey] ?? 0;
+        if (DateTime.now().millisecondsSinceEpoch - cacheAt >
+            const Duration(minutes: 2).inMilliseconds) {
+          _refreshDownloadedInBackground(sig, page, token, true);
+        }
       }
       return;
     }
@@ -9297,6 +9413,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 
   void _clearFilters() {
+    // eh: pending search timer বাতিল — clear-এর পর পুরনো
+    // query আবার বসবে না।
+    _searchTimer?.cancel();
     _chapter = '';
     _subChapter = '';
     _sources
@@ -9354,9 +9473,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
         if (!mounted || _pendingCountsSig != countsSig) return;
         final Map<String, int> board = <String, int>{};
         final Map<String, int> year = <String, int>{};
-        final Map<String, int> chapter = <String, int>{
+        final Map<String, int> taxonomy = <String, int>{
           ...Store.instance.chapterTaxonomyCounts(_classNo, _subject),
         };
+        final Map<String, int> localChapter = <String, int>{};
         for (final Question e
             in Store.instance.questionsForSubject(_classNo, _subject)) {
           if (e.subject != _subject) continue;
@@ -9365,12 +9485,27 @@ class _QuestionScreenState extends State<QuestionScreen> {
                   _classNo, e.subject, e.division, _division)) {
             continue;
           }
-          chapter[e.chapter] = (chapter[e.chapter] ?? 0) + 1;
+          localChapter[e.chapter] = (localChapter[e.chapter] ?? 0) + 1;
           if (e.source == 'board') {
-            if (e.board.isNotEmpty) board[e.board] = (board[e.board] ?? 0) + 1;
-            if (e.year.isNotEmpty) year[e.year] = (year[e.year] ?? 0) + 1;
+            // eh: canonical board/year key — 'ঢাকা বোর্ড' আর
+            // 'ঢাকা' আলাদা count নয়, সালের রূপভেদও এক।
+            final String b = canonicalBoard(e.board);
+            if (b.isNotEmpty) board[b] = (board[b] ?? 0) + 1;
+            final String y = canonicalYear(e.year);
+            if (y.isNotEmpty) year[y] = (year[y] ?? 0) + 1;
           }
         }
+        // eh: chapter count taxonomy + local যোগ নয় (একই
+        // প্রশ্ন দুবার গোনা হতো) — দুটোর বড়টা।
+        final Map<String, int> chapter = <String, int>{
+          for (final String k in <String>{
+            ...taxonomy.keys,
+            ...localChapter.keys
+          })
+            k: (taxonomy[k] ?? 0) > (localChapter[k] ?? 0)
+                ? taxonomy[k]!
+                : localChapter[k]!,
+        };
         if (!mounted || _pendingCountsSig != countsSig) return;
         _filterCountsSig = countsSig;
         _pendingCountsSig = '';
@@ -9386,7 +9521,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final Map<String, int> yearCount = _yearCountCache;
     final Map<String, int> chapterCount = _chapterCountCache;
     final List<String> years = yearCount.keys.toList()
-      ..sort((String a, String b) => b.compareTo(a));
+      ..sort((String a, String b) => (int.tryParse(canonicalYear(b)) ?? 0)
+          .compareTo(int.tryParse(canonicalYear(a)) ?? 0));
 
     Widget chip(String label, bool on, VoidCallback tap) {
       return ChoiceChip(
@@ -9637,7 +9773,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
                           !sourceFilterDisabled(_classNo, src),
                       () {
                         if (_sources.contains(src)) {
-                          _sources.remove(src);
+                          // eh: শেষ source বন্ধ নয় — খালি
+                          // source local-এ 'কিছুই নয়' আর
+                          // server-এ 'সব' হয়ে অসঙ্গতি হতো।
+                          if (_sources.length > 1) _sources.remove(src);
                         } else {
                           _sources.add(src);
                         }
@@ -9657,7 +9796,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
               boards
                   .map((String b) => checkRow(
                         _boardName(b),
-                        boardCount[b] ?? 0,
+                        boardCount[canonicalBoard(b)] ?? 0,
                         _boardsSel.contains(b),
                         () {
                           if (_boardsSel.contains(b)) {
@@ -10028,19 +10167,21 @@ class _QuestionScreenState extends State<QuestionScreen> {
                           // তালিকা scan না করেই false (instant)।
                           value: Store.instance
                                       .selectedCountFor(_classNo, _subject) >=
-                                  list.length &&
-                              list.every((Question q) =>
+                                  _untruncatedPageQuestions.length &&
+                              _untruncatedPageQuestions.every((Question q) =>
                                   Store.instance.selectedIds.contains(q.id)),
                           activeColor: kPrimary,
                           onChanged: (bool? v) {
                             if (v == true) {
                               Store.instance.selectAll(
-                                  list.map((Question q) => q.id),
+                                  _untruncatedPageQuestions
+                                      .map((Question q) => q.id),
                                   classNo: _classNo,
                                   subject: _subject);
                             } else {
-                              Store.instance
-                                  .deselectAll(list.map((Question q) => q.id));
+                              Store.instance.deselectAll(
+                                  _untruncatedPageQuestions
+                                      .map((Question q) => q.id));
                             }
                           },
                         ),
@@ -10316,8 +10457,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                       backgroundColor: kSurface,
                       foregroundColor: const Color(0xFF8A5A00),
                       elevation: 0,
-                      side: const BorderSide(
-                          color: Color(0xFFF5A400), width: 2),
+                      side:
+                          const BorderSide(color: Color(0xFFF5A400), width: 2),
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
                     onPressed: () =>
@@ -10353,7 +10494,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
               IconButton(
                 tooltip: tr('প্র্যাকটিস', 'Practice'),
                 icon: Icon(Icons.play_circle_outline),
-                onPressed: list.isEmpty
+                onPressed: _untruncatedPageQuestions.isEmpty
                     ? null
                     : () {
                         Navigator.of(context).push(
@@ -10361,7 +10502,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             builder: (_) => PracticeScreen(
                               title: tr('$_subject · প্র্যাকটিস',
                                   '${subjectLabel(_subject)} · Practice'),
-                              questions: list,
+                              questions: _untruncatedPageQuestions,
                             ),
                           ),
                         );
@@ -10757,6 +10898,21 @@ class _QuestionCardState extends State<QuestionCard> {
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(QuestionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // eh: একই জায়গায় অন্য প্রশ্ন/অন্য option বসলে আগের
+    // _picked রঙ/উত্তর নতুন প্রশ্নে যাবে না; showAnswer বন্ধ
+    // হলেও reveal মুছে যাবে।
+    if (oldWidget.question.id != widget.question.id ||
+        oldWidget.question.options.join('\u0001') !=
+            widget.question.options.join('\u0001') ||
+        oldWidget.question.answer != widget.question.answer ||
+        (oldWidget.showAnswer && !widget.showAnswer)) {
+      _picked = null;
+    }
+  }
+
   void _onDeleteSelection() {
     final bool now =
         authorQuestionDeleteSelection.value.contains(widget.question.id);
@@ -11087,25 +11243,32 @@ class _QuestionCardState extends State<QuestionCard> {
                       final String letter =
                           i < letters.length ? letters[i] : numStr(i + 1);
                       final int? correct = correctIndex;
-                      final bool answered = _picked != null;
+                      // eh: showAnswer:false (সেট দেখা/Auto) —
+                      // option tap-এ সঠিক/ভুল reveal নয়।
+                      final bool answered =
+                          widget.showAnswer && _picked != null;
                       final bool isCorrectOpt = answered && correct == i;
-                      final bool isWrongPick =
-                          _picked == i && correct != null && correct != i;
+                      final bool isWrongPick = widget.showAnswer &&
+                          _picked == i &&
+                          correct != null &&
+                          correct != i;
                       final bool pickedUnknown =
-                          _picked == i && correct == null;
+                          widget.showAnswer && _picked == i && correct == null;
                       final bool dark =
                           Theme.of(context).brightness == Brightness.dark;
                       return InkWell(
                         borderRadius: BorderRadius.circular(10),
+                        // eh: selectable-এ option tap-ও পুরো
+                        // উদ্দীপক group select/deselect (আগে একটা
+                        // সদস্য আলাদা toggle হয়ে group ভাঙত)।
                         onTap: selectable
-                            ? () => Store.instance.toggleSelected(q.id,
-                                classNo: widget.selectionClassNo ?? q.classNo,
-                                subject: widget.selectionSubject ?? q.subject)
+                            ? toggleSelect
                             : () {
                                 setState(() => _picked = i);
                                 // Practice করলেই progress বাড়বে (আলাদা mark নয়)।
+                                // eh: showAnswer:false হলে reaction-ও নয়।
                                 final int? c = correctIndex;
-                                if (c != null) {
+                                if (widget.showAnswer && c != null) {
                                   Store.instance.setReactionValue(
                                       q.id, i == c ? 'got' : 'wrong');
                                 }
@@ -11166,7 +11329,9 @@ class _QuestionCardState extends State<QuestionCard> {
                   ),
                 ),
               ],
-              if (!selectable && _picked != null) ...<Widget>[
+              if (!selectable &&
+                  widget.showAnswer &&
+                  _picked != null) ...<Widget>[
                 const SizedBox(height: 8),
                 Text(
                   correctIndex == null
@@ -11958,13 +12123,16 @@ class _SortScreenState extends State<SortScreen> {
       Store.instance.setSelectedOrder(_list.map((Question q) => q.id).toList(),
           classNo: _scopeClass, subject: _scopeSubject);
 
+  // eh: dedupe key stem+type+options — একই stem-এর MCQ আর
+  // CQ, বা আলাদা option-এর প্রশ্ন, ভুল করে বাদ যাবে না।
+  String _dedupeKey(Question q) =>
+      '${q.type}|${q.passageId}|${q.stem.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ')}|${q.options.map((String o) => o.trim().toLowerCase()).join('\u0001')}';
+
   void _addQuestions(List<Question> qs) {
     // একই প্রশ্ন (একই লেখা, আলাদা id) দুইবার ঢুকবে না।
-    final Set<String> stems =
-        _list.map((Question q) => q.stem.trim().toLowerCase()).toSet();
-    final List<Question> fresh = qs
-        .where((Question q) => stems.add(q.stem.trim().toLowerCase()))
-        .toList();
+    final Set<String> stems = _list.map(_dedupeKey).toSet();
+    final List<Question> fresh =
+        qs.where((Question q) => stems.add(_dedupeKey(q))).toList();
     if (fresh.length < qs.length && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('একই প্রশ্ন দুইবার ছিল — একবারই রাখা হলো',
@@ -12307,6 +12475,52 @@ class _SortScreenState extends State<SortScreen> {
     _syncOrder();
   }
 
+  // eh: shuffle unit ধরে — উদ্দীপক group আর passage block
+  // (passage + তার প্রশ্ন) কখনো ভাঙবে না, একসঙ্গে নড়বে।
+  List<Question> _shuffleUnits(List<Question> list, Random rnd) {
+    final Map<String, List<Question>> stimulusById = <String, List<Question>>{};
+    for (final Object item in groupStimulusItems(list)) {
+      if (item is StimulusMcqGroup) {
+        for (final Question q in item.questions) {
+          stimulusById[q.id] = item.questions;
+        }
+      }
+    }
+    final Set<String> passageIds = <String>{
+      for (final Question q in list)
+        if (q.type == 'passage') q.id,
+    };
+    final List<List<Question>> units = <List<Question>>[];
+    final Set<String> consumed = <String>{};
+    for (final Question q in list) {
+      if (consumed.contains(q.id)) continue;
+      final List<Question>? group = stimulusById[q.id];
+      if (group != null && group.length > 1) {
+        units.add(group);
+        consumed.addAll(group.map((Question e) => e.id));
+      } else if (q.type == 'passage') {
+        final List<Question> unit = <Question>[
+          q,
+          ...list.where((Question e) => e.id != q.id && e.passageId == q.id),
+        ];
+        units.add(unit);
+        consumed.addAll(unit.map((Question e) => e.id));
+      } else if (q.passageId.isNotEmpty && passageIds.contains(q.passageId)) {
+        continue; // passage block-এর unit-এই আসবে
+      } else if (q.passageId.isNotEmpty) {
+        final List<Question> unit =
+            list.where((Question e) => e.passageId == q.passageId).toList();
+        units.add(unit);
+        consumed.addAll(unit.map((Question e) => e.id));
+      } else {
+        units.add(<Question>[q]);
+        consumed.add(q.id);
+      }
+    }
+    units.shuffle(rnd);
+    return <Question>[for (final List<Question> u in units) ...u];
+  }
+
   Question _shuffledCopy(Question q, Random rnd,
       [Map<String, List<int>>? record]) {
     final int? correct = correctOptionIndex(q);
@@ -12316,7 +12530,14 @@ class _SortScreenState extends State<SortScreen> {
     record?[q.id] = List<int>.of(order);
     final List<String> opts = order.map((int i) => q.options[i]).toList();
     final int newCorrect = order.indexOf(correct);
-    const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+    // eh: answer-এর অক্ষর বিষয় অনুযায়ী — English-এ A-D,
+    // বাংলায় ক-ঘ (আগে English সেটেও ক/খ বসত)।
+    final String subj = q.subject.toLowerCase();
+    final List<String> letters =
+        (subj.contains('english') || q.subject.contains('ইংরেজি'))
+            ? const <String>['A', 'B', 'C', 'D', 'E']
+            : optionLettersForSubject(q.subject,
+                sampleText: '${q.stem} ${q.options.join(' ')}');
     // eb: ৬+ option-এ letters-এর বাইরে গিয়ে RangeError
     // হতো, _makingSets আটকে থাকত — অক্ষর না থাকলে সঠিক
     // option-এর লেখাটাই answer।
@@ -12390,14 +12611,16 @@ class _SortScreenState extends State<SortScreen> {
         final Random rnd =
             Random(DateTime.now().microsecondsSinceEpoch + i * 7919);
         final Map<String, List<int>> order = <String, List<int>>{};
-        final List<Question> qs = _list
-            .map((Question q) => _shuffledCopy(q, rnd, order))
-            .toList()
-          ..shuffle(rnd);
+        final List<Question> qs = _shuffleUnits(
+            _list.map((Question q) => _shuffledCopy(q, rnd, order)).toList(),
+            rnd);
         final bool savedOk = await Store.instance.addSet(QuestionSet(
           id: Store.instance.newId(),
           name: '$_title · ${tr('সেট', 'Set')} ${labels[i]}',
-          questionIds: qs.map((Question q) => q.id).toList(),
+          questionIds: <String>[
+            ...qs.map((Question q) => q.id),
+            ..._omittedIds,
+          ],
           createdAt: DateTime.now().millisecondsSinceEpoch,
           optionOrder: order,
         ));
@@ -12513,9 +12736,17 @@ class _SortScreenState extends State<SortScreen> {
         : Store.instance.selectedIds.toList();
     for (final String id in draftIds) {
       final Question? q = Store.instance.questionById(id);
-      if (q != null) _list.add(q);
+      if (q != null) {
+        _list.add(q);
+      } else {
+        // eh: local-এ না থাকা selected প্রশ্ন নীরবে হারাবে
+        // না — id রাখা, সেভে সেটে যাবে, সতর্কতাও দেখাবে।
+        _omittedIds.add(id);
+      }
     }
   }
+
+  final List<String> _omittedIds = <String>[];
 
   @override
   void dispose() {
@@ -12557,7 +12788,7 @@ class _SortScreenState extends State<SortScreen> {
       return;
     }
     FocusScope.of(context).unfocus();
-    if (_list.isEmpty) {
+    if (_list.isEmpty && _omittedIds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content: Text(
@@ -12572,7 +12803,10 @@ class _SortScreenState extends State<SortScreen> {
         QuestionSet(
           id: Store.instance.newId(),
           name: name,
-          questionIds: _list.map((Question q) => q.id).toList(),
+          questionIds: <String>[
+            ..._list.map((Question q) => q.id),
+            ..._omittedIds,
+          ],
           createdAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
@@ -12620,8 +12854,8 @@ class _SortScreenState extends State<SortScreen> {
     bool ok = false;
     int added = 0;
     try {
-      (ok, added) = await Store.instance
-          .addQuestionsToSet(target.id, _list.map((Question q) => q.id));
+      (ok, added) = await Store.instance.addQuestionsToSet(target.id,
+          <String>[..._list.map((Question q) => q.id), ..._omittedIds]);
     } catch (_) {
       ok = false;
     } finally {
@@ -12675,7 +12909,7 @@ class _SortScreenState extends State<SortScreen> {
             onPressed: _list.length < 2
                 ? null
                 : () {
-                    setState(() => _list.shuffle(Random()));
+                    setState(() => _list = _shuffleUnits(_list, Random()));
                     _syncOrder();
                   },
           ),
@@ -12695,6 +12929,15 @@ class _SortScreenState extends State<SortScreen> {
               ),
             ),
           ),
+          if (_omittedIds.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Text(
+                tr('সতর্কতা: সিলেক্ট করা ${numStr(_omittedIds.length)}টি প্রশ্ন এখন ফোনে পাওয়া যাচ্ছে না — সেভ করলে সেগুলোর id সেটে থেকে যাবে, ইন্টারনেটে খুললে আসবে।',
+                    'Warning: ${_omittedIds.length} selected questions are not on this phone now — saving keeps their ids in the set; they will load with internet.'),
+                style: TextStyle(color: kBad, fontSize: 12.5),
+              ),
+            ),
           if (_list
                   .map((Question q) => '${q.classNo}|${q.subject}')
                   .toSet()
@@ -12881,14 +13124,13 @@ class _SortScreenState extends State<SortScreen> {
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                    color:
-                                        _nameHighlight ? kAmber : kBorder,
+                                    color: _nameHighlight ? kAmber : kBorder,
                                     width: _nameHighlight ? 2.6 : 1),
                                 boxShadow: _nameHighlight
                                     ? <BoxShadow>[
                                         BoxShadow(
-                                            color: kAmber.withValues(
-                                                alpha: 0.45),
+                                            color:
+                                                kAmber.withValues(alpha: 0.45),
                                             blurRadius: 16,
                                             spreadRadius: 2),
                                       ]
@@ -12899,8 +13141,7 @@ class _SortScreenState extends State<SortScreen> {
                                 focusNode: _nameFocus,
                                 onChanged: (String v) {
                                   _hasName.value = v.trim().isNotEmpty;
-                                  if (_nameHighlight &&
-                                      v.trim().isNotEmpty) {
+                                  if (_nameHighlight && v.trim().isNotEmpty) {
                                     setState(() => _nameHighlight = false);
                                   }
                                 },
@@ -12909,9 +13150,8 @@ class _SortScreenState extends State<SortScreen> {
                                   hintText: tr('যেমন: বাংলা মডেল টেস্ট ১',
                                       'e.g. Bangla Model Test 1'),
                                   border: InputBorder.none,
-                                  contentPadding:
-                                      const EdgeInsets.symmetric(
-                                          horizontal: 14, vertical: 10),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 10),
                                 ),
                               ),
                             ),
@@ -13338,6 +13578,9 @@ class _SetViewScreenState extends State<SetViewScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    // eh: undo-র জন্য আসল index + optionOrder ধরে রাখা।
+    final int removedIndex = set.questionIds.indexOf(q.id);
+    final List<int>? removedOrder = set.optionOrder[q.id];
     final (bool saved, int removed) =
         await Store.instance.removeQuestionsFromSet(set.id, <String>[q.id]);
     if (!mounted) return;
@@ -13350,8 +13593,30 @@ class _SetViewScreenState extends State<SetViewScreen> {
         action: saved && removed > 0
             ? SnackBarAction(
                 label: tr('ফিরিয়ে আনো', 'Undo'),
-                onPressed: () =>
-                    Store.instance.addQuestionsToSet(set.id, <String>[q.id]),
+                onPressed: () async {
+                  // eh: শেষে নয় — আগের index-এ, আগের
+                  // optionOrderসহ ফিরবে।
+                  final QuestionSet current = set;
+                  final List<String> ids = current.questionIds
+                      .where((String id) => id != q.id)
+                      .toList();
+                  final int at = removedIndex < 0
+                      ? ids.length
+                      : removedIndex > ids.length
+                          ? ids.length
+                          : removedIndex;
+                  ids.insert(at, q.id);
+                  await Store.instance.addSet(QuestionSet(
+                    id: current.id,
+                    name: current.name,
+                    questionIds: ids,
+                    createdAt: current.createdAt,
+                    optionOrder: <String, List<int>>{
+                      ...current.optionOrder,
+                      if (removedOrder != null) q.id: removedOrder,
+                    },
+                  ));
+                },
               )
             : null,
       ),
@@ -13787,6 +14052,9 @@ class PracticeScreen extends StatefulWidget {
 class _PracticeScreenState extends State<PracticeScreen> {
   final Map<String, int> _answers = <String, int>{};
   final Set<String> _done = <String>{};
+  // eh: restart epoch — AnswerToggle-এর খোলা উত্তরও বন্ধ
+  // হবে (key বদলে নতুন state)।
+  int _epoch = 0;
   // সঠিক উত্তরের index একবার হিসাব (প্রতি answer/build-এ নয়)।
   late final Map<String, int?> _correct = <String, int?>{
     for (final Question q in widget.questions) q.id: correctOptionIndex(q),
@@ -13822,8 +14090,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
           number++;
         }
       } else {
-        out.add((null, item as Question, number));
-        number++;
+        final Question q = item as Question;
+        // eh: passage/heading নম্বর গুনবে না।
+        if (q.type == 'passage' || q.type == 'heading') {
+          out.add((null, q, 0));
+        } else {
+          out.add((null, q, number));
+          number++;
+        }
       }
     }
     return out;
@@ -13899,6 +14173,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                   onPressed: () => setState(() {
                     _answers.clear();
                     _done.clear();
+                    _epoch++;
                   }),
                   child: Text(
                     tr('আবার শুরু', 'Restart'),
@@ -13942,17 +14217,28 @@ class _PracticeScreenState extends State<PracticeScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              questionStemBlock(
-                                  number,
-                                  _stemOverride[q.id] == null
-                                      ? q
-                                      : q.copyWith(stem: _stemOverride[q.id]),
-                                  TextStyle(
-                                    fontSize: 16.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: kInk,
-                                    height: 1.45,
-                                  )),
+                              if (q.type == 'passage' || q.type == 'heading')
+                                MathText(q.stem,
+                                    style: TextStyle(
+                                      fontSize: 16.5,
+                                      fontWeight: q.type == 'heading'
+                                          ? FontWeight.w900
+                                          : FontWeight.w600,
+                                      color: kInk,
+                                      height: 1.5,
+                                    ))
+                              else
+                                questionStemBlock(
+                                    number,
+                                    _stemOverride[q.id] == null
+                                        ? q
+                                        : q.copyWith(stem: _stemOverride[q.id]),
+                                    TextStyle(
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: kInk,
+                                      height: 1.45,
+                                    )),
                               if (q.options.isNotEmpty) ...<Widget>[
                                 const SizedBox(height: 10),
                                 LayoutBuilder(
@@ -13979,8 +14265,19 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                         return InkWell(
                                           borderRadius:
                                               BorderRadius.circular(10),
-                                          onTap: () => setState(
-                                              () => _answers[q.id] = j),
+                                          onTap: () {
+                                            setState(() => _answers[q.id] = j);
+                                            // eh: Practice-এর
+                                            // got/wrong reaction-ও
+                                            // update (QuestionCard-এর
+                                            // মতোই)।
+                                            final int? c = _correct[q.id];
+                                            if (c != null) {
+                                              Store.instance.setReactionValue(
+                                                  q.id,
+                                                  j == c ? 'got' : 'wrong');
+                                            }
+                                          },
                                           child: Container(
                                             width: mcqOptionWidth(
                                                 q.options, box.maxWidth,
@@ -14098,6 +14395,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                   q.type == 'cq' ||
                                   q.type == 'short')
                                 AnswerToggle(
+                                    key: ValueKey<String>(
+                                        'practice-ans-$_epoch-${q.id}'),
                                     answer: q.answer,
                                     explanation: q.explanation,
                                     question: q),
@@ -16725,8 +17024,39 @@ class _SearchScreenState extends State<SearchScreen> {
     return result;
   }
 
+  // eh: বিষয়ের পুরনো বানান/alias-ও মিলবে (server variant-এর
+  // একই তালিকা) — dropdown-এর নাম হুবহু না হলেও ফল আসবে।
+  bool _subjectVariantMatch(Question e) {
+    if (_subject.isEmpty) return true;
+    if (e.subject == _subject) return true;
+    const Map<String, List<String>> variants = <String, List<String>>{
+      'খ্রিস্টধর্ম শিক্ষা': <String>[
+        'খ্রিষ্টধর্ম শিক্ষা',
+        'খ্রীষ্টধর্ম শিক্ষা'
+      ],
+      'বৌদ্ধধর্ম শিক্ষা': <String>['বৌদ্ধ ধর্ম শিক্ষা'],
+      'হিন্দুধর্ম শিক্ষা': <String>['হিন্দু ধর্ম শিক্ষা'],
+      'English': <String>['English for Today'],
+      'গণিত': <String>['প্রাথমিক গণিত'],
+      'বিজ্ঞান': <String>['প্রাথমিক বিজ্ঞান'],
+    };
+    final Set<String> names = <String>{
+      _subject,
+      ...?variants[_subject],
+      ...admissionSubjectsForHsc(_subject),
+      if (englishVersionName(_subject) != null) englishVersionName(_subject)!,
+      if (banglaSubjectForEnglishVersion(_subject) != null)
+        banglaSubjectForEnglishVersion(_subject)!,
+    };
+    if (names.contains(e.subject)) return true;
+    return subjectMatchesInClass(
+        e.classNo, e.subject, _classNo ?? e.classNo, _subject);
+  }
+
   List<Question> _computeResults() {
     final String q = _query.trim().toLowerCase();
+    // eh: খালি query-তে পুরো bank তালিকা নয় — prompt।
+    if (q.isEmpty) return <Question>[];
     // বিষয় বাছা থাকলে শুধু ওই বিষয় scan; ফল সর্বোচ্চ ২০০টা
     // (পুরো ৭৫ হাজারে প্রতি অক্ষরে scan নয়)।
     final Iterable<Question> base = (_subject.isNotEmpty && _classNo != null)
@@ -16744,7 +17074,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 _classNo ?? e.classNo, e.subject, e.division, _division)) {
           return false;
         }
-        if (_subject.isNotEmpty && e.subject != _subject) return false;
+        if (!_subjectVariantMatch(e)) return false;
         // ef: version menu সত্যিই filter করবে — বাংলা/English
         // Version প্রশ্ন মিশবে না (common বই দুটোতেই থাকে)।
         if (!subjectInVersion(e.subject, englishVersion: _englishVersion)) {
@@ -16904,42 +17234,54 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                    child: DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      key: ValueKey<String>('search-subject-$_subject'),
-                      initialValue: _subject,
-                      decoration:
-                          InputDecoration(labelText: tr('বিষয়', 'Subject')),
-                      items: <DropdownMenuItem<String>>[
-                        DropdownMenuItem<String>(
-                            value: '',
-                            child: Text(tr('সব বিষয়', 'All subjects'))),
-                        ..._subjectOptions.map((String s) =>
-                            DropdownMenuItem<String>(value: s, child: Text(s))),
-                      ],
-                      onChanged: (String? v) => setState(() {
-                        _subject = v ?? '';
-                        _visibleCount = 30;
-                      }),
-                    ),
+                    child: Builder(builder: (BuildContext context) {
+                      // eh: safe value — বাছা বিষয় options-এ না
+                      // থাকলে (class/version বদল) dropdown
+                      // assert crash নয়, 'সব বিষয়' দেখাবে।
+                      final List<String> options = _subjectOptions;
+                      final String safeSubject =
+                          options.contains(_subject) ? _subject : '';
+                      return DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        key: ValueKey<String>(
+                            'search-subject-$safeSubject-${options.length}'),
+                        initialValue: safeSubject,
+                        decoration:
+                            InputDecoration(labelText: tr('বিষয়', 'Subject')),
+                        items: <DropdownMenuItem<String>>[
+                          DropdownMenuItem<String>(
+                              value: '',
+                              child: Text(tr('সব বিষয়', 'All subjects'))),
+                          ...options.map((String s) => DropdownMenuItem<String>(
+                              value: s, child: Text(s))),
+                        ],
+                        onChanged: (String? v) => setState(() {
+                          _subject = v ?? '';
+                          _visibleCount = 30;
+                        }),
+                      );
+                    }),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                          // ef: 200 cap-এ মোট দাবি নয়।
-                          (list.length >= 200
-                                  ? tr(
-                                      'প্রথম ${numStr(list.length)}টি দেখাচ্ছে (আরো থাকতে পারে) — খুঁজে ছোট করো',
-                                      'Showing first ${list.length} (there may be more) — search to narrow')
-                                  : tr(
-                                      'মোট ${numStr(list.length)}টি প্রশ্ন পাওয়া গেছে',
-                                      'Found ${numStr(list.length)} questions in total')) +
-                              (_serverSearching
-                                  ? tr(' · সার্ভারে খুঁজছে…',
-                                      ' · searching server…')
-                                  : ''),
+                          _query.trim().isEmpty
+                              ? tr('প্রশ্নের লেখা লিখে খুঁজো',
+                                  'Type question text to search')
+                              // ef: 200 cap-এ মোট দাবি নয়।
+                              : (list.length >= 200
+                                      ? tr(
+                                          'প্রথম ${numStr(list.length)}টি দেখাচ্ছে (আরো থাকতে পারে) — খুঁজে ছোট করো',
+                                          'Showing first ${list.length} (there may be more) — search to narrow')
+                                      : tr(
+                                          'মোট ${numStr(list.length)}টি প্রশ্ন পাওয়া গেছে',
+                                          'Found ${numStr(list.length)} questions in total')) +
+                                  (_serverSearching
+                                      ? tr(' · সার্ভারে খুঁজছে…',
+                                          ' · searching server…')
+                                      : ''),
                           style: TextStyle(color: kMuted)),
                     ),
                   ),
@@ -16947,8 +17289,11 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: list.isEmpty
                         ? Center(
                             child: Text(
-                                tr('কোনো প্রশ্ন পাওয়া যায়নি',
-                                    'No questions found'),
+                                _query.trim().isEmpty
+                                    ? tr('ওপরে প্রশ্নের লেখা লিখলেই ফল আসবে',
+                                        'Type above and results will appear')
+                                    : tr('কোনো প্রশ্ন পাওয়া যায়নি',
+                                        'No questions found'),
                                 style: TextStyle(color: kMuted)))
                         : ListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -18629,7 +18974,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                     ),
                     const SizedBox(width: 10),
                     ElevatedButton.icon(
-                      onPressed: (_savingSet || _generated.isEmpty) ? null : _saveSet,
+                      onPressed:
+                          (_savingSet || _generated.isEmpty) ? null : _saveSet,
                       icon: const Icon(Icons.save),
                       label: Text(tr('সেভ', 'Save')),
                     ),
@@ -21208,7 +21554,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(block
-                ? tr('এই device block করা হয়েছে — এই device দিয়ে author account-এ আর ঢোকা যাবে না',
+                ? tr(
+                    'এই device block করা হয়েছে — এই device দিয়ে author account-এ আর ঢোকা যাবে না',
                     'Device blocked for the author account')
                 : tr('Block তুলে দেওয়া হয়েছে', 'Block removed'))));
       }
@@ -22840,7 +23187,14 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     try {
       final Map<String, dynamic>? session = await _loadLiveSession();
       restoreOk = true;
-      if (session != null && session['code'].toString() == _code) {
+      // eh: একই code-এর পুরনো attempt-এর উত্তর নতুন
+      // attempt-এ (আলাদা endAtMs) restore হবে না।
+      final Object? sessionEnd = session?['endAtMs'];
+      final bool endMatches =
+          sessionEnd is num && (sessionEnd.toInt() - _endAtMs).abs() <= 1000;
+      if (session != null &&
+          session['code'].toString() == _code &&
+          endMatches) {
         ((session['answers'] as Map<dynamic, dynamic>?) ?? <dynamic, dynamic>{})
             .forEach((dynamic k, dynamic v) {
           final int? i = int.tryParse(k.toString());
@@ -22987,6 +23341,12 @@ class _LiveExamScreenState extends State<LiveExamScreen>
         'p_code': _code,
         'p_student_answers': studentAnswers,
       });
+      // eh: status submitted না হলে (not_found ইত্যাদি)
+      // সফল ধরে session মোছা/result দেখানো নয় — throw,
+      // উত্তর save থেকে আবার Submit চলবে।
+      if (res is! Map || '${res['status'] ?? ''}' != 'submitted') {
+        throw StateError('live_submit_not_submitted');
+      }
       await _clearLiveSession();
       if (!mounted) return;
       _timer?.cancel();
@@ -23547,8 +23907,14 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
         'p_student_id': widget.data['student_id'].toString(),
         'p_teacher_marks': Map<String, dynamic>.of(_teacherMarks),
       });
+      // eh: status submitted/ok না হলে সেভ ধরা নয় —
+      // catch-এ rollback হবে।
+      if (res is! Map ||
+          !<String>{'submitted', 'ok'}.contains('${res['status'] ?? ''}')) {
+        throw StateError('live_teacher_mark_failed');
+      }
       if (!mounted) return;
-      final Map<String, dynamic> data = Map<String, dynamic>.from(res as Map);
+      final Map<String, dynamic> data = Map<String, dynamic>.from(res);
       setState(() {
         _score = (data['score'] as num?)?.toDouble() ?? _score;
         _marking = false;
@@ -23588,8 +23954,12 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
         'p_code': widget.data['code'].toString(),
         'p_self_marks': Map<String, dynamic>.of(_selfMarks),
       });
+      if (res is! Map ||
+          !<String>{'submitted', 'ok'}.contains('${res['status'] ?? ''}')) {
+        throw StateError('live_self_mark_failed');
+      }
       if (!mounted) return;
-      final Map<String, dynamic> data = Map<String, dynamic>.from(res as Map);
+      final Map<String, dynamic> data = Map<String, dynamic>.from(res);
       setState(() {
         _score = (data['score'] as num?)?.toDouble() ?? _score;
         _marking = false;
@@ -23956,6 +24326,9 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
     try {
       final dynamic res = await _liveRpcPatient(
           'examelia_live_results', <String, dynamic>{'p_code': widget.code});
+      if (res is! Map || '${res['status'] ?? ''}' != 'ok') {
+        throw StateError('live_results_failed');
+      }
       if (!mounted) return;
       setState(() {
         _data = Map<String, dynamic>.from(res as Map);
@@ -24099,6 +24472,11 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
                                         'self_marks': raw['self_marks'],
                                         'teacher_marks': raw['teacher_marks'],
                                         'student_id': raw['student_id'],
+                                        // eh: payload-এ show_board
+                                        // থাকলে teacher view-তেও
+                                        // সেটাই মানবে।
+                                        if (data.containsKey('show_board'))
+                                          'show_board': data['show_board'],
                                       },
                                       canTeacherMark: true,
                                     ),
@@ -27959,6 +28337,10 @@ class ExameliaNavObserver extends NavigatorObserver {
 /// (file + prefs key দুটোই) — নাহলে পরের খোলা/account-এ
 /// আগের সূত্র screen restore হতো।
 Future<void> clearExameliaNavStack() async {
+  // eh: exit/logout-এ shared page cache-ও পরিষ্কার — পরের
+  // user/session আগের পেজ দেখবে না।
+  _QuestionScreenState._sharedPageCache.clear();
+  _QuestionScreenState._sharedPageCacheAt.clear();
   try {
     if (packFilesSupported) {
       await deletePackFile('examelia_nav_stack_v1.json');
@@ -28390,7 +28772,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     }
   }
 
-  Future<void> _savePackCache(String key, String json) async {
+  Future<void> _savePackCache(String key, String json,
+      {int? packClassNoOverride}) async {
+    // eh: background refresh চলাকালে class বদলালে cache
+    // ভুল class-এর file-এ যাবে না — captured class-ই।
+    final int savePackClassNo = packClassNoOverride ?? _packClassNo;
     putSessionPack(key, json);
     // cp: পেছনে নতুন pack এলে খোলা সূত্র screen-ও সঙ্গে
     // সঙ্গে নতুনটা দেখাবে (একটাই মূল pack, copy নয়)।
@@ -28402,11 +28788,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     // আবার লিখতে গিয়ে OOM হতো। Pack আলাদা file-এ,
     // refresh সময়টাও file-এ।
     await _writeFormulaCache(
-        _formulaPackFileName(_packClassNo, key.split('_').skip(2).join('_')),
+        _formulaPackFileName(savePackClassNo, key.split('_').skip(2).join('_')),
         key,
         json);
     await _writeFormulaCache(
-        '${_formulaPackFileName(_packClassNo, key.split('_').skip(2).join('_'))}.at',
+        '${_formulaPackFileName(savePackClassNo, key.split('_').skip(2).join('_'))}.at',
         '${key}_at',
         '${DateTime.now().millisecondsSinceEpoch}');
     if (mounted && !_cached.contains(key)) {
@@ -28416,9 +28802,15 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
 
   Future<void> _refreshPackInBackground(
       String subject, String key, String cached) async {
+    // eh: শুরুতে class/subject/key capture — await-এর মধ্যে
+    // screen-এর class বদলালে অন্য pack-এ লেখা হবে না।
+    final int packClassNo = _packClassNo;
+    final String packSubject = subject;
+    final String packKey = key;
+    final String baseCached = cached;
     // এক session-এ একবারই পেছনে refresh, আর খোলার animation
     // শেষ হওয়ার পর — প্রতি tap-এ download/parse নয়।
-    if (!_sessionRefreshed.add(key)) return;
+    if (!_sessionRefreshed.add(packKey)) return;
     // ea: ৬ ঘণ্টা TTL — cache ৬ ঘণ্টার কম পুরনো হলে পুরো
     // pack আবার download নয় (আগে প্রতি session-এই নামত)।
     // জোর করে নতুন আনতে refresh বাটন (forceDownload) আর
@@ -28427,7 +28819,8 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     // pack-ই বদলে দেয়, সেটাও অক্ষত।
     try {
       final String? atRaw = await _readFormulaCache(
-          '${_formulaPackFileName(_packClassNo, subject)}.at', '${key}_at');
+          '${_formulaPackFileName(packClassNo, packSubject)}.at',
+          '${packKey}_at');
       final int at = int.tryParse(atRaw ?? '') ?? 0;
       if (at > 0 &&
           DateTime.now().millisecondsSinceEpoch - at <
@@ -28437,20 +28830,38 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     } catch (_) {}
     await Future<void>.delayed(const Duration(seconds: 2));
     try {
-      final String? fresh = await downloadFormulaPack(_packClassNo, subject)
+      final String? fresh = await downloadFormulaPack(packClassNo, packSubject)
           .timeout(const Duration(seconds: 30));
       if (fresh == null || fresh.isEmpty) return;
-      if (fresh == cached) {
+      // eh: base guard — refresh চলাকালে author edit/mutate
+      // session pack বদলে দিলে এই পুরনো download সেটা
+      // overwrite করবে না (stale drop)।
+      final String? sessionNow = _sessionPacks[packKey];
+      if (sessionNow != null && sessionNow != baseCached) return;
+      // Version guard: server copy cache-এর চেয়ে পুরনো হলে নয়।
+      int packVersionOf(String raw) {
+        try {
+          final dynamic d = jsonDecode(raw);
+          if (d is Map) {
+            final Object? v = d['version'];
+            return v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+          }
+        } catch (_) {}
+        return 0;
+      }
+
+      if (packVersionOf(fresh) < packVersionOf(baseCached)) return;
+      if (fresh == baseCached) {
         // একই pack — শুধু timestamp এগিয়ে দাও, নাহলে প্রতি
         // session-এ আবার পুরোটা নামত (ea)।
         await _writeFormulaCache(
-            '${_formulaPackFileName(_packClassNo, subject)}.at',
-            '${key}_at',
+            '${_formulaPackFileName(packClassNo, packSubject)}.at',
+            '${packKey}_at',
             '${DateTime.now().millisecondsSinceEpoch}');
         return;
       }
       jsonDecode(fresh);
-      await _savePackCache(key, fresh);
+      await _savePackCache(packKey, fresh, packClassNoOverride: packClassNo);
     } catch (_) {
       // Offline/ধীর server: cache-এর pack-ই চলবে।
     }
@@ -29794,14 +30205,19 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   String get _chapterKey =>
       formulaChapterKey(_packClassNo, widget.subject, widget.chapter);
 
+  int _packChangedGen = 0;
+
   Future<void> _onPackChanged() async {
+    // eh: generation guard — পরপর দুই pack change-এ পুরনো
+    // async parse পরে এসে নতুনটাকে overwrite করবে না।
+    final int gen = ++_packChangedGen;
     final String? fresh = _FormulaHomeScreenState
         ._sessionPacks['formula_pack_${_packClassNo}_${widget.subject}'];
     if (!mounted || fresh == null || fresh == _seenPackJson) return;
     _seenPackJson = fresh;
     final List<_FormulaChapter> chapters =
         await _formulaChaptersAsync(fresh, shortcutMode: widget.shortcutMode);
-    if (!mounted) return;
+    if (!mounted || gen != _packChangedGen) return;
     _FormulaChapter? mine;
     for (final _FormulaChapter ch in chapters) {
       if (_formulaChapterMatches(ch.name, widget.chapter)) mine = ch;
@@ -31293,7 +31709,52 @@ Future<Map<String, dynamic>> _loadFreshestFormulaPack({
 /// hang নয় (cn)।
 // ef: সফল কিনা caller জানবে (batch delete selection
 // শুধু success-এই মুছবে)।
+// eh: একই pack-এ পরপর mutate (edit/delete/restore) serial
+// চলবে — দুটো একসঙ্গে fresh pack পড়ে একটা আরেকটার বদল
+// overwrite করবে না। আলাদা pack আলাদা chain।
+final Map<String, Future<void>> _formulaMutateChains = <String, Future<void>>{};
+
 Future<bool> _mutateFormulaPack(
+  BuildContext context, {
+  required int classNo,
+  required String subject,
+  bool shortcutMode = false,
+  required bool Function(Map<String, dynamic> pack) mutate,
+  required String doneText,
+  bool notFoundIsDone = false,
+}) {
+  final String chainKey =
+      'formula_pack_${_formulaPackClassNo(classNo, shortcutMode)}_$subject';
+  final Future<void> prev =
+      _formulaMutateChains[chainKey] ?? Future<void>.value();
+  final Completer<bool> done = Completer<bool>();
+  final Future<void> tail = prev.then((_) async {
+    try {
+      done.complete(await _mutateFormulaPackInner(
+        context,
+        classNo: classNo,
+        subject: subject,
+        shortcutMode: shortcutMode,
+        mutate: mutate,
+        doneText: doneText,
+        notFoundIsDone: notFoundIsDone,
+      ));
+    } catch (e) {
+      done.completeError(e);
+    }
+  });
+  // Chain নিজে কখনো error-এ আটকাবে না; শেষ হলে map পরিষ্কার।
+  final Future<void> stored = tail.catchError((_) {});
+  _formulaMutateChains[chainKey] = stored;
+  unawaited(stored.whenComplete(() {
+    if (identical(_formulaMutateChains[chainKey], stored)) {
+      _formulaMutateChains.remove(chainKey);
+    }
+  }));
+  return done.future;
+}
+
+Future<bool> _mutateFormulaPackInner(
   BuildContext context, {
   required int classNo,
   required String subject,
@@ -31480,7 +31941,8 @@ Future<void> _deleteFormulasBatch(
   );
   // ef: পুরোপুরি সফল হলেই selection মুছবে; আংশিক/ব্যর্থ
   // হলে selection থেকে যাবে আর সৎ report যাবে।
-  if (mutateOk && removedCount == selected.length) {
+  // eh: screen সরে গেলে onDone (setState) ডাকা নয়।
+  if (mutateOk && removedCount == selected.length && context.mounted) {
     onDone?.call();
   } else if (mutateOk && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(

@@ -1175,10 +1175,17 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
         type: _type,
         all: true,
       );
-      final List<Map<String, dynamic>> json = all
-          .map((Map<String, dynamic> r) =>
-              AuthController.instance.questionFromRowPublic(r).toJson())
-          .toList();
+      final List<Map<String, dynamic>> json = all.map((Map<String, dynamic> r) {
+        final Map<String, dynamic> j =
+            AuthController.instance.questionFromRowPublic(r).toJson();
+        // Export আবার import করলে যেন main bank-এ publish
+        // না হয়ে লুকানো/অনিশ্চিত হিসেবেই ফেরে।
+        j['is_published'] = false;
+        j['_uncertain'] = r['_uncertain'] is Map
+            ? Map<String, dynamic>.from(r['_uncertain'] as Map)
+            : <String, dynamic>{'status': 'uncertain', 'reason': ''};
+        return j;
+      }).toList();
       final Uri? savedPath = await FilePicker.saveFile(
         fileName: 'examelia-hidden-filtered.json',
         bytes: Uint8List.fromList(
@@ -2107,8 +2114,15 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
       TextEditingController(text: widget.existing?.year ?? '');
   late final TextEditingController _stem =
       TextEditingController(text: widget.existing?.stem ?? '');
+  // Option-এর ভেতরে newline থাকতে পারে — separator
+  // '\n---\n' দিয়ে আলাদা, নাহলে edit-save-এ এক option
+  // ভেঙে দুটো হয়ে যেত।
   late final TextEditingController _options = TextEditingController(
-      text: (widget.existing?.options ?? <String>[]).join('\n'));
+      text: (widget.existing?.options ?? <String>[]).join('\n---\n'));
+  // নতুন প্রশ্নের id একবারই mint: save fail করে আবার
+  // চাপলে একই id-তে upsert, duplicate নয়।
+  late final String _questionId = widget.existing?.id ??
+      'author-${DateTime.now().microsecondsSinceEpoch}';
   late final TextEditingController _answer =
       TextEditingController(text: widget.existing?.answer ?? '');
   late String _source = widget.existing?.source ?? 'textbook';
@@ -2273,8 +2287,10 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
             ]),
           ),
           _field(_stem, tr('প্রশ্ন', 'Question'), lines: 3),
-          _field(_options,
-              tr('MCQ অপশন (প্রতি লাইনে একটা)', 'MCQ options (one per line)'),
+          _field(
+              _options,
+              tr('MCQ অপশন (--- লাইন দিয়ে আলাদা করো)',
+                  'MCQ options (separate with a --- line)'),
               lines: 4),
           _field(_answer, tr('উত্তর / পুরো সমাধান', 'Answer / full solution'),
               lines: 4),
@@ -2336,8 +2352,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                     setState(() => _busy = true);
                     try {
                       final Question q = Question(
-                        id: widget.existing?.id ??
-                            'author-${DateTime.now().microsecondsSinceEpoch}',
+                        id: _questionId,
                         classNo: _classNo,
                         division: _division.text.trim(),
                         subject: _subject.text.trim(),
@@ -2345,8 +2360,15 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         source: _source,
                         type: _type,
                         stem: _stem.text.trim(),
-                        options: _options.text
-                            .split('\n')
+                        // '---' separator থাকলে সেটা দিয়েই ভাগ
+                        // (option-এর ভেতরের newline থাকে);
+                        // না থাকলে পুরনো নিয়ম: প্রতি লাইনে
+                        // একটা (backward compatible)।
+                        options: (_options.text.contains('\n---')
+                                ? _options.text
+                                    .replaceAll('\r\n', '\n')
+                                    .split(RegExp(r'\n---\n?'))
+                                : _options.text.split('\n'))
                             .map((String e) => e.trim())
                             .where((String e) => e.isNotEmpty)
                             .toList(),
@@ -2538,39 +2560,87 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           _progressTotal = total;
         });
       }
+      // Duplicate id count: একই id দুইবার থাকলে শেষটা
+      // থাকে (replace) — সংখ্যাটা সৎভাবে জানানো হয়।
+      final int uniqueDb =
+          questions.map((Question q) => q.id).toSet().length;
+      final int duplicateCount = questions.length - uniqueDb;
       int n = 0;
+      Object? dbError;
+      List<Question> failedHere = <Question>[];
       if (questions.isNotEmpty) {
-        n = await AuthController.instance.authorBulkImport(
-          questions,
-          onProgress: (int done, int _) {
-            if (mounted) {
-              setState(() {
-                _progressDone = offset + done;
-                _progressTotal = total;
-              });
-            }
-          },
-        );
+        // Batch API: authorBulkImport throw করলে failed
+        // তালিকা হারাত (retry বাটনও আসত না) আর uncertain
+        // অংশটা উঠতই না। এখন failed store হয়, uncertain
+        // সবসময় চেষ্টা হয়।
+        try {
+          final (int up, List<Question> fail, Object? err) =
+              await AuthController.instance.authorBulkImportBatch(
+            questions,
+            onProgress: (int done) {
+              if (mounted) {
+                setState(() {
+                  _progressDone = offset + done;
+                  _progressTotal = total;
+                });
+              }
+            },
+          );
+          n = up;
+          failedHere = fail;
+          dbError = err;
+        } catch (e) {
+          dbError = e;
+          failedHere = questions;
+        }
+      }
+      if (failedHere.isNotEmpty) {
+        _failedTotal += failedHere.length;
+        final int room = 5000 - _failedQuestions.length;
+        if (room > 0) {
+          _failedQuestions.addAll(failedHere.take(room));
+        }
+        if (failedHere.length > room) {
+          _failedUnstored += failedHere.length - (room > 0 ? room : 0);
+        }
       }
       int u = 0;
+      Object? uncertainError;
       if (uncertain.isNotEmpty) {
-        u = await AuthController.instance
-            .authorImportUncertainRaw(uncertain, origin: label);
+        try {
+          u = await AuthController.instance
+              .authorImportUncertainRaw(uncertain, origin: label);
+        } catch (e) {
+          uncertainError = e;
+        }
       }
-      // ef: সৎ result — skipped/কম ওঠা লুকানো নয়, ✓ শুধু
+      // সৎ result — skipped/কম ওঠা লুকানো নয়, ✓ শুধু
       // সব উঠলেই।
-      final int dbFailed = questions.length - n;
+      final int dbFailed = failedHere.length;
       final int uncertainFailed = uncertain.length - u;
       final StringBuffer line = StringBuffer(tr(
           '$label: ${numStr(n)}টি database-এ, ${numStr(u)}টি অনিশ্চিত file storage-এ উঠেছে',
           '$label: ${numStr(n)} to database, ${numStr(u)} uncertain to file storage'));
+      if (duplicateCount > 0) {
+        line.write(tr(
+            '; ${numStr(duplicateCount)}টি duplicate id (শেষটা থাকে)',
+            '; ${numStr(duplicateCount)} duplicate id(s) (last one kept)'));
+      }
       if (dbFailed > 0) {
-        line.write(tr('; ${numStr(dbFailed)}টি database-এ ওঠেনি',
-            '; ${numStr(dbFailed)} did not reach the database'));
+        line.write(tr(
+            '; ${numStr(dbFailed)}টি database-এ ওঠেনি — কারণ: '
+                '${importErrorDetail(dbError ?? '')} '
+                '(নিচের "আবার চেষ্টা" বাটনে শুধু এগুলো আবার উঠবে)',
+            '; ${numStr(dbFailed)} did not reach the database — reason: '
+                '${importErrorDetail(dbError ?? '')} '
+                '(the retry button below re-uploads only these)'));
       }
       if (uncertainFailed > 0) {
-        line.write(tr('; ${numStr(uncertainFailed)}টি অনিশ্চিত ওঠেনি',
-            '; ${numStr(uncertainFailed)} uncertain did not upload'));
+        line.write(tr(
+            '; ${numStr(uncertainFailed)}টি অনিশ্চিত ওঠেনি'
+                '${uncertainError == null ? '' : ' — কারণ: ${importErrorDetail(uncertainError)}'}',
+            '; ${numStr(uncertainFailed)} uncertain did not upload'
+                '${uncertainError == null ? '' : ' — reason: ${importErrorDetail(uncertainError)}'}'));
       }
       if (skipped > 0) {
         line.write(tr('; $skippedটি বাদ (id/stem নেই)',
@@ -2655,6 +2725,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     // ef: uncertain flush fail আলাদা হিসাব — batch হারাবে না।
     int uncertainFailed = 0;
     Object? uncertainError;
+    // Duplicate id (শেষটা replace করে) — count জানানো হয়।
+    final Set<String> seenIds = <String>{};
+    int duplicateCount = 0;
     DateTime lastShow = DateTime.fromMillisecondsSinceEpoch(0);
 
     void showProgress({bool force = false}) {
@@ -2717,8 +2790,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         return c;
       },
     );
-    await for (final String text
-        in const Utf8Decoder(allowMalformed: true).bind(counted)) {
+    Object? streamError;
+    try {
+    // Strict UTF-8: ভাঙা byte চুপচাপ � হয়ে প্রশ্ন নষ্ট
+    // করবে না — error জানিয়ে থামবে, হয়ে যাওয়া অংশ থাকবে।
+    await for (final String text in const Utf8Decoder().bind(counted)) {
       scanner.feed(text);
       for (final String obj in scanner.takeReady()) {
         try {
@@ -2728,6 +2804,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             continue;
           }
           final Map<String, dynamic> raw = Map<String, dynamic>.from(decoded);
+          final String rawId = (raw['id'] ?? '').toString().trim();
+          if (rawId.isNotEmpty && !seenIds.add(rawId)) duplicateCount++;
           if (allUncertain || AuthController.isUncertainRaw(raw)) {
             // অনিশ্চিত: database নয়, file storage (auto)।
             uncertainBatch.add(raw);
@@ -2750,9 +2828,16 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       await Future<void>.delayed(Duration.zero);
     }
     scanner.finish();
-    skipped += scanner.skippedCount;
-    await flush();
-    await flushUncertain();
+    } catch (e) {
+      streamError = e;
+    } finally {
+      // Stream/scanner মাঝপথে ভাঙলেও হাতে থাকা batch
+      // flush হবে — parse হয়ে যাওয়া প্রশ্ন হারাবে না,
+      // failed হলে retry-র জন্য store-ও হবে।
+      skipped += scanner.skippedCount;
+      await flush();
+      await flushUncertain();
+    }
     bytesRead = size;
     showProgress(force: true);
 
@@ -2779,9 +2864,11 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         uncertainFailed == 0) {
       return tr(
           '${file.name} ($sizeText): ✗ কোনো প্রশ্ন পাওয়া যায়নি '
-              '($skippedটি বাদ গেছে — id/stem নেই)',
+              '($skippedটি বাদ গেছে — id/stem নেই)'
+              '${streamError == null ? '' : ' — ${_errorText(streamError)}'}',
           '${file.name} ($sizeText): ✗ No questions found '
-              '($skipped skipped — missing id/stem)');
+              '($skipped skipped — missing id/stem)'
+              '${streamError == null ? '' : ' — ${_errorText(streamError)}'}');
     }
     final StringBuffer line = StringBuffer(tr(
         '${file.name} ($sizeText): ${numStr(uploaded)}টি database-এ, '
@@ -2811,11 +2898,26 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           '; ${numStr(_failedUnstored)}টি failed store করা যায়নি (5000 সীমা) — মূল ফাইল আবার import করতে হবে',
           '; ${numStr(_failedUnstored)} failed could not be stored (5000 limit) — re-import the original file for those'));
     }
+    if (duplicateCount > 0) {
+      line.write(tr(
+          '; ${numStr(duplicateCount)}টি duplicate id (শেষটা থাকে)',
+          '; ${numStr(duplicateCount)} duplicate id(s) (last one kept)'));
+    }
     if (skipped > 0) {
       line.write(tr('; $skippedটি বাদ (id/stem নেই)',
           '; $skipped skipped (missing id/stem)'));
     }
-    if (failedHere.isEmpty && uncertainFailed == 0 && skipped == 0) {
+    if (streamError != null) {
+      line.write(tr(
+          '; ফাইল পড়া মাঝপথে থেমেছে — ${_errorText(streamError)} '
+              '(হয়ে যাওয়া অংশ ওপরে হিসাবমতো উঠেছে)',
+          '; reading stopped midway — ${_errorText(streamError)} '
+              '(the part already read is counted above)'));
+    }
+    if (failedHere.isEmpty &&
+        uncertainFailed == 0 &&
+        skipped == 0 &&
+        streamError == null) {
       line.write(' ✓');
     }
     return line.toString();
@@ -2971,6 +3073,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   }
 
   Future<void> _importPaste() async {
+    // আগের failed retry তালিকা মোছা নয় — paste-এর failed
+    // সেটার সঙ্গে যোগ হবে।
     setState(() => _busy = true);
     final String line =
         await _importText(tr('Paste করা JSON', 'Pasted JSON'), _json.text);
@@ -3520,6 +3624,9 @@ class AuthorUsersScreen extends StatefulWidget {
 class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
   List<Map<String, dynamic>> _users = <Map<String, dynamic>>[];
   bool _loading = true;
+  // Toggle চলমান user-রা: double-tap-এ দুটো বিপরীত
+  // toggle একসঙ্গে চলবে না।
+  final Set<String> _toggling = <String>{};
 
   @override
   void initState() {
@@ -3578,19 +3685,28 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                     trailing: isMe
                         ? null
                         : TextButton(
-                            onPressed: () async {
-                              try {
-                                await AuthController.instance.authorSetAuthor(
-                                    u['id'].toString(), !isAuthor);
-                                _load();
-                              } catch (e) {
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                          content: Text(friendlyAuthError(e))));
-                                }
-                              }
-                            },
+                            onPressed: _toggling.contains(u['id'].toString())
+                                ? null
+                                : () async {
+                                    final String uid = u['id'].toString();
+                                    if (!_toggling.add(uid)) return;
+                                    if (mounted) setState(() {});
+                                    try {
+                                      await AuthController.instance
+                                          .authorSetAuthor(uid, !isAuthor);
+                                      await _load();
+                                    } catch (e) {
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(SnackBar(
+                                                content: Text(
+                                                    friendlyAuthError(e))));
+                                      }
+                                    } finally {
+                                      _toggling.remove(uid);
+                                      if (mounted) setState(() {});
+                                    }
+                                  },
                             child: Text(isAuthor
                                 ? tr('পরিচালক সরাও', 'Remove manager')
                                 : tr('পরিচালক করো', 'Make manager')),
@@ -3705,6 +3821,13 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
           id: snapEditId, body: snapBody, startsAt: snapStart, endsAt: snapEnd);
       if (_body.text == snapBody) _body.clear();
       if (_editId == snapEditId) _editId = null;
+      // তারিখও reset: পুরনো edit-এর তারিখ থেকে গেলে পরের
+      // নতুন নোটিশ ভুল সময়ে যেত। Save চলাকালে তারিখ
+      // বদলে থাকলে সেটা ছোঁয়া নয়।
+      if (_start == snapStart && _end == snapEnd) {
+        _start = DateTime.now();
+        _end = _start.add(const Duration(days: 3));
+      }
       await _load();
     } catch (e) {
       if (mounted) {
@@ -3816,6 +3939,8 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                             onPressed: () => setState(() {
                               _editId = null;
                               _body.clear();
+                              _start = DateTime.now();
+                              _end = _start.add(const Duration(days: 3));
                             }),
                             child: Text(tr('বাতিল', 'Cancel')),
                           ),

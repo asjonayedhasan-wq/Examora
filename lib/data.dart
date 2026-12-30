@@ -66,6 +66,57 @@ String canonicalDivision(String division) {
 bool isKarigariDivision(String division) =>
     canonicalDivision(division) == kKarigariDivision;
 
+/// eh: source-এর canonical রূপ — database/import/cache-এ
+/// 'Board'/'board প্রশ্ন'/'text book' জাতীয় রূপ এলে exact
+/// filter-এ প্রশ্ন হারাত। অজানা source ছোট হাতের
+/// underscore রূপেই থাকে (নাম বানানো নয়)।
+String canonicalSource(String source) {
+  final String t = source.trim();
+  if (t.isEmpty) return 'general';
+  const Map<String, String> alias = <String, String>{
+    'সাধারণ প্রশ্ন': 'general',
+    'বইয়ের প্রশ্ন': 'book',
+    'টেক্সটবুক প্রশ্ন': 'textbook',
+    'বোর্ড প্রশ্ন': 'board',
+    'স্কুল প্রশ্ন': 'school',
+    'কলেজ প্রশ্ন': 'college',
+    'এক্সট্রা প্রশ্ন': 'extra',
+    'গাইড': 'extra',
+    'guide': 'extra',
+    'text book': 'textbook',
+    'text_book': 'textbook',
+    'english version': 'english_version',
+    'board question': 'board',
+    'school question': 'school',
+    'college question': 'college',
+  };
+  final String? hit = alias[t] ?? alias[t.toLowerCase()];
+  if (hit != null) return hit;
+  return t.toLowerCase().replaceAll(RegExp(r'[\s\-]+'), '_');
+}
+
+/// eh: type-এর canonical রূপ ('MCQ'/'SQ'/'creative' জাতীয়
+/// রূপ এক নামে)। অজানা type ছোট হাতের underscore রূপে থাকে।
+String canonicalQuestionType(String type) {
+  final String t = type.trim();
+  if (t.isEmpty) return 'mcq';
+  const Map<String, String> alias = <String, String>{
+    'multiple choice': 'mcq',
+    'multiple_choice': 'mcq',
+    'creative': 'cq',
+    'creative question': 'cq',
+    'creative_question': 'cq',
+    'sq': 'short',
+    'short question': 'short',
+    'short_question': 'short',
+    'সংক্ষিপ্ত': 'short',
+    'সৃজনশীল': 'cq',
+  };
+  final String? hit = alias[t] ?? alias[t.toLowerCase()];
+  if (hit != null) return hit;
+  return t.toLowerCase().replaceAll(RegExp(r'[\s\-]+'), '_');
+}
+
 /// ক্লাস অনুযায়ী বিভাগ তালিকা: ক্লাস ১-৮-এ বিভাগ নেই,
 /// SSC/HSC/Admission-এ কারিগরিসহ সব বিভাগ সব জায়গায়।
 List<String> divisionsFor(int classNo) =>
@@ -327,10 +378,20 @@ bool chapterMatches(String stored, String filter) {
   final String b = normalizeChapterDigits(filter);
   if (b.isEmpty) return true;
   if (a == b) return true;
-  bool boundary(String longer, String shorter) =>
-      longer.length > shorter.length &&
-      longer.startsWith(shorter) &&
-      ': -–—।('.contains(longer[shorter.length]);
+  bool boundary(String longer, String shorter) {
+    if (longer.length <= shorter.length || !longer.startsWith(shorter)) {
+      return false;
+    }
+    final String next = longer[shorter.length];
+    if (!': -–—।('.contains(next)) return false;
+    // eh: plain topic-এর পরের '(...)' আলাদা অধ্যায়
+    // ('পরিমিতি' ≠ 'পরিমিতি (ঘনবস্তু)'); নম্বরওয়ালা
+    // অধ্যায়ের subtitle ('Chapter 1 (Intro)') আগের মতোই।
+    if (next == '(' && !RegExp(r'[0-9]$').hasMatch(shorter.trim())) {
+      return false;
+    }
+    return true;
+  }
   if (boundary(a, b) || boundary(b, a)) return true;
   // eg root access: plain topic ('পরিমিতি', 'পরিমিতি (ঘনবস্তু)')
   // vs full name ('অধ্যায় ১৬: পরিমিতি') দুই দিকেই মিলবে।
@@ -340,7 +401,17 @@ bool chapterMatches(String stored, String filter) {
   }
   final String ta = topicOf(a), tb = topicOf(b);
   if (ta.isNotEmpty && tb.isNotEmpty) {
-    if (ta == tb || boundary(ta, tb) || boundary(tb, ta)) return true;
+    // eh: topic-এর parenthetical অংশ আলাদা অধ্যায় চেনায় —
+    // 'পরিমিতি' আর 'পরিমিতি (ঘনবস্তু)' এক নয় (exact topic
+    // মিললেই কেবল)। তাই topic boundary-তে '(' চলবে না;
+    // 'অধ্যায় ১৬: পরিমিতি' বনাম 'পরিমিতি' আগের মতোই মিলবে।
+    bool topicBoundary(String longer, String shorter) =>
+        longer.length > shorter.length &&
+        longer.startsWith(shorter) &&
+        ': -–—।'.contains(longer[shorter.length]);
+    if (ta == tb || topicBoundary(ta, tb) || topicBoundary(tb, ta)) {
+      return true;
+    }
   }
   // English pattern chapter variant (bw): stored
   // 'Q1 · Fill in the Blanks with Clues [5]' vs filter
@@ -351,9 +422,14 @@ bool chapterMatches(String stored, String filter) {
   final String fa = flat(a), fb = flat(b);
   // ef: stored নাম শুধু বাংলা হলে flat ফাঁকা — fb.contains('')
   // সবসময় true হয়ে অপ্রাসঙ্গিক অধ্যায় match হতো।
+  // eh: phrase-এর দুই পাশেই শব্দ-সীমানা লাগবে — নাহলে
+  // 'chapter 1'/'chapter1'/'lesson 1' flat contains-এ
+  // 'chapter 10'/'lesson 10'-এর ভেতরে মিলে যেত।
+  bool containsPhrase(String longer, String phrase) =>
+      phrase.isNotEmpty && ' $longer '.contains(' $phrase ');
   return fa.isNotEmpty &&
       fb.length >= 8 &&
-      (fa.contains(fb) || fb.contains(fa));
+      (containsPhrase(fa, fb) || containsPhrase(fb, fa));
 }
 
 /// ---------- উপ-অধ্যায় (sub-chapter) ----------

@@ -77,12 +77,18 @@ const Map<String, String> _typeEn = <String, String>{
   'cq': 'Creative (CQ)',
   'short': 'Short',
   'textbook': 'Textbook Question',
+  // eh: passage type আগে raw 'passage' দেখাত।
+  'passage': 'Passage',
+};
+
+const Map<String, String> _typeBn = <String, String>{
+  'passage': 'অনুচ্ছেদ',
 };
 
 /// প্রশ্নের ধরনের দেখানোর নাম।
 String typeLabel(String type) => isEn
     ? (_typeEn[type] ?? questionTypes[type] ?? type)
-    : (questionTypes[type] ?? type);
+    : (_typeBn[type] ?? questionTypes[type] ?? type);
 
 const Map<String, String> _boardEn = <String, String>{
   'ঢাকা': 'Dhaka',
@@ -105,10 +111,8 @@ String cleanSourceLabel(String label) {
   String out = label.trim();
   // eg audit: '1st Paper'/'2nd Paper' আসল নাম — stray
   // সংখ্যা ভেবে কেটে শুধু 'Paper' করা যাবে না।
-  final String bare =
-      out.replaceAll(RegExp(r'^[\[\(]+|[\]\)]+$'), '').trim();
-  if (RegExp(
-          r'^(1st|2nd|3rd|first|second|third|১ম|২য়|৩য়)\s+(paper|পত্র)$',
+  final String bare = out.replaceAll(RegExp(r'^[\[\(]+|[\]\)]+$'), '').trim();
+  if (RegExp(r'^(1st|2nd|3rd|first|second|third|১ম|২য়|৩য়)\s+(paper|পত্র)$',
           caseSensitive: false)
       .hasMatch(bare)) {
     return bare;
@@ -154,7 +158,9 @@ String cleanSourceLabel(String label) {
     if (next == out) break;
     out = next;
   }
-  return out;
+  // eh: শুধু সংখ্যা/code হলে ফাঁকা নয় — আসল লেখাটাই
+  // থাকবে (ফাঁকা label-এ chip/tag ভাঙত)।
+  return out.isEmpty ? label.trim() : out;
 }
 
 String cleanBoardName(String board) => cleanSourceLabel(board);
@@ -165,12 +171,10 @@ String cleanBoardName(String board) => cleanSourceLabel(board);
 /// নয় — শুধু পূর্ণ 19xx/20xx) বের করে। সাল কোথাও না
 /// থাকলে ফাঁকা — সাল বানানো হয় না (HOLD)।
 String boardYearOf(String board, String year) {
-  final String y = year.trim().replaceAllMapped(
-      RegExp(r'[\u09E6-\u09EF]'),
+  final String y = year.trim().replaceAllMapped(RegExp(r'[\u09E6-\u09EF]'),
       (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
   if (RegExp(r'^(19|20)\d\d').hasMatch(y)) return y.substring(0, 4);
-  final String bn = board.replaceAllMapped(
-      RegExp(r'[\u09E6-\u09EF]'),
+  final String bn = board.replaceAllMapped(RegExp(r'[\u09E6-\u09EF]'),
       (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
   final RegExpMatch? m = RegExp(r'(19|20)\d\d').firstMatch(bn);
   return m?.group(0) ?? '';
@@ -209,6 +213,32 @@ String boardShortName(String board) {
   };
   if (nonBoard.contains(b)) {
     return b[0].toUpperCase() + b.substring(1);
+  }
+  // eh: university board code নয় — 'Dhaka University'
+  // আগে DB (ঢাকা বোর্ড) হয়ে যেত। পরিচিত university
+  // code-ই, নইলে পরিষ্কার নামটাই।
+  const Map<String, String> universities = <String, String>{
+    'dhaka university': 'DU',
+    'university of dhaka': 'DU',
+    'ঢাকা বিশ্ববিদ্যালয়': 'DU',
+    'chittagong university': 'CU',
+    'chattogram university': 'CU',
+    'university of chittagong': 'CU',
+    'rajshahi university': 'RU',
+    'university of rajshahi': 'RU',
+    'jahangirnagar university': 'JU',
+    'khulna university': 'KU',
+    'national university': 'NU',
+    'jagannath university': 'JnU',
+    'comilla university': 'CoU',
+    'cumilla university': 'CoU',
+    'islamic university': 'IU',
+    'shahjalal university': 'SUST',
+  };
+  final String uniKey = b.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (universities.containsKey(uniKey)) return universities[uniKey]!;
+  if (b.contains('university') || board.contains('বিশ্ববিদ্যালয়')) {
+    return board;
   }
   if (b.contains('dhaka') || b.contains('ঢাকা')) return 'DB';
   if (b.contains('chattogram') ||
@@ -331,9 +361,11 @@ String displayOptionAnswer(String answer, String? subject) {
   if (rm != null && isEnglishSubjectName(subject)) {
     return '${rm.group(1)!.toLowerCase()}.';
   }
-  final RegExpMatch? m = RegExp(r'^([কখগঘঙa-eA-E])([.)]?)$').firstMatch(a);
+  // eh: (ক) / [a] বন্ধনী রূপও — আগে মিলত না, raw থাকত।
+  final RegExpMatch? m =
+      RegExp(r'^(\(?|\[?)([কখগঘঙa-eA-E])([.)\]]?)$').firstMatch(a);
   if (m == null) return answer;
-  final String letter = m.group(1)!;
+  final String letter = m.group(2)!;
   final int idx = 'কখগঘঙ'.contains(letter)
       ? 'কখগঘঙ'.indexOf(letter)
       : 'abcde'.indexOf(letter.toLowerCase());
@@ -341,7 +373,12 @@ String displayOptionAnswer(String answer, String? subject) {
   if (isEnglishSubjectName(subject)) {
     return '${romanOptionLetters[idx]}.';
   }
-  return '${optionLettersForSubject(subject)[idx]}${m.group(2)}';
+  final String open = m.group(1)!;
+  final String close = m.group(3)!;
+  final String shown = optionLettersForSubject(subject)[idx];
+  if (open == '(' && close == ')') return '($shown)';
+  if (open == '[' && close == ']') return '[$shown]';
+  return '$shown${close == ')' || close == ']' ? '' : close}';
 }
 
 const Map<String, String> _subjectEn = <String, String>{
@@ -404,11 +441,19 @@ String subjectLabel(String subject) {
   if (!isEn) return subject;
   String s = subject.trim();
   String suffix = '';
+  // eh: মেশানো রূপও ('পদার্থবিজ্ঞান 1st Paper') — আগে
+  // suffix না মিলে পুরো বাংলা নাম English UI-তে থাকত।
   for (final e in const {
     ' ১ম পত্র': ' 1st Paper',
     ' ২য় পত্র': ' 2nd Paper',
+    ' 1st Paper': ' 1st Paper',
+    ' 2nd Paper': ' 2nd Paper',
+    ' 1st paper': ' 1st Paper',
+    ' 2nd paper': ' 2nd Paper',
     ' ১ম': ' 1st',
-    ' ২য়': ' 2nd'
+    ' ২য়': ' 2nd',
+    ' 1st': ' 1st',
+    ' 2nd': ' 2nd'
   }.entries) {
     if (s.endsWith(e.key)) {
       suffix = e.value;
