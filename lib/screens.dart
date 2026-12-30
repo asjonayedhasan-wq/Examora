@@ -2784,6 +2784,10 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
   int _seq = 0;
   final TextEditingController _searchCtl = TextEditingController();
   String _subjectQuery = '';
+  // ec: বিষয় বাছলেই লম্বা তালিকা গুটিয়ে যায় — board/year
+  // dropdown সঙ্গে সঙ্গে কাছে আসে, নিচে scroll নয়।
+  bool _subjectsExpanded = true;
+  final GlobalKey _boardYearKey = GlobalKey();
 
   @override
   void dispose() {
@@ -2805,6 +2809,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
       _error = '';
       _subjectQuery = '';
       _searchCtl.clear();
+      _subjectsExpanded = true;
     });
   }
 
@@ -2832,8 +2837,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
             ? const <String>['সাধারণ']
             : const <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'];
     final Map<String, Set<String>> groups = <String, Set<String>>{
-      for (final String d in divisions)
-        d: <String>{...subjectsFor(classNo, d)},
+      for (final String d in divisions) d: <String>{...subjectsFor(classNo, d)},
     };
     // কারিগরি বিষয়ের নাম (taxonomy + database) — সাধারণ
     // version-এ server count দিয়ে ঢুকতে পারবে না।
@@ -3047,6 +3051,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
     final int seq = ++_seq;
     setState(() {
       _subject = subject;
+      _subjectsExpanded = false;
       _board = null;
       _year = null;
       _counts = const {};
@@ -3054,6 +3059,15 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
       _yearCounts = <String, int>{};
       _loadingBoards = true;
       _error = '';
+    });
+    // ec: board/year panel চোখের সামনে আনো (তালিকা গুটানোয়
+    // এমনিতেই কাছে, তবু নিশ্চিত করতে scroll)।
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final BuildContext? c = _boardYearKey.currentContext;
+      if (c != null) {
+        Scrollable.ensureVisible(c,
+            duration: const Duration(milliseconds: 250), alignment: 0.05);
+      }
     });
     final Map<(String, String), int> counts = await AuthController.instance
         .fetchBoardCounts(shelfKarigari.value ? 9 : _classNo, subject,
@@ -3098,6 +3112,155 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
         division: shelfKarigari.value ? 'কারিগরি' : '',
       ),
     ));
+  }
+
+  // ec (akter): বিষয় বাছার পর লম্বা তালিকার বদলে এক লাইনের
+  // বাছাই করা বিষয় + বদলাও বোতাম; board/year ঠিক নিচেই।
+  Widget _selectedSubjectBar() {
+    return Material(
+      color: kAmberSoft,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => setState(() => _subjectsExpanded = true),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFF5A400), width: 1.4),
+          ),
+          child: Row(
+            children: <Widget>[
+              subjectTile(_subject!, size: 34),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(_subject!,
+                    style: TextStyle(
+                        color: kInk,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900)),
+              ),
+              const Icon(Icons.swap_horiz, size: 20, color: Color(0xFFF5A400)),
+              const SizedBox(width: 4),
+              Text(tr('বদলাও', 'Change'),
+                  style: TextStyle(
+                      color: kInk,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ec (akter): board + সাল এক panel-এ পাশাপাশি dropdown —
+  // subject বাছলেই সঙ্গে সঙ্গে কাছে, অনেক নিচে scroll নয়।
+  Widget _boardYearDropdowns(bool karigari) {
+    final List<String> boardItems = _boardCounts.isEmpty
+        ? (karigari
+            ? const <String>['কারিগরি']
+            : boards.where((String b) => b != 'কারিগরি').toList())
+        : boards.where((String b) => (_boardCounts[b] ?? 0) > 0).toList();
+    final List<String> yearItems = _board == null
+        ? const <String>[]
+        : _yearCounts.isEmpty
+            ? <String>[
+                for (int y = _classNo == 8 ? 2018 : 2026;
+                    y >= (_classNo == 8 ? 2014 : 2015);
+                    y--)
+                  '$y'
+              ]
+            : (_yearCounts.keys.toList()
+              ..sort((String a, String b) => b.compareTo(a)));
+    InputDecoration deco(String label) => InputDecoration(
+          labelText: label,
+          isDense: true,
+          filled: true,
+          fillColor: kSurface,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: kBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: kBorder),
+          ),
+        );
+    return Container(
+      key: _boardYearKey,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: kSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (_loadingBoards)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: LinearProgressIndicator(),
+            ),
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final Widget boardDrop = DropdownButtonFormField<String>(
+                initialValue: boardItems.contains(_board) ? _board : null,
+                isExpanded: true,
+                decoration: deco(tr('৩. বোর্ড বেছে নাও', '3. Choose board')),
+                hint: Text(tr('বোর্ড বেছে নাও', 'Choose board')),
+                items: <DropdownMenuItem<String>>[
+                  for (final String b in boardItems)
+                    DropdownMenuItem<String>(
+                      value: b,
+                      child: Text('$b ${tr('বোর্ড', 'Board')}',
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (String? b) {
+                  if (b != null) _pickBoard(b);
+                },
+              );
+              final Widget yearDrop = DropdownButtonFormField<String>(
+                initialValue: yearItems.contains(_year) ? _year : null,
+                isExpanded: true,
+                decoration: deco(tr('৪. সাল বেছে নাও', '4. Choose year')),
+                hint: Text(_board == null
+                    ? tr('আগে বোর্ড বাছো', 'Pick board first')
+                    : tr('সাল বেছে নাও', 'Choose year')),
+                items: <DropdownMenuItem<String>>[
+                  for (final String y in yearItems)
+                    DropdownMenuItem<String>(
+                      value: y,
+                      child: Text(numStr(int.tryParse(canonicalYear(y)) ?? 0)),
+                    ),
+                ],
+                onChanged: _board == null
+                    ? null
+                    : (String? y) => setState(() => _year = y),
+              );
+              if (box.maxWidth < 420) {
+                return Column(
+                  children: <Widget>[
+                    boardDrop,
+                    const SizedBox(height: 10),
+                    yearDrop,
+                  ],
+                );
+              }
+              return Row(
+                children: <Widget>[
+                  Expanded(child: boardDrop),
+                  const SizedBox(width: 10),
+                  Expanded(child: yearDrop),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _chips<T>({
@@ -3210,59 +3373,16 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                       ),
                       _step(
                         tr('২. বিষয় বেছে নাও', '2. Choose subject'),
-                        _subjectGroupsWidget(subjectGroups),
+                        // ec: বাছাই হলে তালিকা গুটিয়ে এক লাইন —
+                        // board/year dropdown সঙ্গে সঙ্গে নিচে।
+                        (_subject != null && !_subjectsExpanded)
+                            ? _selectedSubjectBar()
+                            : _subjectGroupsWidget(subjectGroups),
                       ),
                       if (_subject != null)
-                        _step(
-                          tr('৩. বোর্ড বেছে নাও', '3. Choose board'),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              if (_loadingBoards)
-                                const Padding(
-                                  padding: EdgeInsets.only(bottom: 8),
-                                  child: LinearProgressIndicator(),
-                                ),
-                              _chips<String>(
-                                items: _boardCounts.isEmpty
-                                    ? (karigari
-                                        ? const <String>['কারিগরি']
-                                        : boards
-                                            .where((String b) => b != 'কারিগরি')
-                                            .toList())
-                                    : boards
-                                        .where((String b) =>
-                                            (_boardCounts[b] ?? 0) > 0)
-                                        .toList(),
-                                selected: _board,
-                                // dw: chip-এ count নয় (115 জাতীয়)।
-                                label: (String b) =>
-                                    '$b ${tr('বোর্ড', 'Board')}',
-                                onTap: _pickBoard,
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (_board != null)
-                        _step(
-                          tr('৪. সাল বেছে নাও', '4. Choose year'),
-                          _chips<String>(
-                            items: _yearCounts.isEmpty
-                                ? <String>[
-                                    for (int y = _classNo == 8 ? 2018 : 2026;
-                                        y >= (_classNo == 8 ? 2014 : 2015);
-                                        y--)
-                                      '$y'
-                                  ]
-                                : (_yearCounts.keys.toList()
-                                  ..sort(
-                                      (String a, String b) => b.compareTo(a))),
-                            selected: _year,
-                            // dw: সালের chip-এ প্রশ্নসংখ্যা নয়।
-                            label: (String y) =>
-                                numStr(int.tryParse(canonicalYear(y)) ?? 0),
-                            onTap: (String y) => setState(() => _year = y),
-                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 18),
+                          child: _boardYearDropdowns(karigari),
                         ),
                       if (_board != null && _year != null && _subject != null)
                         _step(
@@ -8053,12 +8173,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
                     'সার্ভারে search হয়নি — download/cache করা প্রশ্ন থেকে দেখাচ্ছে। ইন্টারনেট দেখে আবার চেষ্টা করো।',
                     'Server search failed — showing downloaded/cached questions only. Check internet and try again.')
                 : e is PackDownloadException && e.kind == 'session'
-                ? tr(
-                    'লগইন session-এর সমস্যায় প্রশ্ন load হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করো; আবার চেষ্টা করলেই session নিজে ঠিক হয়ে যাবে।',
-                    'Questions did not load because of a login session problem. Check internet and retry; retrying refreshes the session automatically.')
-                : tr(
-                    'প্রশ্ন load হয়নি — ইন্টারনেট বা সার্ভার ধীর হতে পারে। নিচে টেনে refresh করো বা আবার চেষ্টা করো।',
-                    'Questions did not load — internet or server may be slow. Pull down to refresh or try again.');
+                    ? tr(
+                        'লগইন session-এর সমস্যায় প্রশ্ন load হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করো; আবার চেষ্টা করলেই session নিজে ঠিক হয়ে যাবে।',
+                        'Questions did not load because of a login session problem. Check internet and retry; retrying refreshes the session automatically.')
+                    : tr(
+                        'প্রশ্ন load হয়নি — ইন্টারনেট বা সার্ভার ধীর হতে পারে। নিচে টেনে refresh করো বা আবার চেষ্টা করো।',
+                        'Questions did not load — internet or server may be slow. Pull down to refresh or try again.');
       });
     }
   }
@@ -11705,31 +11825,31 @@ class _SortScreenState extends State<SortScreen> {
     _makingSets = true;
     final List<(String, List<Question>)> made = <(String, List<Question>)>[];
     try {
-    final List<String> labels = isEn
-        ? const <String>['A', 'B', 'C', 'D']
-        : const <String>['ক', 'খ', 'গ', 'ঘ'];
-    for (int i = 0; i < count; i++) {
-      final Random rnd =
-          Random(DateTime.now().microsecondsSinceEpoch + i * 7919);
-      final Map<String, List<int>> order = <String, List<int>>{};
-      final List<Question> qs = _list
-          .map((Question q) => _shuffledCopy(q, rnd, order))
-          .toList()
-        ..shuffle(rnd);
-      made.add((labels[i], qs));
-      final bool savedOk = await Store.instance.addSet(QuestionSet(
-        id: Store.instance.newId(),
-        name: '$_title · ${tr('সেট', 'Set')} ${labels[i]}',
-        questionIds: qs.map((Question q) => q.id).toList(),
-        createdAt: DateTime.now().millisecondsSinceEpoch,
-        optionOrder: order,
-      ));
-      if (!savedOk && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr('একটা সেট ফোনে সেভ হয়নি — আবার চেষ্টা করো',
-                'One set could not be saved — please try again'))));
+      final List<String> labels = isEn
+          ? const <String>['A', 'B', 'C', 'D']
+          : const <String>['ক', 'খ', 'গ', 'ঘ'];
+      for (int i = 0; i < count; i++) {
+        final Random rnd =
+            Random(DateTime.now().microsecondsSinceEpoch + i * 7919);
+        final Map<String, List<int>> order = <String, List<int>>{};
+        final List<Question> qs = _list
+            .map((Question q) => _shuffledCopy(q, rnd, order))
+            .toList()
+          ..shuffle(rnd);
+        made.add((labels[i], qs));
+        final bool savedOk = await Store.instance.addSet(QuestionSet(
+          id: Store.instance.newId(),
+          name: '$_title · ${tr('সেট', 'Set')} ${labels[i]}',
+          questionIds: qs.map((Question q) => q.id).toList(),
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+          optionOrder: order,
+        ));
+        if (!savedOk && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(tr('একটা সেট ফোনে সেভ হয়নি — আবার চেষ্টা করো',
+                  'One set could not be saved — please try again'))));
+        }
       }
-    }
     } finally {
       // eb: মাঝপথে error হলেও flag আটকে থাকবে না।
       _makingSets = false;
@@ -12456,11 +12576,11 @@ class _SavedTabState extends State<SavedTab> {
                               if (!context.mounted) return;
                               // eb: মাঝপথে সেট মুছে গেলে
                               // firstWhere crash করত।
-                              final int total =
-                                  Store.instance.setById(set.id)
-                                          ?.questionIds
-                                          .length ??
-                                      set.questionIds.length;
+                              final int total = Store.instance
+                                      .setById(set.id)
+                                      ?.questionIds
+                                      .length ??
+                                  set.questionIds.length;
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                     content: Text(!ok
@@ -12494,7 +12614,8 @@ class _SavedTabState extends State<SavedTab> {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                       content: Text(savedOk
-                                          ? tr('“${set.name}” এর কপি সেভ হয়েছে',
+                                          ? tr(
+                                              '“${set.name}” এর কপি সেভ হয়েছে',
                                               'Copy of “${set.name}” saved')
                                           : tr(
                                               'কপি সেভ হয়নি — আবার চেষ্টা করো',
@@ -18271,8 +18392,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
               in ((session['answers'] as Map<dynamic, dynamic>?) ??
                       <dynamic, dynamic>{})
                   .entries)
-            if (e.value is num)
-              e.key.toString(): (e.value as num).toInt(),
+            if (e.value is num) e.key.toString(): (e.value as num).toInt(),
         },
         restoredWritten: ((session['written'] as Map<dynamic, dynamic>?) ??
                 <dynamic, dynamic>{})
