@@ -1686,6 +1686,28 @@ Widget subjectRow({
 /// তাক, বিষয় সব জায়গায় একই (single source, copy নয়)।
 final ValueNotifier<bool> shelfEnglishVersion = ValueNotifier<bool>(false);
 
+/// কারিগরি বাছাই (akter, 2026-12-30): true হলে তাকে শুধু
+/// SSC কারিগরি (division='কারিগরি') বই/প্রশ্ন।
+final ValueNotifier<bool> shelfKarigari = ValueNotifier<bool>(false);
+
+/// কারিগরি বই/প্রশ্ন হিসাব: local groupCounts-এ division
+/// ধরে; server হিসাব না থাকলে bundled floor (97 প্রশ্ন)।
+({int books, int questions}) karigariCounts() {
+  final Set<String> subs = <String>{};
+  int qs = 0;
+  Store.instance.groupCounts.forEach(((String, bool, int, String) key, int n) {
+    final (String sub, bool _, int c, String div) = key;
+    if (normalizeClassNo(c) == 9 && div == 'কারিগরি') {
+      subs.add(sub);
+      qs += n;
+    }
+  });
+  return (
+    books: subs.length < 5 ? 5 : subs.length,
+    questions: qs < 97 ? 97 : qs,
+  );
+}
+
 enum ShelfMode { browse, practice, make, selfTest, formula }
 
 String shelfModeTitle(ShelfMode m) => switch (m) {
@@ -2376,7 +2398,8 @@ class BookshelfScreen extends StatelessWidget {
 
     // cs (akter 13:48): তাকে ঢোকার আগে group বাছাই নয় —
     // ভেতরে group heading ধরে সাজানো বই-ই আসবে।
-    go('');
+    // কারিগরি বাছা থাকলে শুধু কারিগরি বিভাগের বই।
+    go(shelfKarigari.value ? 'কারিগরি' : '');
   }
 
   @override
@@ -2386,180 +2409,199 @@ class BookshelfScreen extends StatelessWidget {
       valueListenable: Store.instance.dataVersion,
       builder: (BuildContext context, int _, Widget? child) =>
           ValueListenableBuilder<bool>(
-        valueListenable: shelfEnglishVersion,
-        builder: (BuildContext context, bool ev, Widget? child) {
-          unawaited(AuthController.instance.ensureShelfCounts());
-          final counts = shelfCounts();
-          final bool loading = !Store.instance.shelfCountsLoaded &&
-              Store.instance.shelfServerCounts.isEmpty;
-          final bool countError = Store.instance.shelfCountsLoaded &&
-              Store.instance.shelfServerCounts.isEmpty &&
-              Store.instance.shelfCountsError.isNotEmpty;
-          int totalBooks(bool v) => classOptions.fold(
-              0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
-          final List<int> classes = mode == ShelfMode.formula
-              ? const <int>[6, 7, 8, 9, 11, 13]
-              : classOptions;
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1400),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
-                children: <Widget>[
-                  Text(tr('বইয়ের তাক', 'Bookshelf'),
-                      style: TextStyle(
-                          color: kAmber,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900)),
-                  Text(tr('তোমার বইটি খুঁজে নাও', 'Find your book'),
-                      style: TextStyle(
-                          color: kInk,
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
-                          height: 1.2)),
-                  const SizedBox(height: 10),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF5A400),
-                        borderRadius: BorderRadius.circular(999),
+        valueListenable: shelfKarigari,
+        builder: (BuildContext context, bool karigari, Widget? child) =>
+            ValueListenableBuilder<bool>(
+          valueListenable: shelfEnglishVersion,
+          builder: (BuildContext context, bool ev, Widget? child) {
+            unawaited(AuthController.instance.ensureShelfCounts());
+            final counts = shelfCounts();
+            final bool loading = !Store.instance.shelfCountsLoaded &&
+                Store.instance.shelfServerCounts.isEmpty;
+            final bool countError = Store.instance.shelfCountsLoaded &&
+                Store.instance.shelfServerCounts.isEmpty &&
+                Store.instance.shelfCountsError.isNotEmpty;
+            int totalBooks(bool v) => classOptions.fold(
+                0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
+            final List<int> classes = karigari
+                ? const <int>[9]
+                : mode == ShelfMode.formula
+                    ? const <int>[6, 7, 8, 9, 11, 13]
+                    : classOptions;
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1400),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+                  children: <Widget>[
+                    Text(tr('বইয়ের তাক', 'Bookshelf'),
+                        style: TextStyle(
+                            color: kAmber,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900)),
+                    Text(tr('তোমার বইটি খুঁজে নাও', 'Find your book'),
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w900,
+                            height: 1.2)),
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 18, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF5A400),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(tr('সব শ্রেণি', 'All classes'),
+                            style: const TextStyle(
+                                color: Color(0xFF1F1A14),
+                                fontWeight: FontWeight.w900)),
                       ),
-                      child: Text(tr('সব শ্রেণি', 'All classes'),
-                          style: const TextStyle(
-                              color: Color(0xFF1F1A14),
-                              fontWeight: FontWeight.w900)),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  VersionMenu(
-                    englishVersion: ev,
-                    banglaCount: totalBooks(false),
-                    englishCount: totalBooks(true),
-                    onChanged: (bool v) => shelfEnglishVersion.value = v,
-                  ),
-                  const SizedBox(height: 14),
-                  Text(tr('কোন শ্রেণিতে পড়ো?', 'Which class are you in?'),
-                      style: TextStyle(
-                          color: kInk,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w900)),
-                  Text(
-                      tr('বাক্সে চাপ দিলেই সেই শ্রেণির বই',
-                          'Tap a box to see its books'),
+                    const SizedBox(height: 12),
+                    VersionMenu(
+                      englishVersion: ev,
+                      banglaCount: totalBooks(false),
+                      englishCount: totalBooks(true),
+                      karigari: karigari,
+                      karigariCount: karigariCounts().books,
+                      onKarigari: () => shelfKarigari.value = true,
+                      onChanged: (bool v) {
+                        shelfKarigari.value = false;
+                        shelfEnglishVersion.value = v;
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    Text(tr('কোন শ্রেণিতে পড়ো?', 'Which class are you in?'),
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900)),
+                    Text(
+                        tr('বাক্সে চাপ দিলেই সেই শ্রেণির বই',
+                            'Tap a box to see its books'),
+                        style: TextStyle(
+                            color: kMuted,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Text(
+                      mode == ShelfMode.selfTest
+                          ? tr('বই বেছে Self Test দাও — শুধু Self Test-ই আসবে',
+                              'Pick a book for Self Test')
+                          : mode == ShelfMode.make
+                              ? tr(
+                                  'বই বেছে প্রশ্ন বানাও — শুধু প্রশ্ন বানানোর option-ই আসবে',
+                                  'Pick a book to make questions')
+                              : mode == ShelfMode.formula
+                                  ? tr('বই বেছে সূত্র পড়ো — শুধু সূত্রই আসবে',
+                                      'Pick a book for formulas')
+                                  : mode == ShelfMode.practice
+                                      ? tr('বই বেছে প্র্যাকটিস করো',
+                                          'Pick a book to practice')
+                                      : tr(
+                                          'যে বইয়ের প্রশ্ন আছে, তাকে শুধু সেই বই-ই',
+                                          'Only books with questions are on the shelf'),
                       style: TextStyle(
                           color: kMuted,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  Text(
-                    mode == ShelfMode.selfTest
-                        ? tr('বই বেছে Self Test দাও — শুধু Self Test-ই আসবে',
-                            'Pick a book for Self Test')
-                        : mode == ShelfMode.make
-                            ? tr(
-                                'বই বেছে প্রশ্ন বানাও — শুধু প্রশ্ন বানানোর option-ই আসবে',
-                                'Pick a book to make questions')
-                            : mode == ShelfMode.formula
-                                ? tr('বই বেছে সূত্র পড়ো — শুধু সূত্রই আসবে',
-                                    'Pick a book for formulas')
-                                : mode == ShelfMode.practice
-                                    ? tr('বই বেছে প্র্যাকটিস করো',
-                                        'Pick a book to practice')
-                                    : tr(
-                                        'যে বইয়ের প্রশ্ন আছে, তাকে শুধু সেই বই-ই',
-                                        'Only books with questions are on the shelf'),
-                    style: TextStyle(
-                        color: kMuted,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700),
-                  ),
-                  if (countError)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              tr('বইয়ের হিসাব আসেনি — internet দেখে আবার চেষ্টা করো। (SHELF-COUNT)',
-                                  'Book counts could not load — check internet and retry. (SHELF-COUNT)'),
-                              style: TextStyle(
-                                  color: kMuted,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => unawaited(AuthController.instance
-                                .ensureShelfCounts(force: true)),
-                            child: Text(tr('আবার চেষ্টা', 'Retry')),
-                          ),
-                        ],
-                      ),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700),
                     ),
-                  const SizedBox(height: 6),
-                  // da2 (akter, 2026-12-29): প্রথম সারিতে শুধু
-                  // Class 1 + Class 2 একসাথে; বাকি প্রতিটা
-                  // class (3–Admission) নিজের একটা সারিতে,
-                  // তাক মাঝ বরাবর। ৩টা/সারি নয়।
-                  LayoutBuilder(
-                    builder: (BuildContext context, BoxConstraints box) {
-                      final double inner = box.maxWidth - 20;
-                      final List<List<int>> rows = <List<int>>[
-                        if (classes.contains(1) && classes.contains(2))
-                          const <int>[1, 2],
-                        for (final int c in classes)
-                          if (c != 1 && c != 2) <int>[c],
-                      ];
-                      double want(List<int> r) =>
-                          r.length == 2 ? (inner - 14) / 2 : inner;
-                      return Column(
-                        children: <Widget>[
-                          for (final List<int> r in rows) ...<Widget>[
-                            shelfBackboard(Column(
-                              children: <Widget>[
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    for (int j = 0;
-                                        j < r.length;
-                                        j++) ...<Widget>[
-                                      if (j > 0) const SizedBox(width: 14),
-                                      SizedBox(
-                                        width: want(r),
-                                        child: classShelfRow(
-                                          classNo: r[j],
-                                          bookCount:
-                                              counts.books[(r[j], ev)] ?? 0,
-                                          questionCount:
-                                              counts.questions[(r[j], ev)] ?? 0,
-                                          loading: loading,
-                                          spineColors:
-                                              shelfSpineColors(r[j], ev),
-                                          onTap: () =>
-                                              _openClass(context, r[j]),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                shelfPlank(),
-                              ],
-                            )),
-                            const SizedBox(height: 18),
+                    if (countError)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                tr('বইয়ের হিসাব আসেনি — internet দেখে আবার চেষ্টা করো। (SHELF-COUNT)',
+                                    'Book counts could not load — check internet and retry. (SHELF-COUNT)'),
+                                style: TextStyle(
+                                    color: kMuted,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => unawaited(AuthController.instance
+                                  .ensureShelfCounts(force: true)),
+                              child: Text(tr('আবার চেষ্টা', 'Retry')),
+                            ),
                           ],
-                        ],
-                      );
-                    },
-                  ),
-                ],
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    // da2 (akter, 2026-12-29): প্রথম সারিতে শুধু
+                    // Class 1 + Class 2 একসাথে; বাকি প্রতিটা
+                    // class (3–Admission) নিজের একটা সারিতে,
+                    // তাক মাঝ বরাবর। ৩টা/সারি নয়।
+                    LayoutBuilder(
+                      builder: (BuildContext context, BoxConstraints box) {
+                        final double inner = box.maxWidth - 20;
+                        final List<List<int>> rows = <List<int>>[
+                          if (classes.contains(1) && classes.contains(2))
+                            const <int>[1, 2],
+                          for (final int c in classes)
+                            if (c != 1 && c != 2) <int>[c],
+                        ];
+                        double want(List<int> r) =>
+                            r.length == 2 ? (inner - 14) / 2 : inner;
+                        return Column(
+                          children: <Widget>[
+                            for (final List<int> r in rows) ...<Widget>[
+                              shelfBackboard(Column(
+                                children: <Widget>[
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      for (int j = 0;
+                                          j < r.length;
+                                          j++) ...<Widget>[
+                                        if (j > 0) const SizedBox(width: 14),
+                                        SizedBox(
+                                          width: want(r),
+                                          child: classShelfRow(
+                                            classNo: r[j],
+                                            bookCount: karigari
+                                                ? karigariCounts().books
+                                                : counts.books[(r[j], ev)] ?? 0,
+                                            questionCount: karigari
+                                                ? karigariCounts().questions
+                                                : counts.questions[(
+                                                      r[j],
+                                                      ev
+                                                    )] ??
+                                                    0,
+                                            loading: loading,
+                                            spineColors:
+                                                shelfSpineColors(r[j], ev),
+                                            onTap: () =>
+                                                _openClass(context, r[j]),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  shelfPlank(),
+                                ],
+                              )),
+                              const SizedBox(height: 18),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
     if (embedded) return DottedPaper(child: body);
@@ -4354,18 +4396,28 @@ class ShelfHome extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           ValueListenableBuilder<bool>(
-            valueListenable: shelfEnglishVersion,
-            builder: (BuildContext context, bool ev, Widget? child) {
-              final counts = shelfCounts();
-              int total(bool v) => classOptions.fold(
-                  0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
-              return VersionMenu(
-                englishVersion: ev,
-                banglaCount: total(false),
-                englishCount: total(true),
-                onChanged: (bool v) => shelfEnglishVersion.value = v,
-              );
-            },
+            valueListenable: shelfKarigari,
+            builder: (BuildContext context, bool karigari, Widget? child) =>
+                ValueListenableBuilder<bool>(
+              valueListenable: shelfEnglishVersion,
+              builder: (BuildContext context, bool ev, Widget? child) {
+                final counts = shelfCounts();
+                int total(bool v) => classOptions.fold(
+                    0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
+                return VersionMenu(
+                  englishVersion: ev,
+                  banglaCount: total(false),
+                  englishCount: total(true),
+                  karigari: karigari,
+                  karigariCount: karigariCounts().books,
+                  onKarigari: () => shelfKarigari.value = true,
+                  onChanged: (bool v) {
+                    shelfKarigari.value = false;
+                    shelfEnglishVersion.value = v;
+                  },
+                );
+              },
+            ),
           ),
           const SizedBox(height: 14),
           _shelfStrip(context),
@@ -5268,12 +5320,14 @@ class _SubjectScreenState extends State<SubjectScreen> {
     // subjectsFor(c,'') শুধু ব্যবসায় তালিকা দিত, তাই
     // সব বিভাগের union নেওয়া হয়।
     final List<String> subjects = subjectsForVersion(
-        division.isNotEmpty
-            ? Store.instance.subjectsWithRemote(classNo, division)
-            : <String>{
-                for (final String d in divisions)
-                  ...Store.instance.subjectsWithRemote(classNo, d),
-              }.toList(),
+        division == 'কারিগরি'
+            ? subjectsFor(classNo, division)
+            : division.isNotEmpty
+                ? Store.instance.subjectsWithRemote(classNo, division)
+                : <String>{
+                    for (final String d in divisions)
+                      ...Store.instance.subjectsWithRemote(classNo, d),
+                  }.toList(),
         englishVersion: _englishVersion);
     final String title = division.isEmpty
         ? classLabel(classNo)

@@ -226,7 +226,8 @@ bool chapterMatches(String stored, String filter) {
   // 'Q1 · Fill in the Blanks with Clues [5]' vs filter
   // 'Fill in the Blanks with Clues' — prefix নয়, মাঝখানে।
   // শুধু লম্বা English phrase-এ contains, ছোট নামে নয়।
-  String flat(String x) => x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+  String flat(String x) =>
+      x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
   final String fa = flat(a), fb = flat(b);
   return fb.length >= 8 && (fa.contains(fb) || fb.contains(fa));
 }
@@ -755,17 +756,82 @@ const List<String> boards = <String>[
 /// সব রূপ এক canonical নামে মিলবে, filter-এ সব রূপ যাবে।
 const Map<String, List<String>> boardVariants = <String, List<String>>{
   'ঢাকা': <String>['ঢাকা', 'ঢাকা বোর্ড', 'Dhaka', 'Dhaka Board', 'DB'],
-  'রাজশাহী': <String>['রাজশাহী', 'রাজশাহী বোর্ড', 'Rajshahi', 'Rajshahi Board', 'RB'],
-  'কুমিল্লা': <String>['কুমিল্লা', 'কুমিল্লা বোর্ড', 'Cumilla', 'Comilla', 'Cumilla Board', 'Comilla Board', 'CB'],
-  'যশোর': <String>['যশোর', 'যশোর বোর্ড', 'Jashore', 'Jessore', 'Jashore Board', 'Jessore Board', 'JB'],
-  'চট্টগ্রাম': <String>['চট্টগ্রাম', 'চট্টগ্রাম বোর্ড', 'Chattogram', 'Chittagong', 'Chattogram Board', 'Chittagong Board', 'CTGB'],
-  'বরিশাল': <String>['বরিশাল', 'বরিশাল বোর্ড', 'Barishal', 'Barisal', 'Barishal Board', 'Barisal Board', 'BB'],
+  'রাজশাহী': <String>[
+    'রাজশাহী',
+    'রাজশাহী বোর্ড',
+    'Rajshahi',
+    'Rajshahi Board',
+    'RB'
+  ],
+  'কুমিল্লা': <String>[
+    'কুমিল্লা',
+    'কুমিল্লা বোর্ড',
+    'Cumilla',
+    'Comilla',
+    'Cumilla Board',
+    'Comilla Board',
+    'CB'
+  ],
+  'যশোর': <String>[
+    'যশোর',
+    'যশোর বোর্ড',
+    'Jashore',
+    'Jessore',
+    'Jashore Board',
+    'Jessore Board',
+    'JB'
+  ],
+  'চট্টগ্রাম': <String>[
+    'চট্টগ্রাম',
+    'চট্টগ্রাম বোর্ড',
+    'Chattogram',
+    'Chittagong',
+    'Chattogram Board',
+    'Chittagong Board',
+    'CTGB'
+  ],
+  'বরিশাল': <String>[
+    'বরিশাল',
+    'বরিশাল বোর্ড',
+    'Barishal',
+    'Barisal',
+    'Barishal Board',
+    'Barisal Board',
+    'BB'
+  ],
   'সিলেট': <String>['সিলেট', 'সিলেট বোর্ড', 'Sylhet', 'Sylhet Board', 'SB'],
-  'দিনাজপুর': <String>['দিনাজপুর', 'দিনাজপুর বোর্ড', 'Dinajpur', 'Dinajpur Board', 'DinB'],
-  'ময়মনসিংহ': <String>['ময়মনসিংহ', 'ময়মনসিংহ বোর্ড', 'Mymensingh', 'Mymensingh Board', 'MB'],
-  'মাদ্রাসা': <String>['মাদ্রাসা', 'মাদ্রাসা বোর্ড', 'মাদরাসা', 'Madrasa', 'Madrasah', 'Madrasa Board', 'MadB', 'দাখিল'],
+  'দিনাজপুর': <String>[
+    'দিনাজপুর',
+    'দিনাজপুর বোর্ড',
+    'Dinajpur',
+    'Dinajpur Board',
+    'DinB'
+  ],
+  'ময়মনসিংহ': <String>[
+    'ময়মনসিংহ',
+    'ময়মনসিংহ বোর্ড',
+    'Mymensingh',
+    'Mymensingh Board',
+    'MB'
+  ],
+  'মাদ্রাসা': <String>[
+    'মাদ্রাসা',
+    'মাদ্রাসা বোর্ড',
+    'মাদরাসা',
+    'Madrasa',
+    'Madrasah',
+    'Madrasa Board',
+    'MadB',
+    'দাখিল'
+  ],
   'আলিম': <String>['আলিম', 'আলিম পরীক্ষা', 'Alim'],
-  'কারিগরি': <String>['কারিগরি', 'কারিগরি বোর্ড', 'Technical', 'Technical Board', 'TB'],
+  'কারিগরি': <String>[
+    'কারিগরি',
+    'কারিগরি বোর্ড',
+    'Technical',
+    'Technical Board',
+    'TB'
+  ],
 };
 
 String canonicalBoard(String board) {
@@ -777,7 +843,8 @@ String canonicalBoard(String board) {
 }
 
 bool boardMatches(Set<String> selected, String stored) =>
-    selected.contains(canonicalBoard(stored)) || selected.contains(stored.trim());
+    selected.contains(canonicalBoard(stored)) ||
+    selected.contains(stored.trim());
 
 List<String> expandBoards(Set<String> selected) => <String>{
       for (final String b in selected) ...(boardVariants[b] ?? <String>[b]),
@@ -1452,7 +1519,11 @@ List<EnglishSection> englishSectionsFor(int classNo, String subject) {
               EnglishTopic('Q14 Report Writing',
                   marks: '8',
                   chapter: 'Question No 14: Writing Report',
-                  keywords: <String>['writing report', 'report writing', 'report']),
+                  keywords: <String>[
+                    'writing report',
+                    'report writing',
+                    'report'
+                  ]),
               EnglishTopic('Q15 Paragraph Writing',
                   subtitle: '150 words',
                   marks: '10',
@@ -1765,7 +1836,11 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
             : <String>[
                 label.split('·').last.trim().toLowerCase(),
                 if (label.contains('MCQ')) 'mcq',
-                if (label.contains('Vocabulary')) ...<String>['vocabulary', 'synonym', 'antonym'],
+                if (label.contains('Vocabulary')) ...<String>[
+                  'vocabulary',
+                  'synonym',
+                  'antonym'
+                ],
                 if (label.contains('True/False')) 'true/false',
                 if (label.contains('Gap')) 'gap filling',
                 if (label.contains('Poem')) 'poem',
@@ -2202,8 +2277,7 @@ String englishWritingChapterForStem(String chapter, String stem) {
   // graph/describe শব্দ থাকলেই Q10 Graph হয়ে যেত।
   bool writingChapter() =>
       !ch.contains('flow chart') &&
-      RegExp(
-              r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report')
+      RegExp(r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report')
           .hasMatch(ch);
   if (!writingChapter()) return chapter;
   String? want;
@@ -2259,8 +2333,11 @@ EnglishPatternSlot? englishPatternSlotFor({
   // SQL hide-এর আগেও standard slot পাবে না।
   // SSC Eng2 Q6/Q7 board 2026: 1×5, gap (a)-(e) — ৯/১০-gap
   // পুরনো item (আগের SQL শুধু (j) ধরত, ৯-gap পালাত)।
-  final int gapCount =
-      RegExp(r'\(([a-j])\)').allMatches(stem).map((m) => m.group(1)).toSet().length;
+  final int gapCount = RegExp(r'\(([a-j])\)')
+      .allMatches(stem)
+      .map((m) => m.group(1))
+      .toSet()
+      .length;
   final String chLow = chapter.toLowerCase();
   if (normalizeClassNo(classNo) == 9 &&
       (chLow.contains('suffix') || chLow.contains('preposition')) &&
@@ -2288,10 +2365,20 @@ EnglishPatternSlot? englishPatternSlotFor({
   // Shape guards (bw live audit): chapter নাম মিললেও ভুল
   // আকারের item slot পাবে না — SSC2 Q1 9-word/10-gap,
   // Q5 7-tag, HSC2 Q5 5-sentence, Q10 gap-এ blank নেই।
-  final int blankCount = RegExp(r'_{2,}|\(\s*[a-j]\s*\)\s*[—–-]').allMatches(stem).length;
-  if (normalizeClassNo(classNo) == 9 && chLow.contains('cloze') && gapCount > 0 && gapCount > 10) return null;
-  if (normalizeClassNo(classNo) == 9 && chLow.contains('tag') && gapCount > 5) return null;
-  if (normalizeClassNo(classNo) == 11 && chLow.contains('right form') && stem.isNotEmpty && gapCount > 0 && gapCount < 10 && !chLow.contains('question no 5')) return null;
+  final int blankCount =
+      RegExp(r'_{2,}|\(\s*[a-j]\s*\)\s*[—–-]').allMatches(stem).length;
+  if (normalizeClassNo(classNo) == 9 &&
+      chLow.contains('cloze') &&
+      gapCount > 0 &&
+      gapCount > 10) return null;
+  if (normalizeClassNo(classNo) == 9 && chLow.contains('tag') && gapCount > 5)
+    return null;
+  if (normalizeClassNo(classNo) == 11 &&
+      chLow.contains('right form') &&
+      stem.isNotEmpty &&
+      gapCount > 0 &&
+      gapCount < 10 &&
+      !chLow.contains('question no 5')) return null;
   // HSC Q4 with-clues vs Q5 without-clues আলাদা (marks 5/10)।
   if (normalizeClassNo(classNo) == 11 && chLow.contains('cloze')) {
     final bool without = chLow.contains('without');
@@ -2303,8 +2390,10 @@ EnglishPatternSlot? englishPatternSlotFor({
   // HSC Q11 Theme: chapter 'Poem/Appreciating/Theme' যাই হোক,
   // stem-এ theme নির্দেশ থাকলেই Q11 (numbered 12 নয়)।
   if (normalizeClassNo(classNo) == 11 &&
-      (chLow.contains('theme') || chLow.contains('appreciating') ||
-       RegExp(r'theme of (the|this) poem', caseSensitive: false).hasMatch(stem))) {
+      (chLow.contains('theme') ||
+          chLow.contains('appreciating') ||
+          RegExp(r'theme of (the|this) poem', caseSensitive: false)
+              .hasMatch(stem))) {
     for (final EnglishPatternSlot s in slots) {
       if (s.q == 'Q11') return s;
     }
@@ -2376,7 +2465,9 @@ EnglishPatternSlot? englishPatternSlotFor({
     for (final String name in names) {
       final String n = norm(name);
       if (n.length < 4) continue;
-      if (chNorm == n || chNorm.contains(n) || (n.length >= 8 && n.contains(chNorm) && chNorm.length >= 6)) {
+      if (chNorm == n ||
+          chNorm.contains(n) ||
+          (n.length >= 8 && n.contains(chNorm) && chNorm.length >= 6)) {
         if (n.length > bestLen) {
           bestLen = n.length;
           best = s;
@@ -3548,13 +3639,13 @@ String resolveEnglishTopicChapter(
     ...topic.keywords.map(norm),
     if (wantNorm.contains('matching')) ...<String>['matching'],
     if (wantNorm.contains('rearrang')) ...<String>['rearrang'],
-    if ((wantNorm.contains('cloze') || wantNorm.contains('fillintheblanks')) && wantNorm.contains('without')) ...<String>[
+    if ((wantNorm.contains('cloze') || wantNorm.contains('fillintheblanks')) &&
+        wantNorm.contains('without')) ...<String>[
       'clozewithout',
       'gapfillingwithout',
       'withoutclues'
     ],
-    if ((wantNorm.contains('cloze') ||
-            wantNorm.contains('fillintheblanks')) &&
+    if ((wantNorm.contains('cloze') || wantNorm.contains('fillintheblanks')) &&
         !wantNorm.contains('without')) ...<String>[
       'clozewith',
       'gapfillingwith',
@@ -3594,6 +3685,7 @@ String resolveEnglishTopicChapter(
         if (xn.contains(wantNorm)) return 2;
         return 1;
       }
+
       if (aliasHit == null ||
           score(ch) > score(aliasHit) ||
           (score(ch) == score(aliasHit) && ch.length < aliasHit.length)) {
@@ -3601,8 +3693,7 @@ String resolveEnglishTopicChapter(
       }
     }
   }
-  if (aliasHit != null &&
-      aliasHit.trim().toLowerCase() != want.toLowerCase()) {
+  if (aliasHit != null && aliasHit.trim().toLowerCase() != want.toLowerCase()) {
     return aliasHit;
   }
   if (exact != null) return exact;
@@ -4134,6 +4225,23 @@ List<String> subjectsFor(int classNo, String division) {
         'চারু ও কারুকলা',
         'শারীরিক শিক্ষা',
         'ক্যারিয়ার শিক্ষা',
+      ];
+    }
+    if (division == 'কারিগরি') {
+      // SSC কারিগরি (Vocational, akter 2026-12-30): সাধারণ
+      // বিষয় + ট্রেড; database-এ division='কারিগরি'।
+      return const <String>[
+        'বাংলা-২',
+        'ইংরেজি-২',
+        'গণিত-২',
+        'বাংলাদেশ ও বিশ্বপরিচয়-২',
+        'পদার্থবিজ্ঞান-২',
+        'রসায়ন-২',
+        'কম্পিউটার অ্যাপ্লিকেশন-২',
+        'আত্মকর্মসংস্থান ও ব্যবসায় উদ্যোগ',
+        'ইসলাম শিক্ষা-২',
+        'জেনারেল ইলেকট্রনিক্স',
+        'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস',
       ];
     }
     // ব্যবসায় শিক্ষা

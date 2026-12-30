@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-dw';
+const String kBuildMarker = 'build 2026.12.30-dx';
 
 class AppPalette {
   const AppPalette({
@@ -143,6 +143,9 @@ class VersionMenu extends StatelessWidget {
     required this.onChanged,
     this.banglaCount,
     this.englishCount,
+    this.karigari = false,
+    this.onKarigari,
+    this.karigariCount,
   });
 
   /// false = বাংলা Version (default), true = English Version।
@@ -151,10 +154,16 @@ class VersionMenu extends StatelessWidget {
   final int? banglaCount;
   final int? englishCount;
 
+  /// কারিগরি (akter, 2026-12-30): বাংলা/English-এর পাশে
+  /// তৃতীয় option; onKarigari দিলেই tab আসবে।
+  final bool karigari;
+  final VoidCallback? onKarigari;
+  final int? karigariCount;
+
   @override
   Widget build(BuildContext context) {
     Widget tab(String label, bool value, int? count) {
-      final bool on = englishVersion == value;
+      final bool on = !karigari && englishVersion == value;
       return Expanded(
         child: Material(
           color: Colors.transparent,
@@ -238,6 +247,70 @@ class VersionMenu extends StatelessWidget {
           tab('বাংলা ভার্সন', false, banglaCount),
           const SizedBox(width: 4),
           tab('English Version', true, englishCount),
+          if (onKarigari != null) ...<Widget>[
+            const SizedBox(width: 4),
+            Expanded(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: karigari ? null : onKarigari,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOut,
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: karigari
+                          ? const Color(0xFFF5A400)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            'কারিগরি',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w900,
+                              color: karigari ? const Color(0xFF1F1A14) : kInk,
+                            ),
+                          ),
+                        ),
+                        if (karigariCount != null) ...<Widget>[
+                          const SizedBox(width: 7),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: karigari
+                                  ? const Color(0xFF1F1A14)
+                                  : kAmber.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '$karigariCount',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                                color:
+                                    karigari ? const Color(0xFFF5A400) : kInk,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
