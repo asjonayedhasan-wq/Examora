@@ -4,8 +4,7 @@
 // Firestore-এ লেখা/পড়া REST দিয়ে হয়; তার জন্য দুটো জিনিস লাগবে —
 //   ১) নিচের kFirestoreApiKey-তে Firebase project-এর Web API key
 //      (Firebase Console → Project settings → General → Web API Key)।
-//      আসল key জানা নেই বলে আপাতত খালি ('') রাখা হয়েছে; খালি থাকলে
-//      import/fetch চলবে না, app স্পষ্ট বার্তা দেখাবে।
+//      ek round-এ akter-এর দেওয়া আসল key বসানো হয়েছে।
 //   ২) Firestore Security Rules-এ questions_new / translations
 //      collection-এ লেখা/পড়ার অনুমতি। শুধু API key থাকলেই হবে না —
 //      rules বন্ধ থাকলে Firestore 403 PERMISSION_DENIED দেবে।
@@ -23,9 +22,10 @@ const String kFirestoreProjectId = 'examelia';
 /// Firestore database id — সাধারণত '(default)'।
 const String kFirestoreDatabaseId = '(default)';
 
-/// Firebase Web API key — আসল key বসাতে হবে, নাহলে Firestore tab
-/// শুধু বার্তা দেখাবে, import/fetch হবে না।
-const String kFirestoreApiKey = '';
+/// Firebase Web API key — akter Firebase Console থেকে দিয়েছেন
+/// (2026-12-30, ek round)। এটি গোপন secret নয়; আসল সুরক্ষা
+/// Firestore Security Rules-এ।
+const String kFirestoreApiKey = 'AIzaSyD1jUSUGeg1WWOp9Gif8ZiFD2ipWopXQ9w';
 
 /// প্রশ্নের collection।
 const String kFirestoreQuestionsCollection = 'questions_new';
