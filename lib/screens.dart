@@ -122,7 +122,14 @@ String _mbText(int bytes) {
   if (bytes <= 0) return '—';
   final double mb = bytes / 1048576;
   final String s = mb >= 10 ? mb.toStringAsFixed(0) : mb.toStringAsFixed(1);
-  return isEn ? '$s MB' : '${bnNum(double.parse(s).round())} MB';
+  if (isEn) return '$s MB';
+  // B-audit: বাংলা সংখ্যায় দশমিক অংশ হারাবে না (১.৫ MB যেন
+  // round হয়ে ২ MB না দেখায়) — অঙ্ক বদল, '.' আগের মতোই।
+  const String bnDigits = '০১২৩৪৫৬৭৮৯';
+  return '${s.split('').map((String c) {
+    final int d = c.codeUnitAt(0) - 48;
+    return d >= 0 && d <= 9 ? bnDigits[d] : c;
+  }).join()} MB';
 }
 
 /// Author Download centre: Class 1–8, SSC, HSC, Admission —
@@ -1384,7 +1391,11 @@ int? parseCountInput(String raw, {required int min, required int max}) {
   if (t.isEmpty) return null;
   final int? n = int.tryParse(t);
   if (n == null) return null;
-  return n.clamp(min, max);
+  // B-audit: min>max এলে clamp throw করত — সীমা উল্টো
+  // থাকলেও crash নয়, দুই সীমার ভেতরেই মান থাকবে।
+  final int lo = min < max ? min : max;
+  final int hi = min < max ? max : min;
+  return n.clamp(lo, hi);
 }
 
 /// সংখ্যা বাছাই: − / + বাটন আগের মতোই, মাঝের সংখ্যায় tap
@@ -1443,7 +1454,11 @@ class _NumericStepperState extends State<NumericStepper> {
   }
 
   void _set(int v) {
-    final int clamped = v.clamp(widget.min, widget.max);
+    // B-audit: min>max হলেও clamp crash নয় (parseCountInput-এর
+    // একই নিয়ম)।
+    final int lo = widget.min < widget.max ? widget.min : widget.max;
+    final int hi = widget.min < widget.max ? widget.max : widget.min;
+    final int clamped = v.clamp(lo, hi);
     if (clamped != widget.value) widget.onChanged(clamped);
   }
 
@@ -5735,13 +5750,13 @@ class ShelfHome extends StatelessWidget {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 14),
+                  _shelfStrip(context),
                   _classGroups(context, karigari),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          _shelfStrip(context),
           const SizedBox(height: 14),
           SizedBox(
             height: 168,
@@ -8689,7 +8704,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   int get _displayTotal {
     if (_localFilterActive || _localDisplay) return _localFilteredCount;
-    return _total;
+    // B-audit: count-ছাড়া fetch-এর total=-1 (অজানা) UI-তে
+    // "মোট -১টি"/negative page হিসাব হয়ে যাবে না।
+    return _total < 0 ? 0 : _total;
   }
 
   Future<QuestionPageResult> _fetchPageFromServer(int page,
@@ -8907,7 +8924,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
         _search.isEmpty &&
         _boardsSel.isEmpty &&
         _year.isEmpty &&
-        _subChapter.isEmpty) {
+        _subChapter.isEmpty &&
+        // B-audit: total=-1 (count আনা হয়নি) জানা server
+        // total মুছে দেবে না — নাহলে "নতুন প্রশ্ন" update
+        // notice হঠাৎ হারিয়ে যেত।
+        result.total >= 0) {
       _chapterServerTotal = result.total;
     }
   }
@@ -13400,6 +13421,15 @@ class _SortScreenState extends State<SortScreen> {
                   ),
                   const SizedBox(width: 10),
                   ElevatedButton.icon(
+                    // em root cause: theme minimumSize
+                    // Size.fromHeight(50) = width infinite —
+                    // Row-র non-flex বাটনে "BoxConstraints
+                    // forces an infinite width" হয়ে পুরো
+                    // set name bar-ই layout হতো না (ফোনে
+                    // bar নেই, el golden-এ app theme ছিল না
+                    // বলে ধরা পড়েনি)। এখানে নিজের মাপ।
+                    style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(0, 50)),
                     onPressed: _save,
                     icon: const Icon(Icons.save),
                     label: Text(tr('সেভ', 'Save')),
@@ -17437,16 +17467,28 @@ class _SearchScreenState extends State<SearchScreen> {
 
   /// Cache-এ সব প্রশ্ন থাকে না (speed fix): লেখা থামলে সার্ভারেও
   /// খুঁজে ফল cache-এ মিশিয়ে দেয়, তালিকা নিজে নিজে update হয়।
+  int _serverSearchGen = 0;
+
   void _scheduleServerSearch(String v) {
     _searchTimer?.cancel();
-    if (v.trim().length < 2) return;
+    // B-audit: generation guard — পুরনো search শেষ হয়ে নতুন
+    // search চলাকালে spinner বন্ধ করে দেবে না।
+    final int gen = ++_serverSearchGen;
+    if (v.trim().length < 2) {
+      if (_serverSearching && mounted) {
+        setState(() => _serverSearching = false);
+      }
+      return;
+    }
     _searchTimer = Timer(const Duration(milliseconds: 600), () async {
-      if (!mounted) return;
+      if (!mounted || gen != _serverSearchGen) return;
       setState(() => _serverSearching = true);
       try {
         await AuthController.instance.searchServer(v);
       } catch (_) {}
-      if (mounted) setState(() => _serverSearching = false);
+      if (mounted && gen == _serverSearchGen) {
+        setState(() => _serverSearching = false);
+      }
     });
   }
 
@@ -19423,6 +19465,15 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                 ),
                 const SizedBox(width: 10),
                 ElevatedButton.icon(
+                  // em root cause: theme minimumSize
+                  // Size.fromHeight(50) = width infinite —
+                  // Row-র non-flex বাটনে "BoxConstraints
+                  // forces an infinite width" হয়ে পুরো
+                  // set name bar-ই layout হতো না (ফোনে
+                  // bar নেই, el golden-এ app theme ছিল না
+                  // বলে ধরা পড়েনি)। এখানে নিজের মাপ।
+                  style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(0, 50)),
                   onPressed:
                       (_savingSet || _generated.isEmpty) ? null : _saveSet,
                   icon: const Icon(Icons.save),
@@ -21885,6 +21936,8 @@ class NotificationMenuButton extends StatefulWidget {
 
 class _NotificationMenuButtonState extends State<NotificationMenuButton> {
   int _unread = 0;
+  // B-audit: double-tap-এ Notification screen দুবার push নয়।
+  bool _opening = false;
 
   @override
   void initState() {
@@ -21912,9 +21965,16 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton> {
     return IconButton(
       tooltip: tr('Notification', 'Notifications'),
       onPressed: () async {
-        await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => NotificationScreen(liveOnly: widget.liveOnly)));
-        _loadUnread();
+        if (_opening) return;
+        _opening = true;
+        try {
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) =>
+                  NotificationScreen(liveOnly: widget.liveOnly)));
+        } finally {
+          _opening = false;
+        }
+        if (mounted) _loadUnread();
       },
       icon: Badge(
         isLabelVisible: _unread > 0,
@@ -30532,8 +30592,13 @@ class _FormulaBoardMcqSectionState extends State<_FormulaBoardMcqSection> {
       if (!mounted) return;
       setState(() {
         _page++;
-        _total = r.total;
-        _qs.addAll(r.questions);
+        if (r.total >= 0) _total = r.total;
+        // B-audit: server ক্রম বদলালে পরের page-এ একই প্রশ্ন
+        // আবার এসে duplicate card/key হবে না।
+        final Set<String> seen = <String>{
+          for (final Question q in _qs) q.id,
+        };
+        _qs.addAll(r.questions.where((Question q) => seen.add(q.id)));
         _loading = false;
       });
     } catch (_) {
@@ -30652,6 +30717,42 @@ bool formulaTopicVisible(String subject, String topic) {
   return !formulaTopicIsFragment(t);
 }
 
+/// পরিসংখ্যানের কেন্দ্রীয় প্রবণতার আসল topic নাম title থেকে:
+/// গড়/মধ্যক/প্রচুরক আলাদা topic heading-এই থাকবে (akter,
+/// SSC পরিসংখ্যানে এগুলো উপরে ছিল না)। ধাপ বিচ্যুতি গড়েরই
+/// সংক্ষিপ্ত পদ্ধতির অংশ, তাই গড় group-এ।
+String _formulaCentralTopic(String title) {
+  final String t = title.trim();
+  if (t.contains('প্রচুরক')) return 'প্রচুরক';
+  if (t.contains('মধ্যক')) return 'মধ্যক';
+  if (t.contains('গড়') || t.contains('ধাপ বিচ্যুতি')) return 'গড়';
+  return '';
+}
+
+/// সূত্রের কার্যকর topic — heading/filter/রঙ সব জায়গায়
+/// একটাই হিসাব (root):
+/// - topic খালি string হলে category চাপা পড়বে না (আগে
+///   `topic ?? category`-তে ''-ই জিতে heading হারাত)।
+/// - topic='কেন্দ্রীয় প্রবণতা' হলে গড়/মধ্যক/প্রচুরক আলাদা
+///   topic heading পাবে।
+/// - পুরনো pack/cache-এ topic না থাকলে/টুকরো হলে পরিসংখ্যানের
+///   নাম title থেকে আসবে, যাতে সব chapter-এই topic heading
+///   থাকে; অন্য টুকরো topic (sin, (a+b)²…) আগের নিয়মেই লুকানো।
+String _formulaEffectiveTopic(Map<dynamic, dynamic> f) {
+  String raw = '${f['topic'] ?? ''}'.trim();
+  if (raw.isEmpty) raw = '${f['category'] ?? ''}'.trim();
+  final String title = '${f['title'] ?? ''}';
+  if (raw == 'কেন্দ্রীয় প্রবণতা') {
+    final String central = _formulaCentralTopic(title);
+    return central.isNotEmpty ? central : raw;
+  }
+  if (raw.isNotEmpty && !formulaTopicIsFragment(raw)) return raw;
+  final String central = _formulaCentralTopic(title);
+  if (central.isNotEmpty) return central;
+  if (title.contains('সম্ভাবনা')) return 'সম্ভাবনা';
+  return '';
+}
+
 class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   // cp: widget.formulas পুরনো snapshot — mutate/pull-refresh
   // হলে _formulas মূল pack থেকে বদলে এই screen-এই নতুনটা
@@ -30711,7 +30812,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
       // থাকলে filter খুলে সব দেখাবে, খালি screen নয়।
       if (_topic.isNotEmpty &&
           !_formulas.any((Map<dynamic, dynamic> f) =>
-              '${f['topic'] ?? f['category'] ?? ''}'.trim() == _topic)) {
+              _formulaEffectiveTopic(f) == _topic)) {
         _topic = '';
       }
       _subOptionsCache = null;
@@ -30726,6 +30827,29 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
     _formulaPackVersion.removeListener(_onPackChanged);
     _topicScroll.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(FormulaChapterScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // B-audit: একই জায়গায় অন্য chapter/subject/formulas বসলে
+    // পুরনো snapshot/cache-এর topic heading থাকবে না — নতুন
+    // chapter-এর হিসাবই হবে, filter আগের chapter-এর নয়।
+    if (oldWidget.classNo != widget.classNo ||
+        oldWidget.subject != widget.subject ||
+        oldWidget.chapter != widget.chapter ||
+        oldWidget.shortcutMode != widget.shortcutMode ||
+        !identical(oldWidget.formulas, widget.formulas)) {
+      _formulas = widget.formulas;
+      _seenPackJson = null;
+      _topic = '';
+      _subChapter = '';
+      _formulaDeleteSel.clear();
+      _subOptionsCache = null;
+      _topicOptionsCache = null;
+      _filteredCache = null;
+      _displayCache = null;
+    }
   }
 
   @override
@@ -31066,12 +31190,14 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                 normalizeSubChapter(f['subChapter'] ?? f['sub_chapter'] ?? '')))
         : const <String>[];
     // Topic তালিকা একবারই: topic-এর ক্রম + কয়টা সূত্র + রঙ।
+    // কার্যকর topic-ই (গড়/মধ্যক/প্রচুরক আলাদা) — chip,
+    // heading, filter, রঙ সব এক হিসাব।
     final List<(String, int, int)> topicOptions = _topicOptionsCache ??= () {
       final Map<String, int> counts = <String, int>{};
       final List<String> order = <String>[];
       for (final Map<dynamic, dynamic> f in allFormulas) {
-        final String t = '${f['topic'] ?? f['category'] ?? ''}'.trim();
-        if (!formulaTopicVisible(widget.subject, t)) continue;
+        final String t = _formulaEffectiveTopic(f);
+        if (t.isEmpty) continue;
         if (!counts.containsKey(t)) order.add(t);
         counts[t] = (counts[t] ?? 0) + 1;
       }
@@ -31079,18 +31205,30 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
         for (int i = 0; i < order.length; i++) (order[i], counts[order[i]]!, i),
       ];
     }();
-    final String filterKey = '$_subChapter\u0001$_topic';
+    // B-audit: আগের visit/pack-এর বাছাই করা topic/sub এখন
+    // না থাকলে (যেমন 'কেন্দ্রীয় প্রবণতা' এখন গড়/মধ্যক/প্রচুরক)
+    // ফাঁকা screen নয় — filter খুলে সব সূত্র দেখাবে। Build-এ
+    // state বদল নয়, কার্যকর মানটাই ব্যবহার হয়।
+    final String activeTopic =
+        topicOptions.any(((String, int, int) o) => o.$1 == _topic)
+            ? _topic
+            : '';
+    final String activeSub = subOptions.isNotEmpty &&
+            (_subChapter == kSubChapterGeneral ||
+                subOptions.contains(_subChapter))
+        ? _subChapter
+        : '';
+    final String filterKey = '$activeSub\u0001$activeTopic';
     if (_filteredCache == null || _filteredCacheKey != filterKey) {
       _filteredCacheKey = filterKey;
       _filteredCache = allFormulas.where((Map<dynamic, dynamic> f) {
-        if (_subChapter.isNotEmpty &&
+        if (activeSub.isNotEmpty &&
             !subChapterMatches(
-                '${f['subChapter'] ?? f['sub_chapter'] ?? ''}', _subChapter)) {
+                '${f['subChapter'] ?? f['sub_chapter'] ?? ''}', activeSub)) {
           return false;
         }
-        if (_topic.isNotEmpty &&
-            formulaTopicVisible(widget.subject, _topic) &&
-            '${f['topic'] ?? f['category'] ?? ''}'.trim() != _topic) {
+        if (activeTopic.isNotEmpty &&
+            _formulaEffectiveTopic(f) != activeTopic) {
           return false;
         }
         return true;
@@ -31101,9 +31239,13 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
     // Web bug fix (akter, ২০২৬-১২-২৮): web-এ ১০টায় আটকে
     // More আসত না। Lazy builder-এ সব সূত্রই scroll-এ আসবে,
     // কোনো cap/More বাটন নয় — mobile/web একই।
-    // Topic grouping: পরপর এক topic-এর সূত্র একসঙ্গে, আগে
-    // topic heading; topic না থাকলে heading ছাড়াই চলবে।
-    // Display list-ও cache: প্রতি rebuild-এ আবার বানানো নয়।
+    // Topic grouping (root): এক topic-এর সব সূত্র একসঙ্গে,
+    // আগে topic heading — pack-এ topic ছড়ানো থাকলেও (যেমন
+    // পরিসংখ্যানে গড়ের সূত্র মধ্যক/প্রচুরকের পরে আবার) heading
+    // বারবার/হারিয়ে যাবে না। Topic-এর ক্রম প্রথম দেখার ক্রম,
+    // topic-এর ভেতরে pack-এর ক্রমই। Topic-ছাড়া সূত্রের
+    // নিজের জায়গা বদলায় না (sin/cos টুকরো topic-এর ক্রম
+    // আগের মতোই)। Display list cache-এই থাকে।
     // Topic-এর রঙ topicOptions-এর ক্রম থেকেই — filter করলেও
     // একই topic-এর রঙ একই থাকে।
     if (_displayCache == null) {
@@ -31113,16 +31255,44 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
       final List<Object> items = <Object>[];
       // সূত্র আগে, অনুসিদ্ধান্ত পরে আলাদা section-এ; নম্বর
       // অধ্যায়ের ভেতরে ১ থেকে পরপর (section বদলালেও চলবে)।
-      final List<int> ordered = <int>[
+      final List<int> base = <int>[
         for (int fi = 0; fi < formulas.length; fi++)
           if (!isCorollaryEntry(formulas[fi])) fi,
         for (int fi = 0; fi < formulas.length; fi++)
           if (isCorollaryEntry(formulas[fi])) fi,
       ];
+      // Stable grouping: (section, topic-প্রথম-দেখা) অনুযায়ী;
+      // topic-ছাড়া প্রতিটা নিজের আলাদা slot-এ, তাই ওদের
+      // আপেক্ষিক ক্রম/জায়গা নড়ে না।
+      final Map<String, int> groupOrder = <String, int>{};
+      String groupKey(int fi) {
+        final String t = _formulaEffectiveTopic(formulas[fi]);
+        return t.isEmpty ? '\u0000$fi' : t;
+      }
+
+      for (final int fi in base) {
+        final String k =
+            '${isCorollaryEntry(formulas[fi]) ? 1 : 0}\u0001${groupKey(fi)}';
+        groupOrder.putIfAbsent(k, () => groupOrder.length);
+      }
+      final List<int> ordered = List<int>.of(base)
+        ..sort((int a, int b) {
+          final int ca = isCorollaryEntry(formulas[a]) ? 1 : 0;
+          final int cb = isCorollaryEntry(formulas[b]) ? 1 : 0;
+          if (ca != cb) return ca.compareTo(cb);
+          final int ga = groupOrder['$ca\u0001${groupKey(a)}']!;
+          final int gb = groupOrder['$cb\u0001${groupKey(b)}']!;
+          return ga != gb ? ga.compareTo(gb) : a.compareTo(b);
+        });
       final bool hasCorollary =
           formulas.any((Map<dynamic, dynamic> f) => isCorollaryEntry(f));
       final bool hasFormula =
           formulas.any((Map<dynamic, dynamic> f) => !isCorollaryEntry(f));
+      // সব chapter-এই heading: কোনো সূত্রেরই কার্যকর topic
+      // না থাকলে অধ্যায়ের নামই topic heading হয়ে উপরে থাকবে
+      // (section heading থাকলে সেটাই যথেষ্ট, দুবার নয়)।
+      final bool anyTopic = formulas.any(
+          (Map<dynamic, dynamic> f) => _formulaEffectiveTopic(f).isNotEmpty);
       String lastTopic = '\u0000';
       bool? lastCorollary;
       int displayNo = 0;
@@ -31132,11 +31302,18 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
           items
               .add((corollary ? 'অনুসিদ্ধান্ত' : 'সূত্র', corollary ? -3 : -2));
           lastTopic = '\u0000';
+        } else if (!anyTopic &&
+            !(hasCorollary && hasFormula) &&
+            displayNo == 0 &&
+            formulas.isNotEmpty) {
+          final String head = chapter
+              .replaceFirst(RegExp(r'^অধ্যায়\s*[^:：]+[:：]\s*'), '')
+              .trim();
+          if (head.isNotEmpty) items.add((head, 0));
         }
         lastCorollary = corollary;
-        final String topic =
-            '${formulas[fi]['topic'] ?? formulas[fi]['category'] ?? ''}'.trim();
-        if (formulaTopicVisible(widget.subject, topic) && topic != lastTopic) {
+        final String topic = _formulaEffectiveTopic(formulas[fi]);
+        if (topic.isNotEmpty && topic != lastTopic) {
           items.add((topic, topicOrder[topic] ?? 0));
         }
         lastTopic = topic;
@@ -31366,7 +31543,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                       if (subOptions.isNotEmpty)
                         SubChapterChips(
                           options: subOptions,
-                          selected: _subChapter,
+                          selected: activeSub,
                           onSelected: (String v) => setState(() {
                             _subChapter = v;
                             _saveFilter();
@@ -31396,7 +31573,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                         color: kInk,
                                         fontSize: 13,
                                         fontWeight: FontWeight.w900)),
-                                if (_topic.isNotEmpty) ...<Widget>[
+                                if (activeTopic.isNotEmpty) ...<Widget>[
                                   const Spacer(),
                                   Text(
                                       tr('${numStr(formulas.length)}টি দেখাচ্ছে',
@@ -31456,7 +31633,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                           _formulaTopicChip(
                                             label: tr('সব topic', 'All topics'),
                                             count: allFormulas.length,
-                                            selected: _topic.isEmpty,
+                                            selected: activeTopic.isEmpty,
                                             colorIndex: null,
                                             onTap: () => setState(() {
                                               _topic = '';
@@ -31471,7 +31648,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                             _formulaTopicChip(
                                               label: t,
                                               count: count,
-                                              selected: _topic == t,
+                                              selected: activeTopic == t,
                                               colorIndex: ci,
                                               onTap: () => setState(() {
                                                 _topic = t;
@@ -31526,9 +31703,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                   return _formulaTopicHeading(item.$1, item.$2);
                 }
                 final (int fi, int displayNo) = item as (int, int);
-                final String topic =
-                    '${formulas[fi]['topic'] ?? formulas[fi]['category'] ?? ''}'
-                        .trim();
+                final String topic = _formulaEffectiveTopic(formulas[fi]);
                 return RepaintBoundary(
                   child: _formulaCard(context, formulas[fi],
                       classNo: classNo,

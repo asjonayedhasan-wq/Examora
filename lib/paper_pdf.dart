@@ -4061,9 +4061,11 @@ Future<Uint8List> buildOmrPdfBytes({
   final pw.Font fontBold = pw.Font.ttf(bold);
   final bool en = options.english;
   String t(String bn, String eng) => en ? eng : bn;
+  // em: ঋণাত্মক মানে '-' int.parse crash নয়।
   String n(int v) => en
       ? '$v'
-      : '$v'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
+      : '$v'.replaceAllMapped(
+          RegExp(r'[0-9]'), (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
   // eh: ৫ option-এর প্রশ্নেও bubble (ঙ/E) — আগে ৪-এ কাটত।
   final List<String> letters = en
       ? const <String>['A', 'B', 'C', 'D', 'E']
@@ -4509,11 +4511,18 @@ List<NotePdfItem> formulaNoteItems(
     // নম্বর প্রতি অধ্যায়ে ১ থেকে শুরু (akter, ২০২৬-১২-২৯);
     // সূত্র আগে, অনুসিদ্ধান্ত আলাদা section-এ পরে।
     int serial = 0;
+    // em: derived topic ধরে group (গড়/মধ্যক/প্রচুরক আলাদা
+    // heading, এলোমেলো pack order-এও এক topic একসঙ্গে) —
+    // সূত্র/অনুসিদ্ধান্ত section-এর ভেতরেই, section মেশে না।
     final List<Map<dynamic, dynamic>> formulas = <Map<dynamic, dynamic>>[
-      for (final Map<dynamic, dynamic> f in chapterFormulas)
-        if ('${f['kind'] ?? ''}'.trim().toLowerCase() != 'corollary') f,
-      for (final Map<dynamic, dynamic> f in chapterFormulas)
-        if ('${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary') f,
+      ...groupFormulasByTopic(<Map<dynamic, dynamic>>[
+        for (final Map<dynamic, dynamic> f in chapterFormulas)
+          if ('${f['kind'] ?? ''}'.trim().toLowerCase() != 'corollary') f,
+      ]),
+      ...groupFormulasByTopic(<Map<dynamic, dynamic>>[
+        for (final Map<dynamic, dynamic> f in chapterFormulas)
+          if ('${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary') f,
+      ]),
     ];
     out.add(NotePdfItem(
         14 +
@@ -4541,7 +4550,7 @@ List<NotePdfItem> formulaNoteItems(
     // দেওয়ার ক্রমে একই pastel palette (বৃত্ত এক রঙ, ত্রিভুজ আরেক)।
     final Map<String, int> topicOrder = <String, int>{};
     for (final Map<dynamic, dynamic> f in formulas) {
-      final String t = '${f['topic'] ?? f['category'] ?? ''}'.trim();
+      final String t = formulaTopicOf(f);
       if (t.isNotEmpty && !topicOrder.containsKey(t)) {
         topicOrder[t] = topicOrder.length;
       }
@@ -4597,7 +4606,7 @@ List<NotePdfItem> formulaNoteItems(
         lastTopic = '\u0000';
       }
       lastCorollary = corollary;
-      final String topic = '${f['topic'] ?? f['category'] ?? ''}'.trim();
+      final String topic = formulaTopicOf(f);
       if (topic.isNotEmpty &&
           !formulaTopicIsFragment(topic) &&
           topic != lastTopic) {
@@ -4728,8 +4737,10 @@ List<NotePdfItem> formulaNoteItems(
                 child: Container(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   decoration: BoxDecoration(
+                    // em: serial নয়, no — closure চলার সময়
+                    // serial শেষ মান হয়ে সব কার্ড এক রঙ হতো।
                     color: topicPalette[
-                        (topicOrder[topic] ?? serial) % topicPalette.length],
+                        (topicOrder[topic] ?? no) % topicPalette.length],
                     border: Border.all(
                         color: const Color(0xFF0F766E).withValues(alpha: 0.18)),
                     borderRadius: BorderRadius.circular(18),
@@ -6001,7 +6012,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     String t(String bn, String eng) => en ? eng : bn;
     String n(int v) => en
         ? '$v'
-        : '$v'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
+        : '$v'.replaceAllMapped(RegExp(r'[0-9]'),
+            (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
     final List<String> letters = en
         ? const <String>['A', 'B', 'C', 'D', 'E']
         : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];

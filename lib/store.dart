@@ -534,8 +534,13 @@ class QuestionSet {
   }
 
   factory QuestionSet.fromJson(Map<String, dynamic> j) {
+    // em: ভাঙা/পুরনো save-এ type মিল না হলেও crash নয় —
+    // যতটুকু পড়া যায় ততটুকুই সেট ফিরবে।
+    final Object? rawIdsRaw = j['questionIds'];
     final List<dynamic> rawIds =
-        (j['questionIds'] as List<dynamic>?) ?? <dynamic>[];
+        rawIdsRaw is List ? rawIdsRaw : const <dynamic>[];
+    final Object? createdRaw = j['createdAt'];
+    final Object? orderRaw = j['optionOrder'];
     return QuestionSet(
       id: (j['id'] ?? '').toString(),
       name: (j['name'] ?? '').toString(),
@@ -544,14 +549,18 @@ class QuestionSet {
           .map((dynamic e) => remapQuestionId(e.toString()))
           .toSet()
           .toList(),
-      createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
-      optionOrder:
-          ((j['optionOrder'] as Map<String, dynamic>?) ?? <String, dynamic>{})
-              .map((String k, dynamic v) => MapEntry<String, List<int>>(
-                  remapQuestionId(k),
-                  ((v as List<dynamic>?) ?? <dynamic>[])
-                      .map((dynamic e) => (e as num).toInt())
-                      .toList())),
+      createdAt: createdRaw is num
+          ? createdRaw.toInt()
+          : int.tryParse('${createdRaw ?? ''}') ?? 0,
+      optionOrder: <String, List<int>>{
+        if (orderRaw is Map)
+          for (final MapEntry<dynamic, dynamic> e in orderRaw.entries)
+            if (e.value is List)
+              remapQuestionId('${e.key}'): <int>[
+                for (final dynamic v in e.value as List)
+                  if (v is num) v.toInt(),
+              ],
+      },
     );
   }
 }

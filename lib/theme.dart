@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-el';
+const String kBuildMarker = 'build 2026.12.30-em';
 
 class AppPalette {
   const AppPalette({
@@ -141,7 +141,9 @@ String _trTheme(String bn, String en) => appIsEn ? en : bn;
 /// করলে cycle, তাই appIsEn flag দিয়েই)।
 String _countLabel(int count) => appIsEn
     ? '$count'
-    : '$count'.split('').map((String c) => '০১২৩৪৫৬৭৮৯'[int.parse(c)]).join();
+    // em: ঋণাত্মক count-এ '-' int.parse crash করত।
+    : '$count'.replaceAllMapped(
+        RegExp(r'[0-9]'), (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
 
 AppPalette paletteFor(String themeName) {
   // Normalize: save করা মানের case/ফাঁকা জায়গা/alias যাই

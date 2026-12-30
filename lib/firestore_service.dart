@@ -161,6 +161,14 @@ class FirestoreService {
     while (utf8.encode('${head}_$hash').length > 1400 && head.isNotEmpty) {
       head = head.substring(0, head.length - 1);
     }
+    // em: কাটায় surrogate pair ভেঙে গেলে শেষের অর্ধেক
+    // অক্ষর বাদ — ভাঙা unicode doc id নয়।
+    if (head.isNotEmpty) {
+      final int last = head.codeUnitAt(head.length - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        head = head.substring(0, head.length - 1);
+      }
+    }
     return head.isEmpty ? hash : '${head}_$hash';
   }
 
@@ -584,7 +592,16 @@ class FirestoreService {
     int oversized = 0;
     int invalid = 0;
     for (final Map<String, dynamic> doc in documents) {
-      final String rawId = idOf(doc).trim();
+      // em: idOf ব্যর্থ হলে (NaN canonical JSON ইত্যাদি)
+      // পুরো import crash নয় — ওই document invalid গোনা।
+      final String rawId;
+      try {
+        rawId = idOf(doc).trim();
+      } catch (_) {
+        invalid++;
+        skipped++;
+        continue;
+      }
       if (rawId.isEmpty) {
         skipped++;
         continue;
@@ -690,6 +707,8 @@ class FirestoreService {
         return '{${keys.map((String k) => '${jsonEncode(k)}:${canonicalJson(v[k])}').join(',')}}';
       }
       if (v is List) return '[${v.map(canonicalJson).join(',')}]';
+      // em: NaN/Infinity jsonEncode crash করে — লেখা রূপেই।
+      if (v is num && !v.isFinite) return jsonEncode('$v');
       return jsonEncode(v);
     }
 

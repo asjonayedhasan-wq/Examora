@@ -281,6 +281,111 @@ const List<_El> _elements = <_El>[
 
 int get periodicElementCount => _elements.length;
 
+/// Override মান type-safe পড়া: server pack-এ ভুল type
+/// (যেমন string ভর) থাকলে cast crash নয়, built-in মানই
+/// থাকবে।
+double? _overrideNum(Object? v) =>
+    v is num && v.isFinite ? v.toDouble() : null;
+
+String? _overrideName(Object? v) =>
+    v is String && v.trim().isNotEmpty ? v : null;
+
+_El _applyPeriodicOverride(
+    _El e, Map<int, Map<String, dynamic>> overrides) {
+  final Map<String, dynamic>? o = overrides[e.z];
+  if (o == null) return e;
+  return e.copyWith(
+    mass: _overrideNum(o['mass']),
+    en: _overrideName(o['en']),
+    bn: _overrideName(o['bn']),
+    group: _overrideNum(o['group'])?.toInt(),
+    period: _overrideNum(o['period'])?.toInt(),
+  );
+}
+
+/// Override pack পরিষ্কার করা (screen + PDF একই নিয়ম):
+/// অজানা z, ভুল type/range-এর group/period/mass/নাম বাদ;
+/// আর দুটো মৌল একই জায়গায় গেলে সরানো মৌলের
+/// group/period বাদ — সে নিজের জায়গাতেই থাকবে, কোনো
+/// মৌল সারণী থেকে হারাবে না। আগের পরিষ্কারে শুধু আগের
+/// মৌলের জায়গায় সরলে ধরা পড়ত; পরের মৌলের জায়গায়
+/// সরলে (যেমন Fe→Co-এর জায়গা) byPos-এ একটা হারাত।
+Map<int, Map<String, dynamic>> _cleanPeriodicOverrides(
+    Map<int, Map<String, dynamic>> loaded) {
+  final Map<int, Map<String, dynamic>> clean =
+      <int, Map<String, dynamic>>{};
+  loaded.forEach((int z, Map<String, dynamic> o) {
+    if (z < 1 || z > _elements.length) return;
+    final Map<String, dynamic> m = <String, dynamic>{...o};
+    final double? mass = _overrideNum(m['mass']);
+    if (m.containsKey('mass') && (mass == null || mass <= 0)) {
+      m.remove('mass');
+    }
+    if (m.containsKey('en') && _overrideName(m['en']) == null) {
+      m.remove('en');
+    }
+    if (m.containsKey('bn') && _overrideName(m['bn']) == null) {
+      m.remove('bn');
+    }
+    final double? group = _overrideNum(m['group']);
+    if (m.containsKey('group') &&
+        (group == null ||
+            group != group.roundToDouble() ||
+            group < 1 ||
+            group > 18)) {
+      m.remove('group');
+    }
+    final double? period = _overrideNum(m['period']);
+    if (m.containsKey('period') &&
+        (period == null ||
+            period != period.roundToDouble() ||
+            period < 1 ||
+            period > 7)) {
+      m.remove('period');
+    }
+    clean[z] = m;
+  });
+  int rowOf(_El raw, {required bool home}) {
+    if (raw.cat == 'lanthanide') return 9;
+    if (raw.cat == 'actinide') return 10;
+    if (home) return raw.period;
+    return _overrideNum(clean[raw.z]?['period'])?.toInt() ?? raw.period;
+  }
+
+  String posOf(_El raw, {required bool home}) {
+    final int group = home
+        ? raw.group
+        : (_overrideNum(clean[raw.z]?['group'])?.toInt() ?? raw.group);
+    return '${rowOf(raw, home: home)}-$group';
+  }
+
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    final Map<String, List<_El>> byPos = <String, List<_El>>{};
+    for (final _El raw in _elements) {
+      byPos.putIfAbsent(posOf(raw, home: false), () => <_El>[]).add(raw);
+    }
+    for (final List<_El> dup in byPos.values) {
+      if (dup.length < 2) continue;
+      // নিজের জায়গার মৌলই থাকবে; না থাকলে (দুটোই সরানো)
+      // প্রথমটা থাকবে, বাকিরা নিজের জায়গায় ফিরবে।
+      final _El keeper = dup.firstWhere(
+          (_El raw) => posOf(raw, home: false) == posOf(raw, home: true),
+          orElse: () => dup.first);
+      for (final _El raw in dup) {
+        if (raw.z == keeper.z) continue;
+        final Map<String, dynamic>? m = clean[raw.z];
+        if (m == null) continue;
+        final bool hadGroup = m.remove('group') != null;
+        final bool hadPeriod = m.remove('period') != null;
+        if (hadGroup || hadPeriod) changed = true;
+      }
+    }
+  }
+  return clean;
+}
+
 /// পুরো পর্যায় সারণী landscape A4 PDF (akter,
 /// ২০২৬-১২-২৫): Candy Bright রঙ, square cell,
 /// পারমাণবিক সংখ্যা ওপর-বাঁ, round ভর ওপর-ডান, প্রতীক
@@ -288,17 +393,11 @@ int get periodicElementCount => _elements.length;
 /// Offline তৈরি হয় — কোনো network লাগে না।
 Future<List<int>> buildPeriodicTablePdfBytes(
     Map<int, Map<String, dynamic>> overrides) async {
-  _El eff(_El e) {
-    final Map<String, dynamic>? o = overrides[e.z];
-    if (o == null) return e;
-    return e.copyWith(
-      mass: (o['mass'] as num?)?.toDouble(),
-      en: (o['en'] as String?)?.isNotEmpty == true ? o['en'] as String : null,
-      bn: (o['bn'] as String?)?.isNotEmpty == true ? o['bn'] as String : null,
-      group: (o['group'] as num?)?.toInt(),
-      period: (o['period'] as num?)?.toInt(),
-    );
-  }
+  // Screen-এর একই পরিষ্কার নিয়ম — collision/range-ভুল
+  // override-এ PDF থেকেও কোনো মৌল হারাবে না।
+  final Map<int, Map<String, dynamic>> cleanOverrides =
+      _cleanPeriodicOverrides(overrides);
+  _El eff(_El e) => _applyPeriodicOverride(e, cleanOverrides);
 
   final Map<String, _El> byPos = <String, _El>{
     for (final _El raw in _elements)
@@ -324,7 +423,7 @@ Future<List<int>> buildPeriodicTablePdfBytes(
     // দুই কোণার সংখ্যা PDF-এও হুবহু এক font size (akter,
     // ২০২৬-১২-২৬): লম্বা decimal ভরে দুটোই একসঙ্গে ছোট।
     final String pdfMassLabel = periodicCellMassLabel(e.sym, e.mass,
-        edited: overrides.containsKey(e.z));
+        edited: cleanOverrides.containsKey(e.z));
     final pw.TextStyle corner = pw.TextStyle(
         fontSize: periodicPdfCornerFontSize(
             zLabel: '${e.z}', massLabel: pdfMassLabel),
@@ -673,7 +772,6 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   // rebuild-এ 118 cell আবার বানানো হয় না।
   Widget? _cachedTable;
   String _cachedTableSig = '';
-  List<_El>? _effCache;
 
   // পরিচালনা edit mode (akter, ২০২৬-১২-২৫): default বন্ধ,
   // screen সাধারণ user-এর মতোই। উপরের একটাই management
@@ -696,36 +794,12 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       final Map<int, Map<String, dynamic>> loaded =
           await AuthController.instance.loadPeriodicOverrides();
       if (!mounted || loaded.isEmpty) return;
-      // eh override collision: দুটো মৌল একই group/period-এ
-      // গেলে byPos-এ একটা হারাত — সংঘর্ষের override-এর
-      // group/period বাদ, মৌল নিজের জায়গাতেই থাকবে।
-      final Map<String, int> occupied = <String, int>{};
+      // Collision/range/type পরিষ্কার একই shared নিয়মে
+      // (PDF-ও তাই) — কোনো মৌল সারণী থেকে হারাবে না।
       final Map<int, Map<String, dynamic>> clean =
-          <int, Map<String, dynamic>>{};
-      for (final _El raw in _elements) {
-        final Map<String, dynamic>? o = loaded[raw.z];
-        final int row = raw.cat == 'lanthanide'
-            ? 9
-            : raw.cat == 'actinide'
-                ? 10
-                : ((o?['period'] as num?)?.toInt() ?? raw.period);
-        final int group = (o?['group'] as num?)?.toInt() ?? raw.group;
-        final String pos = '$row-$group';
-        if (o != null && occupied.containsKey(pos)) {
-          clean[raw.z] = <String, dynamic>{...o}
-            ..remove('group')
-            ..remove('period');
-          occupied[
-                  '${raw.cat == 'lanthanide' ? 9 : raw.cat == 'actinide' ? 10 : raw.period}-${raw.group}'] =
-              raw.z;
-        } else {
-          if (o != null) clean[raw.z] = o;
-          occupied[pos] = raw.z;
-        }
-      }
+          _cleanPeriodicOverrides(loaded);
       setState(() {
         _overrides = clean;
-        _effCache = null;
       });
     } catch (_) {
       // Built-in data-ই যথেষ্ট; override পরে আবার আসবে।
@@ -733,24 +807,17 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   }
 
   /// Override বসানো মৌল (না থাকলে built-in-ই)।
-  _El _eff(_El e) {
-    final Map<String, dynamic>? o = _overrides[e.z];
-    if (o == null) return e;
-    return e.copyWith(
-      mass: (o['mass'] as num?)?.toDouble(),
-      en: (o['en'] as String?)?.isNotEmpty == true ? o['en'] as String : null,
-      bn: (o['bn'] as String?)?.isNotEmpty == true ? o['bn'] as String : null,
-      group: (o['group'] as num?)?.toInt(),
-      period: (o['period'] as num?)?.toInt(),
-    );
-  }
+  _El _eff(_El e) => _applyPeriodicOverride(e, _overrides);
 
   bool _isEdited(_El e) => _overrides.containsKey(e.z);
 
   Future<void> _editElement(_El raw) async {
     final _El e = _eff(raw);
-    final TextEditingController massCtl =
-        TextEditingController(text: _massLabel(e.mass));
+    // Edit field-এ হুবহু ভর: _massLabel display-তে ≥100
+    // ভর ১ decimal করে (Ru 101.07→101.1) — সেটা prefill
+    // হলে নাম বদলে সেভ করলেও ভর বদলে যেত।
+    final TextEditingController massCtl = TextEditingController(
+        text: periodicCellMassLabel(e.sym, e.mass, edited: true));
     final TextEditingController enCtl = TextEditingController(text: e.en);
     final TextEditingController bnCtl = TextEditingController(text: e.bn);
     final TextEditingController groupCtl =
@@ -810,8 +877,20 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
         ],
       ),
     );
+    // Dialog বন্ধ — লেখা নিয়ে controllerগুলো dispose
+    // (আগে প্রতি edit-এ ৫টা controller leak হতো)।
+    final String massText = massCtl.text;
+    final String enText = enCtl.text;
+    final String bnText = bnCtl.text;
+    final String groupText = groupCtl.text;
+    final String periodText = periodCtl.text;
+    massCtl.dispose();
+    enCtl.dispose();
+    bnCtl.dispose();
+    groupCtl.dispose();
+    periodCtl.dispose();
     if (go != true || !mounted) return;
-    final double? mass = double.tryParse(massCtl.text.trim());
+    final double? mass = double.tryParse(massText.trim());
     // ef: NaN/Infinity পেরিয়ে যেত (NaN <= 0 false)।
     if (mass == null || !mass.isFinite || mass <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -821,8 +900,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     }
     // ef: group/period range validation — ভুল মানে মৌল
     // সারণীর বাইরে হারিয়ে যেত।
-    final int? group = int.tryParse(groupCtl.text.trim());
-    final int? period = int.tryParse(periodCtl.text.trim());
+    final int? group = int.tryParse(groupText.trim());
+    final int? period = int.tryParse(periodText.trim());
     if (group == null ||
         group < 1 ||
         group > 18 ||
@@ -836,7 +915,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     }
     // eh: ফাঁকা নাম সেভ নয় (আগে ফাঁকা সেভ হয়ে পুরনো
     // নামই দেখাত, বিভ্রান্তি)।
-    if (enCtl.text.trim().isEmpty || bnCtl.text.trim().isEmpty) {
+    if (enText.trim().isEmpty || bnText.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('English ও বাংলা নাম দুটোই লেখো',
               'Enter both the English and Bangla names'))));
@@ -867,8 +946,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     }
     final Map<String, dynamic> fields = <String, dynamic>{
       'mass': mass,
-      'en': enCtl.text.trim(),
-      'bn': bnCtl.text.trim(),
+      'en': enText.trim(),
+      'bn': bnText.trim(),
       'group': group,
       'period': period,
     };
@@ -942,7 +1021,13 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             DeviceOrientation.landscapeRight,
           ]
         : <DeviceOrientation>[DeviceOrientation.portraitUp]);
-    if (mounted) setState(() {});
+    if (!mounted) {
+      // Rotate শেষ হওয়ার আগেই screen ছাড়লে dispose-এর
+      // reset-এর পরেও landscape লেগে থাকত — আবার reset।
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+      return;
+    }
+    setState(() {});
   }
 
   String get _qLower => _q.toLowerCase();

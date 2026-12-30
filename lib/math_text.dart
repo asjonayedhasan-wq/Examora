@@ -5238,3 +5238,93 @@ bool _formulaTopicIsFragmentInner(String topic) {
   if (t.endsWith('বিস্তৃতি') && !t.contains('দ্বিপদী')) return true;
   return false;
 }
+
+/// সূত্রের আসল topic heading (akter, ২০২৬-১২-৩০): pack-এর
+/// topic ঘরে ছাতা-নাম থাকলে (SSC পরিসংখ্যানে সবই 'কেন্দ্রীয়
+/// প্রবণতা') গড়/মধ্যক/প্রচুরক-এর নিজের heading উপরে আসত
+/// না। Title থেকে আসল textbook topic derive হয় — app
+/// (screens) ও PDF দুটোই এই এক root ব্যবহার করবে, pack
+/// data বদল ছাড়াই সব chapter-এ heading ঠিক হবে।
+/// - 'কেন্দ্রীয় প্রবণতা' → গড় / মধ্যক / প্রচুরক
+/// - 'বিস্তার পরিমাপ' → গড় ব্যবধান / পরিমিত ব্যবধান /
+///   বিভেদাঙ্ক / পরিসর / চতুর্থক ব্যবধান / চতুর্থক / ভেদাঙ্ক
+/// - topic ফাঁকা বা সূত্রের টুকরো (fragment) হলে title-ই
+///   heading, তবে title নিজে টুকরো হলে (বর্গের সূত্রের
+///   '(a+b)²') আগের মতোই heading নেই।
+String formulaTopicOf(Map<dynamic, dynamic> f) {
+  // topic খালি string হলে category চাপা পড়বে না।
+  String topic = '${f['topic'] ?? ''}'.trim();
+  if (topic.isEmpty) topic = '${f['category'] ?? ''}'.trim();
+  final String title = '${f['title'] ?? ''}'.trim();
+  if (topic == 'কেন্দ্রীয় প্রবণতা') {
+    if (title.contains('প্রচুরক')) return 'প্রচুরক';
+    if (title.contains('মধ্যক')) return 'মধ্যক';
+    // ধাপ বিচ্যুতি গড় বের করারই পদ্ধতি।
+    if (title.contains('গড়') || title.contains('ধাপ বিচ্যুতি')) {
+      return 'গড়';
+    }
+    return topic;
+  }
+  if (topic == 'বিস্তার পরিমাপ') {
+    // লম্বা নাম আগে: 'চতুর্থক ব্যবধান' যেন 'চতুর্থক' না হয়,
+    // 'গড় ব্যবধান' যেন শুধু 'গড়' না হয়।
+    for (final String name in const <String>[
+      'চতুর্থক ব্যবধান',
+      'গড় ব্যবধান',
+      'পরিমিত ব্যবধান',
+      'বিভেদাঙ্ক',
+      'ভেদাঙ্ক',
+      'পরিসর',
+      'চতুর্থক',
+    ]) {
+      if (title.startsWith(name)) return name;
+    }
+    return topic;
+  }
+  if (topic.isNotEmpty && !formulaTopicIsFragment(topic)) return topic;
+  // Topic নেই/টুকরো: title-এর মূল নামটাই heading
+  // ('মধ্যক (শ্রেণিবদ্ধ)' → 'মধ্যক')। Title নিজে সূত্রের
+  // টুকরো হলে heading নয় — আগের নিয়মই থাকে।
+  final String base =
+      title.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '').trim();
+  // শুধু আসল নামই heading: বাংলা নাম বা SQL/pH জাতীয়
+  // পরিচিত নাম। '2(a²+b²)'→'2', 'ab (যোগ-বিয়োগ)'→'ab'
+  // জাতীয় টুকরো heading হবে না।
+  final bool realName = RegExp(r'[\u0980-\u09FF]').hasMatch(base) ||
+      const <String>{'SQL', 'pH', 'HTML', 'CSS'}.contains(base);
+  if (base.isNotEmpty && realName && !formulaTopicIsFragment(base)) {
+    return base;
+  }
+  return topic;
+}
+
+/// এক section-এর (শুধু সূত্র বা শুধু অনুসিদ্ধান্ত) ভেতরে
+/// derived topic অনুযায়ী stable group: এক topic-এর সূত্র
+/// পরপর একসঙ্গে, topic-এর ক্রম প্রথম দেখা দেওয়ার ক্রমেই।
+/// Pack-এ গড়→মধ্যক→প্রচুরক→মধ্যক→গড় এলোমেলো থাকলেও
+/// heading একবারই আসবে, সূত্র topic ধরে সাজানো থাকবে।
+List<Map<dynamic, dynamic>> groupFormulasByTopic(
+    List<Map<dynamic, dynamic>> formulas) {
+  final Map<String, List<Map<dynamic, dynamic>>> byTopic =
+      <String, List<Map<dynamic, dynamic>>>{};
+  for (final Map<dynamic, dynamic> f in formulas) {
+    byTopic
+        .putIfAbsent(formulaTopicOf(f), () => <Map<dynamic, dynamic>>[])
+        .add(f);
+  }
+  return <Map<dynamic, dynamic>>[
+    for (final List<Map<dynamic, dynamic>> group in byTopic.values) ...group,
+  ];
+}
+
+/// [groupFormulasByTopic]-এর index রূপ — app screen-এ
+/// ordered index (সূত্র আগে, অনুসিদ্ধান্ত পরে) ধরে group
+/// করতে, যাতে delete-selection-এর আসল index না বদলায়।
+List<int> groupFormulaIndicesByTopic(
+    List<Map<dynamic, dynamic>> formulas, List<int> ordered) {
+  final Map<String, List<int>> byTopic = <String, List<int>>{};
+  for (final int i in ordered) {
+    byTopic.putIfAbsent(formulaTopicOf(formulas[i]), () => <int>[]).add(i);
+  }
+  return <int>[for (final List<int> group in byTopic.values) ...group];
+}

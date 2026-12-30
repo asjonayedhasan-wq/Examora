@@ -199,12 +199,14 @@ const List<String> karigariSubjects = <String>[
 bool isKarigariSubject(String subject) {
   final String t = canonicalSubject(subject).trim();
   if (karigariSubjects.contains(t)) return true;
-  // '-2'/'-২'/' ২' রূপ আর ট্রেড নামের case ভেদও কারিগরি।
-  final String flat = t.replaceAll('2', '২').toLowerCase();
-  return karigariSubjects.any((String k) =>
-      k.toLowerCase() == flat ||
-      (flat.endsWith('-২') &&
-          k.toLowerCase() == flat.replaceAll(RegExp(r'\s*-২$'), '-২')));
+  // '-2'/'-২'/' ২'/' -২' রূপ আর ট্রেড নামের case ভেদও
+  // কারিগরি — শেষের ' ২' আগে মিলত না, ওই বই কারিগরি
+  // tab/filter থেকে হারাত।
+  final String flat = t
+      .replaceAll('2', '২')
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s*[-–—]?\s*২$'), '-২');
+  return karigariSubjects.any((String k) => k.toLowerCase() == flat);
 }
 
 /// ক্লাসের সব বিভাগের সব বিষয় একসঙ্গে (সূত্র/download/author/
@@ -584,6 +586,9 @@ String normalizeSubChapter(Object? raw) {
     '৯': '9',
   };
   bn.forEach((String k, String v) => t = t.replaceAll(k, v));
+  // em: অতিরিক্ত লম্বা সংখ্যায় int.parse overflow crash —
+  // এমন tag যেমন আছে তেমনই থাকবে, app ভাঙবে না।
+  if (RegExp(r'\d{10,}').hasMatch(t)) return t;
   final String low = t.toLowerCase();
   if (low == kSubChapterGeneral ||
       low == 'general' ||
@@ -2261,8 +2266,14 @@ bool hideHeaderMarksForChapter(String chapter, {String subject = ''}) {
 }
 
 String englishMarksText(double marks) {
+  if (!marks.isFinite) return '0';
   if (marks == marks.roundToDouble()) return '${marks.round()}';
-  return marks.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
+  // em: 0.25 আগে '0.3' হয়ে যেত (1 decimal) — 2 decimal
+  // পর্যন্ত আসল মান, শেষের শূন্য বাদ (0.5 আগের মতোই)।
+  return marks
+      .toStringAsFixed(2)
+      .replaceAll(RegExp(r'0+$'), '')
+      .replaceAll(RegExp(r'\.$'), '');
 }
 
 double _englishTopicMarks(String marks) {

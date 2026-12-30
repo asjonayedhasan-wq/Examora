@@ -71,9 +71,20 @@ String englishSamplePackPath(int classNo, String paper) =>
 String? banglaSamplePaper(int classNo, String subject) {
   if (normalizeClassNo(classNo) != 11) return null;
   final String s = subject.trim();
-  if (!s.startsWith('বাংলা')) return null;
-  if (s.contains('১ম') || s.toLowerCase().contains('1st')) return '1st';
-  if (s.contains('২য়') || s.toLowerCase().contains('2nd')) return '2nd';
+  final String lower = s.toLowerCase();
+  // 'Bangla 1st/2nd Paper' নামেও একই বিষয় (app-এর অন্য
+  // জায়গায় এই নাম চেনা) — আগে শুধু 'বাংলা' দিয়ে শুরু
+  // হলেই card আসত, English নামে আসত না। 'Bangla
+  // Meaning/Version'-এ আসবে না।
+  final bool isBangla = s.startsWith('বাংলা') ||
+      RegExp(r'^bangla\s+(1st|2nd|first|second)\b').hasMatch(lower);
+  if (!isBangla) return null;
+  if (s.contains('১ম') || lower.contains('1st') || lower.contains('first')) {
+    return '1st';
+  }
+  if (s.contains('২য়') || lower.contains('2nd') || lower.contains('second')) {
+    return '2nd';
+  }
   return null;
 }
 
