@@ -4524,6 +4524,36 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                   'Incomplete: CQ $cq/${pat.cq} · MCQ $mcq/${pat.mcq} — '
                       'the rest are not added yet'
                       '${shortExcluded > 0 ? ' ($shortExcluded Short excluded — not in board paper)' : ''}');
+      // fb (akter): ঘাটতি নম্বরে Coming soon কার্ড — শুধু
+      // Board paper-এ, Practice-এ নয়।
+      if (!karigariPaper && grouped.isNotEmpty) {
+        Question coming(String kind, int n) {
+          final String id = 'board-coming-$kind-$n';
+          _labels[id] = '${numStr(n)}.';
+          return Question(
+            id: id, classNo: widget.classNo, division: '',
+            subject: widget.subject, chapter: '', source: 'board',
+            type: 'coming$kind', stem: 'Coming soon',
+            options: const <String>[], board: widget.board,
+            year: widget.year,
+          );
+        }
+        if (widget.part != 'mcq' && cq < pat.cq) {
+          final int at =
+              grouped.lastIndexWhere((Question q) => q.type == 'cq') + 1;
+          grouped.insertAll(at, <Question>[
+            for (int n = cq + 1; n <= pat.cq; n++) coming('cq', n),
+          ]);
+        }
+        if (widget.part != 'cq' && mcq < pat.mcq) {
+          final int at = grouped.lastIndexWhere((Question q) =>
+                  q.type == 'mcq' || q.type == 'comingcq') +
+              1;
+          grouped.insertAll(at == 0 ? grouped.length : at, <Question>[
+            for (int n = mcq + 1; n <= pat.mcq; n++) coming('mcq', n),
+          ]);
+        }
+      }
       return grouped;
     }
     return _assembleEnglish(uniq, slots, passagesFuture: passagesFuture);
@@ -4714,8 +4744,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
         missing.add(slot.q);
         out.add(_heading(
             'board-missing-${slot.q}',
-            tr('এই প্রশ্নটি এখনো যোগ হয়নি',
-                'This question is not added yet')));
+            tr('Coming soon — এই প্রশ্নটি শীঘ্রই যোগ হবে',
+                'Coming soon — this question will be added soon')));
         continue;
       }
       if (items.length < slot.count) {
@@ -4932,8 +4962,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
         };
       }
       final String section = switch (q.type) {
-        'cq' => 'cq',
-        'mcq' => 'mcq',
+        'cq' || 'comingcq' => 'cq',
+        'mcq' || 'comingmcq' => 'mcq',
         'short' => 'short',
         _ => pageSection,
       };
@@ -5026,8 +5056,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
         .$1
         .type;
     final String heading = switch (type) {
-      'cq' => tr('সৃজনশীল প্রশ্ন', 'Creative Questions'),
-      'mcq' => tr('বহুনির্বাচনি প্রশ্ন', 'Multiple Choice Questions'),
+      'cq' || 'comingcq' => tr('সৃজনশীল প্রশ্ন', 'Creative Questions'),
+      'mcq' || 'comingmcq' => tr('বহুনির্বাচনি প্রশ্ন', 'Multiple Choice Questions'),
       'short' => tr('সংক্ষিপ্ত প্রশ্ন', 'Short Questions'),
       _ => tr('প্রশ্ন', 'Questions'),
     };
@@ -5098,6 +5128,26 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   }
 
   Widget _paperQuestion(Question q, String label) {
+    if (q.type == 'comingcq' || q.type == 'comingmcq') {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF3F4F6),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFD1D5DB)),
+        ),
+        child: Row(children: <Widget>[
+          Text(label,
+              style: const TextStyle(color: Colors.black87, fontSize: 15.5, fontWeight: FontWeight.w800)),
+          const SizedBox(width: 10),
+          const Icon(Icons.hourglass_empty, size: 18, color: Color(0xFF6B7280)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(tr('Coming soon — এই প্রশ্নটি শীঘ্রই যোগ হবে', 'Coming soon — this question will be added soon'),
+              style: const TextStyle(color: Color(0xFF6B7280), fontSize: 15, fontWeight: FontWeight.w700))),
+        ]),
+      );
+    }
     if (q.type == 'heading' || q.type == 'passage') {
       return Padding(
         padding: const EdgeInsets.only(bottom: 14, top: 4),

@@ -892,6 +892,26 @@ class FirestoreService {
     return out.length > limit ? out.sublist(0, limit) : out;
   }
 
+  /// একটা document সরাসরি id দিয়ে (fc pack read path)।
+  /// না থাকলে null, অন্য error হলে throw।
+  Future<Map<String, dynamic>?> getDocument(
+      String collection, String docId) async {
+    _requireConfigured();
+    final http.Response res;
+    try {
+      res = await _sendWithRetry(() => _client
+          .get(_uri('/$collection/${Uri.encodeComponent(docId)}'),
+              headers: _headers)
+          .timeout(const Duration(seconds: 30)));
+    } on FirestoreException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+    final Object? decoded = jsonDecode(res.body);
+    if (decoded is! Map) return null;
+    return _decodeDocument(decoded);
+  }
+
   /// Translation fetch → translations collection থেকে।
   Future<List<Map<String, dynamic>>> fetchTranslations({int limit = 1000}) {
     return fetchDocuments(

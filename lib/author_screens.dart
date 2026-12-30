@@ -15,6 +15,7 @@ import 'data.dart';
 import 'firestore_service.dart';
 import 'i18n.dart';
 import 'management_stats.dart';
+import 'pack_migration.dart';
 import 'math_text.dart';
 import 'screens.dart' show DownloadCentreScreen;
 import 'store.dart';
@@ -1188,6 +1189,33 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   'Firestore ⇄ Supabase — by class/subject, in batches'),
               modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
               () => push(const AuthorDatabaseMoveScreen(toFirestore: false))),
+          action(
+              Icons.cloud_upload_outlined,
+              tr('Pack migration (auto চলছে)', 'Pack migration (auto)'),
+              tr('Author login-এ background-এ নিজে চলে, প্রতিদিন quota-র মধ্যে; চাইলে এখনই manual চালাও',
+                  'Runs automatically in background on author login, daily within quota; tap to run now'),
+              kAmber, () async {
+            String msg;
+            try {
+              final PackMigrationResult r = await PackMigration(
+                      supabaseUrl: kSupabaseUrl, anonKey: kSupabaseAnonKey)
+                  .runDailyBatch();
+              msg = r.remainingFiles < 0
+                  ? tr('Migration ইতিমধ্যে background-এ চলছে',
+                      'Migration already running in background')
+                  : r.allDone
+                  ? tr('সব pack Firestore-এ গেছে ✓ (${numStr(r.totalFiles)}টি file)',
+                      'All packs migrated ✓ (${r.totalFiles} files)')
+                  : tr('আজ ${numStr(r.migratedFiles)}টি file গেছে, বাকি ${numStr(r.remainingFiles)}/${numStr(r.totalFiles)}। ${r.stoppedReason}',
+                      'Today ${r.migratedFiles} files, remaining ${r.remainingFiles}/${r.totalFiles}. ${r.stoppedReason}');
+            } catch (e) {
+              msg = _friendlyAuthorError(e);
+            }
+            if (mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(msg)));
+            }
+          }),
           action(
               Icons.wifi_tethering,
               tr('সংযোগ পরীক্ষা', 'Test connection'),

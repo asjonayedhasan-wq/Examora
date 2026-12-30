@@ -20,6 +20,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'data.dart';
 import 'download_engine.dart';
 import 'firestore_service.dart';
+import 'pack_migration.dart';
 import 'pack_file_stub.dart' if (dart.library.io) 'pack_file_io.dart';
 import 'store.dart';
 
@@ -1566,6 +1567,19 @@ class AuthController extends ChangeNotifier {
     // recover-এর প্রথম RPC fail/false হলে পরের session event-এই
     // আবার যাচাই হতে হবে, নইলে পরিচালনা সারাক্ষণ লুকিয়ে থাকে।
     await refreshProfileAndRole();
+    // fd: author হলে pack migration background-এ নিজে চলবে
+    // (বোতাম চাপা লাগবে না)। Login আটকায় না — দেরি করে,
+    // unawaited, error চুপচাপ। Ordinary user-এর জন্য নয়।
+    if (isAuthor) {
+      unawaited(Future<void>.delayed(const Duration(seconds: 15), () {
+        if (isAuthor) {
+          unawaited(PackMigration.autoRunInBackground(
+            supabaseUrl: kSupabaseUrl,
+            anonKey: kSupabaseAnonKey,
+          ));
+        }
+      }));
+    }
     final DateTime now = DateTime.now();
     if (uid.isNotEmpty &&
         uid == _lastAfterLoginUid &&
@@ -5412,6 +5426,18 @@ class AuthController extends ChangeNotifier {
       if (json == null || json.isEmpty) throw StateError('DL-EMPTY');
       _packFileMemoryCache[unit.destName] = json;
       return;
+    }
+    // fc: Firestore-এ থাকলে সেখান থেকে সরাসরি dest file-এ,
+    // file storage download লাগে না। না থাকলে আগের পথই।
+    final String? fsJson = await fetchPackFirestoreFirst(unit.path);
+    if (fsJson != null && fsJson.isNotEmpty) {
+      final (bool ok, String _) =
+          await writePackFileAtomic(unit.destName, fsJson);
+      if (ok) {
+        sink.report(
+            partBytes: fsJson.length, doneQuestions: 1, totalQuestions: 1);
+        return;
+      }
     }
     final String partName =
         _versionedPartName('${unit.destName}.part', unit.version);
@@ -10293,11 +10319,32 @@ int? packDownloadPercent(int received, int? total) {
 /// downloading কত percent দেখাবে, শেষ হলে ভিতরে ঢুকবে)।
 /// Streaming ব্যর্থ হলে আগের supabase download-ই fallback,
 /// যাতে percent-এর জন্য download ভেঙে না যায়।
+/// fc: Firestore-first pack read — migrate হওয়া pack
+/// Firestore database থেকে, না পেলে null (caller file
+/// storage fallback-এ যাবে)। কখনো throw নয়।
+Future<String?> fetchPackFirestoreFirst(String path) async {
+  if (!FirestoreService.isConfigured) return null;
+  try {
+    return await PackMigration(
+            supabaseUrl: kSupabaseUrl, anonKey: kSupabaseAnonKey)
+        .fetchPack(path)
+        .timeout(const Duration(seconds: 20));
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<String?> _downloadPackStreaming(
   String path, {
   PackDownloadProgress? onProgress,
 }) async {
   if (!supabaseConfigured) return null;
+  // fc: আগে Firestore, না পেলে আগের file storage পথই।
+  final String? fromFirestore = await fetchPackFirestoreFirst(path);
+  if (fromFirestore != null && fromFirestore.isNotEmpty) {
+    onProgress?.call(fromFirestore.length, fromFirestore.length);
+    return fromFirestore;
+  }
   // একবার network/CDN-এ আটকালেই সূত্র ফাঁকা নয়: মোট
   // ৩ বার চেষ্টা, পরেরবার cache-bust দিয়ে যাতে পুরনো
   // ফাঁকা CDN copy না আসে (akter, ২০২৬-১২-২৪: কোনো
