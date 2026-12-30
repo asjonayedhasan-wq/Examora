@@ -246,6 +246,29 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
           final bool updateAvailable =
               downloaded && plan != null && plan.mode.isNotEmpty;
           final bool running = job != null && job.isRunning;
+          if (snap.hasError) {
+            return Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '${className(classNo)} — ${tr('হিসাব আনা যায়নি', 'Could not load info')}',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: kInk),
+                    ),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.refresh),
+                    label: Text(tr('আবার', 'Retry')),
+                    onPressed: () => _refreshInfo(classNo),
+                  ),
+                ],
+              ),
+            );
+          }
           String firstError = 'DL-FAILED';
           if (job != null) {
             for (final DownloadUnit u in job.units) {
@@ -2908,7 +2931,7 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                                 ..sort((String a, String b) => b.compareTo(a))),
                           selected: _year,
                           // dw: সালের chip-এ প্রশ্নসংখ্যা নয়।
-                          label: (String y) => numStr(int.parse(y)),
+                          label: (String y) => numStr(int.tryParse(canonicalYear(y)) ?? 0),
                           onTap: (String y) => setState(() => _year = y),
                         ),
                       ),
@@ -3182,7 +3205,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   bool _isBoardYear(Map<dynamic, dynamic> q) =>
       canonicalBoard(_pStr(q, <String>['board'])) ==
           canonicalBoard(widget.board) &&
-      _pStr(q, <String>['year']) == widget.year;
+      canonicalYear(_pStr(q, <String>['year'])) ==
+          canonicalYear(widget.year);
 
   Future<List<Question>> _assembleEnglish(
       List<Question> db, List<EnglishPatternSlot> slots) async {
@@ -3287,7 +3311,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   @override
   Widget build(BuildContext context) {
     final String title =
-        '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')} ${numStr(int.parse(widget.year))}';
+        '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')} ${numStr(int.tryParse(canonicalYear(widget.year)) ?? 0)}';
     final List<Question>? qs = _questions;
     return Scaffold(
       backgroundColor: kBg,
@@ -3302,10 +3326,25 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                   ? const CircularProgressIndicator()
                   : Padding(
                       padding: const EdgeInsets.all(20),
-                      child: Text(_error,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              color: Colors.red, fontWeight: FontWeight.w700)),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(_error,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  color: Colors.red,
+                                  fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            icon: const Icon(Icons.refresh),
+                            label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+                            onPressed: () {
+                              setState(() => _error = '');
+                              _load();
+                            },
+                          ),
+                        ],
+                      ),
                     ),
             )
           : _paperPages(qs, title),
@@ -3347,7 +3386,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                               'institution':
                                   '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')}',
                               'exam':
-                                  '${classLabel(widget.classNo)} ${tr('পরীক্ষা', 'Examination')} ${numStr(int.parse(widget.year))}',
+                                  '${classLabel(widget.classNo)} ${tr('পরীক্ষা', 'Examination')} ${numStr(int.tryParse(canonicalYear(widget.year)) ?? 0)}',
                               'subject':
                                   '${tr('বিষয়', 'Subject')}: ${widget.subject}',
                               'classLine':
@@ -8213,7 +8252,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           (e.source != 'board' || !boardMatches(_boardsSel, e.board))) {
         return false;
       }
-      if (_year.isNotEmpty && e.year != _year) return false;
+      if (_year.isNotEmpty && canonicalYear(e.year) != canonicalYear(_year)) return false;
       if (_reaction.isNotEmpty && Store.instance.reactions[e.id] != _reaction) {
         return false;
       }
@@ -9355,7 +9394,7 @@ String questionSourceTag(Question q) {
   if (q.classNo == 13) {
     final String name = cleanBoardName(q.board);
     if (name.toLowerCase() == 'extra') return 'Extra';
-    return name.isEmpty ? '' : (q.year.isEmpty ? name : '$name · ${q.year}');
+    return name.isEmpty ? '' : (q.year.isEmpty ? name : '$name · ${canonicalYear(q.year)}');
   }
   // Board+year থাকলে board label-ই (bv): source extra/
   // school হলেও board প্রশ্ন Extra হয়ে যাবে না; board
@@ -19189,12 +19228,17 @@ Map<int, List<String>> liveCqImagesOf(Map<String, dynamic> answers) {
   };
 }
 
-final Map<String, Future<String?>> _liveCqUrlCache =
-    <String, Future<String?>>{};
+final Map<String, (Future<String?>, DateTime)> _liveCqUrlCache =
+    <String, (Future<String?>, DateTime)>{};
 
 Future<String?> liveCqSignedUrl(String path) {
   // rebuild-এ বারবার signed-url network call নয় (hang fix)।
-  return _liveCqUrlCache.putIfAbsent(path, () async {
+  // dz: cache-এর মেয়াদ signed URL-এর (১ ঘণ্টা) আগেই শেষ —
+  // আগে মেয়াদোত্তীর্ণ URL-ই চিরকাল cache-এ থাকত, ছবি
+  // ভাঙত; fail (null) cache-এ আটকে থাকত, retry হতো না।
+  final (Future<String?>, DateTime)? hit = _liveCqUrlCache[path];
+  if (hit != null && DateTime.now().isBefore(hit.$2)) return hit.$1;
+  final Future<String?> future = () async {
     try {
       return await Supabase.instance.client.storage
           .from(liveCqBucket)
@@ -19202,7 +19246,15 @@ Future<String?> liveCqSignedUrl(String path) {
     } catch (_) {
       return null;
     }
-  });
+  }();
+  _liveCqUrlCache[path] =
+      (future, DateTime.now().add(const Duration(minutes: 50)));
+  unawaited(future.then((String? url) {
+    if (url == null && _liveCqUrlCache[path]?.$1 == future) {
+      _liveCqUrlCache.remove(path);
+    }
+  }));
+  return future;
 }
 
 Widget liveCqThumb(String path, {Uint8List? bytes, double size = 92}) {
@@ -19528,6 +19580,7 @@ class NotificationScreen extends StatefulWidget {
 class _NotificationScreenState extends State<NotificationScreen> {
   List<dynamic> _items = <dynamic>[];
   bool _loading = true;
+  bool _loadFailed = false;
   final Set<String> _deciding = <String>{};
 
   @override
@@ -19537,6 +19590,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
   }
 
   Future<void> _load() async {
+    if (mounted && (!_loading || _loadFailed)) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+      });
+    }
     try {
       final dynamic r = await _liveRpc('examelia_notifications_list');
       if (mounted) {
@@ -19552,7 +19611,13 @@ class _NotificationScreenState extends State<NotificationScreen> {
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      // dz: fail হলে ফাঁকা তালিকা নয় — error + retry।
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
+      }
     }
     // Live-only তালিকায় সব notification read করা নয় —
     // সূত্রের unread মুছে যেত।
@@ -19656,7 +19721,30 @@ class _NotificationScreenState extends State<NotificationScreen> {
           constraints: const BoxConstraints(maxWidth: 640),
           child: _loading
               ? Center(child: CircularProgressIndicator(color: kPrimary))
-              : _items.isEmpty
+              : _loadFailed
+                  ? Center(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(Icons.cloud_off_outlined,
+                                size: 52, color: kMuted.withValues(alpha: 0.6)),
+                            const SizedBox(height: 10),
+                            Text(
+                                tr('Notification আনা যায়নি — ইন্টারনেট দেখো।',
+                                    'Could not load notifications — check internet.'),
+                                style: TextStyle(
+                                    color: kMuted,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              icon: const Icon(Icons.refresh),
+                              label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+                              onPressed: _load,
+                            ),
+                          ]),
+                    )
+                  : _items.isEmpty
                   ? Center(
                       child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -28004,6 +28092,26 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                         return const Padding(
                           padding: EdgeInsets.all(24),
                           child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      if (snap.hasError) {
+                        return Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(tr(
+                                  'সূত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                                  'Could not load formulas — check internet and retry')),
+                              const SizedBox(height: 10),
+                              ElevatedButton.icon(
+                                icon: const Icon(Icons.refresh),
+                                label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+                                onPressed: () => setSheet(() =>
+                                    chapterFutures.remove(pickedSubject)),
+                              ),
+                            ],
+                          ),
                         );
                       }
                       final List<_FormulaChapter> chapters =

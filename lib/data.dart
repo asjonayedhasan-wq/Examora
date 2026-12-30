@@ -850,6 +850,32 @@ List<String> expandBoards(Set<String> selected) => <String>{
       for (final String b in selected) ...(boardVariants[b] ?? <String>[b]),
     }.toList();
 
+/// সালের canonical রূপ (dz audit): database-এ সাল বাংলা
+/// ('২০২৫') ও English ('2025') দুই রূপেই আছে — exact
+/// match-এ board paper/filter ফাঁকা আসত, আর Board tab-এ
+/// int.parse('২০২৫') crash করত। লেখার সময় canonical
+/// (English digit), পড়ার/filter-এর সময় দুই রূপই মিলবে।
+/// 19xx/20xx না পেলে আসল লেখাটাই (সাল বানানো নয়)।
+String canonicalYear(String year) {
+  final String y = year.trim().replaceAllMapped(
+      RegExp(r'[০-৯]'),
+      (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
+  final RegExpMatch? m = RegExp(r'(19|20)\d\d').firstMatch(y);
+  return m?.group(0) ?? y;
+}
+
+/// Server filter-এ সালের সব রূপ (canonical + বাংলা digit)।
+List<String> yearVariants(String year) {
+  final String c = canonicalYear(year);
+  if (c.isEmpty) return const <String>[];
+  const String bn = '০১২৩৪৫৬৭৮৯';
+  final String bangla = c.split('').map((String ch) {
+    final int? d = int.tryParse(ch);
+    return d == null ? ch : bn[d];
+  }).join();
+  return <String>{c, bangla, year.trim()}.toList();
+}
+
 // প্রশ্নের ধরন (type)
 const Map<String, String> questionTypes = <String, String>{
   'mcq': 'MCQ',

@@ -824,6 +824,8 @@ class Store extends ChangeNotifier {
           .split('\n')
           .where((String l) => l.trim().isNotEmpty)
           .toList();
+      final int oldChunks =
+          prefs.getInt(_chapterPackChunkMetaKey(key)) ?? 0;
       int chunks = 0;
       for (int i = 0; i < lines.length; i += 100) {
         final int end = i + 100 > lines.length ? lines.length : i + 100;
@@ -832,7 +834,16 @@ class Store extends ChangeNotifier {
         if (!ok) return false;
         chunks++;
       }
-      return prefs.setInt(_chapterPackChunkMetaKey(key), chunks);
+      final bool metaOk =
+          await prefs.setInt(_chapterPackChunkMetaKey(key), chunks);
+      // dz: ছোট pack দিয়ে overwrite হলে পুরনো বাড়তি chunk
+      // prefs-এ পড়ে থাকত (storage bloat) — মুছে ফেলো।
+      if (metaOk) {
+        for (int i = chunks; i < oldChunks; i++) {
+          await prefs.remove(_chapterPackChunkKey(key, i));
+        }
+      }
+      return metaOk;
     } catch (_) {
       return false;
     }

@@ -2632,17 +2632,21 @@ class AuthController extends ChangeNotifier {
       'stem': q.stem,
       'options': q.options,
       'board': q.board,
-      'year': q.year,
+      // সাল canonical (English digit) — বাংলা/English মিশ্র
+      // সাল filter-এ হারাত (dz audit)।
+      'year': canonicalYear(q.year),
       'institution': q.institution,
       'answer': q.answer,
-      // SQL না চালানো থাকলে খালি ব্যাখ্যায় import আটকাবে না।
-      if (q.explanation.isNotEmpty) 'explanation': q.explanation,
-      // উপ-অধ্যায় tag থাকলেই column যায়; SQL চালানোর আগে
-      // column না থাকলে upsert error ধরে flag বসিয়ে tag
-      // ছাড়া retry হয় (_upsertPart/authorUpsertQuestion) —
-      // import আটকায় না, শুধু tagটা তখন database-এ ওঠে না।
-      if (q.subChapter.isNotEmpty && !_subColMissing)
-        'sub_chapter': q.subChapter,
+      // dz root fix (HSC common+Commerce import 2,900 fail):
+      // explanation/sub_chapter সবসময় পাঠানো হয়, খালি হলেও
+      // ''। আগে শর্তসাপেক্ষ key ছিল — এক batch-এ ব্যাখ্যাওয়ালা
+      // + ব্যাখ্যাহীন মিশলে PostgREST key-ছাড়া row-তে NULL
+      // বসাত, NOT NULL column-এ পুরো batch fail হতো।
+      // Column সত্যিই না থাকলে (SQL চালানো হয়নি) upsert
+      // error ধরে flag বসিয়ে column ছাড়া retry হয়
+      // (_upsertPart/authorUpsertQuestion/authorMigrateBuiltIns)।
+      if (!_explColMissing) 'explanation': q.explanation,
+      if (!_subColMissing) 'sub_chapter': q.subChapter,
       'is_published': published,
       'is_deleted': deleted,
     };
@@ -2652,6 +2656,17 @@ class AuthController extends ChangeNotifier {
   // explanation column SQL চালানোর আগ পর্যন্ত select-এ থাকলে
   // error এলে column ছাড়া retry হয় (_fetchPage) — sync ভাঙে না।
   static bool _explColMissing = false;
+
+  /// explanation column না থাকার error কিনা (upsert retry-র জন্য)।
+  static bool _isExplColMissingError(Object e) {
+    final String m = e.toString().toLowerCase();
+    return m.contains('explanation') &&
+        (m.contains('pgrst204') ||
+            m.contains('42703') ||
+            m.contains('could not find') ||
+            m.contains('does not exist') ||
+            m.contains('schema cache'));
+  }
   // উপ-অধ্যায় column এখনো তৈরি হয়নি জানা গেলে true: select/
   // upsert থেকে sub_chapter বাদ, filter তখন local cache-এ।
   static bool _subColMissing = false;
@@ -3228,7 +3243,7 @@ class AuthController extends ChangeNotifier {
         for (final dynamic r in res) {
           if (r is! Map) continue;
           final String b = canonicalBoard('${r['board'] ?? ''}');
-          final String y = '${r['year'] ?? ''}'.trim();
+          final String y = canonicalYear('${r['year'] ?? ''}');
           final int n = (r['n'] as num?)?.toInt() ?? 0;
           if (b.isEmpty || n <= 0) continue;
           out[(b, y)] = (out[(b, y)] ?? 0) + n;
@@ -3456,7 +3471,7 @@ class AuthController extends ChangeNotifier {
       if (boards.isNotEmpty) {
         query = query.eq('source', 'board').inFilter('board', expandBoards(boards));
       }
-      if (year.isNotEmpty) query = query.eq('year', year);
+      if (year.isNotEmpty) query = query.inFilter('year', yearVariants(year));
       if (q.isNotEmpty) {
         query = query.ilike(
             'stem', '%${q.replaceAll('%', '').replaceAll('_', '')}%');
@@ -5568,10 +5583,13 @@ class AuthController extends ChangeNotifier {
               .map((Question q) => questionToRow(q))
               .toList());
         } catch (e) {
-          if (_subColMissing || !isSubChapterColumnMissingError(e)) {
+          if (!_subColMissing && isSubChapterColumnMissingError(e)) {
+            _subColMissing = true;
+          } else if (!_explColMissing && _isExplColMissingError(e)) {
+            _explColMissing = true;
+          } else {
             rethrow;
           }
-          _subColMissing = true;
           await _db.from('questions').upsert(questions
               .sublist(start, end)
               .map((Question q) => questionToRow(q))
@@ -5878,10 +5896,13 @@ class AuthController extends ChangeNotifier {
   Future<List<Map<String, dynamic>>> authorQuestions(String search) async {
     // শুধু দরকারি কলাম + timeout/retry (আগে select() সব কলাম,
     // timeout ছাড়া — অনন্ত loading হতো)।
-    const String cols =
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    // dz: explanation/sub_chapterসহ — না হলে পরিচালনা
+    // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
+    // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
+    String cols() =>
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'},is_published,is_deleted';
     final List<dynamic> rows = await _fetchPage(() {
-      dynamic q = _db.from('questions').select(cols);
+      dynamic q = _db.from('questions').select(cols());
       if (search.trim().isNotEmpty) {
         q = q.ilike('stem', '%${search.trim()}%');
       }
@@ -5931,10 +5952,13 @@ class AuthController extends ChangeNotifier {
     int offset = 0,
     int limit = 100,
   }) async {
-    const String cols =
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    // dz: explanation/sub_chapterসহ — না হলে পরিচালনা
+    // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
+    // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
+    String cols() =>
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'},is_published,is_deleted';
     final List<dynamic> rows = await _fetchPage(() {
-      dynamic q = _db.from('questions').select(cols);
+      dynamic q = _db.from('questions').select(cols());
       if (classNo != null) {
         // Dashboard-এ নিজ class-ই: HSC filter-এ Admission
         // মেশানো হবে না (hidden filter-এর মতোই); SSC=9/10,
@@ -5952,7 +5976,7 @@ class AuthController extends ChangeNotifier {
       if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
       if (source.isNotEmpty) q = q.eq('source', source);
       if (board.isNotEmpty) q = q.eq('board', board);
-      if (year.isNotEmpty) q = q.eq('year', year);
+      if (year.isNotEmpty) q = q.inFilter('year', yearVariants(year));
       if (type.isNotEmpty) q = q.eq('type', type);
       if (search.trim().isNotEmpty) {
         q = q.ilike('stem', '%${search.trim()}%');
@@ -5995,15 +6019,18 @@ class AuthController extends ChangeNotifier {
   Future<List<Map<String, dynamic>>> authorHiddenQuestions(
       int classNo, String subject,
       {int offset = 0, int limit = 100, bool all = false}) async {
-    const String cols =
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    // dz: explanation/sub_chapterসহ — না হলে পরিচালনা
+    // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
+    // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
+    String cols() =>
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'},is_published,is_deleted';
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
     int from = offset;
     while (true) {
       final int take = all ? 1000 : limit;
       final List<dynamic> rows = await _fetchPage(() => _db
           .from('questions')
-          .select(cols)
+          .select(cols())
           .eq('class_no', classNo)
           .eq('subject', subject)
           .or('is_deleted.eq.true,is_published.eq.false')
@@ -6183,8 +6210,11 @@ class AuthController extends ChangeNotifier {
     int limit = 100,
     bool all = false,
   }) async {
-    const String cols =
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer,is_published,is_deleted';
+    // dz: explanation/sub_chapterসহ — না হলে পরিচালনা
+    // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
+    // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
+    String cols() =>
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'},is_published,is_deleted';
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
     int from = offset;
     while (true) {
@@ -6192,13 +6222,13 @@ class AuthController extends ChangeNotifier {
       final List<dynamic> rows = await _fetchPage(() {
         dynamic q = _db
             .from('questions')
-            .select(cols)
+            .select(cols())
             .or('is_deleted.eq.true,is_published.eq.false');
         if (classNo != null) {
           // HSC filter-এ Admission লুকানো মেশানো হবে না: শুধু নিজ class।
           q = _db
               .from('questions')
-              .select(cols)
+              .select(cols())
               .or('is_deleted.eq.true,is_published.eq.false')
               .inFilter(
                   'class_no',
@@ -6213,7 +6243,7 @@ class AuthController extends ChangeNotifier {
         if (chapter.isNotEmpty) q = q.eq('chapter', chapter);
         if (source.isNotEmpty) q = q.eq('source', source);
         if (board.isNotEmpty) q = q.eq('board', board);
-        if (year.isNotEmpty) q = q.eq('year', year);
+        if (year.isNotEmpty) q = q.inFilter('year', yearVariants(year));
         if (type.isNotEmpty) q = q.eq('type', type);
         return q.order('id').range(from, from + take - 1);
       });
@@ -7626,8 +7656,13 @@ class AuthController extends ChangeNotifier {
       // SQL চালানোর আগে sub_chapter column নেই: tag ছাড়া
       // আবার — প্রশ্নটা উঠবে, শুধু tag database-এ যাবে না
       // (local cache-এ tag থাকবে)। অন্য error হলে throw।
-      if (_subColMissing || !isSubChapterColumnMissingError(e)) rethrow;
-      _subColMissing = true;
+      if (!_subColMissing && isSubChapterColumnMissingError(e)) {
+        _subColMissing = true;
+      } else if (!_explColMissing && _isExplColMissingError(e)) {
+        _explColMissing = true;
+      } else {
+        rethrow;
+      }
       await _db.from('questions').upsert(
             questionToRow(q, published: published),
           );
@@ -7758,6 +7793,12 @@ class AuthController extends ChangeNotifier {
         // একই part tag ছাড়া আবার — import আটকাবে না।
         if (!_subColMissing && isSubChapterColumnMissingError(e)) {
           _subColMissing = true;
+          continue;
+        }
+        // dz: explanation column না থাকলেও একই — flag বসিয়ে
+        // column ছাড়া retry, import আটকায় না।
+        if (!_explColMissing && _isExplColMissingError(e)) {
+          _explColMissing = true;
           continue;
         }
         final String low = e.toString().toLowerCase();
