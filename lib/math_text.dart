@@ -5089,7 +5089,27 @@ String? figureSpecFromDescription(String desc) {
 /// (akter screenshot ২০২৬-১২-২৯)। আসল নাম (বৃত্তের ক্ষেত্রফল,
 /// যোগের বিনিময় বিধি) সূত্রে থাকে না — সেগুলো থাকে।
 /// App card ও PDF দুটোই এই একই নিয়ম ব্যবহার করে।
+// ej: card প্রতি rebuild/scroll-এ আবার regex-normalize নয় —
+// ছোট LRU cache (সূত্র scroll slow-এর একটা অংশ ছিল)।
+final Map<String, String> _formulaTitleCache = <String, String>{};
+final Map<String, bool> _formulaFragmentCache = <String, bool>{};
+
 String formulaDisplayTitle(String title, String formula) {
+  final String cacheKey = '$title\u0001$formula';
+  final String? hit = _formulaTitleCache.remove(cacheKey);
+  if (hit != null) {
+    _formulaTitleCache[cacheKey] = hit;
+    return hit;
+  }
+  final String out = _formulaDisplayTitleInner(title, formula);
+  if (_formulaTitleCache.length >= 512) {
+    _formulaTitleCache.remove(_formulaTitleCache.keys.first);
+  }
+  _formulaTitleCache[cacheKey] = out;
+  return out;
+}
+
+String _formulaDisplayTitleInner(String title, String formula) {
   final String t = title.trim();
   if (t.isEmpty) return '';
   String norm(String s) => s
@@ -5126,6 +5146,20 @@ String formulaDisplayTitle(String title, String formula) {
 /// Class 6–Admission সব বিষয়ে)। শুধু আসল নামের topic থাকবে
 /// (পিথাগোরাসের উপপাদ্য, বৃত্ত, SQL, pH…)। App ও PDF একই নিয়ম।
 bool formulaTopicIsFragment(String topic) {
+  final bool? hit = _formulaFragmentCache.remove(topic);
+  if (hit != null) {
+    _formulaFragmentCache[topic] = hit;
+    return hit;
+  }
+  final bool out = _formulaTopicIsFragmentInner(topic);
+  if (_formulaFragmentCache.length >= 512) {
+    _formulaFragmentCache.remove(_formulaFragmentCache.keys.first);
+  }
+  _formulaFragmentCache[topic] = out;
+  return out;
+}
+
+bool _formulaTopicIsFragmentInner(String topic) {
   final String t = topic.trim();
   if (t.isEmpty) return true;
   if (RegExp(r'[=²³√^θ∫<>]').hasMatch(t)) return true;

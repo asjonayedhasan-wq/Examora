@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
 import 'data.dart';
+import 'firestore_service.dart';
 import 'i18n.dart';
 import 'math_text.dart';
 import 'screens.dart' show DownloadCentreScreen;
@@ -74,6 +75,10 @@ class AuthorDashboardScreen extends StatefulWidget {
 }
 
 class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
+  // ej: পরিচালনার ওপরে দুই tab — Firestore (default) | Supabase।
+  // File storage শুধু Supabase tab-এ; Firestore tab-এ প্রশ্ন import
+  // আর translation। Login/session আগের মতোই (Supabase), ছোঁয়া হয়নি।
+  int _backendTab = 0; // 0 = Firestore, 1 = Supabase
   Map<String, int>? _counts;
   String? _error;
 
@@ -789,6 +794,162 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     );
   }
 
+  /// ওপরের Firestore | Supabase tab বার।
+  Widget _backendTabBar() {
+    Widget tab(int index, String label, IconData icon) {
+      final bool on = _backendTab == index;
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () {
+            if (_backendTab != index) {
+              setState(() => _backendTab = index);
+            }
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              color: on ? kPrimary : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(icon, size: 19, color: on ? Colors.white : kMuted),
+                const SizedBox(width: 7),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        color: on ? Colors.white : kMuted)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: kSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kBorder),
+      ),
+      child: Row(children: <Widget>[
+        tab(0, 'Firestore', Icons.cloud_outlined),
+        tab(1, 'Supabase', Icons.storage_outlined),
+      ]),
+    );
+  }
+
+  /// Firestore tab: প্রশ্ন import JSON + translation। File storage
+  /// এখানে নেই — ওটা শুধু Supabase tab-এ।
+  List<Widget> _firestoreTabChildren(
+    int cols,
+    bool wide,
+    Widget Function(IconData, String, String, Color, Future<void> Function())
+        action,
+    Future<void> Function(Widget) push,
+  ) {
+    final bool configured = FirestoreService.isConfigured;
+    return <Widget>[
+      Card(
+        child: ListTile(
+          leading: Icon(
+              configured ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+              color: configured ? kGood : kAmber),
+          title: Text(tr(
+              'Firestore: $kFirestoreProjectId / $kFirestoreDatabaseId',
+              'Firestore: $kFirestoreProjectId / $kFirestoreDatabaseId')),
+          subtitle: Text(
+            configured
+                ? tr(
+                    'প্রশ্ন যাবে "$kFirestoreQuestionsCollection" collection-এ, '
+                        'translation "$kFirestoreTranslationsCollection"-এ।',
+                    'Questions go to the "$kFirestoreQuestionsCollection" '
+                        'collection, translations to '
+                        '"$kFirestoreTranslationsCollection".')
+                : tr(FirestoreService.missingApiKeyBn,
+                    FirestoreService.missingApiKeyEn),
+            style: TextStyle(height: 1.4, color: configured ? kMuted : kBad),
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      GridView.count(
+        crossAxisCount: cols,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+        childAspectRatio: wide ? 1.35 : 0.98,
+        children: <Widget>[
+          action(
+              Icons.file_upload,
+              tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
+              tr('Firestore "$kFirestoreQuestionsCollection"-এ',
+                  'To Firestore "$kFirestoreQuestionsCollection"'),
+              kPrimary,
+              () =>
+                  push(const AuthorFirestoreImportScreen(translations: false))),
+          action(
+              Icons.translate,
+              tr('Translation', 'Translation'),
+              tr('Firestore "$kFirestoreTranslationsCollection" — import / দেখো',
+                  'Firestore "$kFirestoreTranslationsCollection" — import / view'),
+              kSky,
+              () =>
+                  push(const AuthorFirestoreImportScreen(translations: true))),
+          action(
+              Icons.swap_horiz,
+              tr('Database move', 'Database move'),
+              tr('Firestore ⇄ Supabase — class/subject বেছে batch-এ',
+                  'Firestore ⇄ Supabase — by class/subject, in batches'),
+              modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
+              () => push(const AuthorDatabaseMoveScreen(toFirestore: false))),
+          action(
+              Icons.wifi_tethering,
+              tr('সংযোগ পরীক্ষা', 'Test connection'),
+              tr('Firestore-এ পড়া যায় কিনা দেখো',
+                  'Check Firestore can be read'),
+              kAmber, () async {
+            String msg;
+            try {
+              final int n = await FirestoreService().testConnection();
+              msg = tr(
+                  'Firestore সংযোগ ঠিক আছে ✓ (পরীক্ষায় ${numStr(n)}টি document পাওয়া গেছে)',
+                  'Firestore connection OK ✓ ($n document(s) in the test)');
+            } catch (e) {
+              msg = '$e';
+            }
+            if (mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(msg)));
+            }
+          }),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.info_outline),
+          title: Text(tr('File storage শুধু Supabase tab-এ',
+              'File storage is only in the Supabase tab')),
+          subtitle: Text(
+            tr(
+                'সূত্র / Passage / file storage আপলোড Supabase tab থেকে হবে। '
+                    'Firestore tab-এ শুধু প্রশ্ন import আর translation।',
+                'Formula / passage / file-storage upload stays in the '
+                    'Supabase tab. The Firestore tab has question import and '
+                    'translation only.'),
+            style: TextStyle(height: 1.4, color: kMuted),
+          ),
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     // সব কাজ সামনে: প্রথমেই action grid, scroll করে নিচে যেতে হয় না।
@@ -860,16 +1021,63 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: <Widget>[
-                if (_error != null)
-                  Card(
-                    child: ListTile(
-                      leading: Icon(Icons.error_outline, color: kAmber),
-                      title: Text(_error!),
-                      subtitle: Text(tr(
-                          'SQL setup শেষ হয়েছে কিনা আর ইন্টারনেট আছে কিনা দেখো',
-                          'Check the SQL setup and your internet connection')),
+                _backendTabBar(),
+                const SizedBox(height: 12),
+                // ej: শুধু database/file-storage অংশ tab অনুযায়ী
+                // বদলায়; নিচের common management (নতুন প্রশ্ন,
+                // দেখো/বদলাও, লুকানো, download, notice, user)
+                // দুই tab-এই একইভাবে থাকে।
+                if (_backendTab == 0)
+                  ..._firestoreTabChildren(cols, wide, action, push)
+                else ...<Widget>[
+                  if (_error != null)
+                    Card(
+                      child: ListTile(
+                        leading: Icon(Icons.error_outline, color: kAmber),
+                        title: Text(_error!),
+                        subtitle: Text(tr(
+                            'SQL setup শেষ হয়েছে কিনা আর ইন্টারনেট আছে কিনা দেখো',
+                            'Check the SQL setup and your internet connection')),
+                      ),
                     ),
+                  GridView.count(
+                    crossAxisCount: cols,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: wide ? 1.35 : 0.98,
+                    children: <Widget>[
+                      action(
+                          Icons.file_upload,
+                          tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
+                          tr('Supabase database-এ একসাথে অনেক প্রশ্ন',
+                              'Many questions into Supabase'),
+                          kPrimary,
+                          () => push(const AuthorBulkImportScreen())),
+                      action(
+                          Icons.functions,
+                          tr('সূত্র / Passage / File storage',
+                              'Formulas / Passage / file storage'),
+                          tr('সূত্র/Passage JSON bucket-এ আপলোড',
+                              'Upload formula JSON'),
+                          modeColor(
+                              const Color(0xFF6E6390), const Color(0xFFC4B8E8)),
+                          () => push(const AuthorFileStorageUploadScreen())),
+                      action(
+                          Icons.swap_horiz,
+                          tr('Database move', 'Database move'),
+                          tr('Supabase ⇄ Firestore — class/subject বেছে batch-এ',
+                              'Supabase ⇄ Firestore — by class/subject, in batches'),
+                          modeColor(
+                              const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
+                          () => push(const AuthorDatabaseMoveScreen(
+                              toFirestore: true))),
+                    ],
                   ),
+                ],
+                const SizedBox(height: 12),
+                // Common management — দুই tab-এর নিচেই normal।
                 GridView.count(
                   crossAxisCount: cols,
                   shrinkWrap: true,
@@ -878,22 +1086,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   crossAxisSpacing: 10,
                   childAspectRatio: wide ? 1.35 : 0.98,
                   children: <Widget>[
-                    action(
-                        Icons.file_upload,
-                        tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
-                        tr('একসাথে অনেক প্রশ্ন database-এ',
-                            'Many questions at once'),
-                        kPrimary,
-                        () => push(const AuthorBulkImportScreen())),
-                    action(
-                        Icons.functions,
-                        tr('সূত্র / Passage / File storage',
-                            'Formulas / Passage / file storage'),
-                        tr('সূত্র/Passage JSON bucket-এ আপলোড',
-                            'Upload formula JSON'),
-                        modeColor(
-                            const Color(0xFF6E6390), const Color(0xFFC4B8E8)),
-                        () => push(const AuthorFileStorageUploadScreen())),
                     action(
                         Icons.edit_note,
                         tr('নতুন প্রশ্ন যোগ', 'Add a question'),
@@ -938,39 +1130,43 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         () => push(const AuthorUsersScreen())),
                   ],
                 ),
-                const SizedBox(height: 12),
-                GridView.count(
-                  crossAxisCount: wide ? 4 : 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: wide ? 1.7 : 1.45,
-                  children: <Widget>[
-                    _tile(tr('Supabase-এ প্রশ্ন', 'Questions in Supabase'),
-                        _counts?['questions'], Icons.quiz_outlined),
-                    _tile(tr('Publish করা', 'Published'), _counts?['published'],
-                        Icons.public),
-                    _tile(tr('খসড়া / লুকানো', 'Draft / hidden'),
-                        _counts?['draft'], Icons.visibility_off),
-                    _tile(tr('মোট User', 'Total users'), _counts?['users'],
-                        Icons.groups),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (wide)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                // Supabase-এর হিসাব/dashboard — database অংশ,
+                // তাই শুধু Supabase tab-এ।
+                if (_backendTab == 1) ...<Widget>[
+                  const SizedBox(height: 12),
+                  GridView.count(
+                    crossAxisCount: wide ? 4 : 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: wide ? 1.7 : 1.45,
                     children: <Widget>[
-                      Expanded(child: _storageCard()),
-                      const SizedBox(width: 12),
-                      Expanded(flex: 2, child: _dashboardCard()),
+                      _tile(tr('Supabase-এ প্রশ্ন', 'Questions in Supabase'),
+                          _counts?['questions'], Icons.quiz_outlined),
+                      _tile(tr('Publish করা', 'Published'),
+                          _counts?['published'], Icons.public),
+                      _tile(tr('খসড়া / লুকানো', 'Draft / hidden'),
+                          _counts?['draft'], Icons.visibility_off),
+                      _tile(tr('মোট User', 'Total users'), _counts?['users'],
+                          Icons.groups),
                     ],
-                  )
-                else ...<Widget>[
-                  _storageCard(),
-                  const SizedBox(height: 6),
-                  _dashboardCard(),
+                  ),
+                  const SizedBox(height: 8),
+                  if (wide)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(child: _storageCard()),
+                        const SizedBox(width: 12),
+                        Expanded(flex: 2, child: _dashboardCard()),
+                      ],
+                    )
+                  else ...<Widget>[
+                    _storageCard(),
+                    const SizedBox(height: 6),
+                    _dashboardCard(),
+                  ],
                 ],
               ],
             );
@@ -1196,8 +1392,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
         // ef: save cancel হলে success নয়।
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(savedPath == null
-                ? tr('Save করা হয়নি — বাতিল হয়েছে',
-                    'Not saved — cancelled')
+                ? tr('Save করা হয়নি — বাতিল হয়েছে', 'Not saved — cancelled')
                 : tr('${numStr(json.length)}টি প্রশ্ন download হয়েছে ✓',
                     '${numStr(json.length)} questions downloaded ✓'))));
       }
@@ -2038,8 +2233,8 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                                     TextButton(
                                       onPressed: () =>
                                           Navigator.of(c).pop(true),
-                                      child: Text(
-                                          tr('হ্যাঁ, delete করো', 'Yes, delete')),
+                                      child: Text(tr(
+                                          'হ্যাঁ, delete করো', 'Yes, delete')),
                                     ),
                                   ],
                                 ),
@@ -2121,8 +2316,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
       text: (widget.existing?.options ?? <String>[]).join('\n---\n'));
   // নতুন প্রশ্নের id একবারই mint: save fail করে আবার
   // চাপলে একই id-তে upsert, duplicate নয়।
-  late final String _questionId = widget.existing?.id ??
-      'author-${DateTime.now().microsecondsSinceEpoch}';
+  late final String _questionId =
+      widget.existing?.id ?? 'author-${DateTime.now().microsecondsSinceEpoch}';
   late final TextEditingController _answer =
       TextEditingController(text: widget.existing?.answer ?? '');
   late String _source = widget.existing?.source ?? 'textbook';
@@ -2231,14 +2426,13 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                 initialValue: _type,
                 decoration: InputDecoration(labelText: tr('ধরন', 'Type')),
                 items: <DropdownMenuItem<String>>[
-                  ...questionTypes.entries.map(
-                      (MapEntry<String, String> e) => DropdownMenuItem<String>(
+                  ...questionTypes.entries.map((MapEntry<String, String> e) =>
+                      DropdownMenuItem<String>(
                           value: e.key, child: Text(typeLabel(e.key)))),
                   if (!questionTypes.containsKey(_type))
                     DropdownMenuItem<String>(value: _type, child: Text(_type)),
                 ],
-                onChanged: (String? v) =>
-                    setState(() => _type = v ?? _type),
+                onChanged: (String? v) => setState(() => _type = v ?? _type),
               ),
             ),
           ]),
@@ -2562,8 +2756,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       }
       // Duplicate id count: একই id দুইবার থাকলে শেষটা
       // থাকে (replace) — সংখ্যাটা সৎভাবে জানানো হয়।
-      final int uniqueDb =
-          questions.map((Question q) => q.id).toSet().length;
+      final int uniqueDb = questions.map((Question q) => q.id).toSet().length;
       final int duplicateCount = questions.length - uniqueDb;
       int n = 0;
       Object? dbError;
@@ -2622,8 +2815,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           '$label: ${numStr(n)}টি database-এ, ${numStr(u)}টি অনিশ্চিত file storage-এ উঠেছে',
           '$label: ${numStr(n)} to database, ${numStr(u)} uncertain to file storage'));
       if (duplicateCount > 0) {
-        line.write(tr(
-            '; ${numStr(duplicateCount)}টি duplicate id (শেষটা থাকে)',
+        line.write(tr('; ${numStr(duplicateCount)}টি duplicate id (শেষটা থাকে)',
             '; ${numStr(duplicateCount)} duplicate id(s) (last one kept)'));
       }
       if (dbFailed > 0) {
@@ -2792,42 +2984,42 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     );
     Object? streamError;
     try {
-    // Strict UTF-8: ভাঙা byte চুপচাপ � হয়ে প্রশ্ন নষ্ট
-    // করবে না — error জানিয়ে থামবে, হয়ে যাওয়া অংশ থাকবে।
-    await for (final String text in const Utf8Decoder().bind(counted)) {
-      scanner.feed(text);
-      for (final String obj in scanner.takeReady()) {
-        try {
-          final dynamic decoded = jsonDecode(obj);
-          if (decoded is! Map) {
-            skipped++;
-            continue;
-          }
-          final Map<String, dynamic> raw = Map<String, dynamic>.from(decoded);
-          final String rawId = (raw['id'] ?? '').toString().trim();
-          if (rawId.isNotEmpty && !seenIds.add(rawId)) duplicateCount++;
-          if (allUncertain || AuthController.isUncertainRaw(raw)) {
-            // অনিশ্চিত: database নয়, file storage (auto)।
-            uncertainBatch.add(raw);
-            if (uncertainBatch.length >= 200) await flushUncertain();
-          } else {
-            final Question q = Question.fromJson(raw);
-            if (q.id.isEmpty || q.stem.isEmpty) {
+      // Strict UTF-8: ভাঙা byte চুপচাপ � হয়ে প্রশ্ন নষ্ট
+      // করবে না — error জানিয়ে থামবে, হয়ে যাওয়া অংশ থাকবে।
+      await for (final String text in const Utf8Decoder().bind(counted)) {
+        scanner.feed(text);
+        for (final String obj in scanner.takeReady()) {
+          try {
+            final dynamic decoded = jsonDecode(obj);
+            if (decoded is! Map) {
               skipped++;
-            } else {
-              batch.add(q);
-              if (batch.length >= 50) await flush();
+              continue;
             }
+            final Map<String, dynamic> raw = Map<String, dynamic>.from(decoded);
+            final String rawId = (raw['id'] ?? '').toString().trim();
+            if (rawId.isNotEmpty && !seenIds.add(rawId)) duplicateCount++;
+            if (allUncertain || AuthController.isUncertainRaw(raw)) {
+              // অনিশ্চিত: database নয়, file storage (auto)।
+              uncertainBatch.add(raw);
+              if (uncertainBatch.length >= 200) await flushUncertain();
+            } else {
+              final Question q = Question.fromJson(raw);
+              if (q.id.isEmpty || q.stem.isEmpty) {
+                skipped++;
+              } else {
+                batch.add(q);
+                if (batch.length >= 50) await flush();
+              }
+            }
+          } catch (_) {
+            skipped++;
           }
-        } catch (_) {
-          skipped++;
         }
+        showProgress();
+        // প্রতি chunk-এর পর UI-কে ছাড়, যাতে percent নড়ে।
+        await Future<void>.delayed(Duration.zero);
       }
-      showProgress();
-      // প্রতি chunk-এর পর UI-কে ছাড়, যাতে percent নড়ে।
-      await Future<void>.delayed(Duration.zero);
-    }
-    scanner.finish();
+      scanner.finish();
     } catch (e) {
       streamError = e;
     } finally {
@@ -2899,8 +3091,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           '; ${numStr(_failedUnstored)} failed could not be stored (5000 limit) — re-import the original file for those'));
     }
     if (duplicateCount > 0) {
-      line.write(tr(
-          '; ${numStr(duplicateCount)}টি duplicate id (শেষটা থাকে)',
+      line.write(tr('; ${numStr(duplicateCount)}টি duplicate id (শেষটা থাকে)',
           '; ${numStr(duplicateCount)} duplicate id(s) (last one kept)'));
     }
     if (skipped > 0) {
@@ -3060,12 +3251,12 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
                         'Retry: ${numStr(uploaded)} uploaded; '
                             '${numStr(unstored)} were not stored so not retried — re-import the original file')
                     : tr(
-                    'আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে, '
-                        '${numStr(_failedTotal)}টি এখনো ওঠেনি — কারণ: '
-                        '${importErrorDetail(lastError ?? '')}',
-                    'Retry: ${numStr(uploaded)} uploaded, '
-                        '${numStr(_failedTotal)} still failed — reason: '
-                        '${importErrorDetail(lastError ?? '')}')));
+                        'আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে, '
+                            '${numStr(_failedTotal)}টি এখনো ওঠেনি — কারণ: '
+                            '${importErrorDetail(lastError ?? '')}',
+                        'Retry: ${numStr(uploaded)} uploaded, '
+                            '${numStr(_failedTotal)} still failed — reason: '
+                            '${importErrorDetail(lastError ?? '')}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -3779,11 +3970,13 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
   Future<DateTime?> _pick(DateTime initial) async {
     // eb: initialDate range-এর বাইরে হলে (পুরনো নোটিশ
     // edit) showDatePicker assert/crash করত — clamp।
-    final DateTime first =
-        DateTime.now().subtract(const Duration(days: 365));
+    final DateTime first = DateTime.now().subtract(const Duration(days: 365));
     final DateTime last = DateTime.now().add(const Duration(days: 3650));
-    final DateTime clamped =
-        initial.isBefore(first) ? first : initial.isAfter(last) ? last : initial;
+    final DateTime clamped = initial.isBefore(first)
+        ? first
+        : initial.isAfter(last)
+            ? last
+            : initial;
     final DateTime? date = await showDatePicker(
       context: context,
       initialDate: clamped,
@@ -3831,8 +4024,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
       await _load();
     } catch (e) {
       if (mounted) {
-        setState(() => _error = tr(
-            'সেভ হয়নি — SQL Run হয়েছে কিনা দেখো।',
+        setState(() => _error = tr('সেভ হয়নি — SQL Run হয়েছে কিনা দেখো।',
             'Could not save — check the SQL was run.'));
       }
     } finally {
@@ -3892,8 +4084,8 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                       children: <Widget>[
                         OutlinedButton.icon(
                           icon: const Icon(Icons.play_arrow_rounded),
-                          label: Text(
-                              '${tr('শুরু', 'Start')}: ${_fmt(_start)}'),
+                          label:
+                              Text('${tr('শুরু', 'Start')}: ${_fmt(_start)}'),
                           onPressed: () async {
                             final DateTime? v = await _pick(_start);
                             if (v != null && mounted) {
@@ -3903,8 +4095,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                         ),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.stop_rounded),
-                          label:
-                              Text('${tr('শেষ', 'End')}: ${_fmt(_end)}'),
+                          label: Text('${tr('শেষ', 'End')}: ${_fmt(_end)}'),
                           onPressed: () async {
                             final DateTime? v = await _pick(_end);
                             if (v != null && mounted) {
@@ -3989,16 +4180,14 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                             final bool? yes = await showDialog<bool>(
                               context: context,
                               builder: (BuildContext c) => AlertDialog(
-                                title: Text(tr('নোটিশ মুছবে?',
-                                    'Delete this notice?')),
+                                title: Text(
+                                    tr('নোটিশ মুছবে?', 'Delete this notice?')),
                                 actions: <Widget>[
                                   TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(c, false),
+                                      onPressed: () => Navigator.pop(c, false),
                                       child: Text(tr('না', 'No'))),
                                   FilledButton(
-                                      onPressed: () =>
-                                          Navigator.pop(c, true),
+                                      onPressed: () => Navigator.pop(c, true),
                                       child: Text(tr('মুছো', 'Delete'))),
                                 ],
                               ),
@@ -4024,6 +4213,800 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                     ),
                   ),
                 ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// ej: Firestore-এ প্রশ্ন / translation import (JSON ফাইল বা paste),
+/// আর translation fetch করে দেখা। REST batch commit
+/// (firestore_service.dart); API key না থাকলে স্পষ্ট বার্তা, কিছু
+/// upload হবে না। File storage এখানে নেই (শুধু Supabase tab)।
+class AuthorFirestoreImportScreen extends StatefulWidget {
+  const AuthorFirestoreImportScreen({super.key, required this.translations});
+
+  /// true = translations collection, false = questions_new।
+  final bool translations;
+
+  @override
+  State<AuthorFirestoreImportScreen> createState() =>
+      _AuthorFirestoreImportScreenState();
+}
+
+class _AuthorFirestoreImportScreenState
+    extends State<AuthorFirestoreImportScreen> {
+  final TextEditingController _json = TextEditingController();
+  final FirestoreService _firestore = FirestoreService();
+  bool _busy = false;
+  int _progressDone = 0;
+  int _progressTotal = 0;
+  String _progressLabel = '';
+  final List<String> _results = <String>[];
+
+  /// Fetch করা translation (শুধু translation mode-এ)।
+  List<Map<String, dynamic>>? _fetched;
+
+  String get _collection => widget.translations
+      ? kFirestoreTranslationsCollection
+      : kFirestoreQuestionsCollection;
+
+  @override
+  void dispose() {
+    _json.dispose();
+    super.dispose();
+  }
+
+  Future<String> _importText(String label, String text) async {
+    try {
+      final String clean = text.replaceFirst('\uFEFF', '').trim();
+      // বড় JSON main thread আটকাবে না — আগের import-এর মতোই।
+      final dynamic decoded = await compute(_decodeImportJson, clean);
+      dynamic list = decoded;
+      if (decoded is Map) {
+        list = decoded['questions'] ??
+            decoded['translations'] ??
+            decoded['items'] ??
+            decoded['data'];
+      }
+      if (list is! List) {
+        throw FormatException(tr(
+            'JSON array পাওয়া যায়নি (ফাইলটা ঠিক JSON তো?)',
+            'No JSON array found (is this the right JSON file?)'));
+      }
+      final List<Map<String, dynamic>> items = <Map<String, dynamic>>[];
+      int nonMap = 0;
+      for (final dynamic e in list) {
+        if (e is Map) {
+          items.add(Map<String, dynamic>.from(e));
+        } else {
+          nonMap++;
+        }
+      }
+      if (items.isEmpty) {
+        throw FormatException(tr('কোনো item পাওয়া যায়নি', 'No items found'));
+      }
+      if (mounted) {
+        setState(() {
+          _progressLabel = label;
+          _progressDone = 0;
+          _progressTotal = items.length;
+        });
+      }
+      final FirestoreImportResult r = widget.translations
+          ? await _firestore.importTranslations(items,
+              onProgress: (int done, int total) {
+              if (mounted) {
+                setState(() {
+                  _progressDone = done;
+                  _progressTotal = total;
+                });
+              }
+            })
+          : await _firestore.importQuestions(items,
+              onProgress: (int done, int total) {
+              if (mounted) {
+                setState(() {
+                  _progressDone = done;
+                  _progressTotal = total;
+                });
+              }
+            });
+      final StringBuffer line = StringBuffer(tr(
+          '$label: ${numStr(r.written)}টি Firestore "$_collection"-এ উঠেছে',
+          '$label: ${numStr(r.written)} uploaded to Firestore "$_collection"'));
+      if (r.duplicateIds > 0) {
+        line.write(tr('; ${numStr(r.duplicateIds)}টি duplicate id (শেষটা থাকে)',
+            '; ${numStr(r.duplicateIds)} duplicate id(s) (last one kept)'));
+      }
+      final int skipped = r.skipped + nonMap;
+      if (skipped > 0) {
+        line.write(tr('; ${numStr(skipped)}টি বাদ (id নেই / ঠিক item নয়)',
+            '; ${numStr(skipped)} skipped (missing id / not an item)'));
+      }
+      if (skipped == 0) line.write(' ✓');
+      return line.toString();
+    } catch (e) {
+      return '$label: ✗ $e';
+    }
+  }
+
+  Future<void> _pickFiles() async {
+    setState(() => _busy = true);
+    try {
+      final List<PlatformFile> files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: <String>['json'],
+      );
+      for (final PlatformFile file in files) {
+        String text;
+        final Uint8List? bytes = await file.readAsBytes();
+        if (bytes != null) {
+          text = utf8.decode(bytes);
+        } else {
+          final BytesBuilder bb = BytesBuilder();
+          await for (final List<int> chunk in file.readAsByteStream()) {
+            bb.add(chunk);
+          }
+          text = utf8.decode(bb.takeBytes());
+        }
+        final String line = await _importText(file.name, text);
+        if (mounted) setState(() => _results.insert(0, line));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _results.insert(0, '✗ $e'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importPaste() async {
+    setState(() => _busy = true);
+    final String line =
+        await _importText(tr('Paste করা JSON', 'Pasted JSON'), _json.text);
+    if (mounted) {
+      setState(() {
+        _results.insert(0, line);
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _fetchTranslations() async {
+    setState(() => _busy = true);
+    try {
+      final List<Map<String, dynamic>> rows =
+          await _firestore.fetchTranslations(limit: 1000);
+      if (mounted) {
+        setState(() {
+          _fetched = rows;
+          _results.insert(
+              0,
+              tr(
+                  'Firestore "$_collection" থেকে ${numStr(rows.length)}টি '
+                      'translation এসেছে${rows.length >= 1000 ? ' (প্রথম ১০০০টি)' : ''} ✓',
+                  'Fetched ${numStr(rows.length)} translation(s) from '
+                      'Firestore "$_collection"'
+                      '${rows.length >= 1000 ? ' (first 1000)' : ''} ✓'));
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _results.insert(0, '✗ $e'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _translationTitle(Map<String, dynamic> t) {
+    final String a =
+        '${t['source'] ?? t['en'] ?? t['english'] ?? t['key'] ?? t['id'] ?? t['_docId'] ?? ''}'
+            .trim();
+    return a.isEmpty ? '(?)' : a;
+  }
+
+  String _translationSub(Map<String, dynamic> t) {
+    final String b =
+        '${t['bn'] ?? t['bangla'] ?? t['translation'] ?? t['meaning'] ?? ''}'
+            .trim();
+    final String id = '${t['_docId'] ?? t['id'] ?? ''}'.trim();
+    return <String>[if (b.isNotEmpty) b, if (id.isNotEmpty) 'id: $id']
+        .join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool configured = FirestoreService.isConfigured;
+    return Scaffold(
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
+        title: Text(widget.translations
+            ? tr('Translation (Firestore)', 'Translation (Firestore)')
+            : tr('প্রশ্ন import — Firestore', 'Import questions — Firestore')),
+        actions: <Widget>[fontSizeTopButton()],
+      ),
+      body: _managementColumn(
+        ListView(
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+            if (!configured)
+              Card(
+                child: ListTile(
+                  leading: Icon(Icons.cloud_off_outlined, color: kAmber),
+                  title: Text(tr('Firestore API key বসানো হয়নি',
+                      'Firestore API key is not set')),
+                  subtitle: Text(
+                    tr(FirestoreService.missingApiKeyBn,
+                        FirestoreService.missingApiKeyEn),
+                    style: TextStyle(height: 1.4, color: kBad),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 10),
+            Text(
+              widget.translations
+                  ? tr(
+                      'Translation JSON ফাইল বেছে আপলোড করো, অথবা নিচে paste '
+                          'করো — Firestore "$_collection" collection-এ যাবে। '
+                          'প্রতিটা item-এ id/key থাকলে সেটাই document id; '
+                          'না থাকলে source/en লেখা থেকে স্থির id হবে, একই '
+                          'লেখা আবার দিলে duplicate নয়, বদলে যাবে। নিচের '
+                          'বাটনে Firestore থেকে translation এনে দেখাও যাবে।',
+                      'Pick a translation JSON file or paste below — it goes '
+                          'to the Firestore "$_collection" collection. An '
+                          'id/key field becomes the document id; otherwise a '
+                          'stable id is made from the source/en text, so '
+                          're-uploading replaces instead of duplicating. '
+                          'The button below fetches translations to view.')
+                  : tr(
+                      'প্রশ্নের JSON ফাইল বেছে আপলোড করো (একসাথে কয়েকটা '
+                          'ফাইলও বাছা যাবে), অথবা নিচে JSON array paste করো — '
+                          'Firestore "$_collection" collection-এ যাবে। '
+                          'প্রতিটা প্রশ্নের id-ই document id; একই id আবার '
+                          'দিলে আগেরটা বদলে যাবে, duplicate হবে না। '
+                          'id ছাড়া প্রশ্ন বাদ যাবে (হিসাব দেখাবে)।',
+                      'Pick question JSON file(s) or paste a JSON array '
+                          'below — it goes to the Firestore "$_collection" '
+                          'collection. Each question id is the document id; '
+                          'the same id replaces, no duplicates. Questions '
+                          'without an id are skipped (and counted).'),
+              style: TextStyle(color: kMuted, height: 1.45),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: (_busy || !configured) ? null : _pickFiles,
+              icon: const Icon(Icons.file_upload),
+              label: Text(_busy
+                  ? tr('আপলোড হচ্ছে…', 'Uploading…')
+                  : tr('ফাইল বেছে আপলোড', 'Pick file(s) to upload')),
+            ),
+            if (widget.translations) ...<Widget>[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: (_busy || !configured) ? null : _fetchTranslations,
+                icon: const Icon(Icons.cloud_download_outlined),
+                label: Text(tr('Firestore থেকে translation আনো',
+                    'Fetch translations from Firestore')),
+              ),
+            ],
+            if (_busy && _progressTotal > 0) ...<Widget>[
+              const SizedBox(height: 16),
+              Builder(builder: (BuildContext context) {
+                final double frac =
+                    (_progressDone / _progressTotal).clamp(0.0, 1.0);
+                return Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: kSoft,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: kBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(_progressLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700, color: kInk)),
+                          ),
+                          Text('${(frac * 100).toStringAsFixed(1)}%',
+                              style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w900,
+                                  color: kPrimary)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: frac,
+                          minHeight: 12,
+                          backgroundColor: kBorder,
+                          valueColor: AlwaysStoppedAnimation<Color>(kPrimary),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        tr('${numStr(_progressDone)} / ${numStr(_progressTotal)}টি উঠেছে',
+                            '${numStr(_progressDone)} / ${numStr(_progressTotal)} uploaded'),
+                        style: TextStyle(color: kMuted, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+            const SizedBox(height: 18),
+            TextField(
+              controller: _json,
+              minLines: 5,
+              maxLines: 12,
+              decoration: InputDecoration(
+                labelText: tr('JSON paste করো', 'Paste JSON'),
+                hintText: '[{"id": "...", ...}]',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              onPressed: (_busy || !configured) ? null : _importPaste,
+              icon: const Icon(Icons.content_paste_go),
+              label: Text(tr('Paste করা JSON আপলোড', 'Upload pasted JSON')),
+            ),
+            if (_results.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 18),
+              Text(tr('ফলাফল', 'Results'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 8),
+              for (final String r in _results)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(r, style: const TextStyle(height: 1.4)),
+                  ),
+                ),
+            ],
+            if (_fetched != null) ...<Widget>[
+              const SizedBox(height: 18),
+              Text(
+                  tr('Firestore translation (${numStr(_fetched!.length)}টি)',
+                      'Firestore translations (${numStr(_fetched!.length)})'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 8),
+              if (_fetched!.isEmpty)
+                Text(tr('কোনো translation পাওয়া যায়নি।',
+                    'No translations found.')),
+              for (final Map<String, dynamic> t in _fetched!.take(100))
+                Card(
+                  child: ListTile(
+                    dense: true,
+                    title: Text(_translationTitle(t)),
+                    subtitle: _translationSub(t).isEmpty
+                        ? null
+                        : Text(_translationSub(t)),
+                  ),
+                ),
+              if (_fetched!.length > 100)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    tr('প্রথম ১০০টি দেখানো হচ্ছে।', 'Showing the first 100.'),
+                    style: TextStyle(color: kMuted),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// ej: Database move — Supabase ⇄ Firestore, class/subject বেছে
+/// batch-এ (২০০ করে page)। পুরো database একবারে নয়; মূল থেকে
+/// delete হয় না, আগে শুধু copy। একই id থাকলে upsert (বদলে
+/// যাবে), duplicate হবে না। Login/signup Supabase-এই থাকে —
+/// auth এখানে ছোঁয়া হয়নি, শুধু প্রশ্ন copy হয়।
+class AuthorDatabaseMoveScreen extends StatefulWidget {
+  const AuthorDatabaseMoveScreen({super.key, required this.toFirestore});
+
+  /// true = Supabase → Firestore, false = Firestore → Supabase।
+  final bool toFirestore;
+
+  @override
+  State<AuthorDatabaseMoveScreen> createState() =>
+      _AuthorDatabaseMoveScreenState();
+}
+
+class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
+  late bool _toFirestore = widget.toFirestore;
+  int? _classNo;
+  String _subject = '';
+  final TextEditingController _customSubject = TextEditingController();
+  bool _busy = false;
+  bool _cancel = false;
+  int _done = 0;
+  int _skipped = 0;
+  int _failed = 0;
+  String _status = '';
+  final List<String> _results = <String>[];
+  final FirestoreService _firestore = FirestoreService();
+
+  static const int _pageSize = 200;
+
+  @override
+  void dispose() {
+    _customSubject.dispose();
+    super.dispose();
+  }
+
+  String get _effectiveSubject {
+    final String custom = _customSubject.text.trim();
+    return custom.isNotEmpty ? custom : _subject.trim();
+  }
+
+  String get _directionLabel =>
+      _toFirestore ? 'Supabase → Firestore' : 'Firestore → Supabase';
+
+  Future<bool> _confirm() async {
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext c) => AlertDialog(
+        title: Text(tr('Move শুরু করবে?', 'Start the move?')),
+        content: Text(
+          tr(
+              '$_directionLabel\n'
+                  '${classLabel(_classNo!)} · $_effectiveSubject\n\n'
+                  'শুধু এই class/subject-এর প্রশ্ন batch-এ (২০০ করে) '
+                  'copy হবে। মূল database থেকে কিছু delete হবে না। '
+                  'একই id আগে থাকলে সেটা বদলে যাবে (upsert), '
+                  'duplicate হবে না। মাঝপথে থামানোও যাবে — হয়ে '
+                  'যাওয়া অংশ copy হয়েই থাকবে, আবার চালালে বাকিটা '
+                  'হবে (একই id বদলে যায়)।',
+              '$_directionLabel\n'
+                  '${classLabel(_classNo!)} · $_effectiveSubject\n\n'
+                  'Only this class/subject is copied, in batches of 200. '
+                  'Nothing is deleted from the source. Existing ids are '
+                  'replaced (upsert), no duplicates. You can stop midway '
+                  'and run again later.'),
+          style: const TextStyle(height: 1.45),
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.of(c).pop(false),
+              child: Text(tr('না', 'No'))),
+          FilledButton(
+              onPressed: () => Navigator.of(c).pop(true),
+              child: Text(tr('Move শুরু করো', 'Start move'))),
+        ],
+      ),
+    );
+    return yes == true;
+  }
+
+  Future<void> _start() async {
+    if (_busy) return;
+    if (!FirestoreService.isConfigured) {
+      setState(() => _results.insert(0,
+          '✗ ${tr(FirestoreService.missingApiKeyBn, FirestoreService.missingApiKeyEn)}'));
+      return;
+    }
+    if (_classNo == null || _effectiveSubject.isEmpty) {
+      setState(() => _results.insert(
+          0,
+          tr(
+              '✗ আগে class আর subject বাছো — পুরো database একবারে '
+                  'move হবে না।',
+              '✗ Pick a class and subject first — the whole database '
+                  'is never moved at once.')));
+      return;
+    }
+    if (!await _confirm() || !mounted) return;
+    setState(() {
+      _busy = true;
+      _cancel = false;
+      _done = 0;
+      _skipped = 0;
+      _failed = 0;
+      _status = tr('শুরু হচ্ছে…', 'Starting…');
+    });
+    String? error;
+    try {
+      if (_toFirestore) {
+        await _moveSupabaseToFirestore();
+      } else {
+        await _moveFirestoreToSupabase();
+      }
+    } catch (e) {
+      error = '$e';
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      final String head = _cancel
+          ? tr('থামানো হয়েছে', 'Stopped')
+          : (error == null
+              ? tr('Move শেষ', 'Move finished')
+              : tr('Move মাঝপথে থেমেছে', 'Move stopped midway'));
+      _status = '';
+      _results.insert(
+          0,
+          '$_directionLabel · ${classLabel(_classNo!)} · '
+          '$_effectiveSubject: $head — '
+          '${tr('${numStr(_done)}টি copy হয়েছে', '${numStr(_done)} copied')}'
+          '${_skipped > 0 ? tr('; ${numStr(_skipped)}টি বাদ (id/stem নেই)', '; ${numStr(_skipped)} skipped (missing id/stem)') : ''}'
+          '${_failed > 0 ? tr('; ${numStr(_failed)}টি ওঠেনি', '; ${numStr(_failed)} failed') : ''}'
+          '${error == null ? '' : ' — $error'}'
+          '${error == null && !_cancel && _failed == 0 ? ' ✓' : ''}');
+    });
+    if (!_toFirestore && _done > 0) {
+      unawaited(AuthController.instance.refreshQuestions(force: true));
+    }
+  }
+
+  void _showProgress(String label) {
+    if (!mounted) return;
+    setState(() => _status = label);
+  }
+
+  Future<void> _moveSupabaseToFirestore() async {
+    int offset = 0;
+    while (!_cancel) {
+      final List<Map<String, dynamic>> rows =
+          await AuthController.instance.authorQuestionsFiltered(
+        classNo: _classNo,
+        subject: _effectiveSubject,
+        offset: offset,
+        limit: _pageSize,
+      );
+      if (rows.isEmpty) break;
+      final List<Map<String, dynamic>> docs = <Map<String, dynamic>>[];
+      for (final Map<String, dynamic> row in rows) {
+        final Question q = Question.fromJson(row);
+        if (q.id.isEmpty || q.stem.isEmpty) {
+          _skipped++;
+          continue;
+        }
+        docs.add(<String, dynamic>{
+          ...q.toJson(),
+          // Publish/লুকানো অবস্থাটাও সঙ্গে যাবে, যাতে Firestore-এ
+          // দেখে বোঝা যায় কোনটা প্রকাশিত ছিল।
+          'is_published': row['is_published'] == true,
+          'is_deleted': row['is_deleted'] == true,
+        });
+      }
+      if (docs.isNotEmpty) {
+        final FirestoreImportResult r = await _firestore.importQuestions(docs);
+        _done += r.written;
+        _skipped += r.skipped;
+      }
+      offset += rows.length;
+      _showProgress(tr(
+          'Supabase থেকে পড়ে Firestore-এ লিখছি… এখন পর্যন্ত '
+              '${numStr(_done)}টি copy হয়েছে',
+          'Copying Supabase → Firestore… ${numStr(_done)} copied so far'));
+      if (rows.length < _pageSize) break;
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  Future<void> _moveFirestoreToSupabase() async {
+    int offset = 0;
+    // Import করা pack-এ class field classNo থাকে; পুরনো/raw
+    // import-এ class_no থাকতে পারে — প্রথম page ফাঁকা হলে
+    // দ্বিতীয় রূপটা একবার দেখা হয়।
+    String classField = 'classNo';
+    bool triedAltField = false;
+    while (!_cancel) {
+      List<Map<String, dynamic>> docs = await _firestore.queryQuestionsPage(
+        classNo: _classNo!,
+        subject: _effectiveSubject,
+        offset: offset,
+        limit: _pageSize,
+        classField: classField,
+      );
+      if (docs.isEmpty && offset == 0 && !triedAltField) {
+        triedAltField = true;
+        classField = 'class_no';
+        docs = await _firestore.queryQuestionsPage(
+          classNo: _classNo!,
+          subject: _effectiveSubject,
+          offset: 0,
+          limit: _pageSize,
+          classField: classField,
+        );
+      }
+      if (docs.isEmpty) break;
+      final List<Question> questions = <Question>[];
+      for (final Map<String, dynamic> doc in docs) {
+        final Map<String, dynamic> raw = Map<String, dynamic>.from(doc)
+          ..remove('_docId');
+        if ('${raw['id'] ?? ''}'.trim().isEmpty) {
+          raw['id'] = '${doc['_docId'] ?? ''}';
+        }
+        final Question q = Question.fromJson(raw);
+        if (q.id.isEmpty || q.stem.isEmpty) {
+          _skipped++;
+        } else {
+          questions.add(q);
+        }
+      }
+      if (questions.isNotEmpty) {
+        final (int up, List<Question> fail, Object? err) =
+            await AuthController.instance.authorBulkImportBatch(
+          questions,
+          mergeLocal: false,
+        );
+        _done += up;
+        _failed += fail.length;
+        if (err != null && fail.isNotEmpty) {
+          _showProgress(tr(
+              'কিছু প্রশ্ন Supabase-এ ওঠেনি (${importErrorDetail(err)}) — '
+                  'বাকি batch চলছে…',
+              'Some questions failed (${importErrorDetail(err)}) — '
+                  'continuing with the rest…'));
+        }
+      }
+      offset += docs.length;
+      _showProgress(tr(
+          'Firestore থেকে পড়ে Supabase-এ লিখছি… এখন পর্যন্ত '
+              '${numStr(_done)}টি copy হয়েছে',
+          'Copying Firestore → Supabase… ${numStr(_done)} copied so far'));
+      if (docs.length < _pageSize) break;
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool configured = FirestoreService.isConfigured;
+    final List<String> subjects =
+        _classNo == null ? const <String>[] : allSubjectsFor(_classNo!);
+    return Scaffold(
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
+        title: Text(tr('Database move', 'Database move')),
+        actions: <Widget>[fontSizeTopButton()],
+      ),
+      body: _managementColumn(
+        ListView(
+          padding: const EdgeInsets.all(16),
+          children: <Widget>[
+            if (!configured)
+              Card(
+                child: ListTile(
+                  leading: Icon(Icons.cloud_off_outlined, color: kAmber),
+                  title: Text(tr('Firestore API key বসানো হয়নি',
+                      'Firestore API key is not set')),
+                  subtitle: Text(
+                    tr(FirestoreService.missingApiKeyBn,
+                        FirestoreService.missingApiKeyEn),
+                    style: TextStyle(height: 1.4, color: kBad),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 10),
+            Text(
+              tr(
+                  'Supabase ⇄ Firestore প্রশ্ন copy — class আর subject '
+                      'বেছে, batch-এ (২০০ করে)। পুরো database একবারে '
+                      'নয়। মূল থেকে delete হয় না; একই id থাকলে বদলে '
+                      'যাবে (upsert), duplicate হবে না। Login/signup '
+                      'Supabase-এই থাকবে, ওটা move হয় না।',
+                  'Copy questions Supabase ⇄ Firestore — pick a class and '
+                      'subject, in batches of 200. Never the whole database '
+                      'at once. Nothing is deleted from the source; '
+                      'existing ids are replaced (upsert). Login/signup '
+                      'stays in Supabase and is not moved.'),
+              style: TextStyle(color: kMuted, height: 1.45),
+            ),
+            const SizedBox(height: 16),
+            SegmentedButton<bool>(
+              segments: <ButtonSegment<bool>>[
+                ButtonSegment<bool>(
+                  value: true,
+                  icon: const Icon(Icons.cloud_upload_outlined),
+                  label: const Text('Supabase → Firestore'),
+                ),
+                ButtonSegment<bool>(
+                  value: false,
+                  icon: const Icon(Icons.cloud_download_outlined),
+                  label: const Text('Firestore → Supabase'),
+                ),
+              ],
+              selected: <bool>{_toFirestore},
+              onSelectionChanged: _busy
+                  ? null
+                  : (Set<bool> v) => setState(() => _toFirestore = v.first),
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<int>(
+              initialValue: _classNo,
+              decoration: InputDecoration(
+                labelText: tr('Class বাছো', 'Pick a class'),
+                border: const OutlineInputBorder(),
+              ),
+              items: <DropdownMenuItem<int>>[
+                for (final int c in classOptions)
+                  DropdownMenuItem<int>(value: c, child: Text(classLabel(c))),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (int? v) => setState(() {
+                        _classNo = v;
+                        _subject = '';
+                      }),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: subjects.contains(_subject) ? _subject : null,
+              decoration: InputDecoration(
+                labelText: tr('Subject বাছো', 'Pick a subject'),
+                border: const OutlineInputBorder(),
+              ),
+              items: <DropdownMenuItem<String>>[
+                for (final String sub in subjects)
+                  DropdownMenuItem<String>(
+                      value: sub, child: Text(subjectLabel(sub))),
+              ],
+              onChanged: (_busy || _classNo == null)
+                  ? null
+                  : (String? v) => setState(() => _subject = v ?? ''),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _customSubject,
+              enabled: !_busy,
+              decoration: InputDecoration(
+                labelText: tr(
+                    'তালিকায় না থাকলে subject-এর নাম হুবহু লেখো (ঐচ্ছিক)',
+                    'Subject name exactly as stored, if not listed (optional)'),
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (_busy) ...<Widget>[
+              const LinearProgressIndicator(),
+              const SizedBox(height: 10),
+              Text(_status, style: TextStyle(color: kMuted, height: 1.4)),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _cancel = true;
+                  _status = tr('থামানো হচ্ছে — চলতি batch শেষ হলেই থামবে…',
+                      'Stopping after the current batch…');
+                }),
+                icon: const Icon(Icons.stop_circle_outlined),
+                label: Text(tr('থামাও', 'Stop')),
+              ),
+            ] else
+              ElevatedButton.icon(
+                onPressed: configured ? _start : null,
+                icon: const Icon(Icons.swap_horiz),
+                label: Text(tr('$_directionLabel move শুরু করো',
+                    'Start $_directionLabel move')),
+              ),
+            if (_results.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 18),
+              Text(tr('ফলাফল', 'Results'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 8),
+              for (final String r in _results)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(r, style: const TextStyle(height: 1.4)),
+                  ),
+                ),
+            ],
           ],
         ),
       ),

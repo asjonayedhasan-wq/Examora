@@ -28398,7 +28398,7 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
           final String chapter = '${args['chapter'] ?? ''}';
           final int idx = (args['chapterIndex'] as num?)?.toInt() ?? 0;
           final List<_FormulaChapter> chapters =
-              _formulaChapters(json, shortcutMode: shortcut);
+              await _formulaChaptersAsync(json, shortcutMode: shortcut);
           _FormulaChapter? mine;
           for (final _FormulaChapter ch in chapters) {
             if (ch.name == chapter) mine = ch;
@@ -28703,13 +28703,16 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
         prefs?.getString(key);
     // Session-এ একবার যাচাই করা pack আবার parse নয় — tap-এর
     // মুহূর্তে বড় JSON parse-ই পুরনো ফোনে আটকাত (ANR loop)।
-    bool usable(String? j) =>
+    // ej: usable যাচাইয়ে sync parse নয় — tap-এর মুহূর্তে পুরো
+    // pack main thread-এ parse-ই সূত্র খোলা আটকাত। Async parse
+    // (cache থাকলে সঙ্গে সঙ্গে)।
+    Future<bool> usable(String? j) async =>
         j != null &&
         j.isNotEmpty &&
         (_sessionPacks[key] == j ||
             _shortcutMode ||
-            _formulaChapters(j).isNotEmpty);
-    if (!usable(cached)) {
+            (await _formulaChaptersAsync(j)).isNotEmpty);
+    if (!await usable(cached)) {
       cached = null;
       _sessionPacks.remove(key);
     }
@@ -28718,7 +28721,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       // পুরনো prefs অধ্যায় fallback।
       cached = await _packFromChapterFiles(subject) ??
           (prefs == null ? null : _packFromDownloadedChapters(prefs, subject));
-      if (!usable(cached)) cached = null;
+      if (!await usable(cached)) cached = null;
     }
     if (!forceDownload && cached != null && cached.isNotEmpty) {
       putSessionPack(key, cached);
@@ -28739,7 +28742,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
         if (json != null &&
             json.isNotEmpty &&
             !_shortcutMode &&
-            _formulaChapters(json).isEmpty) json = null;
+            (await _formulaChaptersAsync(json)).isEmpty) json = null;
       } catch (_) {
         json = null;
       }
@@ -29302,6 +29305,18 @@ Future<List<_FormulaChapter>> _formulaChaptersAsync(String json,
   if (_formulaChaptersCached(json, shortcutMode: shortcutMode)) {
     return _formulaLastChapters!;
   }
+  // ej (সূত্র slow root): শুধু শেষ pack নয় — আগের parse করা
+  // pack-ও cache-এ, বিষয় বদলে ফিরে এলে আবার parse নয়।
+  final int key = Object.hash(json, shortcutMode);
+  final List<_FormulaChapter>? hit = _formulaCache[key];
+  if (hit != null) {
+    _formulaLastJson = json;
+    _formulaLastShortcut = shortcutMode;
+    _formulaLastChapters = hit;
+    return hit;
+  }
+  // প্রথমে এক frame ছাড় — tap/loading আগে আঁকা হবে, তারপর
+  // parse (mobile-এ isolate, web-এও frame-এর পরে)।
   await Future<void>.delayed(Duration.zero);
   List<_FormulaChapter> out;
   try {
@@ -29309,33 +29324,8 @@ Future<List<_FormulaChapter>> _formulaChaptersAsync(String json,
   } catch (_) {
     out = _parseFormulaChapters(json, shortcutMode: shortcutMode);
   }
-  _formulaLastJson = json;
-  _formulaLastShortcut = shortcutMode;
-  _formulaLastChapters = out;
-  return out;
-}
-
-List<_FormulaChapter> _formulaChapters(String json,
-    {bool shortcutMode = false}) {
-  if (_formulaChaptersCached(json, shortcutMode: shortcutMode)) {
-    return _formulaLastChapters!;
-  }
-  // সস্তা key: length + মাথা/লেজের ছোট অংশের hash — পুরো
-  // pack string hash করা প্রতি build-এ ভারী ছিল।
-  final int head = json.length > 64 ? json.substring(0, 64).hashCode : 0;
-  final int tail =
-      json.length > 64 ? json.substring(json.length - 64).hashCode : 0;
-  // ef: full content hash — মাঝখানের edit-এ stale cache নয়
-  // (একই string হলে ওপরের identical fast path আগেই ফেরে)।
-  final int key = Object.hash(json, shortcutMode);
-  List<_FormulaChapter>? out = _formulaCache[key];
-  if (out == null) {
-    out = _parseFormulaChapters(json, shortcutMode: shortcutMode);
-    if (_formulaCache.length > 8) _formulaCache.clear();
-    _formulaLastJson = null;
-    _formulaLastChapters = null;
-    _formulaCache[key] = out;
-  }
+  if (_formulaCache.length > 8) _formulaCache.clear();
+  _formulaCache[key] = out;
   _formulaLastJson = json;
   _formulaLastShortcut = shortcutMode;
   _formulaLastChapters = out;
@@ -29651,15 +29641,22 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
   // cp: mutate/pull-refresh নতুন pack publish করলে অধ্যায়ের
   // তালিকা (নাম/সংখ্যা) এই screen-এই সঙ্গে সঙ্গে বদলাবে —
   // app kill করে আবার ঢোকা নয়।
-  void _onPackChanged() {
+  int _packGen = 0;
+
+  Future<void> _onPackChanged() async {
     final String? fresh = _FormulaHomeScreenState
         ._sessionPacks['formula_pack_${_packClassNo}_$subject'];
     if (!mounted || fresh == null || fresh == _seenPackJson) return;
     _seenPackJson = fresh;
     if (fresh == _json) return;
+    // ej: নতুন pack-ও sync parse নয় (main thread আটকাত)।
+    final int gen = ++_packGen;
+    final List<_FormulaChapter> chapters =
+        await _formulaChaptersAsync(fresh, shortcutMode: shortcutMode);
+    if (!mounted || gen != _packGen) return;
     setState(() {
       _json = fresh;
-      _chapters = _formulaChapters(fresh, shortcutMode: shortcutMode);
+      _chapters = chapters;
     });
   }
 
@@ -29679,12 +29676,17 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
     // পর parse — tap-এর মুহূর্তে বড় JSON parse-এ screen
     // আটকাবে না, loading দেখিয়ে অধ্যায় আসবে।
     if (_formulaChaptersCached(json, shortcutMode: shortcutMode)) {
-      _chapters = _formulaChapters(json, shortcutMode: shortcutMode);
+      _chapters = _formulaLastChapters;
     } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() =>
-            _chapters = _formulaChapters(json, shortcutMode: shortcutMode));
+      // ej: post-frame sync parse-ও main thread আটকাত (বড়
+      // pack-এ Page Unresponsive) — async/compute parse,
+      // loading দেখিয়ে অধ্যায় আসবে।
+      final int gen = ++_packGen;
+      final String opening = json;
+      _formulaChaptersAsync(opening, shortcutMode: shortcutMode)
+          .then((List<_FormulaChapter> chapters) {
+        if (!mounted || gen != _packGen || opening != _json) return;
+        setState(() => _chapters = chapters);
       });
     }
   }
@@ -30346,7 +30348,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
         }
       }
       if (json == null || json.isEmpty) return const <_FormulaChapter>[];
-      return _formulaChapters(json, shortcutMode: widget.shortcutMode);
+      return _formulaChaptersAsync(json, shortcutMode: widget.shortcutMode);
     }
 
     Future<List<_FormulaChapter>> loadChapters(String sub) =>
@@ -30514,7 +30516,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
       );
       if (json == null || json.isEmpty) throw Exception('empty');
       final List<_FormulaChapter> chapters =
-          _formulaChapters(json, shortcutMode: widget.shortcutMode);
+          await _formulaChaptersAsync(json, shortcutMode: widget.shortcutMode);
       _FormulaChapter? mine;
       for (final _FormulaChapter ch in chapters) {
         if (_formulaChapterMatches(ch.name, widget.chapter)) mine = ch;
@@ -30770,7 +30772,10 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
               key: PageStorageKey<String>(
                   'formula-chapter-$classNo-$subject-$chapter'),
               addAutomaticKeepAlives: false,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+              // ej: 0 ছিল — প্রতিটা card পর্দায় ঢোকার মুহূর্তেই
+              // তৈরি হতো, scroll-এ ধাক্কা লাগত। ৫০০px আগে
+              // তৈরি থাকলে scroll মসৃণ, lazy-ই থাকে।
+              scrollCacheExtent: const ScrollCacheExtent.pixels(500),
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
               itemCount: 1 + displayItems.length,
               itemBuilder: (BuildContext context, int i) {
@@ -31259,7 +31264,10 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                               color: kMuted,
-                              fontSize: 15,
+                              // ej: বাংলা নাম সূত্রের তুলনায় অনেক
+                              // ছোট ছিল — আনুপাতিক বড়, প্রয়োজনে
+                              // একাধিক লাইন।
+                              fontSize: 19,
                               fontWeight: FontWeight.w800,
                               height: 1.3)),
                     ),
@@ -31328,17 +31336,32 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
             .split('\n')
             .map((String e) => e.trim())
             .where((String e) => e.isNotEmpty)) ...<Widget>[
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: MathText(line,
+          // ej: বাংলা শব্দ থাকা লাইন (যেমন "সংযোগ সেটের উপাদান
+          // সংখ্যা = …") FittedBox-এ পুরো লাইন চেপে বাংলা লেখা
+          // অনেক ছোট হয়ে যেত। বাংলা লাইনে FittedBox নয় —
+          // বড় font-এ wrap হয়ে একাধিক লাইন হবে। খাঁটি গণিতের
+          // লাইন আগের মতোই 36-এ scaleDown।
+          if (RegExp(r'[\u0980-\u09FF]{2,}').hasMatch(line))
+            MathText(line,
                 formula: true,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                     color: kInk,
-                    fontSize: 36,
+                    fontSize: 27,
                     fontWeight: FontWeight.w700,
-                    height: 1.25)),
-          ),
+                    height: 1.35))
+          else
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: MathText(line,
+                  formula: true,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: kInk,
+                      fontSize: 36,
+                      fontWeight: FontWeight.w700,
+                      height: 1.25)),
+            ),
           const SizedBox(height: 4),
         ],
         if (symbols.isNotEmpty) ...<Widget>[
@@ -31351,31 +31374,34 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                 // slash (সুদ-আসল/ভবিষ্যৎ মূল্য) plain থাকবে —
                 // তাই দুটো আলাদা MathText, এক লেখায় '=' জুড়ে
                 // equation context বানানো নয়।
-                child: IntrinsicWidth(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      MathText('${sym['symbol'] ?? ''}',
-                          formula: true,
+                // ej: পরিচয়ের বাংলা অর্থ 16-তে সূত্রের (36) তুলনায়
+                // অনেক ছোট ছিল — 20, প্রয়োজনে একাধিক লাইন wrap।
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    MathText('${sym['symbol'] ?? ''}',
+                        formula: true,
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            height: 1.35)),
+                    Text(' = ',
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w500,
+                            height: 1.35)),
+                    Flexible(
+                      child: MathText('${sym['meaning'] ?? ''}',
                           style: TextStyle(
                               color: kInk,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700)),
-                      Text(' = ',
-                          style: TextStyle(
-                              color: kInk,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w500)),
-                      Flexible(
-                        child: MathText('${sym['meaning'] ?? ''}',
-                            style: TextStyle(
-                                color: kInk,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w500)),
-                      ),
-                    ],
-                  ),
+                              fontSize: 20,
+                              fontWeight: FontWeight.w500,
+                              height: 1.35)),
+                    ),
+                  ],
                 ),
               ),
         ],
@@ -31384,7 +31410,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
           const SizedBox(height: 14),
           MathText('${f['note']}'.trim(),
               textAlign: TextAlign.center,
-              style: TextStyle(color: kMuted, fontSize: 15, height: 1.45)),
+              style: TextStyle(color: kMuted, fontSize: 18, height: 1.45)),
         ],
         if ('${f['example'] ?? ''}'.trim().isNotEmpty) ...<Widget>[
           const SizedBox(height: 8),
@@ -31394,7 +31420,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
               textAlign: TextAlign.center,
               style: TextStyle(
                   color: kInk,
-                  fontSize: 15,
+                  fontSize: 18,
                   fontWeight: FontWeight.w700,
                   height: 1.45)),
         ],
