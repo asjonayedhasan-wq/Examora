@@ -1174,6 +1174,7 @@ class MathText extends StatelessWidget {
     this.exactStyle = false,
     this.answerSteps = false,
     this.mathMaxWidth,
+    this.compactFigure = false,
   });
 
   final String text;
@@ -1202,6 +1203,11 @@ class MathText extends StatelessWidget {
   /// কেটে যাবে না (উত্তরমালা screenshot, ২০২৬-১২-২৪)।
   final double? mathMaxWidth;
 
+  /// en (akter): MCQ-তে জায়গা কম, চিত্র অনুপাতে ছোট
+  /// (220→132 প্রস্থ, 60%)। CQ/short/passage-এ আগের বড়
+  /// মাপই থাকে — caller প্রশ্নের type দেখে ঠিক করে।
+  final bool compactFigure;
+
   @override
   Widget build(BuildContext context) {
     // চিত্র: [figure:...]/[চিত্র:...] যেখানে আছে সেখানেই —
@@ -1221,7 +1227,9 @@ class MathText extends StatelessWidget {
           children: <Widget>[
             for (final (String segText, String? fig) in segments)
               if (fig != null)
-                QuestionFigure(fig, ink: exactStyle ? Colors.black : null)
+                QuestionFigure(fig,
+                    ink: exactStyle ? Colors.black : null,
+                    compact: compactFigure)
               else if (segText.trim().isNotEmpty)
                 MathText(segText.trim(),
                     style: style,
@@ -1229,7 +1237,8 @@ class MathText extends StatelessWidget {
                     exactStyle: exactStyle,
                     formula: formula,
                     answerSteps: answerSteps,
-                    mathMaxWidth: mathMaxWidth),
+                    mathMaxWidth: mathMaxWidth,
+                    compactFigure: compactFigure),
           ],
         );
       }
@@ -1304,7 +1313,8 @@ class MathText extends StatelessWidget {
               exactStyle: exactStyle,
               formula: formula,
               answerSteps: answerSteps,
-              mathMaxWidth: mathMaxWidth));
+              mathMaxWidth: mathMaxWidth,
+              compactFigure: compactFigure));
         }
       }
       return Column(
@@ -1344,7 +1354,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
             Container(
               width: double.infinity,
               margin: const EdgeInsets.symmetric(
@@ -1382,7 +1393,8 @@ class MathText extends StatelessWidget {
                                     style: style,
                                     textAlign: TextAlign.start,
                                     exactStyle: exactStyle,
-                                    formula: formula),
+                                    formula: formula,
+                                    compactFigure: compactFigure),
                           ),
                       ],
                     ),
@@ -1394,7 +1406,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
           ],
         );
       }
@@ -1415,7 +1428,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
             LayoutBuilder(
               builder: (BuildContext context, BoxConstraints box) {
                 final int cols = clozeBoxColumns(box.maxWidth, cloze.words);
@@ -1458,7 +1472,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
           ],
         );
       }
@@ -1482,7 +1497,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
             Container(
               width: double.infinity,
               margin: const EdgeInsets.symmetric(
@@ -1521,7 +1537,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
           ],
         );
       }
@@ -1546,7 +1563,8 @@ class MathText extends StatelessWidget {
                       style: style,
                       textAlign: TextAlign.start,
                       exactStyle: exactStyle,
-                      formula: formula),
+                      formula: formula,
+                      compactFigure: compactFigure),
             );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1557,7 +1575,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
             Container(
               width: double.infinity,
               margin: const EdgeInsets.symmetric(
@@ -1653,7 +1672,8 @@ class MathText extends StatelessWidget {
                   style: style,
                   textAlign: textAlign,
                   exactStyle: exactStyle,
-                  formula: formula),
+                  formula: formula,
+                  compactFigure: compactFigure),
           ],
         );
       }
@@ -4412,9 +4432,17 @@ MemoryImage? _figureDataUriImage(String spec) {
   return image;
 }
 
+/// MCQ চিত্রের অনুপাত: CQ-র 220 প্রস্থের 60% = 132।
+/// আঁকা চিত্র 160→96, ছবি 180→108 উচ্চতা — আকার/অনুপাত
+/// একই, শুধু পুরোটা ছোট (akter, en)।
+const double kMcqFigureScale = 0.60;
+
 class QuestionFigure extends StatelessWidget {
-  const QuestionFigure(this.spec, {super.key, this.ink});
+  const QuestionFigure(this.spec, {super.key, this.ink, this.compact = false});
   final String spec;
+
+  /// true = MCQ (ছোট), false = CQ/short/passage (আগের বড়)।
+  final bool compact;
 
   /// কাগজে কালো (exactStyle) — dark palette-এর হালকা
   /// ink সাদা কাগজে অদৃশ্য হতো (eh)।
@@ -4471,14 +4499,20 @@ class QuestionFigure extends StatelessWidget {
     // eh responsive: সরু কলাম/ফোনে 220px চিত্র উপচে
     // কাটত — জায়গা অনুযায়ী অনুপাতে ছোট হবে, বড় জায়গায়
     // আগের মাপই (scaleDown, বড় করা নয়)।
+    // en: MCQ (compact) হলে লক্ষ্য প্রস্থ 132 (60%) —
+    // আঁকা চিত্রের coordinate 220×160 ধরেই বানানো, তাই
+    // পুরো child-টাই FittedBox-এ অনুপাতে ছোট হয়, label
+    // কাটে না/আকার বদলায় না। সরু জায়গায় তার চেয়েও ছোট।
+    final double targetW = compact ? 220 * kMcqFigureScale : 220;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: EdgeInsets.symmetric(vertical: compact ? 5 : 8),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints box) {
-          final double maxW = box.maxWidth.isFinite ? box.maxWidth : 220;
+          final double maxW = box.maxWidth.isFinite ? box.maxWidth : targetW;
+          final double w = maxW < targetW ? maxW : targetW;
           return Center(
             child: SizedBox(
-              width: maxW < 220 ? maxW : null,
+              width: w,
               child: FittedBox(fit: BoxFit.scaleDown, child: child),
             ),
           );

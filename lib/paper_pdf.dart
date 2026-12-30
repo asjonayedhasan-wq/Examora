@@ -517,16 +517,22 @@ List<String> paperCleanOptions(List<String> options,
 /// 8+8 padding) কলামের প্রস্থে scale-down হলে যতটা হয়,
 /// হুবহু ততটাই — সরু কলামে fixed 196/176 ধরে ফাঁকা জায়গা
 /// নষ্ট হতো, চওড়া ছবিতে reserve কম পড়ত।
-double paperFigureReserveHeight(String fig, PaperFormat f) {
+double paperFigureReserveHeight(String fig, PaperFormat f,
+    {bool compact = false}) {
   final String s = fig.trim();
   final bool image = s.startsWith('http') || s.startsWith('data:image');
   final double avail = math.max(0, paperColumnInnerWidth(f) - 34);
-  final double scale = math.min(1, avail / 220);
-  return 16 + (image ? 180 : 160) * scale;
+  // en: MCQ চিত্র 60% (প্রস্থ 132, padding 5+5), CQ আগের
+  // বড় মাপ (220, padding 8+8) — widget-এর হুবহু হিসাব,
+  // নাহলে পৃষ্ঠায় ফাঁকা জায়গা/উপচে পড়া হতো।
+  final double targetW = compact ? 220 * kMcqFigureScale : 220;
+  final double scale =
+      (compact ? kMcqFigureScale : 1) * math.min(1, avail / targetW);
+  return (compact ? 10 : 16) + (image ? 180 : 160) * scale;
 }
 
 Widget paperOptionWidget(String letter, String text, PaperFormat f,
-    {double? width, bool showAnswer = false}) {
+    {double? width, bool showAnswer = false, bool compactFigure = false}) {
   final double d = paperOptionCircleSize(f);
   // English Roman option: i. ii. iii. iv. — circle/bracket নয়।
   final bool roman = isRomanOptionLetter(letter);
@@ -573,7 +579,8 @@ Widget paperOptionWidget(String letter, String text, PaperFormat f,
             textAlign: TextAlign.justify,
             exactStyle: true,
             mathMaxWidth:
-                (width ?? paperOptionWidth(f)) - labelW - paperOptionLabelGap),
+                (width ?? paperOptionWidth(f)) - labelW - paperOptionLabelGap,
+            compactFigure: compactFigure),
       ),
     ],
   );
@@ -1247,7 +1254,7 @@ double paperQuestionHeight(Question q, PaperFormat f,
     }
   }
   for (final String fig in figs) {
-    h += paperFigureReserveHeight(fig, f);
+    h += paperFigureReserveHeight(fig, f, compact: q.type == 'mcq');
   }
   if (!answerOnly && q.options.isNotEmpty) {
     final bool roman = paperOptionsAreRoman(q.subject);
@@ -1973,6 +1980,7 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
         textAlign: TextAlign.justify,
         exactStyle: true,
         mathMaxWidth: paperColumnInnerWidth(f) - 62,
+        compactFigure: q.type == 'mcq',
       );
 
   final (String stimulus, List<(String, String, String)> cqParts) =
@@ -2076,7 +2084,8 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                       q.options[j],
                       f,
                       width: optW,
-                      showAnswer: showAnswer),
+                      showAnswer: showAnswer,
+                      compactFigure: q.type == 'mcq'),
                 ),
               ),
             ),
@@ -2095,7 +2104,8 @@ Widget paperQuestionWidget(int serial, Question q, PaperFormat f,
                 textAlign: TextAlign.justify,
                 exactStyle: true,
                 answerSteps: true,
-                mathMaxWidth: paperColumnInnerWidth(f) - 34),
+                mathMaxWidth: paperColumnInnerWidth(f) - 34,
+                compactFigure: q.type == 'mcq'),
           ),
       ],
     ),
@@ -2694,7 +2704,7 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
           paperStimulusBottomPad +
           paperTextHeight(b.text, stemStyle, colW);
     case 'figure':
-      h = paperFigureReserveHeight(b.text, f);
+      h = paperFigureReserveHeight(b.text, f, compact: b.q.type == 'mcq');
   }
   if (b.lastOfQuestion) h += paperQuestionBottomPad;
   return h * 1.03 * b.scale + b.spaceBefore + b.spaceAfter;
@@ -3541,7 +3551,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
       style: style ?? stemStyle,
       textAlign: TextAlign.justify,
       exactStyle: true,
-      mathMaxWidth: paperColumnInnerWidth(f) - 62);
+      mathMaxWidth: paperColumnInnerWidth(f) - 62,
+      compactFigure: b.q.type == 'mcq');
   final Widget inner = switch (b.kind) {
     'heading' => Padding(
         padding: const EdgeInsets.only(
@@ -3666,7 +3677,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
                   idx >= 0 && idx < b.q.options.length ? b.q.options[idx] : '',
                   f,
                   width: optW,
-                  showAnswer: showAnswer),
+                  showAnswer: showAnswer,
+                  compactFigure: b.q.type == 'mcq'),
             );
           }),
         ),
@@ -3684,7 +3696,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
       ),
     'figure' => Padding(
         padding: const EdgeInsets.only(left: serialW),
-        child: QuestionFigure(b.text, ink: Colors.black),
+        child: QuestionFigure(b.text,
+            ink: Colors.black, compact: b.q.type == 'mcq'),
       ),
     'answer' => Padding(
         padding: const EdgeInsets.only(top: paperAnswerTopPad, left: serialW),
@@ -3693,7 +3706,8 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
             textAlign: TextAlign.justify,
             exactStyle: true,
             answerSteps: true,
-            mathMaxWidth: paperColumnInnerWidth(f) - 34),
+            mathMaxWidth: paperColumnInnerWidth(f) - 34,
+            compactFigure: b.q.type == 'mcq'),
       ),
     _ => LayoutBuilder(builder: (BuildContext context, BoxConstraints c) {
         final String tag =

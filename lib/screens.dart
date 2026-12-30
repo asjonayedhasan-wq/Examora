@@ -254,6 +254,7 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Download centre');
     return Scaffold(
       appBar: AppBar(
           title: Text(tr('ডাউনলোড', 'Download')),
@@ -4203,6 +4204,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Board paper');
     final String title =
         '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')} ${numStr(int.tryParse(canonicalYear(widget.year)) ?? 0)}';
     final List<Question>? qs = _questions;
@@ -4585,6 +4587,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
               Expanded(
                 child: MathText(q.stem,
                     exactStyle: true,
+                    compactFigure: q.type == 'mcq',
                     style: TextStyle(color: kInk, fontSize: 15.5, height: 1.5)),
               ),
               if (marks.isNotEmpty) ...<Widget>[
@@ -4625,6 +4628,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                                   Expanded(
                                     child: MathText(q.options[j],
                                         exactStyle: true,
+                                        compactFigure: q.type == 'mcq',
                                         style: TextStyle(
                                             color: kInk,
                                             fontSize: 14.5,
@@ -7407,6 +7411,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Chapter shelf');
     // শুধু data বদলালে rebuild — Store-এর যেকোনো notify-তে
     // (background sync/download) shelf আবার তৈরি নয়।
     return ValueListenableBuilder<int>(
@@ -7982,6 +7987,8 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                                 const SizedBox(width: 8),
                                                 Expanded(
                                                   child: MathText(q.options[j],
+                                                      compactFigure:
+                                                          q.type == 'mcq',
                                                       style: TextStyle(
                                                           color: kInk)),
                                                 ),
@@ -7998,6 +8005,7 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                                       MathText(
                                           '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                                           answerSteps: true,
+                                          compactFigure: q.type == 'mcq',
                                           style: TextStyle(
                                               color: kPrimary,
                                               fontWeight: FontWeight.w700,
@@ -8571,6 +8579,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
   // sublist হতো। Sig বদলালেই আবার হিসাব।
   List<Question>? _displayCache;
   String _displayCacheSig = '';
+  // en: stimulus grouping একই list-এ বারবার নয়।
+  List<Question>? _groupCacheList;
+  List<Object>? _groupCacheItems;
+  // en: build-এ বারবার পুরো filtered scan নয়।
+  List<Question>? _untruncatedCache;
+  String _untruncatedSig = '';
+  int? _localCountCache;
+  String _localCountSig = '';
 
   bool get _marksFilterActive =>
       _reaction.isNotEmpty || _priority.isNotEmpty || _minRating > 0;
@@ -8619,13 +8635,28 @@ class _QuestionScreenState extends State<QuestionScreen> {
       !_writingChapterRe.hasMatch(_chapter) ||
       englishWritingChapterForStem(_chapter, q.stem) == _chapter;
 
-  int get _localFilteredCount => _filtered.where(_writingOk).length;
+  int get _localFilteredCount {
+    final String sig =
+        '$_filterSig|${identityHashCode(_filtered)}|${Store.instance.dataVersion.value}';
+    if (_localCountCache != null && sig == _localCountSig) {
+      return _localCountCache!;
+    }
+    _localCountSig = sig;
+    return _localCountCache = _filtered.where(_writingOk).length;
+  }
 
   // eh: reveal-truncate ছাড়া পুরো পেজ — select-all আর
   // Practice এটাই নেবে (আগে reveal চলাকালে প্রথম ৫টাই
   // select/practice হতো)।
-  List<Question> get _untruncatedPageQuestions =>
-      _computeDisplayQuestions(truncate: false);
+  List<Question> get _untruncatedPageQuestions {
+    final String sig =
+        '$_filterSig|$_page|${identityHashCode(_pageQuestions)}|${identityHashCode(_filtered)}|${Store.instance.dataVersion.value}';
+    if (_untruncatedCache != null && sig == _untruncatedSig) {
+      return _untruncatedCache!;
+    }
+    _untruncatedSig = sig;
+    return _untruncatedCache = _computeDisplayQuestions(truncate: false);
+  }
 
   List<Question> _computeDisplayQuestions({bool truncate = true}) {
     bool writingOk(Question q) =>
@@ -10419,7 +10450,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    SpeedMeter.instance.mark('Question list');
+    SpeedMeter.instance.mark(widget.makeMode ? 'Make Question' : 'Practice list');
     return ValueListenableBuilder<int>(
       valueListenable: Store.instance.dataVersion,
       builder: (BuildContext context, int _, Widget? child) {
@@ -10662,7 +10693,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             // উদ্দীপক group: উদ্দীপক একবার, সব
                             // linked MCQ একসঙ্গে (akter,
                             // ২০২৬-১২-২৫) — পেজের ভেতরে ভাঙবে না।
-                            final List<Object> items = groupStimulusItems(list);
+                            final List<Object> items =
+                                identical(_groupCacheList, list) &&
+                                        _groupCacheItems != null
+                                    ? _groupCacheItems!
+                                    : (_groupCacheItems =
+                                        groupStimulusItems(
+                                            _groupCacheList = list));
                             final List<int> starts = <int>[];
                             int running = (_page - 1) * kQuestionsPerPage + 1;
                             for (final Object item in items) {
@@ -11133,6 +11170,7 @@ Widget questionStemBlock(int number, Question q, TextStyle style,
                     stripRearrangeInstruction(
                         stripEmbeddedBoardTag(stripCqMarks(stem), q.classNo)))
                 : stripEmbeddedBoardTag(stripCqMarks(stem), q.classNo),
+            compactFigure: q.type == 'mcq',
             style: style),
       ),
     ],
@@ -11272,6 +11310,7 @@ Widget stimulusHeaderCard(List<int> numbers, String stimulus) {
                   fontSize: 15, fontWeight: FontWeight.w800, color: kPrimary)),
           const SizedBox(height: 6),
           MathText(stimulus,
+              compactFigure: true,
               style: TextStyle(fontSize: 15.5, color: kInk, height: 1.5)),
         ],
       ),
@@ -11657,6 +11696,7 @@ class _QuestionCardState extends State<QuestionCard> {
                     return splitQuestionInstruction(cleaned)?.body ??
                         stripRearrangeInstruction(cleaned);
                   }(),
+                  compactFigure: q.type == 'mcq',
                   style: TextStyle(
                     fontSize: 16.5,
                     fontWeight: FontWeight.w600,
@@ -11742,6 +11782,7 @@ class _QuestionCardState extends State<QuestionCard> {
                             Flexible(
                               child: MathText(
                                 q.options[i],
+                                compactFigure: q.type == 'mcq',
                                 style: TextStyle(
                                   fontSize: 14.5,
                                   color: kInk,
@@ -11801,6 +11842,7 @@ class _QuestionCardState extends State<QuestionCard> {
                     ),
                     child: MathText(
                         '${tr('ব্যাখ্যা', 'Explanation')}: ${q.explanation}',
+                        compactFigure: q.type == 'mcq',
                         style: TextStyle(color: kInk, height: 1.6)),
                   ),
                 ],
@@ -13338,6 +13380,7 @@ class _SortScreenState extends State<SortScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Sort set');
     return Scaffold(
       // Keyboard ওঠা-নামায় body resize হবে না, তাই তালিকা
       // বারবার তৈরি হয়ে keyboard আটকে আটকে উঠবে না।
@@ -14106,6 +14149,7 @@ class _SetViewScreenState extends State<SetViewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Saved set');
     return AnimatedBuilder(
       animation: Store.instance,
       builder: (BuildContext context, Widget? child) {
@@ -14786,6 +14830,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                                 Flexible(
                                                   child: MathText(
                                                     q.options[j],
+                                                    compactFigure:
+                                                        q.type == 'mcq',
                                                     style: TextStyle(
                                                       fontSize: 13,
                                                       color: kInk,
@@ -15037,6 +15083,7 @@ class _AnswerToggleState extends State<AnswerToggle> {
                     '${tr('উত্তর', 'Answer')}: ${_answer.isEmpty ? tr('এই প্রশ্নের উত্তর এখনো যোগ হয়নি।', 'Answer not added yet.') : displayOptionAnswer(widget.question == null ? _answer : rearrangeOrderOnly(widget.question!.chapter, widget.question!.stem, _answer), widget.question?.subject)}'
                     '${widget.explanation.isEmpty ? '' : '\n${tr('ব্যাখ্যা', 'Explanation')}: ${widget.explanation}'}',
                     answerSteps: true,
+                    compactFigure: widget.question?.type == 'mcq',
                     style: TextStyle(color: kInk, height: 1.45)),
               ),
             ),
@@ -15958,6 +16005,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Paper preview');
     final List<List<List<PaperBlock>>> pages = _pages;
     return Scaffold(
       appBar: AppBar(
@@ -16247,6 +16295,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Answer key');
     final String title = widget.title;
     final List<Question> questions = widget.questions;
     final List<Question> withAnswers =
@@ -16308,6 +16357,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                                 ? '${tr('উত্তর', 'Answer')}: ${tr('উত্তর নেই', 'No answer')}'
                                 : '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                             answerSteps: true,
+                            compactFigure: q.type == 'mcq',
                             style: TextStyle(
                                 color: kInk,
                                 fontWeight: FontWeight.w700,
@@ -17601,6 +17651,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Search');
     return ValueListenableBuilder<int>(
       valueListenable: Store.instance.dataVersion,
       builder: (BuildContext context, int _, Widget? child) {
@@ -19056,16 +19107,41 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       // timeoutসহ); download করা অধ্যায়ের প্রশ্ন cache-এ আছে।
       // Pool cache-এ merge হয় না — merge-এর পুরো-তালিকা
       // rebuild + বিষয় encode-ই hang/crash করত।
-      final List<Question> fetched =
-          await AuthController.instance.fetchAutoPool(
-        classNo: classNo,
-        division: division,
-        subject: subject,
-        chapter: chapter,
-        sources: expandSourcesForServer(sources),
-        counts: counts,
-        subChapter: subChapter,
-      );
+      // en cache-first: অধ্যায়/বিষয় download করা থাকলে আর
+      // cache-এ প্রতি type-এ যথেষ্ট প্রশ্ন থাকলে server-এর
+      // অপেক্ষা নয় — সঙ্গে সঙ্গে cache থেকে বানাও। Partial
+      // cache-এ নয় (bias/ঘাটতি হতো), তখন আগের server পথই।
+      final bool fullyDownloaded = chapter.isNotEmpty
+          ? Store.instance.isChapterDownloaded(classNo, subject, chapter)
+          : Store.instance.isSubjectDownloaded(classNo, subject);
+      bool cacheEnough = false;
+      if (fullyDownloaded) {
+        final Map<String, Set<String>> stemsByType =
+            <String, Set<String>>{};
+        for (final Question q
+            in Store.instance.questionsForSubject(classNo, subject)) {
+          if (!autoSourcesMatch(sources, q.source)) continue;
+          if (!chapterMatches(q.chapter, chapter)) continue;
+          if (!subChapterMatches(q.subChapter, subChapter)) continue;
+          stemsByType
+              .putIfAbsent(q.type, () => <String>{})
+              .add(q.stem.trim().toLowerCase());
+        }
+        cacheEnough = counts.entries.every((MapEntry<String, int> e) =>
+            e.value <= 0 || (stemsByType[e.key]?.length ?? 0) >= e.value);
+      }
+      final List<Question> fetched = cacheEnough
+          ? const <Question>[]
+          : await AuthController.instance.fetchAutoPool(
+              classNo: classNo,
+              division: division,
+              subject: subject,
+              chapter: chapter,
+              sources: expandSourcesForServer(sources),
+              counts: counts,
+              subChapter: subChapter,
+              cancelled: () => token != _genToken,
+            );
       if (!mounted || token != _genToken) return;
       await Future<void>.delayed(Duration.zero);
       final Map<String, bool> divisionOk = <String, bool>{};
@@ -19314,6 +19390,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Make Auto Question');
     final String subsKey =
         '$_classNo|$_division|$_englishVersion|${Store.instance.questions.length}';
     if (_subsKey != subsKey) {
@@ -20396,6 +20473,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Self Test setup');
     final String subsKey =
         '$_classNo|$_division|$_englishVersion|${Store.instance.dataVersion.value}';
     if (_subsKey != subsKey) {
@@ -21236,6 +21314,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Self Test');
     final (int right, int wrong, int known) = _score;
     return Scaffold(
       appBar: AppBar(
@@ -21413,6 +21492,8 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                                 Flexible(
                                                   child: MathText(
                                                     q.options[j],
+                                                    compactFigure:
+                                                        q.type == 'mcq',
                                                     style: TextStyle(
                                                         fontSize: 13.5,
                                                         color: kInk),
@@ -21465,6 +21546,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                     MathText(
                                         '${tr('সঠিক উত্তর', 'Correct answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                                         answerSteps: true,
+                                        compactFigure: q.type == 'mcq',
                                         style: TextStyle(
                                             color: kInk,
                                             fontWeight: FontWeight.w700,
@@ -21518,6 +21600,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                   child: MathText(
                                       '${tr('উত্তর', 'Answer')}: ${displayOptionAnswer(rearrangeOrderOnly(q.chapter, q.stem, q.answer), q.subject)}',
                                       answerSteps: true,
+                                      compactFigure: q.type == 'mcq',
                                       style: TextStyle(
                                           color: kInk,
                                           fontWeight: FontWeight.w700,
@@ -22174,6 +22257,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Notifications');
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -22595,6 +22679,7 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Live Exam home');
     Widget bigCard(IconData icon, String title, String sub, Color color,
         VoidCallback onTap) {
       return Card(
@@ -23419,6 +23504,7 @@ class _LiveExamTakeScreenState extends State<LiveExamTakeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Live Exam take');
     final Map<String, dynamic>? exam = _exam;
     if (exam != null && exam['status'] == 'running') {
       return LiveExamScreen(data: exam);
@@ -24102,6 +24188,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                                 const SizedBox(height: 8),
                                 MathText(
                                     _stemOverride[i] ?? q['stem'].toString(),
+                                    compactFigure: type == 'mcq',
                                     style: TextStyle(
                                         fontSize: 16,
                                         height: 1.55,
@@ -24169,6 +24256,8 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                                                       Expanded(
                                                         child: MathText(
                                                             options[j],
+                                                            compactFigure:
+                                                                type == 'mcq',
                                                             style: TextStyle(
                                                                 fontSize: 15.5,
                                                                 height: 1.45,
@@ -24683,6 +24772,7 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
               ]),
               const SizedBox(height: 6),
               MathText(q['stem'].toString(),
+                  compactFigure: type == 'mcq',
                   style: TextStyle(fontSize: 16, height: 1.55, color: kInk)),
               const SizedBox(height: 10),
               if (type == 'mcq') ...<Widget>[
@@ -24697,6 +24787,7 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                         const SizedBox(width: 10),
                         Flexible(
                           child: MathText(options[j],
+                              compactFigure: type == 'mcq',
                               style: TextStyle(
                                   fontSize: 15.5, height: 1.45, color: kInk)),
                         ),
@@ -24753,6 +24844,7 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                 else
                   MathText(correctAnswer,
                       answerSteps: true,
+                      compactFigure: type == 'mcq',
                       style:
                           TextStyle(fontSize: 15.5, height: 1.6, color: kInk)),
                 const SizedBox(height: 10),
@@ -24883,6 +24975,7 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Live Exam results');
     final Map<String, dynamic>? data = _data;
     return Scaffold(
       appBar: AppBar(
@@ -26433,6 +26526,7 @@ class _PassagePackScreenState extends State<PassagePackScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SpeedMeter.instance.mark('Passage pack');
     // ভেতরের Seen/Unseen-ও একই row box, এক মাপ, দ্বিগুণ
     // উচ্চতা (akter, 2026-12-26) — পাশাপাশি ছোট box নয়।
     Widget box(String label, int count, bool selected, VoidCallback onTap) {
@@ -28348,6 +28442,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
                       // Chart/Cloze টেবিল এখানেও আসল টেবিলে
                       // (আগে plain Text-এ একটানা লেখা হতো)।
                       MathText(displayStem,
+                          compactFigure: options.isNotEmpty,
                           style: TextStyle(
                               color: kInk,
                               fontSize: 16,

@@ -5264,6 +5264,7 @@ class AuthController extends ChangeNotifier {
     required Set<String> sources,
     required Map<String, int> counts,
     String subChapter = '',
+    bool Function()? cancelled,
   }) async {
     final Set<String> pageSources =
         sources.contains('') ? _defaultPageSources(classNo, subject) : sources;
@@ -5316,6 +5317,9 @@ class AuthController extends ChangeNotifier {
             search: '',
             page: pg,
             subChapter: subChapter,
+            // en: page 2+ থেকে total লাগে না — exact-count
+            // query বাদ, pool দ্রুত।
+            needTotal: pg == 1,
           ).timeout(const Duration(seconds: 25));
         } catch (_) {
           return null;
@@ -5337,11 +5341,15 @@ class AuthController extends ChangeNotifier {
         final List<int> todo =
             pages.where((int pg) => fetchedPages.add(pg)).toList();
         if (todo.isEmpty) return;
+        if (cancelled?.call() ?? false) return;
         try {
+          final Duration left = deadline.difference(DateTime.now());
           final List<QuestionPageResult?> results =
               await Future.wait<QuestionPageResult?>(
             todo.map(page),
-          ).timeout(const Duration(seconds: 25));
+          ).timeout(left < const Duration(seconds: 25)
+              ? (left.isNegative ? const Duration(seconds: 1) : left)
+              : const Duration(seconds: 25));
           for (final QuestionPageResult? r in results) {
             if (r != null) addAll(r.questions);
           }
@@ -5379,11 +5387,12 @@ class AuthController extends ChangeNotifier {
       for (int i = 0;
           i < remaining.length &&
               seenStems.length < target &&
-              batches < 20 &&
+              batches < 10 &&
               DateTime.now().isBefore(deadline);
-          i += 4, batches++) {
+          i += 8, batches++) {
+        // en: batch 8 — sequential round অর্ধেক, cap একই 80 page।
         await fetchBatch(remaining.sublist(
-            i, i + 4 > remaining.length ? remaining.length : i + 4));
+            i, i + 8 > remaining.length ? remaining.length : i + 8));
       }
       return out;
     }

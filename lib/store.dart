@@ -775,7 +775,7 @@ class Store extends ChangeNotifier {
   /// লিখতে গিয়ে ব্যর্থ/ধীর হয়।
   static const String _cleanupVersionKey =
       'examelia_huge_prefs_cleanup_version';
-  static const String _cleanupVersion = '2';
+  static const String _cleanupVersion = '3';
   Future<void>? _cleanupJob;
   bool _cleanupAttempted = false;
 
@@ -861,10 +861,46 @@ class Store extends ChangeNotifier {
           regenerable = hash.isNotEmpty &&
               await packFilePresent('ch_$hash.json', expectedHash: hash);
         }
+        if (!regenerable && key == _savedSetQuestionsKey) {
+          regenerable = await packFilePresent(_savedSetQuestionsFile);
+        }
+        if (!regenerable) {
+          // en: file যাচাই না হলে বড় prefs copy চিরকাল থেকে
+          // prefs read PlatformException দিত (em mobile
+          // report)। এখন prefs copy-টাই file-এ migrate করে
+          // readback যাচাই হলেই prefs থেকে সরবে — data
+          // হারাবে না, prefs হালকা হবে।
+          String? fileName;
+          if (key == _remoteCacheKey) {
+            fileName = 'remote_cache_v1.json';
+          } else if (key == _savedSetQuestionsKey) {
+            fileName = _savedSetQuestionsFile;
+          } else if (key.startsWith('examelia_pack_cache_v2_')) {
+            fileName = _subjectPackFileName(
+                key.substring('examelia_pack_cache_v2_'.length));
+          } else if (key.startsWith('examelia_chapter_pack_v1_')) {
+            fileName =
+                'ch_${key.substring('examelia_chapter_pack_v1_'.length)}.json';
+          }
+          final Object? rawObj = fileName == null ? null : prefs.get(key);
+          if (fileName != null && rawObj is String && rawObj.isNotEmpty) {
+            final (bool wrote, String _) =
+                await _writePack(fileName, rawObj);
+            if (wrote) {
+              final String? back = await readPackFile(fileName);
+              if (back != null &&
+                  back.isNotEmpty &&
+                  await _packRawDecodes(back)) {
+                regenerable = true;
+              }
+            }
+          }
+        }
         if (!regenerable) {
           // যাচাই হয়নি এমন বড় cache থাকলে version flag
           // বসবে না — পরের startup-এ আবার যাচাই হবে।
           if (key == _remoteCacheKey ||
+              key == _savedSetQuestionsKey ||
               key.startsWith('examelia_pack_cache_v2_') ||
               key.startsWith('examelia_chapter_pack')) {
             unverifiedRemain = true;
@@ -2564,12 +2600,21 @@ class Store extends ChangeNotifier {
           'tombstones': <String>[],
         },
       );
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
       if (packFilesSupported) {
         final (bool ok, String _) =
             await _writePack(_savedSetQuestionsFile, encoded);
-        if (ok) return;
+        if (ok) {
+          // en: পুরনো বড় prefs copy সরাও — নাহলে prefs
+          // বিশাল থেকে read PlatformException দিত।
+          await prefs.remove(_savedSetQuestionsKey);
+          return;
+        }
+        // en: mobile-এ file fail হলে বিশাল string prefs-এ
+        // নয় (সেটাই prefs নষ্ট করত); পরের বদলে আবার চেষ্টা।
+        cacheSaveFailed.value = true;
+        return;
       }
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setString(_savedSetQuestionsKey, encoded);
     } catch (_) {
       // Cache লেখা ব্যর্থ হলে সেট নিজে অক্ষত (prefs-এ আছে);
@@ -4064,8 +4109,9 @@ class Store extends ChangeNotifier {
   /// user edit/delete করতে পারবে না (আগে menu দেখাত, কিন্তু
   /// remote প্রশ্ন মুছত না — মিথ্যা প্রতিশ্রুতি ছিল)।
   bool isLocalQuestion(String id) =>
+      // en: পুরো remote তালিকা scan নয়, position map-ই প্রমাণ।
       _localQuestions.any((Question e) => e.id == id) &&
-      !_remoteQuestions.any((Question e) => e.id == id);
+      !_remotePos.containsKey(id);
 
   Future<void> deleteQuestion(String id) => deleteQuestionsBatch(<String>[id]);
 
