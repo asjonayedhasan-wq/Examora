@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_screens.dart';
+import 'guest.dart';
+import 'secure_screen.dart';
 import 'i18n.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
@@ -719,14 +721,23 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
             );
           },
           home: AnimatedBuilder(
-            animation: AuthController.instance,
+            animation: Listenable.merge(<Listenable>[
+              AuthController.instance,
+              guestMode,
+            ]),
             builder: (BuildContext context, Widget? child) {
               final AuthController auth = AuthController.instance;
-              final bool showShell = auth.phase == AuthPhase.signedIn ||
+              // fi guest: signedOut-এ guest বাছলে Shell খোলে;
+              // login flow অপরিবর্তিত, guest বন্ধ হলেই login ফেরে।
+              final bool guestShell =
+                  guestMode.value && auth.phase == AuthPhase.signedOut;
+              final bool showShell = guestShell ||
+                  auth.phase == AuthPhase.signedIn ||
                   (auth.phase == AuthPhase.loading &&
                       auth.hasLocalLoginEvidence &&
                       !auth.setupPending);
               if (showShell) _shellMounted = true;
+              SecureScreenGuard.setGuestLock(guestShell);
               // Shell একবার mount হলে আর unmount হয় না (akter,
               // ২০২৬-১২-২১): background থেকে ফিরে session check-এ
               // phase সাময়িক বদলালেও tab/scroll/selection যেখানে

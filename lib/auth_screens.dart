@@ -10,6 +10,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
+import 'guest.dart';
 import 'i18n.dart';
 import 'legal_screens.dart';
 import 'screens.dart' show exameliaTab, kSavedTab;
@@ -1449,6 +1450,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 _googleButton(),
+                _textLink(
+                    tr('লগইন ছাড়া দেখো (Guest)', 'Browse without login (Guest)'),
+                    _busy ? null : () => guestMode.value = true),
                 if (!_isSignup)
                   _textLink(
                       tr('Password ভুলে গেছো?', 'Forgot password?'),

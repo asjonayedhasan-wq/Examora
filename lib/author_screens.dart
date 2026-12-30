@@ -4927,6 +4927,11 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                                           'Premium: unlimited whole-subject formula downloads'
                                         ),
                                         (
+                                          'screenshot',
+                                          'Screenshot নেওয়ার access',
+                                          'Screenshot access'
+                                        ),
+                                        (
                                           'grammar',
                                           'Premium: Grammar Note সব অধ্যায় download সীমা ছাড়া',
                                           'Premium: unlimited all-chapter Grammar Note downloads'

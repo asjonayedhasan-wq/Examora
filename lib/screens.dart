@@ -32,11 +32,13 @@ import 'cover_data.dart';
 import 'data.dart';
 import 'download_engine.dart';
 import 'english_sample.dart';
+import 'guest.dart';
 import 'i18n.dart';
 import 'math_text.dart';
 import 'pack_file_stub.dart' if (dart.library.io) 'pack_file_io.dart';
 import 'paper_pdf.dart';
 import 'periodic_table.dart';
+import 'secure_screen.dart';
 import 'speed_meter.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -1391,6 +1393,13 @@ Future<void> downloadPaper(
   PaperFormat? formatOverride,
   bool boardPaper = false,
 }) async {
+  // fi guest: PDF/উত্তরমালা download নয়, OMR চলবে।
+  if (isGuest && !omr) {
+    await showGuestLoginPrompt(context,
+        reasonBn: 'PDF আর উত্তরমালা download লগইন/signup করলেই পাবে।',
+        reasonEn: 'PDF and answer-key downloads need login/sign up.');
+    return;
+  }
   // আগের download কোনো কারণে ঝুলে গেলে এই guard চিরকাল
   // true থেকে সব PDF tap চুপচাপ গিলে ফেলত (akter,
   // ২০২৬-১২-২৬)। ৯০ সেকেন্ডের বেশি পুরনো হলে guard ছেড়ে
@@ -4814,7 +4823,12 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
     SpeedMeter.instance.mark('Board paper');
     final String title =
         '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')} ${numStr(int.tryParse(canonicalYear(widget.year)) ?? 0)}';
-    final List<Question>? qs = _questions;
+    // fi guest: Board sample — প্রথম ১০টা প্রশ্ন।
+    final List<Question>? qs = _questions == null
+        ? null
+        : (isGuest && _questions!.length > 10
+            ? _questions!.sublist(0, 10)
+            : _questions);
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -14485,11 +14499,16 @@ class _SortScreenState extends State<SortScreen> {
                         IconButton(
                           tooltip: tr('উত্তরমালা', 'Answer key'),
                           icon: const Icon(Icons.fact_check_outlined),
-                          onPressed: () => downloadPaper(context,
-                              title: '$_title · ${tr('সেট', 'Set')} $label',
-                              questions: qs,
-                              answerKeyOnly: true,
-                              setLabel: '${tr('সেট', 'Set')} $label'),
+                          // fh: সরাসরি download নয়, আগে preview।
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => AnswerKeyScreen(
+                                title:
+                                    '$_title · ${tr('সেট', 'Set')} $label',
+                                questions: qs,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -15910,6 +15929,10 @@ class PracticeScreen extends StatefulWidget {
 }
 
 class _PracticeScreenState extends State<PracticeScreen> {
+  // fi guest: প্রতি অধ্যায়ে প্রথম ২৫টা, উত্তরসহ।
+  late final List<Question> _qs = isGuest && widget.questions.length > 25
+      ? widget.questions.sublist(0, 25)
+      : widget.questions;
   final Map<String, int> _answers = <String, int>{};
   final Set<String> _done = <String>{};
   // eh: restart epoch — AnswerToggle-এর খোলা উত্তরও বন্ধ
@@ -15917,10 +15940,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
   int _epoch = 0;
   // সঠিক উত্তরের index একবার হিসাব (প্রতি answer/build-এ নয়)।
   late final Map<String, int?> _correct = <String, int?>{
-    for (final Question q in widget.questions) q.id: correctOptionIndex(q),
+    for (final Question q in _qs) q.id: correctOptionIndex(q),
   };
   // উদ্দীপক group display (akter, ২০২৬-১২-২৫)।
-  late final List<Object> _displayItems = groupStimulusItems(widget.questions);
+  late final List<Object> _displayItems = groupStimulusItems(_qs);
   late final Map<String, String> _stemOverride = <String, String>{
     for (final Object item in _displayItems)
       if (item is StimulusMcqGroup)
@@ -15934,7 +15957,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) preloadAnswersBackground(context, widget.questions);
+      if (mounted) preloadAnswersBackground(context, _qs);
     });
   }
 
@@ -15966,7 +15989,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   String get _feedbackSummary {
     int right = 0;
     int wrong = 0;
-    for (final Question q in widget.questions) {
+    for (final Question q in _qs) {
       final int? c = _correct[q.id];
       if (c == null || !_answers.containsKey(q.id)) continue;
       if (_answers[q.id] == c) {
@@ -15982,13 +16005,13 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   // ef: passage/heading answerable নয় — denominator-এর
   // বাইরে (আগে সব প্রশ্ন গোনায় ১০০% হতো না)।
-  int get _answerableCount => widget.questions
+  int get _answerableCount => _qs
       .where((Question q) => q.type != 'passage' && q.type != 'heading')
       .length;
 
   int get _answeredCount {
     int n = 0;
-    for (final Question q in widget.questions) {
+    for (final Question q in _qs) {
       if (q.type == 'passage' || q.type == 'heading') continue;
       if (_answers.containsKey(q.id) || _done.contains(q.id)) n++;
     }
@@ -16044,7 +16067,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
             ),
           ),
           Expanded(
-            child: widget.questions.isEmpty
+            child: _qs.isEmpty
                 ? Center(
                     child: Text(
                       tr('প্র্যাকটিস করার মতো প্রশ্ন নেই',
@@ -16545,6 +16568,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
 
   @override
   void dispose() {
+    SecureScreenGuard.release();
     _spacingSaveTimer?.cancel();
     _fmtSaveTimer?.cancel();
     for (final Timer t in _numericTimers.values) {
@@ -16568,6 +16592,9 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   @override
   void initState() {
     super.initState();
+    // fh: তৈরি প্রশ্নের preview/PDF — ordinary user screenshot
+    // নিতে পারবে না, author পারবে।
+    SecureScreenGuard.acquire();
     if (_englishOneColumn) _fmt.columns = 1;
     _header.addAll(paperHeaderDefaults(widget.questions));
     _loadHeader();
@@ -17477,9 +17504,18 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
+                    // fh: সরাসরি download নয় — আগে উত্তরপত্র
+                    // preview, সেখানকার Download বোতামে download।
                     onPressed: widget.questions.isEmpty
                         ? null
-                        : () => _download(answerKeyOnly: true),
+                        : () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => AnswerKeyScreen(
+                                  title: widget.title,
+                                  questions: widget.questions,
+                                ),
+                              ),
+                            ),
                     icon: Icon(Icons.fact_check_outlined),
                     label: Text(tr('উত্তরমালা PDF', 'Answer key PDF')),
                   ),
@@ -17657,6 +17693,7 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
   @override
   void initState() {
     super.initState();
+    SecureScreenGuard.acquire(); // fh: উত্তরসহ প্রশ্ন/উত্তরমালা
     PaperFormat.load().then((PaperFormat f) {
       if (mounted && f.boardTag != _paperBoardTag) {
         setState(() => _paperBoardTag = f.boardTag);
@@ -17666,6 +17703,12 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
     fillCqAnswersFromPack(widget.questions).then((int n) {
       if (mounted && n > 0) setState(() {});
     });
+  }
+
+  @override
+  void dispose() {
+    SecureScreenGuard.release();
+    super.dispose();
   }
 
   @override
@@ -17692,6 +17735,21 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
                     title: title, questions: questions, answerKeyOnly: true),
           ),
         ],
+      ),
+      // fh: preview দেখে তারপর Download — বড় বোতাম নিচে।
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: ElevatedButton.icon(
+            onPressed: withAnswers.isEmpty
+                ? null
+                : () => downloadPaper(context,
+                    title: title, questions: questions, answerKeyOnly: true),
+            icon: const Icon(Icons.download_outlined),
+            label: Text(tr('উত্তরমালা PDF Download',
+                'Download answer key PDF')),
+          ),
+        ),
       ),
       body: withAnswers.isEmpty
           ? Center(
@@ -20759,6 +20817,15 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   Future<void> _saveSet() async {
     if (_savingSet) return;
+    // fi guest: set save সর্বোচ্চ ৫টা।
+    if (isGuest && Store.instance.sets.length >= 5) {
+      await showGuestLoginPrompt(context,
+          reasonBn:
+              'Guest হিসেবে ৫টা set save করা যাবে। আরও save করতে লগইন/signup করো।',
+          reasonEn:
+              'As a guest you can save 5 sets. Log in/sign up to save more.');
+      return;
+    }
     final String name = _name.text.trim();
     if (name.isEmpty) {
       _warnName();
@@ -21815,6 +21882,15 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 
   Future<void> _start() async {
     if (_starting) return;
+    // fi guest: প্রতি class-এ fixed এক subject-এই Self Test।
+    if (isGuest && !guestSelfTestAllowed(_classNo, _subject)) {
+      await showGuestLoginPrompt(context,
+          reasonBn:
+              'Guest হিসেবে এই class-এ শুধু ${guestSelfTestSubjectKey(_classNo)}-এ Self Test দেওয়া যাবে। বাকি subject লগইন/signup-এর পর।',
+          reasonEn:
+              'As a guest, Self Test in this class is only for ${guestSelfTestSubjectKey(_classNo)}. Other subjects need login/sign up.');
+      return;
+    }
     // ef: filter snapshot — load চলাকালে chip বদলালেও এই
     // পরীক্ষায় মিশবে না; chip/dropdown-ও চলাকালে disable।
     final int snapClassNo = _classNo;
@@ -24180,6 +24256,17 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
   @override
   void initState() {
     super.initState();
+    // fi guest: Live Exam লগইন ছাড়া নয়।
+    if (isGuest) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await showGuestLoginPrompt(context,
+            reasonBn: 'Live Exam-এ ঢুকতে লগইন/signup লাগবে।',
+            reasonEn: 'Live Exam needs login/sign up.');
+        if (mounted && isGuest) Navigator.of(context).maybePop();
+      });
+      return;
+    }
     _load();
   }
 
@@ -25115,6 +25202,7 @@ class _LiveExamTakeScreenState extends State<LiveExamTakeScreen> {
   @override
   void initState() {
     super.initState();
+    SecureScreenGuard.acquire(); // fh: Live code screen
     _code.text = widget.code;
     if (widget.code.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _start());
@@ -25123,6 +25211,7 @@ class _LiveExamTakeScreenState extends State<LiveExamTakeScreen> {
 
   @override
   void dispose() {
+    SecureScreenGuard.release();
     _code.dispose();
     super.dispose();
   }
@@ -25507,10 +25596,17 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   @override
   void initState() {
     super.initState();
+    // fh: Live Exam-এর প্রশ্ন — ordinary user screenshot/
+    // screen-record করতে পারবে না, author পারবে।
+    SecureScreenGuard.acquire();
     WidgetsBinding.instance.addObserver(this);
     _restore();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_warmLiveMath());
+    });
+    // fh: code দিয়ে ঢুকলেই rules popup একবার (akter)।
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_showLiveRules());
     });
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted || _result != null) return;
@@ -25522,6 +25618,109 @@ class _LiveExamScreenState extends State<LiveExamScreen>
         _submit(auto: true);
       }
     });
+  }
+
+
+  // fh: Live Exam rules popup — আসল নিয়মগুলোই, সুন্দর করে।
+  Future<void> _showLiveRules() async {
+    final List<(IconData, String, String)> rules =
+        <(IconData, String, String)>[
+      (
+        Icons.arrow_back,
+        tr('Back button কাজ করবে না', 'Back button will not work'),
+        tr('পরীক্ষা শেষ না করে বেরোনো যাবে না।',
+            'You cannot leave before finishing.')
+      ),
+      (
+        Icons.timer_outlined,
+        tr('সময় চলতেই থাকবে', 'Time keeps running'),
+        tr('App বন্ধ করলেও ঘড়ি থামবে না, সময় শেষ হলে নিজে submit হবে।',
+            'The clock does not stop even if you close the app; it submits itself when time ends.')
+      ),
+      (
+        Icons.no_photography_outlined,
+        tr('Screenshot নেওয়া যাবে না', 'No screenshots'),
+        tr('প্রশ্নের screenshot বা screen-record করা যাবে না।',
+            'Screenshots and screen recording of the questions are blocked.')
+      ),
+      (
+        Icons.lock_outline,
+        tr('MCQ একবার বাছলেই lock', 'MCQ locks once chosen'),
+        tr('বাছা উত্তর পরে বদলানো যাবে না, ভেবেচিন্তে বাছো।',
+            'A chosen answer cannot be changed, so choose carefully.')
+      ),
+      (
+        Icons.send_outlined,
+        tr('আগে Submit নয়', 'No early submit'),
+        tr('মোট সময়ের ২০% পার না হলে Submit করা যাবে না।',
+            'You cannot submit before 20% of the total time has passed.')
+      ),
+    ];
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: <Widget>[
+            Icon(Icons.rule_outlined, color: kPrimary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(tr('পরীক্ষার নিয়ম', 'Exam rules'),
+                  style: const TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final (IconData icon, String head, String body) in rules)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: kSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(icon, size: 20, color: kPrimary),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(head,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: kInk)),
+                            const SizedBox(height: 2),
+                            Text(body,
+                                style: TextStyle(
+                                    color: kMuted, height: 1.35)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(),
+            icon: const Icon(Icons.play_arrow),
+            label: Text(tr('বুঝেছি, শুরু করো', 'Understood, start')),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _restore() async {
@@ -25587,6 +25786,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
 
   @override
   void dispose() {
+    SecureScreenGuard.release();
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     if (_persistTimer?.isActive ?? false) {
@@ -31910,6 +32110,8 @@ class FormulaNotePdfButton extends StatefulWidget {
     required this.chapters,
     this.shortcutMode = false,
     this.chapterOnly = false,
+    this.chapterIndex = 0,
+    this.totalChapters = 0,
   });
   final int classNo;
   final String subject;
@@ -31920,6 +32122,8 @@ class FormulaNotePdfButton extends StatefulWidget {
   /// false = পুরো বিষয়: পরিচালনা সরাসরি, অন্যরা অনুমতি
   /// চাইলে পরিচালনার notification-এ request যাবে।
   final bool chapterOnly;
+  final int chapterIndex;
+  final int totalChapters;
   @override
   State<FormulaNotePdfButton> createState() => _FormulaNotePdfButtonState();
 }
@@ -31931,6 +32135,18 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
 
   Future<void> _download() async {
     if (_busy) return;
+    // fi guest: সূত্র download প্রথম ৩০% অধ্যায়েই।
+    if (isGuest &&
+        widget.chapterOnly &&
+        widget.totalChapters > 0 &&
+        widget.chapterIndex >= guestFixedCount(widget.totalChapters, 0.3)) {
+      await showGuestLoginPrompt(context,
+          reasonBn:
+              'Guest হিসেবে প্রথম ৩০% অধ্যায়ের সূত্র download করা যাবে। বাকিগুলো লগইন/signup-এর পর।',
+          reasonEn:
+              'As a guest you can download the first 30% of chapters. The rest need login/sign up.');
+      return;
+    }
     // পুরো বিষয়: পরিচালনা unlimited; সাধারণ user সর্বোচ্চ
     // ২টা subject, তারপর পরিচালনার অনুমতি (akter,
     // ২০২৬-১২-২৮)। অধ্যায় download-এ কোনো limit নেই।
@@ -32112,7 +32328,20 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
     final Color deep = Color.lerp(color, Colors.black, 0.25)!;
     return InkWell(
       borderRadius: BorderRadius.circular(18),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+      onTap: () {
+        // fi guest: সাধারণ ৬০% / group ৫০% অধ্যায় দেখা যাবে।
+        final int totalCh = _chapters?.length ?? 0;
+        final int viewN = guestFixedCount(
+            totalCh, isGroupSubject(subject) ? 0.5 : 0.6);
+        if (isGuest && index >= viewN) {
+          showGuestLoginPrompt(context,
+              reasonBn:
+                  'Guest হিসেবে প্রথম ${numStr(viewN)}টা অধ্যায়ের সূত্র দেখা যাবে। বাকিগুলো লগইন/signup-এর পর।',
+              reasonEn:
+                  'As a guest you can view the first $viewN chapters. The rest need login/sign up.');
+          return;
+        }
+        Navigator.of(context).push(MaterialPageRoute<void>(
           settings: RouteSettings(
               name: 'formula-chapter',
               arguments: <String, dynamic>{
@@ -32127,9 +32356,11 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
                 subject: subject,
                 chapter: ch.name,
                 chapterIndex: index,
+                totalChapters: _chapters?.length ?? 0,
                 formulas: ch.formulas,
                 shortcutMode: shortcutMode,
-              ))),
+              )));
+      },
       child: Container(
         constraints: const BoxConstraints(minHeight: 84),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
@@ -32393,7 +32624,13 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
                               FormulaNotePdfButton(
                                 classNo: classNo,
                                 subject: subject,
-                                chapters: chapters,
+                                // fi guest: download প্রথম ৩০% অধ্যায়।
+                                chapters: isGuest
+                                    ? chapters.sublist(
+                                        0,
+                                        guestFixedCount(
+                                            chapters.length, 0.3))
+                                    : chapters,
                                 shortcutMode: shortcutMode,
                               ),
                               const SizedBox(height: 14),
@@ -32579,11 +32816,13 @@ class FormulaChapterScreen extends StatefulWidget {
     required this.chapterIndex,
     required this.formulas,
     this.shortcutMode = false,
+    this.totalChapters = 0,
   });
   final int classNo;
   final String subject;
   final String chapter;
   final int chapterIndex;
+  final int totalChapters;
   final List<Map<dynamic, dynamic>> formulas;
   final bool shortcutMode;
   @override
@@ -32708,6 +32947,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
 
   @override
   void dispose() {
+    SecureScreenGuard.release();
     _formulaPackVersion.removeListener(_onPackChanged);
     _topicScroll.dispose();
     super.dispose();
@@ -32739,6 +32979,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   @override
   void initState() {
     SpeedMeter.instance.mark('Formula chapter');
+    SecureScreenGuard.acquire(); // fh: সূত্র preview/download
     super.initState();
     _formulaPackVersion.addListener(_onPackChanged);
     // Role দেরিতে load হলে Edit/Delete/Recycle Bin তিনটাই
@@ -32991,6 +33232,16 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
 
   Future<void> _downloadChapter() async {
     if (_downloading || _downloaded) return;
+    if (isGuest &&
+        widget.totalChapters > 0 &&
+        widget.chapterIndex >= guestFixedCount(widget.totalChapters, 0.3)) {
+      await showGuestLoginPrompt(context,
+          reasonBn:
+              'Guest হিসেবে প্রথম ৩০% অধ্যায় download করা যাবে। বাকিগুলো লগইন/signup-এর পর।',
+          reasonEn:
+              'As a guest you can download the first 30% of chapters. The rest need login/sign up.');
+      return;
+    }
     setState(() => _downloading = true);
     try {
       final String? json = await showFilePackDownloading<String?>(
@@ -33381,6 +33632,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                         ],
                         shortcutMode: widget.shortcutMode,
                         chapterOnly: true,
+                        chapterIndex: widget.chapterIndex,
+                        totalChapters: widget.totalChapters,
                       ),
                       const SizedBox(height: 10),
                       Align(

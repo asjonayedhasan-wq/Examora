@@ -656,6 +656,8 @@ class AuthController extends ChangeNotifier {
   AuthPhase phase = AuthPhase.loading;
   UserProfile? profile;
   bool isAuthor = false;
+  /// fi: Author Settings থেকে দেওয়া screenshot access।
+  bool screenshotAllowed = false;
   String _authorUid = '';
   Future<void>? _roleRefreshJob;
   DateTime? _lastRoleAttemptAt;
@@ -1687,6 +1689,16 @@ class AuthController extends ChangeNotifier {
       notifyListeners();
       await _saveCachedRole(uid, isAuthor);
     }
+    // fi: screenshot access (best-effort; SQL না চালালে false)।
+    try {
+      final dynamic st = await _db
+          .rpc<dynamic>('examelia_premium_status')
+          .timeout(const Duration(seconds: 10));
+      if (user?.id == uid && st is Map) {
+        screenshotAllowed = st['premium_screenshot'] == true;
+        notifyListeners();
+      }
+    } catch (_) {}
     try {
       final Map<String, dynamic>? row = await _db
           .from('profiles')
@@ -9950,12 +9962,13 @@ class AuthController extends ChangeNotifier {
     // সবাই false + premium_ready false, UI তখন SQL-এর কথা বলবে।
     final Set<String> premiumFormulaIds = <String>{};
     final Set<String> premiumGrammarIds = <String>{};
+    final Set<String> premiumScreenshotIds = <String>{};
     bool premiumReady = true;
     try {
       for (int from = 0;; from += 500) {
         final List<dynamic> page = await _db
             .from('examelia_premium_users')
-            .select('user_id,is_premium,premium_formula,premium_grammar')
+            .select('user_id,is_premium,premium_formula,premium_grammar,premium_screenshot')
             .order('user_id')
             .range(from, from + 499)
             .timeout(const Duration(seconds: 20));
@@ -9968,6 +9981,9 @@ class AuthController extends ChangeNotifier {
           }
           if (m['is_premium'] == true || m['premium_grammar'] == true) {
             premiumGrammarIds.add(m['user_id'].toString());
+          }
+          if (m['premium_screenshot'] == true) {
+            premiumScreenshotIds.add(m['user_id'].toString());
           }
         }
         if (page.length < 500) break;
@@ -9982,6 +9998,8 @@ class AuthController extends ChangeNotifier {
           premiumFormulaIds.contains(m['id'].toString());
       m['premium_grammar'] =
           premiumGrammarIds.contains(m['id'].toString());
+      m['premium_screenshot'] =
+          premiumScreenshotIds.contains(m['id'].toString());
       m['is_premium'] =
           m['premium_formula'] == true || m['premium_grammar'] == true;
       m['premium_ready'] = premiumReady;
