@@ -616,6 +616,8 @@ class Store extends ChangeNotifier {
 
   Future<void> recordPackVersion(String unitId, String version) async {
     if (unitId.isEmpty || version.isEmpty) return;
+    // eg: mutate-এর আগে index load — নাহলে subset overwrite।
+    await _loadPackIndexFile();
     _packVersions[unitId] = version;
     await _writePackIndexFile();
   }
@@ -687,13 +689,19 @@ class Store extends ChangeNotifier {
       final Object? counts = decoded['chapterPackCounts'];
       if (counts is Map) {
         counts.forEach((dynamic k, dynamic v) {
-          if (v is num) _chapterPackCounts[k.toString()] = v.toInt();
+          // eg: load-এর আগেই memory-তে বসা নতুন count
+          // পুরনো file-এর মান দিয়ে overwrite নয়।
+          if (v is num) {
+            _chapterPackCounts.putIfAbsent(k.toString(), () => v.toInt());
+          }
         });
       }
       final Object? versions = decoded['packVersions'];
       if (versions is Map) {
         versions.forEach((dynamic k, dynamic v) {
-          _packVersions[k.toString()] = v.toString();
+          if (!_packVersions.containsKey(k.toString())) {
+            _packVersions[k.toString()] = v.toString();
+          }
         });
       }
       // ef: সফল load-এর পরেই flag।
@@ -748,6 +756,7 @@ class Store extends ChangeNotifier {
       int classNo, String subject, String chapter,
       {String version = ''}) async {
     if (chapter.isEmpty) return (false, 'DL-SAVE-MARKER-EmptyChapter');
+    await _loadPackIndexFile();
     final String key = chapterCacheKey(classNo, subject, chapter);
     final bool wasMarked = _downloadedChapters.contains(key);
     _downloadedChapters.add(key);
@@ -787,6 +796,9 @@ class Store extends ChangeNotifier {
   /// Download মুছলে অধ্যায়ের pack file-ও মুছে যাবে।
   Future<void> unmarkChapterDownloaded(
       int classNo, String subject, String chapter) async {
+    // eg: load-এর আগে remove করলে index load marker আবার
+    // যোগ করে দিত (resurrect) — আগে load, তারপর mutate।
+    await _loadPackIndexFile();
     final String key = chapterCacheKey(classNo, subject, chapter);
     final bool wasMarked = _downloadedChapters.remove(key);
     _chapterPackCounts.remove(key);
@@ -803,11 +815,11 @@ class Store extends ChangeNotifier {
       await _deleteChunkedPack(key);
     } catch (_) {}
     // Index file থেকেও marker সরুক — নাহলে restart-এ ফিরবে।
-    // পেছনে: unmark UI আটকাবে না (prefs-এও সরানো হয়েছে)।
-    unawaited(_writePackIndexFile());
+    // eg: await — পেছনে ছাড়লে এর মধ্যে আবার download/mark
+    // হলে পুরনো delete নতুন pack file/marker মুছে দিত (race)।
+    await _writePackIndexFile();
     if (packFilesSupported) {
-      // File মোছা পেছনে: UI/marker আটকাবে না।
-      unawaited(deletePackFile(_chapterPackFileName(key)));
+      await deletePackFile(_chapterPackFileName(key));
     }
     notifyListeners();
   }
@@ -1533,6 +1545,11 @@ class Store extends ChangeNotifier {
   // app বন্ধ/খুললেও সেভ থাকে (akter, ২০২৬-১২-২৬)।
   double readingFontSize = 19;
   String language = 'bn'; // নতুন user/first open: বাংলা default
+  // eg customize: নিজের class/group-এর বাইরে কিছু দেখাবে না।
+  bool customizeEnabled = false;
+  int customizeClass = 0;
+  String customizeDivision = '';
+  bool customizeCardDismissed = false;
   bool _settingsDirty = false;
   bool _settingsLoaded = false;
   Map<String, int> cachedHomeCounts = <String, int>{};
@@ -1556,7 +1573,7 @@ class Store extends ChangeNotifier {
   void _applySettingsJson(Map<String, dynamic> j) {
     themeName = (j['theme'] ?? themeName).toString();
     fontScale =
-        ((j['fontScale'] as num?)?.toDouble() ?? fontScale).clamp(0.90, 1.65);
+        ((j['fontScale'] as num?)?.toDouble() ?? fontScale).clamp(0.80, 1.65);
     readingFontSize =
         ((j['readingFontSize'] as num?)?.toDouble() ?? readingFontSize)
             .clamp(15, 28);
@@ -1565,6 +1582,10 @@ class Store extends ChangeNotifier {
     answerKeyBoardName = j['answerKeyBoardName'] != false;
     omrInPaper = j['omrInPaper'] == true;
     omrInSavedSet = j['omrInSavedSet'] == true;
+    customizeEnabled = j['customizeEnabled'] == true;
+    customizeClass = (j['customizeClass'] as num?)?.toInt() ?? 0;
+    customizeDivision = (j['customizeDivision'] ?? '').toString();
+    customizeCardDismissed = j['customizeCardDismissed'] == true;
   }
 
   Future<void> loadSettingsFast() async {
@@ -1582,16 +1603,21 @@ class Store extends ChangeNotifier {
       final String? secureRaw = secureBoth[0];
       if (secureRaw != null && secureRaw.isNotEmpty) {
         _applySettingsJson(jsonDecode(secureRaw) as Map<String, dynamic>);
-        final String? countsRaw = secureBoth[1];
-        if (countsRaw != null && countsRaw.isNotEmpty) {
-          final Object? d = jsonDecode(countsRaw);
-          if (d is Map) {
-            cachedHomeCounts = <String, int>{
-              for (final e in d.entries)
-                if (e.value is num) '${e.key}': (e.value as num).toInt()
-            };
+        // eg: corrupt home-counts আলাদা try — আগে counts
+        // parse fail হলে পুরো secure settings বাদ গিয়ে
+        // পুরনো prefs মান theme/language overwrite করত।
+        try {
+          final String? countsRaw = secureBoth[1];
+          if (countsRaw != null && countsRaw.isNotEmpty) {
+            final Object? d = jsonDecode(countsRaw);
+            if (d is Map) {
+              cachedHomeCounts = <String, int>{
+                for (final e in d.entries)
+                  if (e.value is num) '${e.key}': (e.value as num).toInt()
+              };
+            }
           }
-        }
+        } catch (_) {}
         currentPalette = paletteFor(themeName);
         _settingsLoaded = true;
         _appearanceChanged();
@@ -1609,7 +1635,7 @@ class Store extends ChangeNotifier {
         final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
         themeName = (j['theme'] ?? themeName).toString();
         fontScale = ((j['fontScale'] as num?)?.toDouble() ?? fontScale)
-            .clamp(0.90, 1.65);
+            .clamp(0.80, 1.65);
         readingFontSize =
             ((j['readingFontSize'] as num?)?.toDouble() ?? readingFontSize)
                 .clamp(15, 28);
@@ -1618,13 +1644,17 @@ class Store extends ChangeNotifier {
         answerKeyBoardName = j['answerKeyBoardName'] != false;
         omrInPaper = j['omrInPaper'] == true;
         omrInSavedSet = j['omrInSavedSet'] == true;
+        customizeEnabled = j['customizeEnabled'] == true;
+        customizeClass = (j['customizeClass'] as num?)?.toInt() ?? 0;
+        customizeDivision = (j['customizeDivision'] ?? '').toString();
+        customizeCardDismissed = j['customizeCardDismissed'] == true;
       }
       final String? lang = prefs.getString('examelia_language_v1');
       if (lang != null) language = lang == 'en' ? 'en' : 'bn';
       final String? theme = prefs.getString('examelia_theme_v1');
       if (theme != null && theme.isNotEmpty) themeName = theme;
       final double? font = prefs.getDouble('examelia_font_v1');
-      if (font != null) fontScale = font.clamp(0.90, 1.65);
+      if (font != null) fontScale = font.clamp(0.80, 1.65);
       final double? readingFont = prefs.getDouble('examelia_reading_font_v1');
       if (readingFont != null) {
         readingFontSize = readingFont.clamp(15, 28);
@@ -1633,17 +1663,24 @@ class Store extends ChangeNotifier {
       if (wm != null) watermarkEnabled = wm;
       final bool? akb = prefs.getBool('examelia_answer_key_board_v1');
       if (akb != null) answerKeyBoardName = akb;
-      omrInPaper = prefs.getBool('examelia_omr_in_paper_v1') == true;
-      omrInSavedSet = prefs.getBool('examelia_omr_in_saved_set_v1') == true;
-      final String? countsRaw = prefs.getString('examelia_home_counts_v1');
-      if (countsRaw != null && countsRaw.isNotEmpty) {
-        final Object? d = jsonDecode(countsRaw);
-        if (d is Map)
-          cachedHomeCounts = <String, int>{
-            for (final e in d.entries)
-              if (e.value is num) '${e.key}': (e.value as num).toInt()
-          };
-      }
+      // eg: legacy OMR key না থাকলে (null) settings JSON-এর
+      // মান মুছবে না — শুধু non-null হলেই override।
+      final bool? omrPaperLegacy = prefs.getBool('examelia_omr_in_paper_v1');
+      if (omrPaperLegacy != null) omrInPaper = omrPaperLegacy;
+      final bool? omrSavedLegacy =
+          prefs.getBool('examelia_omr_in_saved_set_v1');
+      if (omrSavedLegacy != null) omrInSavedSet = omrSavedLegacy;
+      try {
+        final String? countsRaw = prefs.getString('examelia_home_counts_v1');
+        if (countsRaw != null && countsRaw.isNotEmpty) {
+          final Object? d = jsonDecode(countsRaw);
+          if (d is Map)
+            cachedHomeCounts = <String, int>{
+              for (final e in d.entries)
+                if (e.value is num) '${e.key}': (e.value as num).toInt()
+            };
+        }
+      } catch (_) {}
     } catch (_) {}
     currentPalette = paletteFor(themeName);
     _settingsLoaded = true;
@@ -1668,6 +1705,10 @@ class Store extends ChangeNotifier {
           'answerKeyBoardName': answerKeyBoardName,
           'omrInPaper': omrInPaper,
           'omrInSavedSet': omrInSavedSet,
+          'customizeEnabled': customizeEnabled,
+          'customizeClass': customizeClass,
+          'customizeDivision': customizeDivision,
+          'customizeCardDismissed': customizeCardDismissed,
         }),
       );
     } catch (_) {}
@@ -1825,11 +1866,20 @@ class Store extends ChangeNotifier {
   static const String _savedSetQuestionsKey = 'examelia_saved_set_questions_v1';
   List<Question> _savedSetQuestions = <Question>[];
   bool _savedSetQuestionsLoaded = false;
+  // eg: load fail (corrupt/পড়া যায়নি) হলে persist বন্ধ —
+  // নাহলে subset/খালি দিয়ে ভালো copy overwrite হতো।
+  bool _savedSetQuestionsLoadFailed = false;
   Future<void>? _savedSetQuestionsJob;
   Timer? _savedSetQuestionsSaveTimer;
 
-  Future<void> ensureSavedSetQuestionsLoaded() =>
-      _savedSetQuestionsJob ??= _loadSavedSetQuestions();
+  Future<void> ensureSavedSetQuestionsLoaded() {
+    if (_savedSetQuestionsLoadFailed && _savedSetQuestionsJob == null) {
+      // স্পষ্ট আবার চাইলে retry; persist ততক্ষণ বন্ধই থাকে।
+      _savedSetQuestionsLoadFailed = false;
+      _savedSetQuestionsLoaded = false;
+    }
+    return _savedSetQuestionsJob ??= _loadSavedSetQuestions();
+  }
 
   Future<void> _loadSavedSetQuestions() async {
     try {
@@ -1856,6 +1906,7 @@ class Store extends ChangeNotifier {
       }
     } catch (_) {
       _savedSetQuestionsJob = null;
+      _savedSetQuestionsLoadFailed = true;
     }
     _savedSetQuestionsLoaded = true;
   }
@@ -1888,6 +1939,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _persistSavedSetQuestionsInner() async {
+    if (_savedSetQuestionsLoadFailed) return;
     try {
       final Set<String> wantIds = <String>{
         for (final QuestionSet s in sets) ...s.questionIds,
@@ -1929,6 +1981,7 @@ class Store extends ChangeNotifier {
     setsLoaded = false;
     _setsLoadJob = null;
     _savedSetQuestionsLoaded = false;
+    _savedSetQuestionsLoadFailed = false;
     _savedSetQuestionsJob = null;
     _savedSetQuestions = <Question>[];
   }
@@ -2164,7 +2217,9 @@ class Store extends ChangeNotifier {
   /// App বন্ধ/background-এ যাওয়ার আগে cache এখনই লিখে ফেলো।
   int _cachePersistGen = 0;
 
-  Future<void> flushRemoteCache() async {
+  /// ফেরত: remote cache disk-এ লেখা সত্যিই সফল কিনা
+  /// (sync cursor এগোনোর শর্ত — eg)।
+  Future<bool> flushRemoteCache() async {
     _cachePersistTimer?.cancel();
     // Debounce করা marks save app background-এ যাওয়ার আগেই
     // লিখে ফেলো — নাহলে শেষ tap-এর mark হারাতে পারে।
@@ -2189,8 +2244,8 @@ class Store extends ChangeNotifier {
     }
     // Load শেষ হওয়ার আগে pause হলে ফাঁকা তালিকা দিয়ে ভালো
     // cache overwrite করা যাবে না।
-    if (!cacheLoaded) return;
-    await _persistRemoteCache();
+    if (!cacheLoaded) return false;
+    return _persistRemoteCache();
   }
 
   void _scheduleCachePersist() {
@@ -2205,20 +2260,22 @@ class Store extends ChangeNotifier {
   // সাধারণ cache এখন ছোট (৫ হাজার/২MB); download করা
   // অধ্যায়/বিষয় আলাদা pack file-এ থাকে, এখানে নয়।
   static const int kMaxCachedQuestions = 5000;
-  Future<void> _persistRemoteCache() {
-    if (!cacheLoaded) return Future<void>.value();
+  Future<bool> _persistRemoteCache() {
+    if (!cacheLoaded) return Future<bool>.value(false);
     final int gen = ++_cachePersistGen;
     // ef: serial — পুরনো encode-এর write নতুনের পরে বসে
     // rollback হবে না; নতুন persist queue-তে থাকলে পুরনোটা
     // বাদ (নতুনটাই সর্বশেষ অবস্থা লিখবে)।
-    return _serializedWrite<void>('remote-cache', () async {
-      if (gen != _cachePersistGen) return;
-      await _persistRemoteCacheInner(gen);
+    return _serializedWrite<bool>('remote-cache', () async {
+      // eg: superseded হলে সফল বলা নয় (নতুনটা লিখবে,
+      // cursor ততক্ষণ এগোবে না — নিরাপদ দিকে)।
+      if (gen != _cachePersistGen) return false;
+      return _persistRemoteCacheInner(gen);
     });
   }
 
-  Future<void> _persistRemoteCacheInner(int gen) async {
-    if (!cacheLoaded) return;
+  Future<bool> _persistRemoteCacheInner(int gen) async {
+    if (!cacheLoaded) return false;
     try {
       // পুরো bank (১.৬ লাখ+) একটা SharedPreferences string-এ রাখলে
       // OOM হয়। Cache cap: শেষ ২৫ হাজারই persist, বাকি বিষয়
@@ -2260,7 +2317,7 @@ class Store extends ChangeNotifier {
         encoded = await encodeChunked(toCache);
       }
       // এর মধ্যে নতুন persist শুরু হলে পুরনো encode লিখবে না।
-      if (gen != _cachePersistGen) return;
+      if (gen != _cachePersistGen) return false;
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       bool ok;
       if (packFilesSupported) {
@@ -2275,9 +2332,11 @@ class Store extends ChangeNotifier {
         ok = await prefs.setString(_remoteCacheKey, encoded);
       }
       cacheSaveFailed.value = !ok;
+      return ok;
     } catch (_) {
       // Cache ব্যর্থ হলে (web quota) নীরবে নয় — flag দিয়ে জানানো হয়।
       cacheSaveFailed.value = true;
+      return false;
     }
   }
 
@@ -2493,6 +2552,18 @@ class Store extends ChangeNotifier {
     await applyRemoteQuestions(_remoteQuestions, _tombstoneIds);
   }
 
+  /// eg: republish হলে local tombstone সরাও — নাহলে
+  /// merge-এ প্রশ্নটা আবার মুছে যেত। Cache-ও persist হয়।
+  Future<void> clearTombstoneIds(Set<String> ids) async {
+    final Set<String> want = ids.map(remapQuestionId).toSet();
+    final int before = _tombstoneIds.length;
+    _tombstoneIds = _tombstoneIds.difference(want);
+    if (_tombstoneIds.length == before) return;
+    _rebuildQuestions();
+    notifyListeners();
+    _scheduleCachePersist();
+  }
+
   /// Account sync থেকে আসা set/marks বসায় (local-এও সেভ থাকে, offline চলবে)।
   Future<void> applySyncedSets(List<QuestionSet> synced) async {
     // Account sync-এ optionOrder থাকে না — local-এরটা id ধরে বাঁচিয়ে রাখো,
@@ -2616,8 +2687,9 @@ class Store extends ChangeNotifier {
         cacheLoaded = true;
       }).catchError((Object e) {
         // একবার fail হলে চিরকাল fail নয়: পরের call-এ আবার চেষ্টা।
+        // eg: fail-এ cacheLoaded নয় — নাহলে খালি/আংশিক
+        // memory দিয়ে ভালো cache overwrite হতে পারত।
         _loadJob = null;
-        cacheLoaded = true;
       });
 
   Future<void> _loadInner() async {
@@ -2652,7 +2724,7 @@ class Store extends ChangeNotifier {
                 : fontVersion == 2
                     ? savedFont * 1.35 / 1.25
                     : savedFont * 1.35 / 1.12)
-            .clamp(0.90, 1.65);
+            .clamp(0.80, 1.65);
         // v4: আগের default Normal (1.35) একবার Small (1.15) হবে;
         // নিজে বাছা অন্য মাপ বদলাবে না।
         if (fontVersion < 4 && (fontScale - 1.35).abs() < 0.03) {
@@ -2668,6 +2740,10 @@ class Store extends ChangeNotifier {
           answerKeyBoardName = j['answerKeyBoardName'] != false;
           omrInPaper = j['omrInPaper'] == true;
           omrInSavedSet = j['omrInSavedSet'] == true;
+          customizeEnabled = j['customizeEnabled'] == true;
+          customizeClass = (j['customizeClass'] as num?)?.toInt() ?? 0;
+          customizeDivision = (j['customizeDivision'] ?? '').toString();
+          customizeCardDismissed = j['customizeCardDismissed'] == true;
         }
       } catch (_) {}
     }
@@ -2746,18 +2822,43 @@ class Store extends ChangeNotifier {
       try {
         final (List<Question>, Set<String>) decoded =
             await compute(_decodeRemoteCache, remoteRaw);
-        _remoteQuestions = decoded.$1;
-        _tombstoneIds = decoded.$2;
+        // eg: load চলার মধ্যে sync/pack-এ আসা নতুন remote
+        // প্রশ্ন বাসি cache দিয়ে overwrite নয় — id ধরে
+        // merge, memory-র নতুনটাই জেতে; tombstone union।
+        final Set<String> haveRemote =
+            _remoteQuestions.map((Question q) => q.id).toSet();
+        _remoteQuestions = <Question>[
+          ..._remoteQuestions,
+          ...decoded.$1.where((Question q) => !haveRemote.contains(q.id)),
+        ];
+        _tombstoneIds = <String>{..._tombstoneIds, ...decoded.$2};
       } catch (_) {
         try {
           final Map<String, dynamic> j =
               jsonDecode(remoteRaw) as Map<String, dynamic>;
-          _remoteQuestions = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
-              .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
-              .toList();
-          _tombstoneIds = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
-              .map((dynamic e) => remapQuestionId(e.toString()))
-              .toSet();
+          final List<Question> salvaged = <Question>[];
+          for (final dynamic e
+              in ((j['questions'] as List<dynamic>?) ?? <dynamic>[])) {
+            try {
+              if (e is Map) {
+                salvaged.add(
+                    Question.fromJson(Map<String, dynamic>.from(e)));
+              }
+            } catch (_) {
+              // eg: ভাঙা entry শুধু বাদ, বাকি cache থাকে।
+            }
+          }
+          final Set<String> haveRemote =
+              _remoteQuestions.map((Question q) => q.id).toSet();
+          _remoteQuestions = <Question>[
+            ..._remoteQuestions,
+            ...salvaged.where((Question q) => !haveRemote.contains(q.id)),
+          ];
+          _tombstoneIds = <String>{
+            ..._tombstoneIds,
+            ...((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
+                .map((dynamic e) => remapQuestionId(e.toString())),
+          };
         } catch (_) {}
       }
     }
@@ -3220,6 +3321,11 @@ class Store extends ChangeNotifier {
   /// background-এ আবার চেষ্টা চলতে থাকে।
   Future<bool> addSet(QuestionSet set) async {
     // একই id আবার এলে duplicate নয়, নতুনটাই থাকবে।
+    // eg: আগে মোছা id আবার যোগ হলে deleted তালিকা থেকে
+    // সরিয়ে persist — নাহলে restart/sync-এ আবার মুছত।
+    if (deletedSetIds.remove(set.id)) {
+      unawaited(_saveDeletedSetIds());
+    }
     sets.removeWhere((QuestionSet e) => e.id == set.id);
     sets.insert(0, set);
     notifyListeners();
@@ -3547,6 +3653,10 @@ class Store extends ChangeNotifier {
             'answerKeyBoardName': answerKeyBoardName,
             'omrInPaper': omrInPaper,
             'omrInSavedSet': omrInSavedSet,
+          'customizeEnabled': customizeEnabled,
+          'customizeClass': customizeClass,
+          'customizeDivision': customizeDivision,
+          'customizeCardDismissed': customizeCardDismissed,
           }),
         );
       } catch (_) {}
@@ -3564,6 +3674,26 @@ class Store extends ChangeNotifier {
   Future<void> setLanguage(String lang) async {
     language = lang == 'en' ? 'en' : 'bn';
     _appearanceChanged();
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setCustomize({
+    required bool enabled,
+    required int classNo,
+    required String division,
+    bool? cardDismissed,
+  }) async {
+    customizeEnabled = enabled && classNo > 0;
+    customizeClass = classNo;
+    customizeDivision = division;
+    if (cardDismissed != null) customizeCardDismissed = cardDismissed;
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> dismissCustomizeCard() async {
+    customizeCardDismissed = true;
     notifyListeners();
     await _saveSettings();
   }
@@ -3618,7 +3748,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> setFontScale(double scale) async {
-    final double next = scale.clamp(0.90, 1.65);
+    final double next = scale.clamp(0.80, 1.65);
     if ((next - fontScale).abs() < 0.001) return;
     fontScale = next;
     _appearanceChanged();
@@ -4109,14 +4239,23 @@ String _encodeQuestionLines(List<Map<String, dynamic>> rows) =>
     for (final String line in raw.split('\n')) {
       final String t = line.trim();
       if (t.isEmpty || t.startsWith('{"_meta"')) continue;
-      qs.add(Question.fromJson(jsonDecode(t) as Map<String, dynamic>));
+      try {
+        qs.add(Question.fromJson(jsonDecode(t) as Map<String, dynamic>));
+      } catch (_) {
+        // eg: একটা ভাঙা line-এর জন্য পুরো pack/cache বাদ নয়।
+      }
     }
     return (qs, <String>{});
   }
   final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
-  final List<Question> qs = ((j['questions'] as List<dynamic>?) ?? <dynamic>[])
-      .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
-      .toList();
+  final List<Question> qs = <Question>[];
+  for (final dynamic e in ((j['questions'] as List<dynamic>?) ?? <dynamic>[])) {
+    try {
+      if (e is Map) qs.add(Question.fromJson(Map<String, dynamic>.from(e)));
+    } catch (_) {
+      // eg: corrupt entry skip, ভালোগুলো salvage।
+    }
+  }
   final Set<String> tombs = ((j['tombstones'] as List<dynamic>?) ?? <dynamic>[])
       .map((dynamic e) => remapQuestionId(e.toString()))
       .toSet();

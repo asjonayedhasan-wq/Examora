@@ -332,6 +332,16 @@ bool chapterMatches(String stored, String filter) {
       longer.startsWith(shorter) &&
       ': -–—।('.contains(longer[shorter.length]);
   if (boundary(a, b) || boundary(b, a)) return true;
+  // eg root access: plain topic ('পরিমিতি', 'পরিমিতি (ঘনবস্তু)')
+  // vs full name ('অধ্যায় ১৬: পরিমিতি') দুই দিকেই মিলবে।
+  String topicOf(String x) {
+    final int i = x.indexOf(':');
+    return (i >= 0 ? x.substring(i + 1) : x).trim();
+  }
+  final String ta = topicOf(a), tb = topicOf(b);
+  if (ta.isNotEmpty && tb.isNotEmpty) {
+    if (ta == tb || boundary(ta, tb) || boundary(tb, ta)) return true;
+  }
   // English pattern chapter variant (bw): stored
   // 'Q1 · Fill in the Blanks with Clues [5]' vs filter
   // 'Fill in the Blanks with Clues' — prefix নয়, মাঝখানে।
@@ -964,20 +974,49 @@ const Map<String, List<String>> boardVariants = <String, List<String>>{
   ],
 };
 
-String canonicalBoard(String board) {
-  final String b = board.trim();
-  for (final MapEntry<String, List<String>> e in boardVariants.entries) {
-    if (e.value.contains(b)) return e.key;
+/// eg audit: board নামের case/spacing আর শেষের
+/// 'Board'/'বোর্ড'/সাল বাদ দিয়ে মেলানো — ' dhaka  board
+/// 2025', 'DHAKA', 'ঢাকা বোর্ড ২০২৫' সবই এক canonical।
+String _boardBase(String board) {
+  String s = board.trim().replaceAll(RegExp(r'\s+'), ' ');
+  for (int i = 0; i < 3; i++) {
+    final String next = s
+        .replaceFirst(
+            RegExp(
+                r'[\s\-–—,]*\(?((19|20)[0-9]{2}|[০-৯]{4})\)?\s*$'),
+            '')
+        .replaceFirst(
+            RegExp(r'\s+(board|বোর্ড|পরীক্ষা)\s*$', caseSensitive: false),
+            '')
+        .trim()
+        .replaceFirst(RegExp(r'[\s\-–—,]+$'), '');
+    if (next == s || next.isEmpty) break;
+    s = next;
   }
-  return b;
+  return s;
+}
+
+String canonicalBoard(String board) {
+  final String base = _boardBase(board);
+  if (base.isEmpty) return board.trim();
+  final String key = base.toLowerCase();
+  for (final MapEntry<String, List<String>> e in boardVariants.entries) {
+    for (final String v in e.value) {
+      if (_boardBase(v).toLowerCase() == key) return e.key;
+    }
+  }
+  return base;
 }
 
 bool boardMatches(Set<String> selected, String stored) =>
-    selected.contains(canonicalBoard(stored)) ||
-    selected.contains(stored.trim());
+    stored.trim().isNotEmpty &&
+    selected.map(canonicalBoard).contains(canonicalBoard(stored));
 
 List<String> expandBoards(Set<String> selected) => <String>{
-      for (final String b in selected) ...(boardVariants[b] ?? <String>[b]),
+      for (final String b in selected) ...<String>[
+        if (b.trim().isNotEmpty) b.trim(),
+        ...(boardVariants[canonicalBoard(b)] ?? const <String>[]),
+      ],
     }.toList();
 
 /// সালের canonical রূপ (dz audit): database-এ সাল বাংলা
@@ -2534,7 +2573,12 @@ EnglishPatternSlot? _englishPatternSlotForUncached({
   if (slots.isEmpty) return null;
   // HOLD/old-pattern retag করা প্রশ্ন কোনো slot পাবে না
   // (akter, 2026-12-27-br: পুরনো pattern paper-এ নয়)।
-  if (chapter.trim().toLowerCase().startsWith('hold')) return null;
+  // eg audit: HOLD পুরো token হলেই — 'Holding…' জাতীয় আসল
+  // chapter নাম hold ভেবে বাদ যাবে না।
+  if (RegExp(r'^hold(?=$|[^a-z])')
+      .hasMatch(chapter.trim().toLowerCase())) {
+    return null;
+  }
   // Live data guard (2026-12-28-bv): পুরনো pattern item
   // SQL hide-এর আগেও standard slot পাবে না।
   // SSC Eng2 Q6/Q7 board 2026: 1×5, gap (a)-(e) — ৯/১০-gap
@@ -2592,7 +2636,11 @@ EnglishPatternSlot? _englishPatternSlotForUncached({
   }
   // HSC Q11 Theme: chapter 'Poem/Appreciating/Theme' যাই হোক,
   // stem-এ theme নির্দেশ থাকলেই Q11 (numbered 12 নয়)।
+  // eg audit: Theme Q11 শুধু English 1st Paper-এ — 2nd
+  // Paper-এর Q11 Synonym/Antonym, theme লেখা থাকলেই
+  // সেখানে যাবে না।
   if (normalizeClassNo(classNo) == 11 &&
+      isEnglishFirstPaperName(classNo, subject) &&
       (chLow.contains('theme') ||
           chLow.contains('appreciating') ||
           _themePoemRe.hasMatch(stem))) {

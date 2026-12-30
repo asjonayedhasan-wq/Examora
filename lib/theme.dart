@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-ef';
+const String kBuildMarker = 'build 2026.12.30-eg';
 
 class AppPalette {
   const AppPalette({
@@ -39,8 +39,9 @@ class AppPalette {
 }
 
 const AppPalette kWhitePalette = AppPalette(
-  primary: Color(0xFF2F9D86),
-  primary2: Color(0xFF1F8271),
+  // eg contrast: primary সাদায় 3.34:1 ছিল, এখন 4.68:1।
+  primary: Color(0xFF1F8271),
+  primary2: Color(0xFF146B5A),
   appBar: Color(0xFFFFFFFF),
   amber: Color(0xFFB97A0B),
   bg: Color(0xFFFFFFFF),
@@ -86,8 +87,9 @@ const AppPalette kAmoledPalette = AppPalette(
 /// Ocean (akter, 2026-12-29): video-র সমুদ্র theme, ভেতরে
 /// static রঙ — কোনো নড়াচড়া নেই, slow করবে না।
 const AppPalette kOceanPalette = AppPalette(
-  primary: Color(0xFF38BDF8),
-  primary2: Color(0xFF1D7FB8),
+  // eg contrast: primary2 surface-এ 2.06:1 ছিল, এখন 5.42:1।
+  primary: Color(0xFF56C8F8),
+  primary2: Color(0xFF7DD3FC),
   appBar: Color(0xFF073B4C),
   amber: Color(0xFFF5A400),
   bg: Color(0xFF0B3C5D),
@@ -169,7 +171,7 @@ class VersionMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget tab(String label, bool value, int? count) {
+    Widget tab(String label, bool value, int? count, {double stair = 0}) {
       final bool on = !karigari && englishVersion == value;
       return Expanded(
         child: Material(
@@ -178,18 +180,30 @@ class VersionMenu extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             onTap: on ? null : () => onChanged(value),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
+              duration: const Duration(milliseconds: 260),
               curve: Curves.easeOut,
-              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
+              margin: EdgeInsets.only(top: stair),
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
               decoration: BoxDecoration(
-                color: on ? const Color(0xFFF5A400) : Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
+                gradient: on
+                    ? const LinearGradient(colors: <Color>[
+                        Color(0xFF146B5A),
+                        Color(0xFF1F8271)
+                      ])
+                    : null,
+                color: on ? null : Colors.white.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                    color: on
+                        ? const Color(0xFF146B5A)
+                        : Colors.white.withValues(alpha: 0.9),
+                    width: on ? 2 : 1),
                 boxShadow: on
                     ? const <BoxShadow>[
                         BoxShadow(
-                            color: Color(0x33F5A400),
-                            blurRadius: 10,
-                            offset: Offset(0, 4)),
+                            color: Color(0x40146B5A),
+                            blurRadius: 12,
+                            offset: Offset(0, 5)),
                       ]
                     : const <BoxShadow>[],
               ),
@@ -203,9 +217,9 @@ class VersionMenu extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 15.5,
+                        fontSize: on ? 17 : 15.5,
                         fontWeight: FontWeight.w900,
-                        color: on ? const Color(0xFF1F1A14) : kInk,
+                        color: on ? Colors.white : kInk,
                       ),
                     ),
                   ),
@@ -239,11 +253,13 @@ class VersionMenu extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.all(5),
+      padding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
       decoration: BoxDecoration(
-        color: kSurface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: kBorder),
+        // eg: সাদা white glass, সিঁড়ির মতো tab।
+        color: Colors.white.withValues(alpha: kDarkMode ? 0.10 : 0.72),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+            color: Colors.white.withValues(alpha: kDarkMode ? 0.25 : 0.95)),
         boxShadow: const <BoxShadow>[
           BoxShadow(
               color: Color(0x14000000), blurRadius: 10, offset: Offset(0, 4)),
@@ -251,9 +267,9 @@ class VersionMenu extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          tab(_trTheme('বাংলা ভার্সন', 'Bangla Version'), false, banglaCount),
+          tab(_trTheme('বাংলা ভার্সন', 'Bangla Version'), false, banglaCount, stair: 8),
           const SizedBox(width: 4),
-          tab('English Version', true, englishCount),
+          tab('English Version', true, englishCount, stair: 4),
           if (onKarigari != null) ...<Widget>[
             const SizedBox(width: 4),
             Expanded(
@@ -266,12 +282,31 @@ class VersionMenu extends StatelessWidget {
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOut,
                     padding:
-                        const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
+                        const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
                     decoration: BoxDecoration(
+                      gradient: karigari
+                          ? const LinearGradient(colors: <Color>[
+                              Color(0xFF146B5A),
+                              Color(0xFF1F8271)
+                            ])
+                          : null,
                       color: karigari
-                          ? const Color(0xFFF5A400)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(14),
+                          ? null
+                          : Colors.white.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                          color: karigari
+                              ? const Color(0xFF146B5A)
+                              : Colors.white.withValues(alpha: 0.9),
+                          width: karigari ? 2 : 1),
+                      boxShadow: karigari
+                          ? const <BoxShadow>[
+                              BoxShadow(
+                                  color: Color(0x40146B5A),
+                                  blurRadius: 12,
+                                  offset: Offset(0, 5)),
+                            ]
+                          : const <BoxShadow>[],
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -283,9 +318,9 @@ class VersionMenu extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              fontSize: 15.5,
+                              fontSize: karigari ? 17 : 15.5,
                               fontWeight: FontWeight.w900,
-                              color: karigari ? const Color(0xFF1F1A14) : kInk,
+                              color: karigari ? Colors.white : kInk,
                             ),
                           ),
                         ),

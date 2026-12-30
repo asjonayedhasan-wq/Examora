@@ -278,7 +278,11 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
             final MediaQueryData mq = MediaQuery.of(context);
             return MediaQuery(
               data: mq.copyWith(
-                textScaler: TextScaler.linear(Store.instance.fontScale),
+                // eg audit: app fontScale system text size-কে
+                // মুছে দেবে না — দুটো গুণ হয়ে চলবে, যাতে
+                // accessibility বড় লেখা বাছাই থাকলেও থাকে।
+                textScaler: TextScaler.linear(Store.instance.fontScale *
+                    (mq.textScaler.scale(10) / 10).clamp(0.5, 4.0)),
               ),
               // Root: inherited/fallback হলুদ double underline
               // কোনো লেখায় আসবে না (akter 2026-12-29) —
@@ -1036,6 +1040,20 @@ const String _kApkArm32Url =
     'https://dahivqabuhqnbxzjxzmp.supabase.co/storage/v1/object/public/examelia-apk/app-armeabi-v7a-release.apk';
 const MethodChannel _updateChannel = MethodChannel('examelia/app');
 
+/// eg audit: update.json থেকে আসা APK link যাচাই — শুধু
+/// HTTPS + নিজের Supabase host + .apk হলেই চলবে, নাহলে
+/// built-in default link। ভুল/অন্য host-এর APK install নয়।
+String _validApkUrl(String url, String fallback) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host != Uri.parse(_kApkArm64Url).host ||
+      !uri.path.toLowerCase().endsWith('.apk')) {
+    return fallback;
+  }
+  return uri.toString();
+}
+
 bool _updateDialogOpen = false;
 // ef: native download চলমান থাকলে retry duplicate নয়।
 bool _updateDownloadRunning = false;
@@ -1275,7 +1293,7 @@ Future<void> _downloadUpdate(
     return;
   }
   _updateDownloadRunning = true;
-  String url = apkArm64.isNotEmpty ? apkArm64 : _kApkArm64Url;
+  String url = _validApkUrl(apkArm64, _kApkArm64Url);
   // Fixed APK নামের পুরনো cache যাতে নতুন build-এর বদলে পুরনো
   // APK না দেয়: build নম্বর query-তে (workflow এখন versioned
   // নামেও APK তোলে, এটা তার ওপর বাড়তি সুরক্ষা)।
@@ -1288,7 +1306,7 @@ Future<void> _downloadUpdate(
     if (abis.isNotEmpty &&
         !abis.contains('arm64-v8a') &&
         abis.contains('armeabi-v7a')) {
-      url = apkArm32.isNotEmpty ? apkArm32 : _kApkArm32Url;
+      url = _validApkUrl(apkArm32, _kApkArm32Url);
       if (!url.contains('?')) url = '$url?v=$build';
     } else if (abis.isNotEmpty &&
         !abis.contains('arm64-v8a') &&

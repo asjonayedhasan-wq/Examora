@@ -95,7 +95,7 @@ String storageSlugForSubject(String subject) {
 
 /// সূত্র pack-এর storage path (ASCII key): <classNo>/<slug>.json
 String formulaPackPath(int classNo, String subject) =>
-    '$classNo/${storageSlugForSubject(formulaSubjectFor(classNo, subject))}.json';
+    '${normalizeClassNo(classNo)}/${storageSlugForSubject(formulaSubjectFor(classNo, subject))}.json';
 
 /// Passage pack (English 1st, Class 6–HSC): সূত্রের একই file-storage bucket-এ
 /// আলাদা passages/ folder — নতুন bucket/SQL লাগে না, author policy-ও
@@ -252,8 +252,20 @@ List<Map<String, dynamic>> decodeQuestionPackRows(String raw) {
 /// সীমানাসহ prefix ('অধ্যায় ১' -> 'অধ্যায় ১: গুণ ও ভাগ'),
 /// কিন্তু 'অধ্যায় ১০' নয়। chapterMatches-এর server রূপ।
 String chapterFilterRegex(String chapter) {
-  final String esc = RegExp.escape(chapter.trim());
-  return '^$esc([: \\-–—।(].*)?\$';
+  final String t = chapter.trim();
+  final String esc = RegExp.escape(t);
+  // eg root access: stored chapter শুধু topic নামে থাকলেও
+  // ('পরিমিতি') full filter ('অধ্যায় ১৬: পরিমিতি') মিলবে,
+  // আবার filter শুধু topic হলে stored full নামও মিলবে।
+  // Boundary ছাড়া substring নয়, তাই অন্য অধ্যায় ঢুকবে না।
+  final int colon = t.indexOf(':');
+  if (colon >= 0 && colon + 1 < t.length) {
+    final String topic = RegExp.escape(t.substring(colon + 1).trim());
+    if (topic.isNotEmpty) {
+      return '^($esc|$topic)([: \\-–—।(].*)?\$';
+    }
+  }
+  return '^(.*[: \\-–—।(])?$esc([: \\-–—।(].*)?\$';
 }
 
 /// পূর্ণ অধ্যায় নাম থেকে সাধারণ prefix ('অধ্যায় ১: গুণ ও ভাগ'
@@ -1256,7 +1268,6 @@ class AuthController extends ChangeNotifier {
       // Google দিয়ে প্রথমবার এলে name/username+password setup শেষ না করে
       // Home-এ যাওয়া যাবে না (MyChat-এর মতো নিয়ম, metadata flag দিয়ে)।
       if (meta['account_setup'] != true &&
-          (meta['username'] ?? '').toString().trim().isEmpty &&
           !await _setupAlreadyDone(u.id,
               hadLocalEvidence: hadLocalEvidenceForUser)) {
         await _rememberSetupPending(u.id);
@@ -1324,7 +1335,12 @@ class AuthController extends ChangeNotifier {
         // তখন password ছাড়াই Home, logout-এর পর lockout
         // (login audit, ২০২৬-১২-২৩)। Username prefill করে
         // setup screen-এ পাঠানো হবে, শক্ত password দিলেই শেষ।
-        if (profile != null && profile!.username.isEmpty) {
+        if (hadLocalEvidence) return true;
+        final String emailPrefix =
+            (profile?.email ?? '').split('@').first.trim().toLowerCase();
+        if (profile != null &&
+            profile!.username.isEmpty &&
+            username.toLowerCase() != emailPrefix) {
           profile!.username = username;
         }
         return false;
@@ -1466,12 +1482,28 @@ class AuthController extends ChangeNotifier {
           .timeout(const Duration(seconds: 15));
       if (user?.id != uid) return;
       if (row != null) {
+        final String rowName = (row['name'] ?? '').toString().trim();
+        final String rowUsername =
+            (row['username'] ?? '').toString().trim();
+        final String localName = (profile?.name ?? '').trim();
+        final String localUsername = (profile?.username ?? '').trim();
         profile = UserProfile(
           id: uid,
           email: (row['email'] ?? u.email ?? '').toString(),
-          name: (row['name'] ?? '').toString(),
-          username: (row['username'] ?? '').toString(),
+          name: rowName.isNotEmpty ? rowName : localName,
+          // eg: বেছে নেওয়া username ফাঁকা/পুরনো row দিয়ে মুছবে না।
+          username: rowUsername.isNotEmpty ? rowUsername : localUsername,
         );
+        if (rowUsername.isEmpty && localUsername.isNotEmpty) {
+          try {
+            await _db.from('profiles').upsert(<String, dynamic>{
+              'id': uid,
+              'email': u.email ?? '',
+              'name': profile!.name,
+              'username': localUsername,
+            }).timeout(const Duration(seconds: 10));
+          } catch (_) {}
+        }
       } else {
         await _db.from('profiles').upsert(<String, dynamic>{
           'id': uid,
@@ -1497,7 +1529,7 @@ class AuthController extends ChangeNotifier {
     try {
       await _db.auth
           .signInWithOtp(
-            email: email.trim(),
+            email: normalizeAuthEmail(email),
             shouldCreateUser: true,
           )
           .timeout(const Duration(seconds: 25));
@@ -1515,8 +1547,8 @@ class AuthController extends ChangeNotifier {
     signupHold = true;
     final AuthResponse r = await _db.auth
         .verifyOTP(
-          email: email.trim(),
-          token: code.trim(),
+          email: normalizeAuthEmail(email),
+          token: normalizeAuthCode(code),
           type: OtpType.email,
         )
         .timeout(const Duration(seconds: 25));
@@ -1547,7 +1579,7 @@ class AuthController extends ChangeNotifier {
     await init();
     await _db.auth
         .signInWithOtp(
-          email: email.trim(),
+          email: normalizeAuthEmail(email),
           shouldCreateUser: true,
         )
         .timeout(const Duration(seconds: 25));
@@ -1557,10 +1589,14 @@ class AuthController extends ChangeNotifier {
   Future<void> cancelSignup() async {
     signupHold = false;
     _userSignedOut = true;
-    await _clearStoredSession();
-    await _rememberSignedIn(false);
     try {
-      await _db.auth.signOut();
+      await _clearStoredSession();
+    } catch (_) {}
+    try {
+      await _rememberSignedIn(false);
+    } catch (_) {}
+    try {
+      await _db.auth.signOut().timeout(const Duration(seconds: 15));
     } catch (_) {}
   }
 
@@ -1641,13 +1677,22 @@ class AuthController extends ChangeNotifier {
     _userSignedOut = false;
     final AuthResponse r = await _db.auth
         .signInWithPassword(
-          email: email.trim(),
+          email: normalizeAuthEmail(email),
           password: password,
         )
         .timeout(const Duration(seconds: 25));
     await _persistSessionNow(r.session ?? _db.auth.currentSession);
     await _onSession(r.session ?? _db.auth.currentSession);
-    await _rememberAccountIdentity(email.trim(), google: false);
+    // eg: save করা পুরনো password থাকলে প্রমাণিত নতুনটাই বসবে।
+    final SavedAccount? prevSaved = savedAccount;
+    if (prevSaved != null &&
+        prevSaved.hasSavedPassword &&
+        prevSaved.email.toLowerCase() == normalizeAuthEmail(email)) {
+      try {
+        await _secureStorage.write(key: _savedPasswordKey, value: password);
+      } catch (_) {}
+    }
+    await _rememberAccountIdentity(normalizeAuthEmail(email), google: false);
   }
 
   /// Login হওয়া account-টাই saved account হিসেবে থাকবে, যাতে
@@ -1659,7 +1704,7 @@ class AuthController extends ChangeNotifier {
     final SavedAccount? prev = savedAccount;
     final bool same =
         prev != null && prev.email.toLowerCase() == email.toLowerCase();
-    if (!same) {
+    if (!same || google) {
       try {
         await _secureStorage.delete(key: _savedPasswordKey);
       } catch (_) {}
@@ -1746,7 +1791,7 @@ class AuthController extends ChangeNotifier {
     await init();
     await _db.auth
         .resetPasswordForEmail(
-          email.trim(),
+          normalizeAuthEmail(email),
           redirectTo: _redirectTo,
         )
         .timeout(const Duration(seconds: 25));
@@ -1767,15 +1812,15 @@ class AuthController extends ChangeNotifier {
     try {
       // একবার code যাচাই হয়ে গেলে retry-তে শুধু update:
       // একই code দ্বিতীয়বার চলে না।
-      if (_recoveryVerifiedEmail != email.trim().toLowerCase()) {
+      if (_recoveryVerifiedEmail != normalizeAuthEmail(email)) {
         await _db.auth
             .verifyOTP(
-              email: email.trim(),
-              token: code.trim(),
+              email: normalizeAuthEmail(email),
+              token: normalizeAuthCode(code),
               type: OtpType.recovery,
             )
             .timeout(const Duration(seconds: 25));
-        _recoveryVerifiedEmail = email.trim().toLowerCase();
+        _recoveryVerifiedEmail = normalizeAuthEmail(email);
       }
       await _db.auth
           .updateUser(UserAttributes(password: newPassword))
@@ -1790,11 +1835,16 @@ class AuthController extends ChangeNotifier {
     _recoveryVerifiedEmail = null;
     signupHold = false;
     _userSignedOut = true;
-    // Password বদলে গেছে — save করা পুরনোটা আর চলবে না।
-    try {
-      await _secureStorage.delete(key: _savedPasswordKey);
-    } catch (_) {}
-    if (savedAccount != null) {
+    // Password বদলে গেছে — একই account হলে save করা পুরনোটা
+    // আর চলবে না; অন্য account-এর save অযথা মুছবে না।
+    final bool sameSaved = savedAccount != null &&
+        savedAccount!.email.toLowerCase() == normalizeAuthEmail(email);
+    if (sameSaved) {
+      try {
+        await _secureStorage.delete(key: _savedPasswordKey);
+      } catch (_) {}
+    }
+    if (sameSaved) {
       await _storeSavedAccount(SavedAccount(
         email: savedAccount!.email,
         name: savedAccount!.name,
@@ -1814,6 +1864,11 @@ class AuthController extends ChangeNotifier {
     required String username,
     required String password,
   }) async {
+    final String uname = username.trim();
+    final String? usernameError = usernamePolicyError(uname);
+    if (usernameError != null) {
+      throw AuthException('invalid username: $usernameError');
+    }
     final String keepName =
         name.trim().isNotEmpty ? name.trim() : (profile?.name ?? '');
     final String? policy = passwordPolicyError(password);
@@ -1834,7 +1889,7 @@ class AuthController extends ChangeNotifier {
       final List<dynamic> taken = await _db
           .from('profiles')
           .select('id')
-          .eq('username', username.trim())
+          .ilike('username', uname)
           .neq('id', u.id)
           .limit(1)
           .timeout(const Duration(seconds: 15));
@@ -1854,7 +1909,7 @@ class AuthController extends ChangeNotifier {
               password: password,
               data: <String, dynamic>{
                 'name': keepName,
-                'username': username.trim(),
+                'username': uname,
                 'account_setup': true,
               },
             ),
@@ -1872,7 +1927,7 @@ class AuthController extends ChangeNotifier {
         final Map<String, dynamic> meta =
             r.user?.userMetadata ?? <String, dynamic>{};
         doneOnServer = meta['account_setup'] == true &&
-            (meta['username'] ?? '').toString() == username.trim();
+            (meta['username'] ?? '').toString() == uname;
       } catch (_) {}
       if (!doneOnServer) rethrow;
     } on AuthException catch (e) {
@@ -1886,7 +1941,7 @@ class AuthController extends ChangeNotifier {
       await _db.auth
           .updateUser(UserAttributes(data: <String, dynamic>{
             'name': keepName,
-            'username': username.trim(),
+            'username': uname,
             'account_setup': true,
           }))
           .timeout(const Duration(seconds: 25));
@@ -1898,9 +1953,37 @@ class AuthController extends ChangeNotifier {
         'id': u.id,
         'email': u.email ?? '',
         'name': keepName,
-        'username': username.trim(),
+        'username': uname,
       }).timeout(const Duration(seconds: 20));
-    } catch (_) {}
+    } catch (_) {
+      // eg: চুপচাপ গিলে নয় — row-তে অন্য username থাকলে
+      // duplicate বলে জানানো হবে, বেছে নেওয়াটা হারাবে না।
+      try {
+        final Map<String, dynamic>? row = await _db
+            .from('profiles')
+            .select('username')
+            .eq('id', u.id)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 10));
+        final String rowUsername =
+            (row?['username'] ?? '').toString().trim();
+        if (rowUsername.isNotEmpty &&
+            rowUsername.toLowerCase() != uname.toLowerCase()) {
+          throw const AuthException('duplicate username unique 23505');
+        }
+      } on AuthException {
+        rethrow;
+      } catch (_) {}
+    }
+    // eg: নতুন password set হয়েছে — save করা পুরনোটা বদলে যাবে।
+    if (savedAccount != null &&
+        savedAccount!.hasSavedPassword &&
+        savedAccount!.email.toLowerCase() ==
+            (u.email ?? '').trim().toLowerCase()) {
+      try {
+        await _secureStorage.write(key: _savedPasswordKey, value: password);
+      } catch (_) {}
+    }
     signupHold = false;
     _userSignedOut = false;
     // সফল হলে সঙ্গে সঙ্গে Home: আগে _onSession-এর queue-র
@@ -1913,7 +1996,7 @@ class AuthController extends ChangeNotifier {
       id: u.id,
       email: u.email ?? '',
       name: keepName,
-      username: username.trim(),
+      username: uname,
     );
     cachedSignedIn = true;
     _cachedUid = u.id;
@@ -1959,6 +2042,8 @@ class AuthController extends ChangeNotifier {
     required String currentPassword,
     required String newPassword,
   }) async {
+    final String? policy = passwordPolicyError(newPassword);
+    if (policy != null) throw AuthException('weak_password: $policy');
     if (!await verifyCurrentPassword(currentPassword)) {
       throw StateError('wrong-current-password');
     }
@@ -2056,6 +2141,21 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> _usernameTaken(String username, String uid) async {
+    try {
+      final List<dynamic> taken = await _db
+          .from('profiles')
+          .select('id')
+          .ilike('username', username)
+          .neq('id', uid)
+          .limit(1)
+          .timeout(const Duration(seconds: 10));
+      return taken.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Profile update। Username বদলালে বর্তমান password লাগবেই —
   /// ভুল/না দিলে StateError('wrong-current-password')।
   /// শুধু নাম বদলালে password লাগে না।
@@ -2064,6 +2164,15 @@ class AuthController extends ChangeNotifier {
     final User? u = user;
     if (u == null) return;
     final String newUsername = username.trim();
+    final String? usernameError = usernamePolicyError(newUsername);
+    if (usernameError != null) {
+      throw AuthException('invalid username: $usernameError');
+    }
+    if (newUsername.toLowerCase() !=
+            (profile?.username ?? '').trim().toLowerCase() &&
+        await _usernameTaken(newUsername, u.id)) {
+      throw const AuthException('duplicate username unique 23505');
+    }
     if (newUsername != (profile?.username ?? '') &&
         !await verifyCurrentPassword(currentPassword)) {
       throw StateError('wrong-current-password');
@@ -2072,12 +2181,12 @@ class AuthController extends ChangeNotifier {
       'id': u.id,
       'email': u.email ?? '',
       'name': name.trim(),
-      'username': username.trim(),
+      'username': newUsername,
     });
     await _db.auth.updateUser(
       UserAttributes(data: <String, dynamic>{
         'name': name.trim(),
-        'username': username.trim(),
+        'username': newUsername,
         'account_setup': true,
       }),
     );
@@ -2717,8 +2826,10 @@ class AuthController extends ChangeNotifier {
       if (!_subColMissing) 'sub_chapter': q.subChapter,
       // ef: passage linkage upsert-এও যাবে (column না থাকলে
       // flag বসিয়ে ছাড়া retry — explanation/sub-এর মতোই)।
-      if (!_passageColMissing)
-        'passage_id': q.passageId == kUnknownPassageId ? '' : q.passageId,
+      // eg: unknown (row-তে key ছিল না) হলে passage_id-ই
+      // পাঠানো নয় — '' পাঠালে আসল linkage মুছে যেত।
+      if (!_passageColMissing && q.passageId != kUnknownPassageId)
+        'passage_id': q.passageId,
       'is_published': published,
       'is_deleted': deleted,
     };
@@ -2779,7 +2890,7 @@ class AuthController extends ChangeNotifier {
         // চালানো হয়নি) retry attempt খায় না: flag বসিয়ে
         // column ছাড়া সঙ্গে সঙ্গে আবার — দুটোই missing হলেও
         // আসল চেষ্টার সংখ্যা কমে না।
-        if (!_explColMissing && e.toString().contains('explanation')) {
+        if (!_explColMissing && _isExplColMissingError(e)) {
           _explColMissing = true;
           continue;
         }
@@ -2906,8 +3017,11 @@ class AuthController extends ChangeNotifier {
           // আগে merge-এর debounce (5s) শেষ হওয়ার আগেই
           // cursor সেভ হতো, kill হলে cursor এগিয়ে থাকত
           // কিন্তু প্রশ্ন cache-এ থাকত না।
-          await Store.instance.flushRemoteCache();
-          await saveCursor();
+          // eg: flush সত্যিই সফল হলেই cursor — ব্যর্থ হলে
+          // পরের sync একই row আবার টানবে, হারাবে না।
+          if (await Store.instance.flushRemoteCache()) {
+            await saveCursor();
+          }
           notifyListeners();
         }
         if (Store.instance.questions.isNotEmpty) return false;
@@ -2936,15 +3050,17 @@ class AuthController extends ChangeNotifier {
         break;
       }
     }
+    bool flushed = true;
     if (allFresh.isNotEmpty) {
       await Store.instance.mergeRemotePack(
           allFresh, await _tombstonesSafe(),
           tombstonesAuthoritative: true);
       // ef: উপরের মতোই — cache flush-এর পর cursor।
-      await Store.instance.flushRemoteCache();
+      // eg: flush ব্যর্থ হলে cursor এগোবে না।
+      flushed = await Store.instance.flushRemoteCache();
       notifyListeners();
     }
-    await saveCursor();
+    if (flushed) await saveCursor();
     return complete;
   }
 
@@ -3522,6 +3638,10 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  // eg: খালি page-এ force-refresh throttle — সত্যিই খালি
+  // chapter/search-এ প্রতি বার session refresh নয়।
+  DateTime? _emptyPageForceRefreshAt;
+
   Future<QuestionPageResult> fetchQuestionPage({
     required int classNo,
     required String division,
@@ -3781,7 +3901,18 @@ class AuthController extends ChangeNotifier {
     if (total == 0) {
       // Server-rejected session-এ RLS 0 row (bv): একবার
       // force refresh করে আবার — logout/login লাগবে না।
-      if (!sessionRetried && await _ensurePackSession(forceRefresh: true)) {
+      // eg: ৬০ সেকেন্ডে একবারই — খালি ফল মানেই session
+      // সমস্যা নয়, প্রতি খালি page-এ refresh hammer নয়।
+      final DateTime nowEmpty = DateTime.now();
+      final bool throttleOk = _emptyPageForceRefreshAt == null ||
+          nowEmpty.difference(_emptyPageForceRefreshAt!) >
+              const Duration(seconds: 60);
+      if (!sessionRetried && throttleOk) {
+        _emptyPageForceRefreshAt = nowEmpty;
+      }
+      if (!sessionRetried &&
+          throttleOk &&
+          await _ensurePackSession(forceRefresh: true)) {
         return fetchQuestionPage(
           classNo: classNo,
           division: division,
@@ -4171,6 +4302,15 @@ class AuthController extends ChangeNotifier {
     if (job.state == DownloadJobState.cancelled ||
         job.state == DownloadJobState.paused) {
       throw const PackDownloadException('partial', '0/0');
+    }
+    // eg: executor session/empty-কে DL-SESSION/DL-EMPTY
+    // code-এ বদলে দেয় — caller-এ আসল kind ফেরত দাও,
+    // নাহলে সবই 'network' হয়ে যেত।
+    if (code == 'DL-SESSION') {
+      throw PackDownloadException('session', code);
+    }
+    if (code == 'DL-EMPTY') {
+      throw PackDownloadException('empty', code);
     }
     // Executor-এর আসল code (partial/save/session) ফেরত দাও।
     final List<String> parts = code.split(':');
@@ -4892,69 +5032,138 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       return const <Question>[];
     }
-    Future<List<Question>> forType(String type, int want) async {
-      try {
-        final QuestionPageResult first = await fetchQuestionPage(
-          classNo: classNo,
-          division: division,
-          subject: subject,
-          chapter: chapter,
-          sources: pageSources,
-          type: type,
-          boards: const <String>{},
-          year: '',
-          search: '',
-          page: 1,
-          subChapter: subChapter,
-        );
-        final List<Question> out = List<Question>.of(first.questions);
-        final List<int> pages = autoPoolPages(
-            first.total, want, DateTime.now().microsecondsSinceEpoch);
-        final List<int> rest = pages.where((int pg) => pg != 1).toList();
-        if (rest.isNotEmpty) {
-          final List<QuestionPageResult> more =
-              await Future.wait<QuestionPageResult>(rest.map(
-            (int pg) => fetchQuestionPage(
-              classNo: classNo,
-              division: division,
-              subject: subject,
-              chapter: chapter,
-              sources: pageSources,
-              type: type,
-              boards: const <String>{},
-              year: '',
-              search: '',
-              page: pg,
-              subChapter: subChapter,
-            ).catchError((Object _) => QuestionPageResult(
-                questions: const <Question>[], total: first.total, page: pg)),
-          ));
-          for (final QuestionPageResult r in more) {
-            out.addAll(r.questions);
-          }
-        }
-        return out;
-      } catch (_) {
-        // Offline/session/server ধীর: এই type cache দিয়েই চলবে।
-        return const <Question>[];
+
+    bool usable(Question q) {
+      // Screens-এর accept-এর server-side প্রতিরূপ: pool যথেষ্ট
+      // কিনা এই হিসাবেই ঠিক হবে, শুধু raw row গুনে নয়।
+      if (!questionMatchesSubject(q, classNo, subject)) return false;
+      if (!chapterMatches(q.chapter, chapter)) return false;
+      if (!subChapterMatches(q.subChapter, subChapter)) return false;
+      if (classNo > 8 &&
+          !subjectVisibleInDivision(classNo, q.subject, q.division, division)) {
+        return false;
       }
+      return true;
     }
 
-    try {
-      final List<List<Question>> parts =
-          await Future.wait<List<Question>>(<Future<List<Question>>>[
-        for (final MapEntry<String, int> e in counts.entries)
-          if (e.value > 0) forType(e.key, e.value),
-      ]).timeout(const Duration(seconds: 35));
+    Future<List<Question>> forType(String type, int want) async {
+      final DateTime deadline =
+          DateTime.now().add(const Duration(seconds: 50));
+      final List<Question> out = <Question>[];
       final Set<String> seenIds = <String>{};
-      return <Question>[
-        for (final List<Question> part in parts)
-          for (final Question q in part)
-            if (seenIds.add(q.id)) q,
-      ];
-    } catch (_) {
-      return const <Question>[];
+      final Set<String> seenStems = <String>{};
+      void addAll(Iterable<Question> qs) {
+        for (final Question q in qs) {
+          if (!seenIds.add(q.id)) continue;
+          out.add(q);
+          if (usable(q)) {
+            seenStems.add(q.stem.trim().toLowerCase());
+          }
+        }
+      }
+
+      Future<QuestionPageResult?> page(int pg) async {
+        try {
+          return await fetchQuestionPage(
+            classNo: classNo,
+            division: division,
+            subject: subject,
+            chapter: chapter,
+            sources: pageSources,
+            type: type,
+            boards: const <String>{},
+            year: '',
+            search: '',
+            page: pg,
+            subChapter: subChapter,
+          ).timeout(const Duration(seconds: 25));
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final QuestionPageResult? first = await page(1);
+      if (first == null) return out;
+      addAll(first.questions);
+      final int totalPages = questionPageCount(first.total);
+      if (totalPages <= 1) return out;
+
+      // যথেষ্ট usable unique প্রশ্নের লক্ষ্য: চাওয়ার দ্বিগুণ
+      // (duplicate/reject বাদ গেলেও পূর্ণ হবে), কমপক্ষে want+10।
+      final int target = want * 2 > want + 10 ? want * 2 : want + 10;
+      final Set<int> fetchedPages = <int>{1};
+
+      Future<void> fetchBatch(List<int> pages) async {
+        final List<int> todo =
+            pages.where((int pg) => fetchedPages.add(pg)).toList();
+        if (todo.isEmpty) return;
+        try {
+          final List<QuestionPageResult?> results =
+              await Future.wait<QuestionPageResult?>(
+            todo.map(page),
+          ).timeout(const Duration(seconds: 25));
+          for (final QuestionPageResult? r in results) {
+            if (r != null) addAll(r.questions);
+          }
+        } catch (_) {
+          // এক batch ধীর হলেও আগে আসা প্রশ্ন ফেলে দেওয়া নয়।
+        }
+      }
+
+      // প্রথমে এলোমেলো কয়েক page (বৈচিত্র্য), তারপর ঘাটতি
+      // থাকলে বাকি page ধরে ধরে — fixed 4-page cap-এ
+      // 'চেয়েছিলে 40, পাওয়া 26' আর নয়। সব page শেষ বা
+      // target পূর্ণ হলেই থামবে; পুরো বিষয় আগেভাগে নয়।
+      final List<int> initial = autoPoolPages(
+          first.total, want, DateTime.now().microsecondsSinceEpoch);
+      await fetchBatch(initial);
+      if (seenStems.length >= target) return out;
+
+      // বাকি page এলোমেলো-ছড়ানো ক্রমে (coprime step), batch-এ।
+      int step = 7 % totalPages;
+      if (step == 0) step = 1;
+      while (_gcd(step, totalPages) != 1) {
+        step++;
+        if (step >= totalPages) step = 1;
+      }
+      final List<int> remaining = <int>[];
+      int cursor = DateTime.now().microsecondsSinceEpoch.abs() % totalPages;
+      for (int i = 0; i < totalPages; i++) {
+        cursor = (cursor + step) % totalPages;
+        final int pg = cursor + 1;
+        if (!fetchedPages.contains(pg)) remaining.add(pg);
+      }
+      // নিরাপত্তা cap: এক type-এ সর্বোচ্চ 80 page (2000 row) —
+      // এর বেশি লাগলে data-তেই duplicate/reject অস্বাভাবিক।
+      int batches = 0;
+      for (int i = 0;
+          i < remaining.length &&
+              seenStems.length < target &&
+              batches < 20 &&
+              DateTime.now().isBefore(deadline);
+          i += 4, batches++) {
+        await fetchBatch(remaining.sublist(
+            i, i + 4 > remaining.length ? remaining.length : i + 4));
+      }
+      return out;
     }
+
+    // Typeগুলো parallel; এক type ধীর/fail হলেও অন্য type-এর
+    // আসা প্রশ্ন timeout-এ ফেলে দেওয়া নয় (আগের root bug)।
+    final List<List<Question>> parts = await Future.wait<List<Question>>(
+      <Future<List<Question>>>[
+        for (final MapEntry<String, int> e in counts.entries)
+          if (e.value > 0)
+            forType(e.key, e.value)
+                .catchError((Object _) => const <Question>[]),
+      ],
+    );
+    final Set<String> seenIds = <String>{};
+    return <Question>[
+      for (final List<Question> part in parts)
+        for (final Question q in part)
+          if (seenIds.add(q.id)) q,
+    ];
   }
 
   Set<String> _defaultPageSources(int classNo, String subject) {
@@ -8321,6 +8530,10 @@ class AuthController extends ChangeNotifier {
           );
     }
     if (published) {
+      // eg: republish — local tombstone সরাও (server-এ
+      // questionToRow is_deleted=false পাঠিয়েছে, tombstone
+      // view থেকেও সরে যাবে), নাহলে merge-এই মুছত।
+      await Store.instance.clearTombstoneIds(<String>{q.id});
       await Store.instance
           .mergeRemotePack(<Question>[q], Store.instance.tombstoneIds);
     } else {
@@ -8329,9 +8542,25 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> authorSetPublished(String id, bool published) async {
-    await _db
+    // eg: republish-এ is_deleted=false-ও (tombstone view
+    // is_deleted=true থেকে — শুধু publish করলে tombstone
+    // থেকে গিয়ে প্রশ্ন আবার মুছে যেত)। Row সত্যিই বদলেছে
+    // কিনা select id দিয়ে যাচাই, না হলে throw (ভুয়া সফল নয়)।
+    final List<dynamic> updated = await _db
         .from('questions')
-        .update(<String, dynamic>{'is_published': published}).eq('id', id);
+        .update(<String, dynamic>{
+          'is_published': published,
+          if (published) 'is_deleted': false,
+        })
+        .eq('id', id)
+        .select('id')
+        .timeout(const Duration(seconds: 20));
+    if (updated.isEmpty) {
+      throw StateError('authorSetPublished: no row updated for $id');
+    }
+    if (published) {
+      await Store.instance.clearTombstoneIds(<String>{id});
+    }
     if (!published) {
       await Store.instance.removeRemoteQuestions(<String>{id});
     } else {
@@ -8545,8 +8774,12 @@ class AuthController extends ChangeNotifier {
     }
     if (mergeLocal && okAll.isNotEmpty) {
       // প্রতি chunk-এ নয়, batch শেষে একবার; import আটকায় না।
+      // eg: re-import/republish-এ local tombstone আগে সরাও।
       unawaited(Store.instance
-          .mergeRemotePack(okAll, Store.instance.tombstoneIds, persist: false)
+          .clearTombstoneIds(okAll.map((Question q) => q.id).toSet())
+          .then((_) => Store.instance.mergeRemotePack(
+              okAll, Store.instance.tombstoneIds,
+              persist: false))
           .then((_) {}, onError: (Object _) {}));
     }
     return (uploaded, failed, lastError);
@@ -8722,12 +8955,38 @@ String importErrorDetail(Object e) {
 /// (Supabase) সহজ password নেয় না — UI ৬ অক্ষর বললে user
 /// ঠিকমতো দিয়েও fail হতো (login audit, ২০২৬-১২-২৩)।
 /// নিয়ম না মিললে Bengali কারণ, মিললে null।
+/// eg: email/code এক জায়গায় normalize — paste-এ space/case
+/// থাকলেও login/signup/reset একইভাবে চলবে।
+String normalizeAuthEmail(String email) => email.trim().toLowerCase();
+String normalizeAuthCode(String code) =>
+    code.replaceAll(RegExp(r'\s'), '');
+
+/// eg: username-এর একটাই নিয়ম সব জায়গায় (signup/Google/
+/// profile বদল) — service-এই যাচাই, UI বাদ দিলেও চলবে না।
+String? usernamePolicyError(String username) {
+  final String name = username.trim();
+  final bool en = Store.instance.language == 'en';
+  if (name.length < 3) {
+    return en
+        ? 'Username must be at least 3 characters'
+        : 'Username কমপক্ষে ৩ অক্ষরের দাও';
+  }
+  if (name.contains(RegExp(r'\s')) || name.contains('@')) {
+    return en
+        ? 'No spaces or @ in username'
+        : 'Username-এ space বা @ থাকবে না';
+  }
+  return null;
+}
+
 String? passwordPolicyError(String password) {
   final bool ok = password.length >= 8 &&
+      password.length <= 72 &&
+      password.trim() == password &&
       password.contains(RegExp(r'[A-Z]')) &&
       password.contains(RegExp(r'[a-z]')) &&
       password.contains(RegExp(r'[0-9]')) &&
-      password.contains(RegExp(r'[^A-Za-z0-9]'));
+      password.contains(RegExp(r'[^A-Za-z0-9\s]'));
   if (ok) return null;
   final bool en = Store.instance.language == 'en';
   return en

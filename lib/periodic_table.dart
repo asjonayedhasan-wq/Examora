@@ -645,6 +645,16 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   String _q = '';
   Timer? _searchTimer;
   AnimationController? _centreAnim;
+  // eg audit: একই centre controller দুবার dispose নয় —
+  // আগেরটা বদলানো/screen dispose-এর পরেও তার
+  // whenComplete আবার dispose ডাকত।
+  final Expando<bool> _centreAnimDisposed = Expando<bool>();
+
+  void _disposeCentreAnim(AnimationController? anim) {
+    if (anim == null || _centreAnimDisposed[anim] == true) return;
+    _centreAnimDisposed[anim] = true;
+    anim.dispose();
+  }
   String? _cat;
   // null = পুরো সারণী screen-এ fit (সব মৌল একসঙ্গে দেখা
   // যায়); zoom বাটনে manual আকার (akter, ২০২৬-১২-২৪)।
@@ -850,7 +860,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     _searchTimer?.cancel();
     // ed: চলমান centre-animation থামাও — নাহলে dispose-এর
     // পরেও listener disposed _viewCtl-এ লিখত (crash)।
-    _centreAnim?.dispose();
+    _disposeCentreAnim(_centreAnim);
     _centreAnim = null;
     _legendScroll.dispose();
     _viewCtl.dispose();
@@ -932,7 +942,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       ..scaleByDouble(scale, scale, scale, 1);
     // ed: আগের animation চললে থামাও — দ্রুত পরপর tap-এ
     // দুটো animation একই _viewCtl নিয়ে টানাটানি করত।
-    _centreAnim?.dispose();
+    _disposeCentreAnim(_centreAnim);
     final AnimationController anim = AnimationController(
         vsync: Navigator.of(context).overlay!,
         duration: const Duration(milliseconds: 350));
@@ -947,7 +957,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     });
     anim.forward().whenComplete(() {
       if (identical(_centreAnim, anim)) _centreAnim = null;
-      anim.dispose();
+      _disposeCentreAnim(anim);
     });
   }
 
@@ -1317,7 +1327,12 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
         .map((int z) =>
             '$z:${_overrides[z]!.entries.map((MapEntry<String, dynamic> e) => '${e.key}=${e.value}').join(',')}')
         .join(';');
-    final String tableSig = '$_cell|$_cat|$q|$_editMode|$ovSig';
+    // eg audit: theme/language/font বদলালে cached table-ও
+    // বদলাবে — নাহলে পুরনো রঙ/লেখা/মাপ থেকে যেত।
+    final String tableSig = '$_cell|$_cat|$q|$_editMode|$ovSig|'
+        '${currentPalette.brightness}|${currentPalette.bg}|'
+        '${currentPalette.ink}|$isEn|'
+        '${MediaQuery.textScalerOf(context).scale(10)}';
     final Widget table = _cachedTableSig == tableSig && _cachedTable != null
         ? _cachedTable!
         : RepaintBoundary(

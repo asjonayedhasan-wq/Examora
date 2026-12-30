@@ -246,7 +246,14 @@ int paperDefaultColumns(List<Question> questions) {
   if (qs.isEmpty) return 2;
   final bool english = qs.every((Question q) =>
       const <int>[6, 7, 8, 9, 11].contains(normalizeClassNo(q.classNo)) &&
-      isEnglishPaperSubject(q.classNo, q.subject));
+      (isEnglishPaperSubject(q.classNo, q.subject) ||
+          // eg audit: Class 6–8-এ বিষয় শুধু 'English' নামে
+          // থাকলেও ১ কলাম (1st/2nd লেখা না থাকায় আগে
+          // ২ কলাম হয়ে যেত)।
+          (normalizeClassNo(q.classNo) >= 6 &&
+              normalizeClassNo(q.classNo) <= 8 &&
+              const <String>{'english', 'ইংরেজি'}
+                  .contains(canonicalSubject(q.subject).trim().toLowerCase()))));
   return english ? 1 : 2;
 }
 
@@ -878,47 +885,47 @@ String paperSourceTag(Question q, PaperFormat f) {
   return '';
 }
 
-/// অপশন সারিতে কয়টা: কলাম ২+ হলে বোর্ডের মতো ২টা করে
-/// (K L / M N), ১ কলামে user-এর বাছাই। Width কলামের ঠিক
-/// ভাগ — আগের fixed width-এ ডানদিক ragged থাকত।
+/// অপশন সারিতে কয়টা: user-এর বাছাইই সর্বোচ্চ (৪/২/১),
+/// কলাম যাই হোক। Width কলামের ঠিক ভাগ।
 int paperOptionsPerRow(PaperFormat f) {
-  int perRow = f.columns >= 2
-      ? (f.optionsPerRow == 1 ? 1 : 2)
-      : f.optionsPerRow.clamp(1, 4);
-  // সরু কলামে (A5 + ৪ কলাম + বড় margin) অপশনের জায়গা বৃত্তের
-  // চেয়েও ছোট হয়ে ডানদিকে উপচে যেত — তখন এক সারিতে কম অপশন।
+  // eg: user ৪ বাছলে ৪-ই সর্বোচ্চ — কলাম ২+ বলে জোর করে
+  // ২ করে দেওয়া নয়। জায়গা না আটলে ধাপে ৪→২→১।
+  int perRow = f.optionsPerRow.clamp(1, 4);
+  if (perRow == 3) perRow = 2;
   while (perRow > 1) {
     final double colW = paperColumnInnerWidth(f) - 34;
     final double optW = (colW - (perRow - 1) * 14) / perRow - 1;
     if (optW >= paperOptionCircleSize(f) + 6 + 24) break;
-    perRow--;
+    perRow = perRow == 4 ? 2 : 1;
   }
   return perRow;
 }
 
-/// লম্বা option চাপা পড়বে না (akter, 2026-12-26): বাছাই করা
-/// perRow-তে কোনো option ২ লাইনের বেশি হলে সারিতে option কমে
-/// যাবে — প্রয়োজনে ১টা করে নিচে নিচে, লেখা ১–২ লাইনে শেষ।
-/// Height মাপ, preview, PDF, block split — সব একই হিসাব।
+/// Option size অনুযায়ী সারি (akter, 2026-12-30): ছোট option
+/// আটলে ৪টা, মাঝারি হলে ২টা, বড় হলে ১টা করে নিচে নিচে।
+/// User-এর বাছাই সর্বোচ্চ সীমা (২ বাছলে ৪ হবে না, ১ বাছলে
+/// ১-ই)। Height মাপ, preview, PDF, block split — একই হিসাব।
 int paperOptionsPerRowFor(List<String> options, PaperFormat f) {
-  int perRow = paperOptionsPerRow(f);
+  final int maxPerRow = paperOptionsPerRow(f);
   final TextStyle style = paperOptionStyle(f);
   final double lineH = (f.fontSize - 1) * f.lineHeight;
-  while (perRow > 1) {
+  for (final int perRow in const <int>[4, 2, 1]) {
+    if (perRow > maxPerRow) continue;
+    if (perRow == 1) return 1;
     final double colW = paperColumnInnerWidth(f) - 34;
     final double optW = (colW - (perRow - 1) * 14) / perRow - 1;
     final double textW = optW - paperOptionCircleSize(f) - 6;
-    bool squeezed = false;
+    if (textW < 24) continue;
+    bool fits = true;
     for (final String opt in options) {
       if (paperTextHeight(opt, style, textW) > lineH + 1) {
-        squeezed = true;
+        fits = false;
         break;
       }
     }
-    if (!squeezed) break;
-    perRow--;
+    if (fits) return perRow;
   }
-  return perRow;
+  return 1;
 }
 
 double paperOptionWidthFor(List<String> options, PaperFormat f) {
@@ -3817,7 +3824,12 @@ Future<Uint8List> buildOmrPdfBytes({
 /// Vector PDF-এর Examelia watermark (note/OMR/periodic):
 /// মাঝখানে বাঁকা, preview-র একই গাঢ়ত্ব — ছাপায় দেখা যাবে,
 /// লেখা পড়তে বাধা নয়।
-pw.Widget exameliaPdfWatermark({pw.Font? font}) => pw.Transform.rotate(
+pw.Widget exameliaPdfWatermark({pw.Font? font}) =>
+    // eg audit: Settings-এ watermark বন্ধ থাকলে OMR/periodic
+    // vector PDF-এও আসবে না (আগে setting মানত না)।
+    !Store.instance.watermarkEnabled
+        ? pw.SizedBox.shrink()
+        : pw.Transform.rotate(
       angle: -0.42,
       child: pw.Text('Examelia',
           style: pw.TextStyle(
@@ -4344,7 +4356,9 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(48, 44, 48, 44),
       child: Stack(children: <Widget>[
-        Positioned.fill(child: paperWatermark('Examelia')),
+        // eg audit: note PDF-ও Settings watermark মানে।
+        if (Store.instance.watermarkEnabled)
+          Positioned.fill(child: paperWatermark('Examelia')),
         Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -5384,9 +5398,15 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
               ]),
         );
     // নম্বর: মূল প্রশ্নপত্রের নম্বরই (mixed paper-এ ফাঁক থাকবে)।
-    final List<int> numbers = o.count != null
-        ? List<int>.generate(page.length, (int i) => startSerial + i + 1)
-        : page.map((Question q) => widget.questions.indexOf(q) + 1).toList();
+    // eg audit: indexOf নয় — একই প্রশ্ন দুবার থাকলে দুটোই
+    // প্রথমটার নম্বর পেত। MCQ ক্রমের offset (startSerial)
+    // ধরে _omrNumbers থেকে নেওয়া হয়, PDF-এর সঙ্গে হুবহু।
+    final List<int> allNumbers = _omrNumbers();
+    final List<int> numbers = List<int>.generate(
+        page.length,
+        (int i) => startSerial + i < allNumbers.length
+            ? allNumbers[startSerial + i]
+            : startSerial + i + 1);
     final (double omrBubble, double omrVPad) =
         omrPreviewRowMetrics(page.length);
     Widget questionRow(int idx) {

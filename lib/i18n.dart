@@ -103,6 +103,16 @@ const Map<String, String> _boardEn = <String, String>{
 /// একই root থেকে পরিষ্কার হবে।
 String cleanSourceLabel(String label) {
   String out = label.trim();
+  // eg audit: '1st Paper'/'2nd Paper' আসল নাম — stray
+  // সংখ্যা ভেবে কেটে শুধু 'Paper' করা যাবে না।
+  final String bare =
+      out.replaceAll(RegExp(r'^[\[\(]+|[\]\)]+$'), '').trim();
+  if (RegExp(
+          r'^(1st|2nd|3rd|first|second|third|১ম|২য়|৩য়)\s+(paper|পত্র)$',
+          caseSensitive: false)
+      .hasMatch(bare)) {
+    return bare;
+  }
   // dc (akter): কোনো source/board/university label-এর
   // আগে stray সংখ্যা থাকবে না — English/Bangla digit,
   // ordinal (1st/2nd/১ম/২য়), সংখ্যা-শব্দ (one/two/এক/দুই)
@@ -417,6 +427,7 @@ Widget fontSizeTopButton() {
     builder: (BuildContext context, Widget? child) {
       final double cur = Store.instance.fontScale;
       final List<(double, String)> sizes = <(double, String)>[
+        (0.80, tr('সবচেয়ে ছোট', 'Extra Small')),
         (0.95, tr('খুব ছোট', 'Very Small')),
         (1.15, tr('ছোট', 'Small')),
         (1.35, tr('স্বাভাবিক', 'Normal')),

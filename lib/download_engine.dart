@@ -505,6 +505,13 @@ class DownloadEngine extends ChangeNotifier {
     _pruneFinishedJobs();
     notifyListeners();
     _kick();
+    // eg: restart-এর আগে waitingNetwork ছিল এমন job queue-তে
+    // queued নয় বলে _kick চালায় না, probe-ও বসত না — net
+    // থাকলেও চিরকাল অপেক্ষা। Load-এর পর probe বসাও।
+    if (jobs.any((DownloadJob j) =>
+        j.state == DownloadJobState.waitingNetwork)) {
+      _scheduleProbe();
+    }
   }
 
   /// eb: শেষ হওয়া (done/cancelled) job queue file-এ
@@ -587,8 +594,16 @@ class DownloadEngine extends ChangeNotifier {
       _waiters.putIfAbsent(id, () => Completer<DownloadJob>());
 
   Future<void> pause(String jobId) async {
-    _pauseRequested.add(jobId);
     final DownloadJob? job = jobById(jobId);
+    // eg: terminal (done/cancelled/failed) job pause করলে
+    // state উল্টে paused হয়ে যেত — guard।
+    if (job != null &&
+        (job.state == DownloadJobState.done ||
+            job.state == DownloadJobState.cancelled ||
+            job.state == DownloadJobState.failed)) {
+      return;
+    }
+    _pauseRequested.add(jobId);
     if (job != null && !job.isRunning) {
       job.state = DownloadJobState.paused;
     }
@@ -622,9 +637,16 @@ class DownloadEngine extends ChangeNotifier {
   /// Cancel: job থামবে, .part পরিষ্কার executor/UI-র দায়িত্ব;
   /// হয়ে যাওয়া unit-এর data থাকে (Delete আলাদা)।
   Future<void> cancel(String jobId) async {
+    final DownloadJob? job = jobById(jobId);
+    // eg: done/cancelled job cancel করলে done উল্টে
+    // cancelled দেখাত — terminal guard।
+    if (job != null &&
+        (job.state == DownloadJobState.done ||
+            job.state == DownloadJobState.cancelled)) {
+      return;
+    }
     _cancelRequested.add(jobId);
     _pauseRequested.remove(jobId);
-    final DownloadJob? job = jobById(jobId);
     if (job != null && job.state != DownloadJobState.active) {
       job.state = DownloadJobState.cancelled;
       _completeWaiter(job);
@@ -638,7 +660,15 @@ class DownloadEngine extends ChangeNotifier {
     final DownloadJob? job = jobById(jobId);
     jobs.removeWhere((DownloadJob j) => j.id == jobId);
     _pauseRequested.remove(jobId);
-    _cancelRequested.remove(jobId);
+    // eg: active job সরালে executor পেছনে চলতেই থাকত
+    // (flag-ও মুছে যেত)। Cancel flag রেখে দাও — executor
+    // পরের throwIfStopped/worker ধাপে থামবে।
+    if (job != null && job.isRunning) {
+      _cancelRequested.add(jobId);
+      job.state = DownloadJobState.cancelled;
+    } else {
+      _cancelRequested.remove(jobId);
+    }
     // ed: সরানো job-এর waiter complete করো — নাহলে
     // enqueue-এর Future (যেমন pack download-এর caller)
     // চিরকাল ঝুলে থাকত, বিশেষ করে waitingNetwork job
@@ -746,7 +776,15 @@ class DownloadEngine extends ChangeNotifier {
           break;
         }
       }
-      if (next == null || executor == null) return;
+      if (next == null || executor == null) {
+        // eg: probe পরে বসলে (load-এর সময় ছিল না) এখান
+        // থেকেও waitingNetwork-এর probe বসুক।
+        if (jobs.any((DownloadJob j) =>
+            j.state == DownloadJobState.waitingNetwork)) {
+          _scheduleProbe();
+        }
+        return;
+      }
       await _runJob(next);
     }
   }

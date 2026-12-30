@@ -343,6 +343,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
 
   final TextEditingController _password = TextEditingController();
   bool _busy = false;
+  // eg audit: dialog খোলার আগেই guard — _busy বসত dialog-এর
+  // পরে, তাই double-tap-এ দুটো confirm dialog খুলত।
+  bool _confirming = false;
 
   @override
   void dispose() {
@@ -356,6 +359,16 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   }
 
   Future<void> _confirmAndDelete() async {
+    if (_busy || _confirming) return;
+    _confirming = true;
+    try {
+      await _confirmAndDeleteInner();
+    } finally {
+      _confirming = false;
+    }
+  }
+
+  Future<void> _confirmAndDeleteInner() async {
     final AuthController auth = AuthController.instance;
     final bool hasPassword = auth.hasPasswordIdentity;
     if (hasPassword && _password.text.isEmpty) {

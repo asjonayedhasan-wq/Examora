@@ -49,6 +49,16 @@ String? englishSamplePaper(int classNo, String subject) {
   if (s.contains('2nd') || s.contains('second') || subject.contains('২য়')) {
     return '2nd';
   }
+  // eg audit: Class 6–8-এ বিষয় শুধু 'English'/'English for
+  // Today' নামে থাকলে সেটাই 1st Paper sample (আগে card-ই
+  // আসত না)। SSC/HSC-তে plain নামে অনুমান নয়।
+  if (c >= 6 &&
+      c <= 8 &&
+      (base == 'english' ||
+          base == 'english for today' ||
+          subject.trim() == 'ইংরেজি')) {
+    return '1st';
+  }
   return null;
 }
 
@@ -1532,7 +1542,8 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
         RegExp(r'20\d\d').firstMatch(_sampleTitle)?.group(0);
     final String sampleHeading = bangla
         ? tr('বোর্ড প্রশ্ন', 'Board Question')
-        : (widget.classNo == 9 || widget.classNo == 11)
+        : (normalizeClassNo(widget.classNo) == 9 ||
+                normalizeClassNo(widget.classNo) == 11)
             ? (sampleYear == null
                 ? 'Board Question'
                 : 'Board Question $sampleYear')

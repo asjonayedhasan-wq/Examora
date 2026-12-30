@@ -1096,10 +1096,14 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     }
     final List<(String, int)> out =
         m.entries.map((MapEntry<String, int> e) => (e.key, e.value)).toList();
-    out.sort(((String, int) a, (String, int) b) =>
-        field == 'year' || field == 'class_no'
-            ? a.$1.compareTo(b.$1)
-            : b.$2.compareTo(a.$2));
+    out.sort(((String, int) a, (String, int) b) {
+      // eg audit: class সংখ্যা হিসেবে সাজাও — লেখা হিসেবে
+      // 11/13 আগে, 2 পরে আসত।
+      if (field == 'class_no') {
+        return (int.tryParse(a.$1) ?? 0).compareTo(int.tryParse(b.$1) ?? 0);
+      }
+      return field == 'year' ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2);
+    });
     return out;
   }
 
@@ -1581,10 +1585,14 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     }
     final List<(String, int)> out =
         m.entries.map((MapEntry<String, int> e) => (e.key, e.value)).toList();
-    out.sort(((String, int) a, (String, int) b) =>
-        field == 'year' || field == 'class_no'
-            ? a.$1.compareTo(b.$1)
-            : b.$2.compareTo(a.$2));
+    out.sort(((String, int) a, (String, int) b) {
+      // eg audit: class সংখ্যা হিসেবে সাজাও — লেখা হিসেবে
+      // 11/13 আগে, 2 পরে আসত।
+      if (field == 'class_no') {
+        return (int.tryParse(a.$1) ?? 0).compareTo(int.tryParse(b.$1) ?? 0);
+      }
+      return field == 'year' ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2);
+    });
     return out;
   }
 
