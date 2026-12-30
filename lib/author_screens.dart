@@ -14,6 +14,7 @@ import 'auth_service.dart';
 import 'data.dart';
 import 'firestore_service.dart';
 import 'i18n.dart';
+import 'management_stats.dart';
 import 'math_text.dart';
 import 'screens.dart' show DownloadCentreScreen;
 import 'store.dart';
@@ -134,8 +135,18 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   // File storage শুধু Supabase tab-এ; Firestore tab-এ প্রশ্ন import
   // আর translation। Login/session আগের মতোই (Supabase), ছোঁয়া হয়নি।
   int _backendTab = 0; // 0 = Firestore, 1 = Supabase
-  Map<String, int>? _counts;
-  String? _error;
+
+  // ez: দুই database-এর হিসাব পাশাপাশি (tab যেটাই থাকুক)।
+  // Cache থেকে সঙ্গে সঙ্গে, background-এ নতুন; একটার error
+  // অন্যটাকে আটকায় না।
+  final ManagementStatsService _statsService = ManagementStatsService();
+  ManagementDbStats? _supaStats;
+  ManagementDbStats? _fsStats;
+  String? _supaStatsError;
+  String? _fsStatsError;
+  bool _supaStatsLoading = true;
+  bool _fsStatsLoading = true;
+  int _statsGen = 0;
 
   /// ড্যাশবোর্ড টেবিলের সারি (Supabase থেকে live)।
   List<DashboardRow>? _dash;
@@ -150,12 +161,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   String? _dashError;
   // Generation guard: পুরনো load-এর ফল নতুনটাকে
   // overwrite করবে না (refresh পরপর চাপলে)।
-  int _loadGen = 0;
   int _dashGen = 0;
-
-  /// Supabase storage ব্যবহার (RPC; null = SQL setup বাকি)।
-  Map<String, dynamic>? _storage;
-  bool _storageChecked = false;
 
   @override
   void initState() {
@@ -163,32 +169,68 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     _load();
   }
 
-  Future<void> _load() async {
-    final int gen = ++_loadGen;
+  Future<void> _load({bool forceStats = false}) async {
     _loadDashboard();
-    AuthController.instance
-        .authorStorageUsage()
-        .then((Map<String, dynamic>? v) {
-      if (mounted && gen == _loadGen) {
-        setState(() {
-          _storage = v;
-          _storageChecked = true;
-        });
-      }
-    });
-    try {
-      final Map<String, int> c = await AuthController.instance.authorCounts();
-      if (mounted && gen == _loadGen) {
-        setState(() {
-          _counts = c;
-          _error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted && gen == _loadGen) {
-        setState(() => _error = friendlyAuthError(e));
-      }
+    _loadStats(forceSample: forceStats);
+  }
+
+  /// দুই database-এর হিসাব: cache আগে (instant), তারপর দুটোই
+  /// background-এ আলাদা আলাদা refresh — একটা ধীর/error হলেও
+  /// অন্যটা দেখাবে। পুরো প্রশ্ন টানা হয় না (count/RPC)।
+  Future<void> _loadStats({bool forceSample = false}) async {
+    final int gen = ++_statsGen;
+    if (_supaStats == null || _fsStats == null) {
+      final List<ManagementDbStats?> cached =
+          await Future.wait(<Future<ManagementDbStats?>>[
+        _statsService.cachedSupabase(),
+        _statsService.cachedFirestore(),
+      ]);
+      if (!mounted || gen != _statsGen) return;
+      setState(() {
+        _supaStats ??= cached[0];
+        _fsStats ??= cached[1];
+      });
     }
+    if (mounted) {
+      setState(() {
+        _supaStatsLoading = true;
+        _fsStatsLoading = true;
+      });
+    }
+    unawaited(_statsService.fetchSupabase().then((ManagementDbStats v) {
+      if (mounted && gen == _statsGen) {
+        setState(() {
+          _supaStats = v;
+          _supaStatsError = null;
+          _supaStatsLoading = false;
+        });
+      }
+    }).catchError((Object e) {
+      if (mounted && gen == _statsGen) {
+        setState(() {
+          _supaStatsError = _friendlyAuthorError(e);
+          _supaStatsLoading = false;
+        });
+      }
+    }));
+    unawaited(_statsService
+        .fetchFirestore(forceSample: forceSample)
+        .then((ManagementDbStats v) {
+      if (mounted && gen == _statsGen) {
+        setState(() {
+          _fsStats = v;
+          _fsStatsError = null;
+          _fsStatsLoading = false;
+        });
+      }
+    }).catchError((Object e) {
+      if (mounted && gen == _statsGen) {
+        setState(() {
+          _fsStatsError = _friendlyAuthorError(e);
+          _fsStatsLoading = false;
+        });
+      }
+    }));
   }
 
   Future<void> _loadDashboard() async {
@@ -495,8 +537,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           children.add(Container(
             decoration: BoxDecoration(
               color: total > 0
-                  ? Colors.green.withValues(alpha: 0.13)
-                  : Colors.white,
+                  ? Colors.green.withValues(alpha: kDarkMode ? 0.22 : 0.13)
+                  : (kDarkMode ? Colors.transparent : Colors.white),
               borderRadius: BorderRadius.circular(8),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -597,59 +639,218 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     return _bnDigits('${v.toInt()} B');
   }
 
-  /// Supabase জায়গা: database কত ভরেছে / কত ফাঁকা (Free plan
-  /// 500 MB ধরে), file storage কত ব্যবহৃত (Free 1 GB ধরে)।
-  /// RPC/SQL setup না থাকলে ভুয়া সংখ্যা নয় — setup-এর কথা বলবে।
-  Widget _storageCard() {
-    if (!_storageChecked) return const SizedBox.shrink();
-    final Map<String, dynamic>? st = _storage;
-    if (st == null) {
-      return Card(
-        child: ListTile(
-          leading: const Icon(Icons.storage_outlined),
-          title: Text(tr('Supabase জায়গা (storage)', 'Supabase storage')),
-          subtitle: Text(tr(
-              'দেখতে একবার supabase/hidden_filter_storage_setup.sql ফাইলটা Supabase SQL Editor-এ Run করো।',
-              'Run supabase/hidden_filter_storage_setup.sql once in the Supabase SQL Editor to see this.')),
-        ),
-      );
-    }
-    // eo: RPC মান string আকারে এলে cast crash-এ পুরো
-    // পরিচালনা পর্দা ভাঙত — সংখ্যা হিসেবে পড়ো।
-    num bytesOf(Object? v) => v is num ? v : num.tryParse('${v ?? ''}') ?? 0;
-    final num dbUsed = bytesOf(st['database_bytes']);
-    final num qUsed = bytesOf(st['questions_bytes']);
-    final num fileUsed = bytesOf(st['storage_bytes']);
-    const num dbLimit = 500 * 1024 * 1024; // Supabase Free database
-    const num fileLimit = 1024 * 1024 * 1024; // Supabase Free storage
-    final num dbFree = dbLimit - dbUsed;
-    // eo: NaN/ঋণাত্মক মানে progress bar-এর value NaN হয়ে
-    // assert crash করত।
-    double pctOf(num used, num limit) {
-      final double p = (used / limit).toDouble();
-      return p.isFinite ? p.clamp(0, 1).toDouble() : 0;
-    }
+  /// ez: দুই database-এর হিসাব এক কার্ডে পাশাপাশি — tab
+  /// যেটাই থাকুক ওপরেই দেখাবে। Cache থাকলে সঙ্গে সঙ্গে,
+  /// না থাকলে skeleton (ফাঁকা নয়); প্রতিটির error আলাদা।
+  Widget _statsCard() {
+    Widget half({
+      required String title,
+      required IconData icon,
+      required ManagementDbStats? stats,
+      required bool loading,
+      required String? error,
+      required bool isFirestore,
+    }) {
+      Widget row(String label, String value, {bool bold = false}) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2.5),
+          child: Row(children: <Widget>[
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: bold ? kInk : kMuted,
+                      fontWeight: bold ? FontWeight.w900 : FontWeight.w600)),
+            ),
+            Text(value,
+                style: TextStyle(
+                    fontSize: bold ? 16 : 14.5,
+                    fontWeight: FontWeight.w900)),
+          ]),
+        );
+      }
 
-    final double dbPct = pctOf(dbUsed, dbLimit);
-    final double filePct = pctOf(fileUsed, fileLimit);
-    Widget bar(String label, num used, num limit, double pct) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Column(
+      Widget skeletonRow() => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(children: <Widget>[
+              Expanded(
+                child: Container(
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: kSoft,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 40),
+              Container(
+                width: 56,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: kSoft,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            ]),
+          );
+
+      Widget storageBar(ManagementDbStats st) {
+        final num? used = st.usedBytes;
+        if (used == null) {
+          return Text(
+            st.storageSetupMissing
+                ? tr(
+                    'জায়গা দেখতে একবার supabase/hidden_filter_storage_setup.sql Supabase SQL Editor-এ Run করো।',
+                    'Run supabase/hidden_filter_storage_setup.sql once in the Supabase SQL Editor to see storage.')
+                : tr('জায়গার হিসাব এখন পাওয়া যায়নি।',
+                    'Storage size is not available right now.'),
+            style: TextStyle(fontSize: 12, color: kAmber, height: 1.4),
+          );
+        }
+        final double pctRaw = (used / st.limitBytes).toDouble();
+        final double pct = pctRaw.isFinite ? pctRaw.clamp(0, 1).toDouble() : 0;
+        final num free = st.limitBytes - used;
+        final String approx = st.estimated ? '~' : '';
+        return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              '$label: ${_fmtBytes(used)} / ${_fmtBytes(limit)}'
-              ' (${_bnDigits((pct * 100).toStringAsFixed(1))}%)'
-              ' · ${tr('ফাঁকা', 'free')} ${_fmtBytes(limit - used > 0 ? limit - used : 0)}',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+              '${tr('জায়গা', 'Storage')}: $approx${_fmtBytes(used)} / '
+              '${_fmtBytes(st.limitBytes)} '
+              '($approx${_bnDigits((pctRaw * 100).toStringAsFixed(1))}%)',
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 4),
-            LinearProgressIndicator(
-              value: pct,
-              minHeight: 8,
-              color: pct > 0.85 ? kBad : kPrimary,
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: pct,
+                minHeight: 9,
+                color: pctRaw > 0.9
+                    ? kBad
+                    : pctRaw > 0.75
+                        ? kAmber
+                        : kPrimary,
+                backgroundColor: kSoft,
+              ),
             ),
+            const SizedBox(height: 4),
+            Text(
+              free > 0
+                  ? tr('বাকি আছে $approx${_fmtBytes(free)}',
+                      '$approx${_fmtBytes(free)} remaining')
+                  : tr('⚠ সীমা পার হয়ে গেছে (${_fmtBytes(-free)} বেশি)',
+                      '⚠ Over the limit (${_fmtBytes(-free)} over)'),
+              style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: free > 0 ? kMuted : kBad),
+            ),
+          ],
+        );
+      }
+
+      final ManagementDbStats? st = stats;
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          border: Border.all(color: kBorder),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(children: <Widget>[
+              Icon(icon, color: kPrimary, size: 21),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w900)),
+              ),
+              if (loading)
+                const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2)),
+            ]),
+            const SizedBox(height: 8),
+            if (st == null && loading) ...<Widget>[
+              for (int i = 0; i < 5; i++) skeletonRow(),
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(minHeight: 9),
+              const SizedBox(height: 6),
+              Text(tr('হিসাব আসছে…', 'Loading counts…'),
+                  style: TextStyle(fontSize: 12, color: kMuted)),
+            ] else if (st == null) ...<Widget>[
+              Text(error ?? tr('হিসাব পাওয়া যায়নি।', 'Counts unavailable.'),
+                  style: TextStyle(fontSize: 12.5, color: kBad, height: 1.4)),
+              TextButton.icon(
+                onPressed: () => _loadStats(forceSample: true),
+                icon: const Icon(Icons.refresh, size: 17),
+                label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+              ),
+            ] else ...<Widget>[
+              row(tr('মোট প্রশ্ন', 'Total questions'), numStr(st.total),
+                  bold: true),
+              row(tr('প্রকাশিত', 'Published'), numStr(st.published)),
+              row(tr('খসড়া', 'Draft'), numStr(st.draft)),
+              row(tr('লুকানো', 'Hidden'), numStr(st.hidden)),
+              row(
+                tr('মোট User', 'Total users'),
+                st.users == null ? '—' : numStr(st.users!),
+              ),
+              if (isFirestore && st.translations != null)
+                row(tr('অনুবাদ (translations)', 'Translations'),
+                    numStr(st.translations!)),
+              const SizedBox(height: 8),
+              storageBar(st),
+              if (!isFirestore && st.questionsBytes != null) ...<Widget>[
+                const SizedBox(height: 5),
+                Text(
+                  tr('শুধু questions table: ${_fmtBytes(st.questionsBytes)}'
+                      '${st.fileUsedBytes == null ? '' : ' · File storage: ${_fmtBytes(st.fileUsedBytes)} / ${_fmtBytes(ManagementStatsService.supabaseFileLimitBytes)}'}',
+                      'Questions table only: ${_fmtBytes(st.questionsBytes)}'
+                      '${st.fileUsedBytes == null ? '' : ' · File storage: ${_fmtBytes(st.fileUsedBytes)} / ${_fmtBytes(ManagementStatsService.supabaseFileLimitBytes)}'}'),
+                  style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.4),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                isFirestore
+                    ? tr(
+                        'User Supabase-এই থাকে, Firestore-এ user নেই। জায়গা আনুমানিক'
+                            '${st.sampleDocs > 0 ? ' (${numStr(st.sampleDocs)}টি নমুনা থেকে)' : ''}'
+                            ' — আসলটা Firebase Console-এ। সীমা Spark Free 1 GiB।'
+                            '${st.unmarked > 0 ? ' চিহ্ন-ছাড়া ${numStr(st.unmarked)}টি প্রকাশিত ধরা।' : ''}',
+                        'Users stay in Supabase; Firestore has no users. Storage is an estimate'
+                            '${st.sampleDocs > 0 ? ' (from ${numStr(st.sampleDocs)} sampled documents)' : ''}'
+                            ' — the real figure is in the Firebase Console. Limit: Spark Free 1 GiB.'
+                            '${st.unmarked > 0 ? ' ${numStr(st.unmarked)} unmarked counted as published.' : ''}')
+                    : tr(
+                        'সীমা Supabase Free ধরে (database 500 MB)। ব্যবহৃত জায়গাটা আসল (RPC)।',
+                        'Limit assumes Supabase Free (database 500 MB). Used space is real (RPC).'),
+                style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.4),
+              ),
+              if (error != null) ...<Widget>[
+                const SizedBox(height: 5),
+                Text(
+                  tr('নতুন হিসাব আসেনি — আগেরটাই দেখাচ্ছে। $error',
+                      'Refresh failed — showing the last counts. $error'),
+                  style: TextStyle(fontSize: 11.5, color: kAmber, height: 1.4),
+                ),
+              ] else if (st.fetchedAt.millisecondsSinceEpoch > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Text(
+                    tr(
+                        'হিসাব: ${_bnDigits(st.fetchedAt.hour.toString().padLeft(2, '0'))}:${_bnDigits(st.fetchedAt.minute.toString().padLeft(2, '0'))}',
+                        'Updated ${st.fetchedAt.hour.toString().padLeft(2, '0')}:${st.fetchedAt.minute.toString().padLeft(2, '0')}'),
+                    style: TextStyle(fontSize: 11.5, color: kMuted),
+                  ),
+                ),
+            ],
           ],
         ),
       );
@@ -662,34 +863,55 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Row(children: <Widget>[
-              const Icon(Icons.storage_outlined),
+              Icon(Icons.bar_chart_outlined, color: kPrimary),
               const SizedBox(width: 8),
-              Text(tr('Supabase জায়গা', 'Supabase storage'),
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w900)),
-            ]),
-            const SizedBox(height: 10),
-            bar(tr('Database (প্রশ্নসহ সব)', 'Database (all, incl. questions)'),
-                dbUsed, dbLimit, dbPct),
-            Text(
-              tr('শুধু questions table: ${_fmtBytes(qUsed)}',
-                  'Questions table only: ${_fmtBytes(qUsed)}'),
-              style: TextStyle(color: kMuted),
-            ),
-            const SizedBox(height: 10),
-            bar(tr('File storage', 'File storage'), fileUsed, fileLimit,
-                filePct),
-            Text(
-              tr('সীমা Supabase Free plan ধরে (database 500 MB, file 1 GB)। Paid plan হলে সীমা বেশি — ব্যবহৃত জায়গাটা আসল।',
-                  'Limits assume the Supabase Free plan (database 500 MB, files 1 GB). On a paid plan the limit is higher — the used amount is real.'),
-              style: TextStyle(color: kMuted, height: 1.35),
-            ),
-            if (dbFree <= 0)
-              Text(
-                tr('⚠ Database Free সীমা পার হয়ে গেছে — Supabase quota warning আসতে পারে।',
-                    '⚠ Database is over the Free limit — a Supabase quota warning may come.'),
-                style: TextStyle(color: kBad, fontWeight: FontWeight.w800),
+              Expanded(
+                child: Text(tr('দুই database-এর হিসাব', 'Both databases'),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w900)),
               ),
+              IconButton(
+                tooltip: tr('আবার লোড করো', 'Reload'),
+                icon: const Icon(Icons.refresh),
+                onPressed: () => _loadStats(forceSample: true),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints c) {
+                final Widget fs = half(
+                  title: 'Firestore',
+                  icon: Icons.cloud_outlined,
+                  stats: _fsStats,
+                  loading: _fsStatsLoading,
+                  error: _fsStatsError,
+                  isFirestore: true,
+                );
+                final Widget sb = half(
+                  title: 'Supabase',
+                  icon: Icons.storage_outlined,
+                  stats: _supaStats,
+                  loading: _supaStatsLoading,
+                  error: _supaStatsError,
+                  isFirestore: false,
+                );
+                if (c.maxWidth >= 640) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(child: fs),
+                      const SizedBox(width: 12),
+                      Expanded(child: sb),
+                    ],
+                  );
+                }
+                return Column(children: <Widget>[
+                  fs,
+                  const SizedBox(height: 12),
+                  sb,
+                ]);
+              },
+            ),
           ],
         ),
       ),
@@ -776,7 +998,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   width: 14,
                   height: 14,
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: kDarkMode ? Colors.transparent : Colors.white,
                     border: Border.all(color: kBorder),
                     borderRadius: BorderRadius.circular(4),
                   ),
@@ -846,26 +1068,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                     ..._dashClassChildren(classNo),
                   ],
                 ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tile(String label, int? value, IconData icon) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          children: <Widget>[
-            Icon(icon, color: kPrimary, size: 38),
-            const SizedBox(height: 5),
-            Text(value == null ? '…' : numStr(value),
-                style:
-                    const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
-            Text(label,
-                style: TextStyle(color: kMuted, fontSize: 12),
-                textAlign: TextAlign.center),
           ],
         ),
       ),
@@ -1088,7 +1290,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         title: Text(tr('পরিচালনা', 'Management')),
         actions: <Widget>[
           fontSizeTopButton(),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: () => _load(forceStats: true)),
         ],
       ),
       body: _managementColumn(
@@ -1101,6 +1305,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
               children: <Widget>[
                 _backendTabBar(),
                 const SizedBox(height: 12),
+                // ez: দুই database-এর হিসাব সবসময় (tab যেটাই হোক)।
+                _statsCard(),
+                const SizedBox(height: 12),
                 // ej: শুধু database/file-storage অংশ tab অনুযায়ী
                 // বদলায়; নিচের common management (নতুন প্রশ্ন,
                 // দেখো/বদলাও, লুকানো, download, notice, user)
@@ -1108,16 +1315,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 if (_backendTab == 0)
                   ..._firestoreTabChildren(cols, wide, action, push)
                 else ...<Widget>[
-                  if (_error != null)
-                    Card(
-                      child: ListTile(
-                        leading: Icon(Icons.error_outline, color: kAmber),
-                        title: Text(_error!),
-                        subtitle: Text(tr(
-                            'SQL setup শেষ হয়েছে কিনা আর ইন্টারনেট আছে কিনা দেখো',
-                            'Check the SQL setup and your internet connection')),
-                      ),
-                    ),
                   GridView.count(
                     crossAxisCount: cols,
                     shrinkWrap: true,
@@ -1200,51 +1397,21 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         () => push(const AuthorNoticeScreen())),
                     action(
                         Icons.groups,
-                        tr('User ও পরিচালক', 'Users & managers'),
-                        tr('তালিকা, পরিচালক করা/সরানো',
-                            'List and manager access'),
+                        tr('User, Premium ও পরিচালক',
+                            'Users, Premium & managers'),
+                        tr('তালিকা, Premium toggle, পরিচালক করা/সরানো',
+                            'List, Premium toggle, manager access'),
                         modeColor(
                             const Color(0xFF5A6B72), const Color(0xFFB9C8CC)),
                         () => push(const AuthorUsersScreen())),
                   ],
                 ),
-                // Supabase-এর হিসাব/dashboard — database অংশ,
-                // তাই শুধু Supabase tab-এ।
+                // Class/subject dashboard — Supabase-এর হিসাব,
+                // তাই শুধু Supabase tab-এ (মোট হিসাব ওপরে দুই
+                // database-এর কার্ডেই আছে)।
                 if (_backendTab == 1) ...<Widget>[
                   const SizedBox(height: 12),
-                  GridView.count(
-                    crossAxisCount: wide ? 4 : 2,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: wide ? 1.7 : 1.45,
-                    children: <Widget>[
-                      _tile(tr('Supabase-এ প্রশ্ন', 'Questions in Supabase'),
-                          _counts?['questions'], Icons.quiz_outlined),
-                      _tile(tr('Publish করা', 'Published'),
-                          _counts?['published'], Icons.public),
-                      _tile(tr('খসড়া / লুকানো', 'Draft / hidden'),
-                          _counts?['draft'], Icons.visibility_off),
-                      _tile(tr('মোট User', 'Total users'), _counts?['users'],
-                          Icons.groups),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (wide)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Expanded(child: _storageCard()),
-                        const SizedBox(width: 12),
-                        Expanded(flex: 2, child: _dashboardCard()),
-                      ],
-                    )
-                  else ...<Widget>[
-                    _storageCard(),
-                    const SizedBox(height: 6),
-                    _dashboardCard(),
-                  ],
+                  _dashboardCard(),
                 ],
               ],
             );
@@ -4097,6 +4264,12 @@ class _AuthorFileStorageUploadScreenState
   }
 }
 
+/// User তালিকা (পরিচালনা): search + user-wise Premium toggle
+/// (er) + পরিচালক করা/সরানো। Premium দিলে ওই user পুরো-বিষয়
+/// সূত্র (free ২) ও সব-অধ্যায় Grammar Note (free ৩) সীমা ছাড়াই
+/// download করতে পারবে; সরালে আগের free হিসাবই চলবে। আসল
+/// যাচাই server-এ (is_author RPC) — এই screen শুধু পরিচালনাই
+/// দেখতে পায়, সাধারণ user-এর কাছে আসেই না।
 class AuthorUsersScreen extends StatefulWidget {
   const AuthorUsersScreen({super.key});
   @override
@@ -4106,9 +4279,12 @@ class AuthorUsersScreen extends StatefulWidget {
 class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
   List<Map<String, dynamic>> _users = <Map<String, dynamic>>[];
   bool _loading = true;
+  String _query = '';
+  bool _premiumOnly = false;
   // Toggle চলমান user-রা: double-tap-এ দুটো বিপরীত
   // toggle একসঙ্গে চলবে না।
   final Set<String> _toggling = <String>{};
+  final Set<String> _premiumToggling = <String>{};
 
   @override
   void initState() {
@@ -4129,104 +4305,347 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
+  bool get _premiumReady =>
+      _users.isEmpty || _users.first['premium_ready'] != false;
+
+  List<Map<String, dynamic>> get _visible {
+    final String q = _query.trim().toLowerCase();
+    return _users.where((Map<String, dynamic> u) {
+      if (_premiumOnly && u['is_premium'] != true) return false;
+      if (q.isEmpty) return true;
+      final String hay =
+          '${u['name'] ?? ''} ${u['email'] ?? ''} ${u['username'] ?? ''}'
+              .toLowerCase();
+      return hay.contains(q);
+    }).toList();
+  }
+
+  /// Premium toggle সঙ্গে সঙ্গে (optimistic): switch তখনই
+  /// বদলায়, server fail হলে আগের অবস্থায় ফিরে যায়। User-এর
+  /// app পরের download check-এই নতুন অবস্থা পাবে।
+  // feature-wise: 'formula' = পুরো-বিষয় সূত্র, 'grammar' =
+  // সব-অধ্যায় Grammar Note — একটা দিলে অন্যটা নিজে থেকে নয়।
+  Future<void> _togglePremium(
+      Map<String, dynamic> u, String feature, bool premium) async {
+    final String uid = u['id'].toString();
+    final String key = 'premium_$feature';
+    if (!_premiumToggling.add('$uid|$feature')) return;
+    final bool old = u[key] == true;
+    setState(() {
+      u[key] = premium;
+      u['is_premium'] =
+          u['premium_formula'] == true || u['premium_grammar'] == true;
+    });
+    try {
+      await AuthController.instance.authorSetPremium(uid, feature, premium);
+      if (mounted) {
+        final String who = (u['name'] ?? '').toString().isEmpty
+            ? '${u['email']}'
+            : '${u['name']}';
+        final String featureLabel = feature == 'grammar'
+            ? tr('Grammar Note (সব অধ্যায়)', 'Grammar Note (all chapters)')
+            : tr('সূত্র (পুরো বিষয়)', 'Formulas (whole subject)');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(premium
+                ? tr('$who-এর $featureLabel Premium চালু — download সীমা ছাড়া',
+                    '$featureLabel Premium on for $who — unlimited downloads')
+                : tr(
+                    '$who-এর $featureLabel Premium সরানো হয়েছে — আগের free সীমা চলবে',
+                    '$featureLabel Premium removed for $who — free limits apply again'))));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          u[key] = old;
+          u['is_premium'] =
+              u['premium_formula'] == true || u['premium_grammar'] == true;
+        });
+        final String msg = e.toString();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(msg.contains('examelia_author_set_premium') ||
+                    msg.contains('PGRST202') ||
+                    msg.contains('does not exist')
+                ? tr(
+                    'Premium চালু হয়নি — Supabase-এ examelia-premium-users-run-once.sql একবার Run করো',
+                    'Premium is not set up — run examelia-premium-users-run-once.sql once in Supabase')
+                : friendlyAuthError(e))));
+      }
+    } finally {
+      _premiumToggling.remove('$uid|$feature');
+      if (mounted) setState(() {});
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final String myId = AuthController.instance.profile?.id ?? '';
+    final List<Map<String, dynamic>> visible = _visible;
+    final int premiumCount = _users
+        .where((Map<String, dynamic> u) => u['is_premium'] == true)
+        .length;
     return Scaffold(
       appBar: AppBar(
           leading: exameliaBackButton(context),
-          title: Text(tr('User তালিকা', 'User list')),
-          actions: <Widget>[fontSizeTopButton()]),
+          title:
+              Text(tr('User, Premium ও পরিচালক', 'Users, Premium & managers')),
+          actions: <Widget>[
+            fontSizeTopButton(),
+            IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          ]),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView.builder(
-              padding: const EdgeInsets.all(14),
-              itemCount: _users.length,
-              itemBuilder: (BuildContext context, int i) {
-                final Map<String, dynamic> u = _users[i];
-                final bool isAuthor = u['is_author'] == true;
-                final bool isMe = u['id'].toString() == myId;
-                return Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: kAmberSoft,
-                      child: Icon(
-                          isAuthor ? Icons.verified : Icons.person_outline,
-                          color: kPrimary),
+          : _managementColumn(
+              Column(
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                    child: TextField(
+                      onChanged: (String v) => setState(() => _query = v),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search),
+                        hintText: tr('নাম, email বা username দিয়ে খোঁজো',
+                            'Search by name, email or username'),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
-                    title: Text(
-                      (u['name'] ?? '').toString().isEmpty
-                          ? (u['email'] ?? '').toString()
-                          : (u['name'] ?? '').toString(),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            tr('মোট ${_bnDigits('${_users.length}')} user · Premium ${_bnDigits('$premiumCount')} জন',
+                                '${_users.length} users · $premiumCount Premium'),
+                            style: TextStyle(color: kMuted, fontSize: 13),
+                          ),
+                        ),
+                        FilterChip(
+                          label: Text(tr('শুধু Premium', 'Premium only')),
+                          selected: _premiumOnly,
+                          onSelected: (bool v) =>
+                              setState(() => _premiumOnly = v),
+                        ),
+                      ],
                     ),
-                    subtitle: Text(
-                      '${u['email']}'
-                      '${(u['username'] ?? '').toString().isEmpty ? '' : ' • @${u['username']}'}'
-                      '${isAuthor ? tr(' • পরিচালক', ' • Manager') : ''}${isMe ? tr(' • তুমি', ' • You') : ''}',
+                  ),
+                  if (!_premiumReady)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                      child: Card(
+                        child: ListTile(
+                          leading: Icon(Icons.info_outline, color: kAmber),
+                          title: Text(tr('Premium এখনো চালু হয়নি',
+                              'Premium is not set up yet')),
+                          subtitle: Text(tr(
+                              'Supabase-এ examelia-premium-users-run-once.sql একবার Run করলেই toggle কাজ করবে।',
+                              'Run examelia-premium-users-run-once.sql once in Supabase to enable the toggle.')),
+                        ),
+                      ),
                     ),
-                    trailing: isMe
-                        ? null
-                        : TextButton(
-                            onPressed: _toggling.contains(u['id'].toString())
-                                ? null
-                                : () async {
-                                    final String uid = u['id'].toString();
-                                    // Confirm: পরিচালক করা/সরানো
-                                    // এক tap-এ হবে না।
-                                    final String who =
-                                        (u['name'] ?? '').toString().isEmpty
-                                            ? '${u['email']}'
-                                            : '${u['name']}';
-                                    final bool ok = await _confirmAuthorAction(
-                                      context,
-                                      title: isAuthor
-                                          ? tr('পরিচালক সরাবে?',
-                                              'Remove manager?')
-                                          : tr(
-                                              'পরিচালক করবে?', 'Make manager?'),
-                                      body: isAuthor
-                                          ? tr(
-                                              '$who আর পরিচালনা screen '
-                                                  'ব্যবহার করতে পারবে না।',
-                                              '$who will no longer be able '
-                                                  'to use the management screen.')
-                                          : tr(
-                                              '$who পরিচালনা screen-এর '
-                                                  'সব ক্ষমতা পাবে (import, '
-                                                  'edit, delete)।',
-                                              '$who will get full management '
-                                                  'access (import, edit, delete).'),
-                                      yesLabel: isAuthor
-                                          ? tr('হ্যাঁ, সরাও', 'Yes, remove')
-                                          : tr('হ্যাঁ, পরিচালক করো',
-                                              'Yes, make manager'),
-                                    );
-                                    if (!ok || !mounted) return;
-                                    if (!_toggling.add(uid)) return;
-                                    if (mounted) setState(() {});
-                                    try {
-                                      await AuthController.instance
-                                          .authorSetAuthor(uid, !isAuthor);
-                                      await _load();
-                                    } catch (e) {
-                                      if (mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(SnackBar(
-                                                content: Text(
-                                                    friendlyAuthError(e))));
-                                      }
-                                    } finally {
-                                      _toggling.remove(uid);
-                                      if (mounted) setState(() {});
-                                    }
-                                  },
-                            child: Text(isAuthor
-                                ? tr('পরিচালক সরাও', 'Remove manager')
-                                : tr('পরিচালক করো', 'Make manager')),
+                  Expanded(
+                    child: visible.isEmpty
+                        ? Center(
+                            child: Text(
+                              _users.isEmpty
+                                  ? tr('কোনো user পাওয়া যায়নি',
+                                      'No users found')
+                                  : tr('খোঁজে মিলে এমন user নেই',
+                                      'No user matches the search'),
+                              style: TextStyle(color: kMuted),
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                            itemCount: visible.length,
+                            itemBuilder: (BuildContext context, int i) {
+                              final Map<String, dynamic> u = visible[i];
+                              final bool isAuthor = u['is_author'] == true;
+                              final bool isPremium = u['is_premium'] == true;
+                              final bool isMe = u['id'].toString() == myId;
+                              final String who =
+                                  (u['name'] ?? '').toString().isEmpty
+                                      ? '${u['email']}'
+                                      : '${u['name']}';
+                              return Card(
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 8, 8, 4),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Row(
+                                        children: <Widget>[
+                                          CircleAvatar(
+                                            backgroundColor: kAmberSoft,
+                                            child: Icon(
+                                                isAuthor
+                                                    ? Icons.verified
+                                                    : isPremium
+                                                        ? Icons
+                                                            .workspace_premium
+                                                        : Icons.person_outline,
+                                                color: kPrimary),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: <Widget>[
+                                                Text(who,
+                                                    style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w800)),
+                                                Text(
+                                                  '${u['email']}'
+                                                  '${(u['username'] ?? '').toString().isEmpty ? '' : ' • @${u['username']}'}'
+                                                  '${isAuthor ? tr(' • পরিচালক', ' • Manager') : ''}'
+                                                  '${isPremium ? tr(' • Premium', ' • Premium') : ''}'
+                                                  '${isMe ? tr(' • তুমি', ' • You') : ''}',
+                                                  style: TextStyle(
+                                                      color: kMuted,
+                                                      fontSize: 12.5),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      for (final (
+                                            String feature,
+                                            String labelBn,
+                                            String labelEn
+                                          ) in <(String, String, String)>[
+                                        (
+                                          'formula',
+                                          'Premium: সূত্র পুরো বিষয় download সীমা ছাড়া',
+                                          'Premium: unlimited whole-subject formula downloads'
+                                        ),
+                                        (
+                                          'grammar',
+                                          'Premium: Grammar Note সব অধ্যায় download সীমা ছাড়া',
+                                          'Premium: unlimited all-chapter Grammar Note downloads'
+                                        ),
+                                      ])
+                                        Row(
+                                          children: <Widget>[
+                                            Icon(
+                                                Icons
+                                                    .workspace_premium_outlined,
+                                                size: 20,
+                                                color: u['premium_$feature'] ==
+                                                        true
+                                                    ? kAmber
+                                                    : kMuted),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                tr(labelBn, labelEn),
+                                                style: const TextStyle(
+                                                    fontSize: 13),
+                                              ),
+                                            ),
+                                            Switch(
+                                              value:
+                                                  u['premium_$feature'] == true,
+                                              onChanged: !_premiumReady ||
+                                                      _premiumToggling.contains(
+                                                          '${u['id']}|$feature')
+                                                  ? null
+                                                  : (bool v) => _togglePremium(
+                                                      u, feature, v),
+                                            ),
+                                          ],
+                                        ),
+                                      if (!isMe)
+                                        Align(
+                                          alignment: Alignment.centerRight,
+                                          child: TextButton(
+                                            onPressed: _toggling.contains(
+                                                    u['id'].toString())
+                                                ? null
+                                                : () async {
+                                                    final String uid =
+                                                        u['id'].toString();
+                                                    // Confirm: পরিচালক করা/সরানো
+                                                    // এক tap-এ হবে না।
+                                                    final bool ok =
+                                                        await _confirmAuthorAction(
+                                                      context,
+                                                      title: isAuthor
+                                                          ? tr('পরিচালক সরাবে?',
+                                                              'Remove manager?')
+                                                          : tr('পরিচালক করবে?',
+                                                              'Make manager?'),
+                                                      body: isAuthor
+                                                          ? tr(
+                                                              '$who আর পরিচালনা screen '
+                                                                  'ব্যবহার করতে পারবে না।',
+                                                              '$who will no longer be able '
+                                                                  'to use the management screen.')
+                                                          : tr(
+                                                              '$who পরিচালনা screen-এর '
+                                                                  'সব ক্ষমতা পাবে (import, '
+                                                                  'edit, delete)।',
+                                                              '$who will get full management '
+                                                                  'access (import, edit, delete).'),
+                                                      yesLabel: isAuthor
+                                                          ? tr('হ্যাঁ, সরাও',
+                                                              'Yes, remove')
+                                                          : tr(
+                                                              'হ্যাঁ, পরিচালক করো',
+                                                              'Yes, make manager'),
+                                                    );
+                                                    if (!ok || !mounted) {
+                                                      return;
+                                                    }
+                                                    if (!_toggling.add(uid)) {
+                                                      return;
+                                                    }
+                                                    if (mounted) {
+                                                      setState(() {});
+                                                    }
+                                                    try {
+                                                      await AuthController
+                                                          .instance
+                                                          .authorSetAuthor(
+                                                              uid, !isAuthor);
+                                                      await _load();
+                                                    } catch (e) {
+                                                      if (mounted) {
+                                                        ScaffoldMessenger.of(
+                                                                context)
+                                                            .showSnackBar(SnackBar(
+                                                                content: Text(
+                                                                    friendlyAuthError(
+                                                                        e))));
+                                                      }
+                                                    } finally {
+                                                      _toggling.remove(uid);
+                                                      if (mounted) {
+                                                        setState(() {});
+                                                      }
+                                                    }
+                                                  },
+                                            child: Text(isAuthor
+                                                ? tr('পরিচালক সরাও',
+                                                    'Remove manager')
+                                                : tr('পরিচালক করো',
+                                                    'Make manager')),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                   ),
-                );
-              },
+                ],
+              ),
             ),
     );
   }

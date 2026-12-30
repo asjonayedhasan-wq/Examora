@@ -1011,4 +1011,319 @@ class FirestoreService {
     }
     return out;
   }
+
+  // ---- eq: Firestore read path (প্রশ্ন পড়া) ----
+  // Login/auth এখানেও ছোঁয়া হয়নি। নিচের পদ্ধতিগুলো শুধু
+  // questions_new পড়ে; ব্যর্থ হলে caller Supabase ফলই রাখে।
+
+  /// Read path-এ retry নয়: একবার চেষ্টা, ছোট timeout —
+  /// Firestore ধীর/বন্ধ থাকলে Practice page আটকাবে না,
+  /// Supabase ফল দিয়েই চলবে (caller negative-cache রাখে)।
+  Future<http.Response> _sendOnce(
+      Future<http.Response> Function() send) async {
+    try {
+      final http.Response res = await send();
+      if (res.statusCode >= 200 && res.statusCode < 300) return res;
+      throw _errorFrom(res);
+    } on FirestoreException {
+      rethrow;
+    } on TimeoutException {
+      throw FirestoreException('Firestore timeout।',
+          status: 'DEADLINE_EXCEEDED');
+    } on http.ClientException catch (e) {
+      throw FirestoreException('Firestore-এ সংযোগ হয়নি। ($e)',
+          status: 'UNAVAILABLE');
+    } catch (e) {
+      throw FirestoreException(
+          'Firestore request ব্যর্থ হয়েছে (${e.runtimeType})।',
+          status: 'INTERNAL');
+    }
+  }
+
+  Map<String, dynamic> _eqFilter(String field, Object value) =>
+      <String, dynamic>{
+        'fieldFilter': <String, dynamic>{
+          'field': <String, dynamic>{'fieldPath': field},
+          'op': 'EQUAL',
+          'value': encodeValue(value),
+        },
+      };
+
+  Map<String, dynamic> _inFilter(String field, List<Object> values) =>
+      <String, dynamic>{
+        'fieldFilter': <String, dynamic>{
+          'field': <String, dynamic>{'fieldPath': field},
+          'op': 'IN',
+          'value': <String, dynamic>{
+            'arrayValue': <String, dynamic>{
+              'values': <Map<String, dynamic>>[
+                for (final Object v in values) encodeValue(v),
+              ],
+            },
+          },
+        },
+      };
+
+  /// structuredQuery চালিয়ে document তালিকা (ভাঙা উত্তরে
+  /// চুপচাপ ফাঁকা নয় — throw, caller Supabase-এ ফিরবে)।
+  Future<List<Map<String, dynamic>>> _runQueryDocs(
+      Map<String, dynamic> structuredQuery) async {
+    final http.Response res = await _sendOnce(() => _client
+        .post(
+          _uri(':runQuery'),
+          headers: _headers,
+          body: jsonEncode(
+              <String, dynamic>{'structuredQuery': structuredQuery}),
+        )
+        .timeout(const Duration(seconds: 8)));
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } on FormatException {
+      throw FirestoreException('Firestore query উত্তর পড়া যায়নি (ভাঙা JSON)।',
+          statusCode: res.statusCode, status: 'INTERNAL');
+    }
+    if (decoded is! List) {
+      if (decoded is Map && decoded['error'] != null) {
+        throw _errorFrom(http.Response(jsonEncode(decoded), res.statusCode));
+      }
+      throw FirestoreException('Firestore query উত্তর ঠিক আকারে আসেনি।',
+          statusCode: res.statusCode, status: 'INTERNAL');
+    }
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    for (final dynamic row in decoded) {
+      if (row is! Map) {
+        throw FirestoreException('Firestore query row ঠিক আকারে আসেনি।',
+            statusCode: res.statusCode, status: 'INTERNAL');
+      }
+      if (row['error'] != null) {
+        throw _errorFrom(http.Response(
+            jsonEncode(<String, dynamic>{'error': row['error']}),
+            res.statusCode == 200 ? 400 : res.statusCode));
+      }
+      final Object? doc = row['document'];
+      if (doc == null) continue; // readTime-only row।
+      if (doc is! Map) {
+        throw FirestoreException('Firestore query document ঠিক আকারে আসেনি।',
+            statusCode: res.statusCode, status: 'INTERNAL');
+      }
+      out.add(_decodeDocument(doc));
+    }
+    return out;
+  }
+
+  /// এক class-scope + subject-variant গুলোর সব প্রশ্ন (সর্বোচ্চ
+  /// [limit], ৩০০ করে page)। class field দুই রূপেই খোঁজা হয়
+  /// (classNo — app/move import; class_no — raw DB import),
+  /// class মান সংখ্যা ও লেখা ('9') দুই রূপেই IN-এ থাকে।
+  /// বাকি filter (chapter/source/type/board/year/search)
+  /// caller client-এ করে — chapter prefix/board variant-এর
+  /// মতো নিয়ম server equality-তে মিলত না, প্রশ্ন হারাত।
+  /// ফেরত: (document, limit-এ কাটা পড়েছে কিনা)।
+  Future<(List<Map<String, dynamic>>, bool)> queryQuestionsScope({
+    required List<int> classNos,
+    required List<String> subjects,
+    int limit = 3000,
+  }) async {
+    _requireConfigured();
+    if (classNos.isEmpty || subjects.isEmpty || limit <= 0) {
+      return (const <Map<String, dynamic>>[], false);
+    }
+    final List<Object> classValues = <Object>[
+      for (final int c in classNos) ...<Object>[c, '$c'],
+    ];
+    final Map<String, Map<String, dynamic>> byDoc =
+        <String, Map<String, dynamic>>{};
+    bool truncated = false;
+    for (final String classField in const <String>['classNo', 'class_no']) {
+      for (final String subject in subjects) {
+        final String sub = subject.trim();
+        if (sub.isEmpty) continue;
+        int offset = 0;
+        while (true) {
+          if (byDoc.length >= limit) {
+            truncated = true;
+            break;
+          }
+          final int pageSize =
+              limit - byDoc.length > 300 ? 300 : limit - byDoc.length;
+          final List<Map<String, dynamic>> docs =
+              await _runQueryDocs(<String, dynamic>{
+            'from': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'collectionId': kFirestoreQuestionsCollection,
+              },
+            ],
+            'where': <String, dynamic>{
+              'compositeFilter': <String, dynamic>{
+                'op': 'AND',
+                'filters': <Map<String, dynamic>>[
+                  _inFilter(classField, classValues),
+                  _eqFilter('subject', sub),
+                ],
+              },
+            },
+            'orderBy': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'field': <String, dynamic>{'fieldPath': '__name__'},
+                'direction': 'ASCENDING',
+              },
+            ],
+            'offset': offset,
+            'limit': pageSize,
+          });
+          for (final Map<String, dynamic> d in docs) {
+            final String key = '${d['_docId'] ?? d['id'] ?? ''}';
+            if (key.isNotEmpty) byDoc[key] = d;
+          }
+          offset += docs.length;
+          if (docs.length < pageSize) break;
+        }
+        if (truncated) break;
+      }
+      if (truncated) break;
+    }
+    return (byDoc.values.toList(), truncated);
+  }
+
+  /// id ধরে প্রশ্ন আনা (:batchGet, ২০০ করে) — saved set/Live-এর
+  /// Firestore প্রশ্নের জন্য। Document id import-এর সময়
+  /// [documentIdFor] দিয়ে বসেছিল, এখানেও একই নিয়ম।
+  Future<List<Map<String, dynamic>>> fetchQuestionsByIds(
+      List<String> ids) async {
+    _requireConfigured();
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    final List<String> want = ids
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    for (int i = 0; i < want.length; i += 200) {
+      final List<String> chunk =
+          want.sublist(i, i + 200 > want.length ? want.length : i + 200);
+      final http.Response res = await _sendOnce(() => _client
+          .post(
+            _uri(':batchGet'),
+            headers: _headers,
+            body: jsonEncode(<String, dynamic>{
+              'documents': <String>[
+                for (final String id in chunk)
+                  'projects/$kFirestoreProjectId/databases/'
+                      '$kFirestoreDatabaseId/documents/'
+                      '$kFirestoreQuestionsCollection/${documentIdFor(id)}',
+              ],
+            }),
+          )
+          .timeout(const Duration(seconds: 8)));
+      final dynamic decoded;
+      try {
+        decoded = jsonDecode(res.body);
+      } on FormatException {
+        throw FirestoreException('Firestore উত্তর পড়া যায়নি (ভাঙা JSON)।',
+            statusCode: res.statusCode, status: 'INTERNAL');
+      }
+      if (decoded is! List) {
+        if (decoded is Map && decoded['error'] != null) {
+          throw _errorFrom(http.Response(jsonEncode(decoded), res.statusCode));
+        }
+        throw FirestoreException('Firestore উত্তর ঠিক আকারে আসেনি।',
+            statusCode: res.statusCode, status: 'INTERNAL');
+      }
+      for (final dynamic row in decoded) {
+        if (row is! Map) continue;
+        if (row['error'] != null) {
+          throw _errorFrom(http.Response(
+              jsonEncode(<String, dynamic>{'error': row['error']}),
+              res.statusCode == 200 ? 400 : res.statusCode));
+        }
+        final Object? found = row['found'];
+        if (found is Map) out.add(_decodeDocument(found));
+        // 'missing' row: ওই id Firestore-এ নেই — স্বাভাবিক।
+      }
+    }
+    return out;
+  }
+
+  /// এক class-scope + subject-এর Firestore প্রশ্ন সংখ্যা
+  /// (aggregation count — document আসে না)। classNo/class_no
+  /// দুই field-এর count যোগ হয়; একই document-এ দুটো field-ই
+  /// থাকলে দ্বিগুণ হতে পারে বলে caller এটা শুধু Supabase-এ
+  /// বইটাই না থাকলে (নতুন বই দেখাতে) ব্যবহার করে।
+  Future<int> countQuestionsScope({
+    required List<int> classNos,
+    required String subject,
+  }) async {
+    _requireConfigured();
+    final String sub = subject.trim();
+    if (classNos.isEmpty || sub.isEmpty) return 0;
+    final List<Object> classValues = <Object>[
+      for (final int c in classNos) ...<Object>[c, '$c'],
+    ];
+    int total = 0;
+    for (final String classField in const <String>['classNo', 'class_no']) {
+      final http.Response res = await _sendOnce(() => _client
+          .post(
+            _uri(':runAggregationQuery'),
+            headers: _headers,
+            body: jsonEncode(<String, dynamic>{
+              'structuredAggregationQuery': <String, dynamic>{
+                'structuredQuery': <String, dynamic>{
+                  'from': <Map<String, dynamic>>[
+                    <String, dynamic>{
+                      'collectionId': kFirestoreQuestionsCollection,
+                    },
+                  ],
+                  'where': <String, dynamic>{
+                    'compositeFilter': <String, dynamic>{
+                      'op': 'AND',
+                      'filters': <Map<String, dynamic>>[
+                        _inFilter(classField, classValues),
+                        _eqFilter('subject', sub),
+                      ],
+                    },
+                  },
+                },
+                'aggregations': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'count': <String, dynamic>{},
+                    'alias': 'n',
+                  },
+                ],
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 8)));
+      final dynamic decoded;
+      try {
+        decoded = jsonDecode(res.body);
+      } on FormatException {
+        throw FirestoreException('Firestore count উত্তর পড়া যায়নি।',
+            statusCode: res.statusCode, status: 'INTERNAL');
+      }
+      if (decoded is! List) {
+        if (decoded is Map && decoded['error'] != null) {
+          throw _errorFrom(http.Response(jsonEncode(decoded), res.statusCode));
+        }
+        throw FirestoreException('Firestore count উত্তর ঠিক আকারে আসেনি।',
+            statusCode: res.statusCode, status: 'INTERNAL');
+      }
+      for (final dynamic row in decoded) {
+        if (row is! Map) continue;
+        if (row['error'] != null) {
+          throw _errorFrom(http.Response(
+              jsonEncode(<String, dynamic>{'error': row['error']}),
+              res.statusCode == 200 ? 400 : res.statusCode));
+        }
+        final Object? result = row['result'];
+        if (result is Map) {
+          final Object? fields = result['aggregateFields'];
+          if (fields is Map) {
+            final Object? v = decodeValue(fields['n']);
+            if (v is num) total += v.toInt();
+          }
+        }
+      }
+    }
+    return total;
+  }
 }

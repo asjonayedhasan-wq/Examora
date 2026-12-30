@@ -19,6 +19,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'data.dart';
 import 'download_engine.dart';
+import 'firestore_service.dart';
 import 'pack_file_stub.dart' if (dart.library.io) 'pack_file_io.dart';
 import 'store.dart';
 
@@ -3579,6 +3580,24 @@ class AuthController extends ChangeNotifier {
           if (lastId.isEmpty) break;
         }
       }
+      // eq: Firestore-only প্রশ্নের অধ্যায়ও taxonomy-তে —
+      // নাহলে নতুন অধ্যায়ের প্রশ্ন থাকলেও অধ্যায় list-এ
+      // আসত না। Overlap id বাদ, হিসাব দ্বিগুণ নয়।
+      try {
+        final (List<Question>, Set<String>, bool)? fs =
+            await _firestoreScope(classNos, subjects)
+                .timeout(const Duration(seconds: 4),
+                    onTimeout: () => null);
+        if (fs != null) {
+          for (final Question q in fs.$1) {
+            if (fs.$2.contains(q.id)) continue;
+            final String ch = q.chapter.trim();
+            if (ch.isEmpty) continue;
+            if (Store.instance.tombstoneIds.contains(q.id)) continue;
+            counts[ch] = (counts[ch] ?? 0) + 1;
+          }
+        }
+      } catch (_) {}
       if (counts.isNotEmpty || authoritative) {
         // ef (31): server authoritative খালি হলেও পুরনো
         // chapter/count থেকে যাবে না — clear হবে। আংশিক
@@ -3705,6 +3724,9 @@ class AuthController extends ChangeNotifier {
         counts = head;
         partial = !complete;
       }
+      // eq: Firestore-এর নতুন বই তাকে (শুধু Supabase-এ
+      // না-থাকা বই; দ্বিগুণ হিসাব নয়)।
+      counts = await _mergeFirestoreShelfCounts(counts);
       if (counts.isEmpty) {
         _shelfCountsFailed(now);
         if (Store.instance.shelfServerCounts.isEmpty) {
@@ -3810,6 +3832,78 @@ class AuthController extends ChangeNotifier {
     return (out, complete);
   }
 
+  // eq: Firestore shelf হিসাবের negative-cache — ব্যর্থ হলে
+  // ১৫ মিনিট আর aggregation query নয়।
+  int _fsShelfRetryAt = 0;
+
+  /// eq: তাকে Firestore-এর নতুন বই — Supabase-এ যে
+  /// class+subject-এর প্রশ্নই নেই, Firestore-এ থাকলে সেই
+  /// বইটা তাকে আসবে (aggregation count, document আসে না)।
+  /// Supabase-এ বই থাকলে হিসাব বদলানো হয় না: aggregation-এ
+  /// id dedupe হয় না বলে move করা copy যোগ করলে হিসাব
+  /// দ্বিগুণ হতো — ভেতরে ঢুকলে page-এর মোট ঠিকই আসে
+  /// (overlap বাদ দিয়ে)। ব্যর্থ/ধীর হলে আগের হিসাবই থাকে।
+  Future<Map<(int, String, bool), int>> _mergeFirestoreShelfCounts(
+      Map<(int, String, bool), int> counts) async {
+    if (!FirestoreService.isConfigured) return counts;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (now < _fsShelfRetryAt) return counts;
+    try {
+      final Map<(int, String, bool), (int, String)> jobs =
+          <(int, String, bool), (int, String)>{};
+      for (final int c in classOptions) {
+        final Set<String> subs = <String>{};
+        for (final String d in divisions) {
+          subs.addAll(subjectsFor(c, d));
+        }
+        subs.addAll(subjectsFor(c, ''));
+        final Set<String> withEv = <String>{...subs};
+        for (final String sub in subs) {
+          final String? ev = englishVersionName(sub);
+          if (ev != null) withEv.add(ev);
+        }
+        for (final String sub in withEv) {
+          final (int, String, bool) k =
+              (c, canonicalSubject(sub), isEnglishVersionSubject(sub));
+          if ((counts[k] ?? 0) > 0) continue; // বই আছেই।
+          jobs.putIfAbsent(k, () => (c, sub));
+        }
+      }
+      final List<MapEntry<(int, String, bool), (int, String)>> list =
+          jobs.entries.toList();
+      final Map<(int, String, bool), int> out =
+          Map<(int, String, bool), int>.of(counts);
+      Future<void> run() async {
+        for (int i = 0; i < list.length; i += 24) {
+          final List<MapEntry<(int, String, bool), (int, String)>> batch =
+              list.sublist(
+                  i, i + 24 > list.length ? list.length : i + 24);
+          final List<int> ns = await Future.wait(batch.map(
+              (MapEntry<(int, String, bool), (int, String)> e) async {
+            try {
+              final List<int> classNos = visibleClassNos(e.value.$1)
+                  .where((int c) => c != 13 || e.value.$1 == 13)
+                  .toList();
+              return await _firestoreRead.countQuestionsScope(
+                  classNos: classNos, subject: e.value.$2);
+            } catch (_) {
+              return 0;
+            }
+          }));
+          for (int j = 0; j < batch.length; j++) {
+            if (ns[j] > 0) out[batch[j].key] = ns[j];
+          }
+        }
+      }
+
+      await run().timeout(const Duration(seconds: 20));
+      return out;
+    } catch (_) {
+      _fsShelfRetryAt = now + 15 * 60 * 1000;
+      return counts;
+    }
+  }
+
   // ds (akter): Board তালিকা এক query-তে — আগে 12 board +
   // 12 সাল = 24টা count probe, SSC Islam-এ ১.৫ মিনিট আটকে
   // fail হতো। RPC না থাকলে (SQL বাকি) খালি map: screen
@@ -3831,39 +3925,439 @@ class AuthController extends ChangeNotifier {
             10 * 60 * 1000) {
       return hit.$1;
     }
+    final Map<(String, String), int> out = <(String, String), int>{};
     try {
-      if (!await _ensurePackSession()) return const {};
-      final dynamic res = await _db.rpc<dynamic>('examelia_board_counts',
-          params: <String, dynamic>{
-            'p_class': normalizeClassNo(classNo),
-            'p_subjects': _subjectVariants(subject),
-          }).timeout(const Duration(seconds: 12));
-      final Map<(String, String), int> out = <(String, String), int>{};
-      if (res is List<dynamic>) {
-        for (final dynamic r in res) {
-          if (r is! Map) continue;
-          final String b = canonicalBoard('${r['board'] ?? ''}');
-          final String y = canonicalYear('${r['year'] ?? ''}');
-          final int n = (r['n'] as num?)?.toInt() ?? 0;
-          if (b.isEmpty || n <= 0) continue;
-          out[(b, y)] = (out[(b, y)] ?? 0) + n;
+      if (await _ensurePackSession()) {
+        final dynamic res = await _db.rpc<dynamic>('examelia_board_counts',
+            params: <String, dynamic>{
+              'p_class': normalizeClassNo(classNo),
+              'p_subjects': _subjectVariants(subject),
+            }).timeout(const Duration(seconds: 12));
+        if (res is List<dynamic>) {
+          for (final dynamic r in res) {
+            if (r is! Map) continue;
+            final String b = canonicalBoard('${r['board'] ?? ''}');
+            final String y = canonicalYear('${r['year'] ?? ''}');
+            final int n = (r['n'] as num?)?.toInt() ?? 0;
+            if (b.isEmpty || n <= 0) continue;
+            out[(b, y)] = (out[(b, y)] ?? 0) + n;
+          }
         }
       }
-      if (out.isNotEmpty) {
-        _boardCountsCache[key] =
-            (out, DateTime.now().millisecondsSinceEpoch);
-      }
-      return out;
     } catch (_) {
-      return const {};
+      // RPC/session ব্যর্থ: নিচে Firestore হিসাব তবু আসবে;
+      // দুটোই ফাঁকা হলে আগের মতোই খালি map।
     }
+    // eq: Firestore-only বোর্ড প্রশ্নের board/সালও chooser-এ
+    // — নাহলে নতুন board paper খোলার পথই থাকত না।
+    // Overlap id বাদ, হিসাব দ্বিগুণ নয়।
+    try {
+      final int normClass = normalizeClassNo(classNo);
+      final List<int> classNos = visibleClassNos(normClass)
+          .where((int c) => c != 13 || normClass == 13)
+          .toList();
+      final (List<Question>, Set<String>, bool)? fs =
+          await _firestoreScope(classNos, _subjectVariants(subject))
+              .timeout(const Duration(seconds: 4),
+                  onTimeout: () => null);
+      if (fs != null) {
+        for (final Question q in fs.$1) {
+          if (fs.$2.contains(q.id) || q.source != 'board') continue;
+          if (Store.instance.tombstoneIds.contains(q.id)) continue;
+          final String b = canonicalBoard(q.board);
+          if (b.isEmpty) continue;
+          final (String, String) k = (b, canonicalYear(q.year));
+          out[k] = (out[k] ?? 0) + 1;
+        }
+      }
+    } catch (_) {}
+    if (out.isNotEmpty) {
+      _boardCountsCache[key] =
+          (out, DateTime.now().millisecondsSinceEpoch);
+    }
+    return out;
   }
 
   // eg: খালি page-এ force-refresh throttle — সত্যিই খালি
   // chapter/search-এ প্রতি বার session refresh নয়।
   DateTime? _emptyPageForceRefreshAt;
 
+  // ---- eq: Firestore read path (questions_new) ----
+  // নতুন upload Firestore-এ গেলেও প্রশ্ন সব screen-এ দেখা
+  // যাবে: Practice/Make/Auto/Self/Live/Board সবই
+  // fetchQuestionPage দিয়ে আসে, তাই merge এখানেই (root)।
+  // Login/signup/auth এখানে ছোঁয়া হয়নি — এই অংশ শুধু
+  // প্রশ্ন পড়ে; Firestore ব্যর্থ/ধীর হলে Supabase ফলই থাকে।
+  // একই id দুই জায়গায় থাকলে Firestore-এরটাই দেখায়
+  // (নতুন upload/move-এর copy-ই টাটকা ধরা হয়), duplicate
+  // হয় না: Supabase-এও আছে এমন id overlap হিসেবে বাদ
+  // দিয়ে মোট হিসাব হয়।
+  final FirestoreService _firestoreRead = FirestoreService();
+
+  /// Scope cache: key -> (প্রশ্ন, Supabase-এও থাকা id,
+  /// আনার সময়, limit-এ কাটা কিনা)। ১০ মিনিট TTL, সর্বোচ্চ
+  /// ৬ scope — প্রতি page/filter-এ Firestore আবার পড়া নয়
+  /// (quota: free tier-এ দিনে ৫০ হাজার read)।
+  final Map<String, (List<Question>, Set<String>, int, bool)>
+      _fsScopeCache =
+      <String, (List<Question>, Set<String>, int, bool)>{};
+  final Map<String,
+          Future<(List<Question>, Set<String>, bool)?>>
+      _fsScopeJobs =
+      <String, Future<(List<Question>, Set<String>, bool)?>>{};
+
+  /// Firestore পড়া ব্যর্থ হলে ২ মিনিট আর চেষ্টা নয় —
+  /// প্রতি page-এ ব্যর্থ request-এর অপেক্ষা নয়।
+  DateTime? _fsReadRetryAt;
+
+  /// এক scope-এ সর্বোচ্চ কত Firestore প্রশ্ন আনা হবে।
+  /// এর বেশি থাকলে কাটা পড়বে (truncated) — পুরো
+  /// collection একবারে টানা কখনোই নয়।
+  static const int _fsScopeLimit = 3000;
+
+  /// Firestore document -> Question (figure foldসহ
+  /// Question.fromJson-ই করে)। মোছা/অপ্রকাশিত/id-stem
+  /// ছাড়া document বাদ।
+  Question? _questionFromFirestoreDoc(Map<String, dynamic> doc) {
+    if (doc['is_deleted'] == true || doc['is_published'] == false) {
+      return null;
+    }
+    final Map<String, dynamic> raw = Map<String, dynamic>.from(doc)
+      ..remove('_docId');
+    if ('${raw['id'] ?? ''}'.trim().isEmpty) {
+      raw['id'] = '${doc['_docId'] ?? ''}';
+    }
+    final Question q = Question.fromJson(raw);
+    if (q.id.isEmpty || q.stem.trim().isEmpty) return null;
+    return q;
+  }
+
+  /// এক class-scope + subject-variant গুলোর Firestore প্রশ্ন
+  /// (cacheসহ) + কোন id Supabase-এও আছে (overlap)।
+  /// ব্যর্থ হলে null — caller Supabase ফলই রাখবে।
+  Future<(List<Question>, Set<String>, bool)?> _firestoreScope(
+      List<int> classNos, List<String> subjects) {
+    if (!FirestoreService.isConfigured) {
+      return Future<(List<Question>, Set<String>, bool)?>.value(null);
+    }
+    final String key = '${classNos.join(',')}|${subjects.join('|')}';
+    final (List<Question>, Set<String>, int, bool)? hit =
+        _fsScopeCache[key];
+    if (hit != null &&
+        DateTime.now().millisecondsSinceEpoch - hit.$3 <
+            10 * 60 * 1000) {
+      // LRU: hit হলে শেষে সরাও।
+      _fsScopeCache.remove(key);
+      _fsScopeCache[key] = hit;
+      return Future<(List<Question>, Set<String>, bool)?>.value(
+          (hit.$1, hit.$2, hit.$4));
+    }
+    final DateTime? retryAt = _fsReadRetryAt;
+    if (retryAt != null && DateTime.now().isBefore(retryAt)) {
+      return Future<(List<Question>, Set<String>, bool)?>.value(null);
+    }
+    final Future<(List<Question>, Set<String>, bool)?>? running =
+        _fsScopeJobs[key];
+    if (running != null) return running;
+    final Future<(List<Question>, Set<String>, bool)?> job = () async {
+      try {
+        final (List<Map<String, dynamic>> docs, bool truncated) =
+            await _firestoreRead.queryQuestionsScope(
+          classNos: classNos,
+          subjects: subjects,
+          limit: _fsScopeLimit,
+        );
+        final Map<String, Question> byId = <String, Question>{};
+        for (final Map<String, dynamic> doc in docs) {
+          final Question? q = _questionFromFirestoreDoc(doc);
+          if (q != null) byId[q.id] = q; // শেষটা থাকে।
+        }
+        final List<Question> questions = byId.values.toList()
+          ..sort((Question a, Question b) => a.id.compareTo(b.id));
+        // Overlap: কোন id Supabase-এও প্রকাশিত আছে —
+        // মোট হিসাব দ্বিগুণ হবে না। Session/নেট না থাকলে
+        // overlap অজানা (খালি set): প্রশ্ন তবু দেখাবে,
+        // page-এর ভেতরে id dedupe থাকবেই।
+        final Set<String> overlap = <String>{};
+        try {
+          final List<String> ids = byId.keys.toList();
+          for (int i = 0; i < ids.length; i += 200) {
+            final List<String> chunk = ids.sublist(
+                i, i + 200 > ids.length ? ids.length : i + 200);
+            final List<dynamic> rows = await _db
+                .from('questions')
+                .select('id')
+                .eq('is_published', true)
+                .eq('is_deleted', false)
+                .inFilter('id', chunk)
+                .timeout(const Duration(seconds: 8));
+            for (final dynamic r in rows) {
+              if (r is Map) overlap.add(remapQuestionId('${r['id']}'));
+            }
+          }
+        } catch (_) {
+          overlap.clear();
+        }
+        _fsScopeCache.remove(key);
+        _fsScopeCache[key] = (
+          questions,
+          overlap,
+          DateTime.now().millisecondsSinceEpoch,
+          truncated,
+        );
+        while (_fsScopeCache.length > 6) {
+          _fsScopeCache.remove(_fsScopeCache.keys.first);
+        }
+        // Local cache-এও মেশাও (persist নয়): search/local
+        // তালিকা/session-এর ভেতরে offline-এও পাওয়া যাবে।
+        // বড় scope-এ পুরো cache rebuild এড়াতে ২০০০-এর
+        // বেশি হলে এই merge নয় (page তবু চলবে)।
+        final List<Question> only = <Question>[
+          for (final Question q in questions)
+            if (!overlap.contains(q.id)) q,
+        ];
+        if (only.isNotEmpty && only.length <= 2000) {
+          try {
+            await Store.instance.mergeRemotePack(
+                only, Store.instance.tombstoneIds,
+                persist: false);
+          } catch (_) {}
+        }
+        return (questions, overlap, truncated);
+      } catch (_) {
+        _fsReadRetryAt =
+            DateTime.now().add(const Duration(minutes: 2));
+        return null;
+      } finally {
+        _fsScopeJobs.remove(key);
+      }
+    }();
+    _fsScopeJobs[key] = job;
+    return job;
+  }
+
+  /// Firestore প্রশ্নে page filter (Supabase direct query-র
+  /// একই নিয়ম client-এ): chapter prefix, board/year
+  /// variant, EV, source/type/search — কোনোটাতেই প্রশ্ন
+  /// হারাবে না।
+  bool _firestoreQuestionMatches(
+    Question q, {
+    required Set<int> classSet,
+    required Set<String> subjectSet,
+    required List<String>? divisions,
+    required String chapter,
+    required String subChapter,
+    required List<String> realSources,
+    required bool includeAdmission,
+    required bool onlyEv,
+    required bool excludeEv,
+    required Set<String> effectiveTypes,
+    required Set<String> boards,
+    required String year,
+    required String search,
+  }) {
+    if (!classSet.contains(normalizeClassNo(q.classNo))) return false;
+    if (!subjectSet.contains(canonicalSubject(q.subject))) return false;
+    if (Store.instance.tombstoneIds.contains(q.id)) return false;
+    if (divisions != null) {
+      final Set<String> divSet = divisions.map(canonicalDivision).toSet();
+      if (!divSet.contains(canonicalDivision(q.division))) return false;
+    }
+    if (chapter.isNotEmpty && !chapterMatches(q.chapter, chapter)) {
+      return false;
+    }
+    if (subChapter.isNotEmpty &&
+        !subChapterMatches(q.subChapter, subChapter)) {
+      return false;
+    }
+    if (!(includeAdmission && normalizeClassNo(q.classNo) == 13) &&
+        realSources.isNotEmpty &&
+        !realSources.contains(q.source)) {
+      return false;
+    }
+    final bool ev = questionIsEnglishVersion(q.subject, q.sourceLabel,
+        q.division);
+    if (onlyEv && !ev) return false;
+    if (excludeEv && ev) return false;
+    if (effectiveTypes.isNotEmpty && !effectiveTypes.contains(q.type)) {
+      return false;
+    }
+    if (boards.isNotEmpty &&
+        (q.source != 'board' || !boardMatches(boards, q.board))) {
+      return false;
+    }
+    if (year.isNotEmpty && canonicalYear(q.year) != canonicalYear(year)) {
+      return false;
+    }
+    if (search.isNotEmpty &&
+        !q.stem.toLowerCase().contains(search.toLowerCase())) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Server pagination + Firestore merge: Supabase page-এর
+  /// সঙ্গে Firestore-এর শুধু-নতুন প্রশ্ন (id dedupe,
+  /// Firestore জেতে) একই page ক্রমে আসে — page p-তে
+  /// Firestore-only তালিকার ওই অংশটাই থাকে, তাই সব page
+  /// মিলিয়ে প্রতিটা প্রশ্ন ঠিক একবারই আসে (chapter
+  /// download/board paper-এর মোট হিসাবও মেলে)।
+  /// Firestore ধীর হলে Supabase page আটকায় না: ৪ সেকেন্ড
+  /// অপেক্ষার পর Supabase ফলই যায়, scope cache পেছনে
+  /// ভরে পরের page-এ মিশবে। Supabase ব্যর্থ হলেও
+  /// Firestore প্রশ্ন থাকলে সেটাই দেখায়।
   Future<QuestionPageResult> fetchQuestionPage({
+    required int classNo,
+    required String division,
+    required String subject,
+    required String chapter,
+    required Set<String> sources,
+    required String type,
+    Set<String> types = const <String>{},
+    required Set<String> boards,
+    required String year,
+    required String search,
+    required int page,
+    String subChapter = '',
+    int limit = kQuestionsPerPage,
+    bool sessionRetried = false,
+    int? offsetOverride,
+    bool needTotal = true,
+  }) async {
+    final int normClass = normalizeClassNo(classNo);
+    final int wantPage = page < 1 ? 1 : page;
+    final int offset = offsetOverride ?? (wantPage - 1) * kQuestionsPerPage;
+    // Supabase body-র একই scope হিসাব (Firestore query-র জন্য)।
+    final bool includeAdmission =
+        normClass == 11 && sources.contains('admission');
+    final List<int> classNos = visibleClassNos(normClass)
+        .where((int c) => c != 13 || includeAdmission || normClass == 13)
+        .toList();
+    List<String> subjects = _subjectVariants(subject);
+    final bool evSubject = isEnglishVersionSubject(subject);
+    final bool onlyEv = evSubject;
+    final bool excludeEv = !evSubject && !sources.contains('english_version');
+    if (excludeEv) {
+      final String? evName = englishVersionName(subject);
+      if (evName != null) {
+        subjects = subjects.where((String x) => x != evName).toList();
+      }
+    }
+    final List<String> realSources = sources
+        .where((String s) => s != 'admission' && s != 'english_version')
+        .toList();
+    final Set<String> effectiveTypes = types.isNotEmpty
+        ? types
+        : (type.isEmpty ? const <String>{} : <String>{type});
+    final List<String>? divisions =
+        packDivisionsFor(normClass, subject, division);
+    // Firestore scope Supabase page-এর সঙ্গে সমান্তরালে।
+    final Future<(List<Question>, Set<String>, bool)?> fsFuture =
+        _firestoreScope(classNos, subjects);
+
+    QuestionPageResult? supa;
+    Object? supaError;
+    try {
+      supa = await _fetchQuestionPageSupabase(
+        classNo: classNo,
+        division: division,
+        subject: subject,
+        chapter: chapter,
+        sources: sources,
+        type: type,
+        types: types,
+        boards: boards,
+        year: year,
+        search: search,
+        page: page,
+        subChapter: subChapter,
+        limit: limit,
+        sessionRetried: sessionRetried,
+        offsetOverride: offsetOverride,
+        needTotal: needTotal,
+      );
+    } catch (e) {
+      supaError = e;
+    }
+
+    (List<Question>, Set<String>, bool)? fs;
+    try {
+      fs = await fsFuture.timeout(const Duration(seconds: 4),
+          onTimeout: () => null);
+    } catch (_) {
+      fs = null;
+    }
+    if (fs == null) {
+      if (supaError != null) throw supaError;
+      return supa!;
+    }
+    final Set<int> classSet = classNos.map(normalizeClassNo).toSet();
+    final Set<String> subjectSet = subjects.map(canonicalSubject).toSet();
+    final List<Question> filtered = <Question>[
+      for (final Question q in fs.$1)
+        if (_firestoreQuestionMatches(
+          q,
+          classSet: classSet,
+          subjectSet: subjectSet,
+          divisions: divisions,
+          chapter: chapter,
+          subChapter: subChapter,
+          realSources: realSources,
+          includeAdmission: includeAdmission,
+          onlyEv: onlyEv,
+          excludeEv: excludeEv,
+          effectiveTypes: effectiveTypes,
+          boards: boards,
+          year: year,
+          search: search.trim(),
+        ))
+          q,
+    ];
+    if (filtered.isEmpty) {
+      if (supaError != null) throw supaError;
+      return supa!;
+    }
+    final Map<String, Question> fsById = <String, Question>{
+      for (final Question q in filtered) q.id: q,
+    };
+    List<Question> sliceOf(List<Question> all) {
+      if (offset >= all.length) return const <Question>[];
+      final int end =
+          offset + limit > all.length ? all.length : offset + limit;
+      return all.sublist(offset, end);
+    }
+
+    // Supabase ব্যর্থ/ফাঁকা: Firestore প্রশ্নই page।
+    if (supa == null || (supa.total == 0 && supa.questions.isEmpty)) {
+      return QuestionPageResult(
+        questions: sliceOf(filtered),
+        total: needTotal ? filtered.length : -1,
+        page: wantPage,
+      );
+    }
+    final List<Question> only = <Question>[
+      for (final Question q in filtered)
+        if (!fs.$2.contains(q.id)) q,
+    ];
+    final Set<String> pageIds = <String>{
+      for (final Question q in supa.questions) q.id,
+    };
+    final List<Question> merged = <Question>[
+      // একই id-তে Firestore-এর copy জেতে।
+      for (final Question q in supa.questions) fsById[q.id] ?? q,
+      for (final Question q in sliceOf(only))
+        if (!pageIds.contains(q.id)) q,
+    ];
+    return QuestionPageResult(
+      questions: merged,
+      total: !needTotal || supa.total < 0
+          ? -1
+          : supa.total + only.length,
+      page: wantPage,
+    );
+  }
+
+  Future<QuestionPageResult> _fetchQuestionPageSupabase({
     required int classNo,
     required String division,
     required String subject,
@@ -3980,7 +4474,7 @@ class AuthController extends ChangeNotifier {
           }
           if (out.isEmpty && wantPage > 1 && needTotal) {
             // শেষ পেজ পেরিয়ে গেলে মোট জানতে প্রথম পেজের count।
-            final QuestionPageResult first = await fetchQuestionPage(
+            final QuestionPageResult first = await _fetchQuestionPageSupabase(
               classNo: classNo,
               division: division,
               subject: subject,
@@ -4134,7 +4628,7 @@ class AuthController extends ChangeNotifier {
       if (!sessionRetried &&
           throttleOk &&
           await _ensurePackSession(forceRefresh: true)) {
-        return fetchQuestionPage(
+        return _fetchQuestionPageSupabase(
           classNo: classNo,
           division: division,
           subject: subject,
@@ -6468,6 +6962,28 @@ class AuthController extends ChangeNotifier {
   /// দেখাত, count মিলত না (akter, ২০২৬-১২-২৬)। এখন caller
   /// await করে: local cache শেষ হওয়ার আগে missing হিসাবই
   /// হয় না, আর একই সেট বারবার খুললে একই কাজ একবারই চলে।
+  /// eq: id ধরে Firestore থেকে প্রশ্ন (saved set/Live-এর
+  /// Firestore প্রশ্ন) — Supabase-এ না পাওয়া id গুলোর জন্য।
+  /// ব্যর্থ হলে ০, cache-এর প্রশ্ন দিয়েই চলবে।
+  Future<int> _ensureFirestoreByIds(List<String> missing) async {
+    if (missing.isEmpty || !FirestoreService.isConfigured) return 0;
+    try {
+      final List<Map<String, dynamic>> docs =
+          await _firestoreRead.fetchQuestionsByIds(missing);
+      final List<Question> found = <Question>[
+        for (final Map<String, dynamic> doc in docs)
+          if (_questionFromFirestoreDoc(doc) case final Question q) q,
+      ];
+      if (found.isEmpty) return 0;
+      await Store.instance.mergeRemotePack(
+          found, Store.instance.tombstoneIds);
+      notifyListeners();
+      return found.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<int> ensureQuestionsByIds(List<String> ids) {
     final List<String> want = ids.map(remapQuestionId).toSet().toList()..sort();
     final String key = want.join(',');
@@ -6498,7 +7014,13 @@ class AuthController extends ChangeNotifier {
     for (int i = 0; user == null && i < 10; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
-    if (user == null) return missing.length;
+    if (user == null) {
+      // eq: session না থাকলেও Firestore প্রশ্ন আসতে পারে।
+      await _ensureFirestoreByIds(missing);
+      return want
+          .where((String id) => Store.instance.questionById(id) == null)
+          .length;
+    }
     try {
       final List<Question> collected = <Question>[];
       for (int i = 0; i < missing.length; i += 200) {
@@ -6525,6 +7047,11 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       // Offline হলে cache-এর প্রশ্ন দিয়েই চলবে।
     }
+    // eq: Supabase-এ না-থাকা id Firestore-এ খোঁজা হয়।
+    missing = want
+        .where((String id) => Store.instance.questionById(id) == null)
+        .toList();
+    if (missing.isNotEmpty) await _ensureFirestoreByIds(missing);
     missing = want
         .where((String id) => Store.instance.questionById(id) == null)
         .toList();
@@ -6568,6 +7095,25 @@ class AuthController extends ChangeNotifier {
         .map((dynamic r) =>
             _questionFromRow(Map<String, dynamic>.from(r as Map)))
         .toList();
+    // eq: Firestore-এ substring search-এর server পথ নেই
+    // (পুরো collection scan quota খেত) — এই session-এ
+    // আনা scope cache থেকে মিলিয়ে দেওয়া হয়; বিষয় খুললে
+    // ওই বিষয়ের Firestore প্রশ্ন search-এও আসবে।
+    try {
+      final String needle = safe.toLowerCase();
+      final Set<String> have = <String>{
+        for (final Question q in found) q.id,
+      };
+      for (final (List<Question>, Set<String>, int, bool) scope
+          in _fsScopeCache.values) {
+        for (final Question q in scope.$1) {
+          if (have.add(q.id) &&
+              q.stem.toLowerCase().contains(needle)) {
+            found.add(q);
+          }
+        }
+      }
+    } catch (_) {}
     if (found.isNotEmpty) {
       await Store.instance
           .mergeRemotePack(found, Store.instance.tombstoneIds, persist: false);
@@ -9373,11 +9919,65 @@ class AuthController extends ChangeNotifier {
     }
     final Set<String> authorIds =
         authorRows.map((dynamic r) => (r as Map)['user_id'].toString()).toSet();
+    // er: Premium অবস্থা (পরিচালনার user তালিকার toggle)।
+    // Premium SQL চালানো না থাকলে তালিকা ভাঙবে না — premium
+    // সবাই false + premium_ready false, UI তখন SQL-এর কথা বলবে।
+    final Set<String> premiumFormulaIds = <String>{};
+    final Set<String> premiumGrammarIds = <String>{};
+    bool premiumReady = true;
+    try {
+      for (int from = 0;; from += 500) {
+        final List<dynamic> page = await _db
+            .from('examelia_premium_users')
+            .select('user_id,is_premium,premium_formula,premium_grammar')
+            .order('user_id')
+            .range(from, from + 499)
+            .timeout(const Duration(seconds: 20));
+        for (final dynamic r in page) {
+          final Map<dynamic, dynamic> m = r as Map<dynamic, dynamic>;
+          // feature-wise toggle (akter): সূত্র আর Grammar Note
+          // আলাদা আলাদা; পুরনো is_premium থাকলে দুটোই ধরা হয়।
+          if (m['is_premium'] == true || m['premium_formula'] == true) {
+            premiumFormulaIds.add(m['user_id'].toString());
+          }
+          if (m['is_premium'] == true || m['premium_grammar'] == true) {
+            premiumGrammarIds.add(m['user_id'].toString());
+          }
+        }
+        if (page.length < 500) break;
+      }
+    } catch (_) {
+      premiumReady = false;
+    }
     return rows.map((dynamic r) {
       final Map<String, dynamic> m = Map<String, dynamic>.from(r as Map);
       m['is_author'] = authorIds.contains(m['id'].toString());
+      m['premium_formula'] =
+          premiumFormulaIds.contains(m['id'].toString());
+      m['premium_grammar'] =
+          premiumGrammarIds.contains(m['id'].toString());
+      m['is_premium'] =
+          m['premium_formula'] == true || m['premium_grammar'] == true;
+      m['premium_ready'] = premiumReady;
       return m;
     }).toList();
+  }
+
+  /// er: পরিচালনা থেকে user-wise Premium toggle। আসল যাচাই
+  /// server-এ (RPC-তে is_author) — সাধারণ user এই RPC ডাকলেও
+  /// নিজেকে premium করতে পারবে না, টেবিলেও সরাসরি লেখা বন্ধ।
+  /// feature: 'formula' (পুরো-বিষয় সূত্র) বা 'grammar'
+  /// (সব-অধ্যায় Grammar Note) — আলাদা আলাদা toggle।
+  Future<void> authorSetPremium(
+      String userId, String feature, bool premium) async {
+    await _db
+        .rpc<dynamic>('examelia_author_set_premium',
+            params: <String, dynamic>{
+              'p_user_id': userId,
+              'p_premium': premium,
+              'p_feature': feature,
+            })
+        .timeout(const Duration(seconds: 20));
   }
 
   Future<void> authorSetAuthor(String userId, bool makeAuthor) async {

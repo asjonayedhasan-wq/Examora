@@ -25,6 +25,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_service.dart';
+import 'author_broadcast.dart';
+import 'notification_service.dart';
 import 'author_screens.dart';
 import 'cover_data.dart';
 import 'data.dart';
@@ -819,7 +821,7 @@ void _refreshAuthorDeleteBar(BuildContext context) {
               ),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFD32F2F),
+                    backgroundColor: kDangerFill,
                     foregroundColor: Colors.white),
                 icon: const Icon(Icons.delete_outline, size: 18),
                 label: Text(_authorDeleting
@@ -840,8 +842,8 @@ void _refreshAuthorDeleteBar(BuildContext context) {
                           ok = await showDialog<bool>(
                             context: c,
                             builder: (BuildContext d) => AlertDialog(
-                              icon: const Icon(Icons.warning_amber,
-                                  color: Color(0xFFD32F2F), size: 34),
+                              icon: Icon(Icons.warning_amber,
+                                  color: kBad, size: 34),
                               title: Text(tr(
                                   '${numStr(ids.length)}টা প্রশ্ন delete করবে?',
                                   'Delete ${ids.length} questions?')),
@@ -854,7 +856,7 @@ void _refreshAuthorDeleteBar(BuildContext context) {
                                     child: Text(tr('না', 'No'))),
                                 FilledButton(
                                   style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFFD32F2F),
+                                      backgroundColor: kDangerFill,
                                       foregroundColor: Colors.white),
                                   onPressed: () => Navigator.of(d).pop(true),
                                   child: Text(
@@ -2131,7 +2133,7 @@ Widget subjectTile(String subject, {double size = 36}) {
     width: size,
     height: size,
     decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.13),
+      color: color.withValues(alpha: 0.08),
       borderRadius: BorderRadius.circular(size * 0.28),
     ),
     child: Icon(icon, color: color, size: size * 0.58),
@@ -2298,9 +2300,16 @@ int _shelfCountsMemoKey = -1;
   // ৩টা placeholder spine নয় (akter screenshot 15:02)।
   // RPC SQL না চললে fallback ~160 head-count ধীর; তাক
   // ততক্ষণ আসল বইয়ের সারিই দেখাবে, হিসাব এলে বদলে যাবে।
+  // ex: taxonomy fallback শুধু বাংলা ভার্সনে। English
+  // Version-এ taxonomy বাংলা বিষয়ের English নাম বানিয়ে
+  // প্রতি class-এ ভুয়া বই দেখাত, server হিসাব এলেই সেগুলো
+  // ০ হয়ে খালি সারি পড়ে থাকত (layout লাফ)। English
+  // হিসাব আসবে bundled floor + local/server আসল count
+  // থেকে — প্রথম frame থেকেই শুধু সত্যিকারের বইওয়ালা
+  // class, পরে শুধু বাড়তে পারে, কমে সারি হারাবে না।
   if (!Store.instance.shelfCountsLoaded) {
     for (final int c in classOptions) {
-      for (final bool ev in <bool>[false, true]) {
+      for (final bool ev in <bool>[false]) {
         final (int, bool) k = (c, ev);
         if ((subs[k]?.isNotEmpty ?? false)) continue;
         final Set<String> all = <String>{};
@@ -2550,6 +2559,10 @@ Widget bookCover({
       ? modeColor(const Color(0xFFB9AE97), const Color(0xFF4A4436))
       : _shade(base, -0.25);
   final Color cover2 = _shade(cover, -0.22);
+  // es contrast: dark/Ocean-এ cover pastel, সাদা লেখা ~2:1
+  // ছিল — গাঢ় ink; gap cover গাঢ় বলে সাদাই থাকবে।
+  final Color coverInk =
+      (kDarkMode && !gap) ? const Color(0xFF1F1A14) : Colors.white;
   // eo web check: cover asset আসার আগে/ভুল হলে ফাঁকা রঙিন
   // বাক্স নয় — বইয়ের নামই দেখাবে।
   final Widget coverPlaceholder = Padding(
@@ -2557,13 +2570,13 @@ Widget bookCover({
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Icon(icon, size: 30, color: Colors.white.withValues(alpha: 0.92)),
+        Icon(icon, size: 30, color: coverInk.withValues(alpha: 0.92)),
         const Spacer(),
         Text(title,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-                color: Colors.white,
+            style: TextStyle(
+                color: coverInk,
                 fontSize: 13.5,
                 height: 1.25,
                 fontWeight: FontWeight.w900)),
@@ -2687,20 +2700,20 @@ Widget bookCover({
                           style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w900,
-                              color: cover2),
+                              color: kDarkMode ? const Color(0xFF1F1A14) : cover2),
                         ),
                       ),
                       const Spacer(),
                       Icon(icon,
                           size: 30,
-                          color: Colors.white.withValues(alpha: 0.92)),
+                          color: coverInk.withValues(alpha: 0.92)),
                       const SizedBox(height: 5),
                       Text(
                         title,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: coverInk,
                           fontSize: 13.5,
                           height: 1.25,
                           fontWeight: FontWeight.w900,
@@ -2715,7 +2728,7 @@ Widget bookCover({
                                     '$count questions')
                                 : tr('প্রশ্ন আসছে', 'Coming'),
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.85),
+                          color: coverInk.withValues(alpha: 0.85),
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -3183,20 +3196,35 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         : mode == ShelfMode.formula
                             ? const <int>[6, 7, 8, 9, 11, 13]
                             : classOptions;
-            // da2: প্রথম সারিতে Class 1 + 2; বাকি প্রতিটা
-            // class নিজের সারিতে। জোড়া না থাকলে একক সারি।
-            final bool pair12 = classes.contains(1) && classes.contains(2);
-            final List<List<int>> rows = <List<int>>[
-              if (pair12) const <int>[1, 2],
-              for (final int c in classes)
-                if (!pair12 || (c != 1 && c != 2)) <int>[c],
-            ];
             bool karigariRow(int c) =>
                 c == 9 &&
                 (karigari ||
                     (store.customizeEnabled &&
                         store.customizeClass == 9 &&
                         isKarigariDivision(store.customizeDivision)));
+            // ex: English Version-এ যে class-এ বই ০, তার
+            // সারি/তাকই আসবে না — "০টি বই / বই আসছে" খালি
+            // সারি নয়। বাংলা ভার্সন আর কারিগরি আগের মতোই
+            // (কারিগরি সারির হিসাব আলাদা, ev-তে আটকাবে না)।
+            // Customize class-এ English বই না থাকলে সারি
+            // লুকিয়ে নিচে কারণটা লেখা থাকবে, VersionMenu
+            // ওপরে থাকায় বাংলা ভার্সনে ফেরা এক tap-এই।
+            final List<int> visibleClasses = <int>[
+              for (final int c in classes)
+                if (!ev ||
+                    karigariRow(c) ||
+                    (counts.books[(c, true)] ?? 0) > 0)
+                  c,
+            ];
+            // da2: প্রথম সারিতে Class 1 + 2; বাকি প্রতিটা
+            // class নিজের সারিতে। জোড়া না থাকলে একক সারি।
+            final bool pair12 =
+                visibleClasses.contains(1) && visibleClasses.contains(2);
+            final List<List<int>> rows = <List<int>>[
+              if (pair12) const <int>[1, 2],
+              for (final int c in visibleClasses)
+                if (!pair12 || (c != 1 && c != 2)) <int>[c],
+            ];
             // Lazy itemBuilders: header + প্রতি সারি আলাদা
             // closure — off-screen সারির cover build/decode নয়।
             final List<Widget Function()> itemBuilders = <Widget Function()>[
@@ -3297,6 +3325,18 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         ],
                       ),
                     ),
+              if (rows.isEmpty)
+                () => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        tr('English Version-এর বই এখনো এই তাকে আসেনি — ওপর থেকে বাংলা ভার্সনে গেলে সব বই পাবে। Customize চালু থাকলে Settings থেকে class বদলাতেও পারো।',
+                            'No English Version books on this shelf yet — switch to Bangla Version above for all books. If Customize is on, you can also change your class in Settings.'),
+                        style: TextStyle(
+                            color: kMuted,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700),
+                      ),
+                    ),
               () => const SizedBox(height: 6),
               for (final List<int> r in rows)
                 () => Padding(
@@ -3366,7 +3406,16 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         title: Text(shelfModeTitle(mode)),
         actions: <Widget>[fontSizeTopButton()],
       ),
-      body: DottedPaper(child: body),
+      body: DottedPaper(
+        child: mode == ShelfMode.make
+            ? Column(
+                children: <Widget>[
+                  const MakeQuestionSwitch(),
+                  Expanded(child: body),
+                ],
+              )
+            : body,
+      ),
     );
   }
 }
@@ -4115,9 +4164,8 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
                         ),
                       if (_error.isNotEmpty)
                         Text(_error,
-                            style: const TextStyle(
-                                color: Colors.red,
-                                fontWeight: FontWeight.w700)),
+                            style: TextStyle(
+                                color: kBad, fontWeight: FontWeight.w700)),
                     ],
                   ),
                 ),
@@ -4720,9 +4768,8 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
                         children: <Widget>[
                           Text(_error,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                  color: Colors.red,
-                                  fontWeight: FontWeight.w700)),
+                              style: TextStyle(
+                                  color: kBad, fontWeight: FontWeight.w700)),
                           const SizedBox(height: 12),
                           ElevatedButton.icon(
                             icon: const Icon(Icons.refresh),
@@ -5780,10 +5827,10 @@ class ShelfHome extends StatelessWidget {
   // button + দল বেঁধে শ্রেণি (প্রাথমিক/মাধ্যমিক/বোর্ড) ----
   Widget _versionBanner(bool karigari, bool ev) {
     final List<Color> gradient = karigari
-        ? const <Color>[Color(0xFFF59A3C), Color(0xFFD95D1E)]
+        ? const <Color>[Color(0xFF9E4F0E), Color(0xFF7E3E0A)]
         : ev
-            ? const <Color>[Color(0xFF3E7CB1), Color(0xFF274E7D)]
-            : const <Color>[Color(0xFF0F8A7D), Color(0xFF0A5F57)];
+            ? const <Color>[Color(0xFF2F6B96), Color(0xFF274E7D)]
+            : const <Color>[Color(0xFF0C7268), Color(0xFF0A5F57)];
     final String watermark = karigari ? '⚙' : (ev ? 'A' : 'অ');
     final String name = karigari
         ? tr('কারিগরি', 'Technical')
@@ -5807,11 +5854,14 @@ class ShelfHome extends StatelessWidget {
           stops: const <double>[0, 0.7],
         ),
         borderRadius: BorderRadius.circular(22),
+        // ey raster: blur 32+offset 16-র বড় shadow প্রতি
+        // re-raster-এ সবচেয়ে দামি ছিল; 14/6-এ দেখতে প্রায়
+        // একই, আঁকার এলাকা ~৪ গুণ কম।
         boxShadow: <BoxShadow>[
           BoxShadow(
-              color: gradient.last.withValues(alpha: 0.35),
-              blurRadius: 32,
-              offset: const Offset(0, 16)),
+              color: gradient.last.withValues(alpha: 0.32),
+              blurRadius: 14,
+              offset: const Offset(0, 6)),
         ],
       ),
       child: ClipRRect(
@@ -5890,10 +5940,13 @@ class ShelfHome extends StatelessWidget {
             duration: const Duration(milliseconds: 150),
             padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
             decoration: BoxDecoration(
-              color: on ? const Color(0xFFE9F6F2) : kSurface,
+              color:
+                  on ? (kDarkMode ? kSoft : const Color(0xFFE9F6F2)) : kSurface,
               borderRadius: BorderRadius.circular(15),
               border: Border.all(
-                  color: on ? const Color(0xFF0E7C72) : kBorder,
+                  color: on
+                      ? (kDarkMode ? kPrimary : const Color(0xFF0E7C72))
+                      : kBorder,
                   width: on ? 2.5 : 1.5),
             ),
             child: FittedBox(
@@ -5905,7 +5958,9 @@ class ShelfHome extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w800,
-                  color: on ? const Color(0xFF0A5F57) : kMuted,
+                  color: on
+                      ? (kDarkMode ? kPrimary2 : const Color(0xFF0A5F57))
+                      : kMuted,
                 ),
               ),
             ),
@@ -5941,7 +5996,7 @@ class ShelfHome extends StatelessWidget {
       final bool on = c == selected;
       final bool en = active(c);
       return Opacity(
-        opacity: en ? 1 : 0.4,
+        opacity: en ? 1 : 0.65,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -5959,9 +6014,9 @@ class ShelfHome extends StatelessWidget {
                     ? <BoxShadow>[
                         BoxShadow(
                             color:
-                                const Color(0xFF0A5F57).withValues(alpha: 0.35),
-                            blurRadius: 18,
-                            offset: const Offset(0, 8)),
+                                const Color(0xFF0A5F57).withValues(alpha: 0.32),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4)),
                       ]
                     : const <BoxShadow>[],
               ),
@@ -5992,7 +6047,7 @@ class ShelfHome extends StatelessWidget {
       final bool on = c == selected;
       final bool en = active(c);
       return Opacity(
-        opacity: en ? 1 : 0.4,
+        opacity: en ? 1 : 0.65,
         child: Padding(
           padding: const EdgeInsets.only(bottom: 9),
           child: Material(
@@ -6005,7 +6060,9 @@ class ShelfHome extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
-                  color: on ? const Color(0xFFFFF7EC) : kSurface,
+                  color: on
+                      ? (kDarkMode ? kAmberSoft : const Color(0xFFFFF7EC))
+                      : kSurface,
                   borderRadius: BorderRadius.circular(17),
                   border: Border.all(
                       color: on ? const Color(0xFFF2762E) : kBorder,
@@ -6033,21 +6090,31 @@ class ShelfHome extends StatelessWidget {
                                 Color(0xFFF2762E)
                               ])
                             : null,
-                        color: on ? null : const Color(0xFFFDEEDA),
+                        color: on
+                            ? null
+                            : kDarkMode
+                                ? kSoft
+                                : const Color(0xFFFDEEDA),
                         borderRadius: BorderRadius.circular(13),
                       ),
                       child: c == 13
                           ? Icon(Icons.school_rounded,
                               size: 22,
-                              color:
-                                  on ? Colors.white : const Color(0xFFB45F16))
+                              color: on
+                                  ? const Color(0xFF1F1A14)
+                                  : kDarkMode
+                                      ? kAmber
+                                      : const Color(0xFF9A4E10))
                           : Text(
                               badge,
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
-                                color:
-                                    on ? Colors.white : const Color(0xFFB45F16),
+                                color: on
+                                    ? const Color(0xFF1F1A14)
+                                    : kDarkMode
+                                        ? kAmber
+                                        : const Color(0xFF9A4E10),
                               ),
                             ),
                     ),
@@ -6177,10 +6244,12 @@ class ShelfHome extends StatelessWidget {
                 margin: const EdgeInsets.only(bottom: 14),
                 padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                      colors: <Color>[Color(0xFFE8F6F2), Color(0xFFFFF7E0)]),
+                  gradient: LinearGradient(colors: <Color>[
+                    if (kDarkMode) kSoft else const Color(0xFFE8F6F2),
+                    if (kDarkMode) kSurface else const Color(0xFFFFF7E0),
+                  ]),
                   borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: const Color(0xFFCFE8DF)),
+                  border: Border.all(color: kBorder),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -6192,18 +6261,18 @@ class ShelfHome extends StatelessWidget {
                           Text(
                               tr('তোমার Examelia নিজের মতো সাজাও',
                                   'Make Examelia yours'),
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.w900,
-                                  color: Color(0xFF146B5A))),
+                                  color: kDarkMode
+                                      ? kPrimary2
+                                      : const Color(0xFF146B5A))),
                           const SizedBox(height: 6),
                           Text(
                               tr('তোমার class আর group বেছে নাও — তারপর শুধু তোমার subject আর question-ই দেখবে।',
                                   'Pick your class and group — then only your subjects and questions will show.'),
-                              style: const TextStyle(
-                                  fontSize: 13,
-                                  height: 1.45,
-                                  color: Color(0xFF4E6B63))),
+                              style: TextStyle(
+                                  fontSize: 13, height: 1.45, color: kMuted)),
                           const SizedBox(height: 12),
                           ElevatedButton(
                             onPressed: () => Navigator.of(context).push(
@@ -6217,7 +6286,7 @@ class ShelfHome extends StatelessWidget {
                     ),
                     IconButton(
                       tooltip: tr('বন্ধ করো', 'Dismiss'),
-                      icon: const Icon(Icons.close_rounded),
+                      icon: Icon(Icons.close_rounded, color: kMuted),
                       onPressed: () => Store.instance.dismissCustomizeCard(),
                     ),
                   ],
@@ -6270,7 +6339,10 @@ class ShelfHome extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          SizedBox(
+          // ey raster: mode card সারি আলাদা boundary — shelf/
+          // banner বদলালে এই সারি আবার আঁকা নয়, উল্টোটাও নয়।
+          RepaintBoundary(
+              child: SizedBox(
             height: 168,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6282,7 +6354,7 @@ class ShelfHome extends StatelessWidget {
                         'Through the shelf, learn with answers'),
                     icon: Icons.menu_book_rounded,
                     gradient: const <Color>[
-                      Color(0xFF1F8271),
+                      Color(0xFF1A7563),
                       Color(0xFF14705D)
                     ],
                     onTap: () => openBookshelf(context, ShelfMode.practice),
@@ -6296,17 +6368,18 @@ class ShelfHome extends StatelessWidget {
                         'Through the shelf, take a test'),
                     icon: Icons.timer_rounded,
                     gradient: const <Color>[
-                      Color(0xFFE86A17),
-                      Color(0xFFC24E0A)
+                      Color(0xFFB34A08),
+                      Color(0xFF9E4207)
                     ],
                     onTap: () => openBookshelf(context, ShelfMode.selfTest),
                   ),
                 ),
               ],
             ),
-          ),
+          )),
           const SizedBox(height: 12),
-          SizedBox(
+          RepaintBoundary(
+              child: SizedBox(
             height: 168,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6318,8 +6391,8 @@ class ShelfHome extends StatelessWidget {
                         'Make sets & question papers'),
                     icon: Icons.edit_note_rounded,
                     gradient: const <Color>[
-                      Color(0xFFB97A0B),
-                      Color(0xFF8A5A00)
+                      Color(0xFF8A5A00),
+                      Color(0xFF7C5200)
                     ],
                     onTap: () => openBookshelf(context, ShelfMode.make),
                   ),
@@ -6332,7 +6405,7 @@ class ShelfHome extends StatelessWidget {
                         'ডাউনলোড করে অফলাইন পড়ো', 'Download & read offline'),
                     icon: Icons.functions_rounded,
                     gradient: const <Color>[
-                      Color(0xFF2E7D8C),
+                      Color(0xFF256B7A),
                       Color(0xFF1D5A66)
                     ],
                     onTap: () => openBookshelf(context, ShelfMode.formula),
@@ -6340,7 +6413,7 @@ class ShelfHome extends StatelessWidget {
                 ),
               ],
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -6481,6 +6554,17 @@ class _HomeTabState extends State<HomeTab> {
     super.initState();
     unawaited(_loadCachedCounts());
     unawaited(_loadNotices());
+    // ew: আমার সেটের সংখ্যা সবার আগে — local file/prefs থেকে
+    // loadSetsFast শেষ হলেই Home আবার আঁকা হবে; বড় question
+    // cache (cacheLoaded) বা network-এর অপেক্ষা নয়। আগে
+    // cacheLoaded gate-এ ওই load fail/hang হলেই সংখ্যা
+    // চিরকাল '…' থাকত, Saved tab-এ সেট ঠিকই দেখাত।
+    unawaited(() async {
+      try {
+        await Store.instance.loadSetsFast();
+      } catch (_) {}
+      if (mounted) setState(() {});
+    }());
     // Home খুললে শুধু দেখে নতুন প্রশ্ন আছে কিনা; থাকলে pill,
     // না থাকলে কিছুই নয়। প্রশ্ন টানা হয় pill/pull-down-এ।
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -6511,6 +6595,13 @@ class _HomeTabState extends State<HomeTab> {
   Future<void> _refresh() async {
     // Pull-down refresh শুধু — কোনো banner/snackbar text নয়।
     unawaited(_loadNotices());
+    // ew: সেট পড়া আগে ব্যর্থ হয়ে থাকলে pull-down-এ আবার চেষ্টা।
+    unawaited(() async {
+      try {
+        await Store.instance.loadSetsFast();
+      } catch (_) {}
+      if (mounted) setState(() {});
+    }());
     await AuthController.instance.refreshQuestions(force: true);
   }
 
@@ -6556,7 +6647,11 @@ class _HomeTabState extends State<HomeTab> {
         for (final MapEntry<String, int?> e in fresh.entries)
           if (e.value != null && e.value! > 0) e.key: e.value!,
       };
-      if (merged.isEmpty) return;
+      // ew: সেট সত্যিই ০ হলে পুরনো cached সংখ্যা মুছবে —
+      // নাহলে সব সেট মোছার পরেও Home-এ পুরনো সংখ্যা থাকত।
+      // (fresh sets ০ শুধু setsLoaded হলেই আসে, poison নয়।)
+      if (fresh['sets'] == 0) merged.remove('sets');
+      if (merged.isEmpty && fresh['sets'] != 0) return;
       final String encoded = jsonEncode(merged);
       if (encoded == _lastPersistedCounts) return;
       _lastPersistedCounts = encoded;
@@ -6638,7 +6733,14 @@ class _HomeTabState extends State<HomeTab> {
         // হিসাবকে বদলে দিত (stats লাফাত) — শুধু server-ই fresh।
         final int? freshSubjects = AuthController.instance.serverSubjectCount;
         final int? freshChapters = AuthController.instance.serverChapterCount;
-        final int? freshSets = cacheReady ? store.sets.length : null;
+        // ew: সেট local file/prefs-এর জিনিস — loadSetsFast
+        // শেষ (setsLoaded) বা file থেকে memory-তে এলেই আসল
+        // সংখ্যা। পুরো question cache-এর cacheReady gate নয়:
+        // ওটা fail/hang হলে সংখ্যা চিরকাল '…' থাকত।
+        final int? freshSets =
+            (store.setsLoaded || store.sets.isNotEmpty)
+                ? store.sets.length
+                : null;
         _persistCounts(<String, int?>{
           'questions': freshQuestions,
           'subjects': freshSubjects,
@@ -6662,11 +6764,17 @@ class _HomeTabState extends State<HomeTab> {
           cached: _cachedCounts['chapters'],
           localFallback: null,
         );
-        final int? showSets = homeCountToShow(
-          fresh: freshSets,
-          cached: _cachedCounts['sets'],
-          localFallback: null,
-        );
+        // ew: setsLoaded হলে আসল সংখ্যাই (০ হলেও) — cached
+        // পুরনো সংখ্যা তাকে হারাবে না। Load-এর আগে প্রথম
+        // frame-এ cached সংখ্যা, পেছনে refresh হয়ে বদলাবে।
+        final int? showSets = store.setsLoaded
+            ? store.sets.length
+            : homeCountToShow(
+                fresh: freshSets,
+                cached: _cachedCounts['sets'] ??
+                    store.cachedHomeCounts['sets'],
+                localFallback: null,
+              );
         final String name = AuthController.instance.profile?.name ?? '';
         final int recentKey = Object.hashAll(store.sets.map((QuestionSet e) =>
             Object.hash(e.id, e.createdAt, e.name, e.questionIds.length)));
@@ -6700,11 +6808,12 @@ class _HomeTabState extends State<HomeTab> {
                     const SizedBox(height: 4),
                     // হিসাব এখনো জানা না থাকলে ০ নয়, …।
                     animated
-                        ? AnimatedCountText(n,
-                            style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w900,
-                                color: kInk))
+                        ? RepaintBoundary(
+                            child: AnimatedCountText(n,
+                                style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900,
+                                    color: kInk)))
                         : Text(n == null ? '…' : numStr(n),
                             style: TextStyle(
                                 fontSize: 17,
@@ -6743,33 +6852,31 @@ class _HomeTabState extends State<HomeTab> {
                   width: double.infinity,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF3D6),
+                    color: kAmberSoft,
                     borderRadius: BorderRadius.circular(18),
-                    border:
-                        Border.all(color: const Color(0xFFF5A400), width: 2),
+                    border: Border.all(color: kAmber, width: 2),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      const Icon(Icons.campaign_rounded,
-                          color: Color(0xFFB97A0B), size: 30),
+                      Icon(Icons.campaign_rounded, color: kNotice, size: 30),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(tr('নোটিশ', 'Notice'),
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w900,
-                                    color: Color(0xFFB97A0B))),
+                                    color: kNotice)),
                             const SizedBox(height: 3),
                             Text('${n['body'] ?? ''}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 17.5,
                                     fontWeight: FontWeight.w800,
                                     height: 1.45,
-                                    color: Color(0xFF1F1A14))),
+                                    color: kInk)),
                           ],
                         ),
                       ),
@@ -6925,7 +7032,7 @@ class _HomeTabState extends State<HomeTab> {
                     ),
                     child: Ink(
                       decoration: BoxDecoration(
-                        color: const Color(0xFF9A5B72),
+                        color: const Color(0xFF8A526C),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Padding(
@@ -6997,8 +7104,8 @@ class _HomeTabState extends State<HomeTab> {
                         color: const Color(0xFFF5A400).withValues(alpha: 0.20),
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: const Icon(Icons.radio_button_checked,
-                          color: Color(0xFFB97A0B), size: 26),
+                      child: Icon(Icons.radio_button_checked,
+                          color: kAmber, size: 26),
                     ),
                     title: Text(tr('OMR শিট', 'OMR sheet'),
                         style: TextStyle(
@@ -7097,9 +7204,12 @@ class _HomeTabState extends State<HomeTab> {
                   key: const PageStorageKey<String>('home-scroll'),
                   physics: const AlwaysScrollableScrollPhysics(
                       parent: ClampingScrollPhysics()),
-                  // dp measured: Home raster 11.9ms — offscreen
-                  // 300px আগেই আঁকা বন্ধ, visible-ই আঁকা হবে।
-                  cacheExtent: 0,
+                  // ey measured (eo): Home raster avg 12.4,
+                  // worst 129 — cacheExtent 0-তে নতুন item
+                  // scroll frame-এই প্রথম আঁকা হয়ে spike হতো।
+                  // 260px আগে আঁকলে কাজটা আগের frame-গুলোতে
+                  // ভাগ হয়; item সংখ্যা কম বলে খরচ সীমিত।
+                  cacheExtent: 260,
                   addAutomaticKeepAlives: false,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   itemCount: homeItemBuilders.length,
@@ -7121,9 +7231,12 @@ class SetTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: <Widget>[
+        // ওপরে sticky switch: Customized / Make Auto / Self /
+        // Live। নিচে Customized-এরই বইয়ের তাক।
+        const MakeQuestionSwitch(),
         Container(
           width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: kAmberSoft,
@@ -7140,7 +7253,6 @@ class SetTab extends StatelessWidget {
             style: TextStyle(fontSize: 13, color: kPrimary),
           ),
         ),
-        const QuickActions(),
         const Expanded(
           child: BookshelfScreen(mode: ShelfMode.make, embedded: true),
         ),
@@ -7377,6 +7489,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
             presetDivision: division,
             presetSubject: sub,
             presetEnglishVersion: _englishVersion,
+            presetAdmissionCategoryId: admissionCat?.id ?? '',
           ),
         ));
         return;
@@ -7384,8 +7497,11 @@ class _SubjectScreenState extends State<SubjectScreen> {
       if (widget.shelfMode == ShelfMode.formula) {
         await Navigator.of(context).push(MaterialPageRoute<void>(
           settings: const RouteSettings(name: 'formula-home'),
-          builder: (_) =>
-              FormulaHomeScreen(presetClassNo: classNo, presetSubject: sub),
+          // ev: Admission বই থেকে সূত্র entry-ও Intermediate
+          // সব সূত্রের তালিকা (পত্র ছাড়া নামে pack মিলত না)।
+          builder: (_) => classNo == 13
+              ? const FormulaHomeScreen(presetClassNo: 11)
+              : FormulaHomeScreen(presetClassNo: classNo, presetSubject: sub),
         ));
         return;
       }
@@ -7405,6 +7521,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
             subject: sub,
             count: count,
             englishVersion: _englishVersion,
+            admissionCategoryId: admissionCat?.id ?? '',
           ),
         ));
         return;
@@ -7421,6 +7538,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
             makeMode: makeMode,
             readMode: readMode,
             targetSetId: widget.targetSetId,
+            admissionCategoryId: admissionCat?.id ?? '',
           ),
         ),
       );
@@ -7595,23 +7713,166 @@ class _SubjectScreenState extends State<SubjectScreen> {
             ),
           ));
     }
+    final Widget shelf = DottedPaper(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1400),
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+            itemCount: itemBuilders.length,
+            // Cover row সামনে থেকে তৈরি (cacheExtent 300)।
+            cacheExtent: 300,
+            itemBuilder: (BuildContext context, int i) =>
+                RepaintBoundary(child: itemBuilders[i]()),
+          ),
+        ),
+      ),
+    );
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
           leading: exameliaBackButton(context),
           title: Text(title),
           actions: <Widget>[fontSizeTopButton()]),
-      body: DottedPaper(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1400),
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-              itemCount: itemBuilders.length,
-              // Cover row সামনে থেকে তৈরি (cacheExtent 300)।
-              cacheExtent: 300,
-              itemBuilder: (BuildContext context, int i) =>
-                  RepaintBoundary(child: itemBuilders[i]()),
+      // Make-এ ওপরে sticky switch, নিচে Customized-এর বইয়ের
+      // তাক। Practice/Self/সূত্র shelf আগের মতোই।
+      body: makeMode
+          ? Column(
+              children: <Widget>[
+                MakeQuestionSwitch(classNo: classNo, division: division),
+                Expanded(child: shelf),
+              ],
+            )
+          : shelf,
+    );
+  }
+}
+
+/// Make Question-এর ওপরের switch (akter, ২০২৬-১২-৩০):
+/// order সবসময় Customized → Make Auto → Self → Live।
+/// Customized = নিজের মতো (custom/manual) প্রশ্ন বানানো —
+/// নিচের অধ্যায়/প্রশ্ন বেছে সেট বানানোর flow-ই। একটাই
+/// shared widget: Make tab, Home থেকে Make-এর তাক, বিষয়ের
+/// তাক, অধ্যায়ের তালিকা আর অধ্যায়ের ভেতরে — সব entry
+/// point-এ একই switch, একই order, copy নয়। Switch
+/// scroll-এর বাইরে ওপরে sticky থাকে; যেই mode-এ আছো
+/// সেটা ভরা রঙে selected, বাকিগুলোতে tap করলে preset
+/// (class/division/subject যা জানা আছে) নিয়ে সেই screen।
+enum MakeQuestionMode { customized, makeAuto, self, live }
+
+class MakeQuestionSwitch extends StatelessWidget {
+  const MakeQuestionSwitch({
+    super.key,
+    this.selected = MakeQuestionMode.customized,
+    this.classNo,
+    this.division,
+    this.subject,
+    this.englishVersion,
+  });
+
+  final MakeQuestionMode selected;
+  final int? classNo;
+  final String? division;
+  final String? subject;
+  final bool? englishVersion;
+
+  void _open(BuildContext context, MakeQuestionMode mode) {
+    if (mode == selected) return;
+    switch (mode) {
+      case MakeQuestionMode.customized:
+        openBookshelf(context, ShelfMode.make);
+      case MakeQuestionMode.makeAuto:
+        pushOnce(
+            context,
+            AutoQuestionScreen(
+              presetClassNo: classNo,
+              presetDivision: division,
+              presetSubject: subject,
+            ));
+      case MakeQuestionMode.self:
+        pushOnce(
+            context,
+            SelfTestSetupScreen(
+              presetClassNo: classNo,
+              presetDivision: division,
+              presetSubject: subject,
+              presetEnglishVersion: englishVersion,
+            ));
+      case MakeQuestionMode.live:
+        pushOnce(context, const LiveExamHomeScreen());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Order বদলানো যাবে না: Customized, Make Auto, Self, Live।
+    const List<(MakeQuestionMode, IconData, String)> options =
+        <(MakeQuestionMode, IconData, String)>[
+      (MakeQuestionMode.customized, Icons.tune_rounded, 'Customized'),
+      (MakeQuestionMode.makeAuto, Icons.auto_awesome, 'Make Auto'),
+      (MakeQuestionMode.self, Icons.timer, 'Self'),
+      (MakeQuestionMode.live, Icons.live_tv, 'Live'),
+    ];
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 980),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: kSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: kBorder),
+            ),
+            child: Row(
+              children: <Widget>[
+                for (final (MakeQuestionMode mode, IconData icon, String label)
+                    in options)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: mode == selected,
+                      label: label,
+                      child: Material(
+                        color: mode == selected
+                            ? kPrimary
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => _open(context, mode),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 2, vertical: 7),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(icon,
+                                    size: 19,
+                                    color: mode == selected
+                                        ? kOnPrimary
+                                        : kPrimary),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(label,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: mode == selected
+                                              ? kOnPrimary
+                                              : kInk)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -7733,8 +7994,23 @@ Widget chapterSearchingRow() => Padding(
       ),
     );
 
+/// ev: Admission category-র প্রশ্ন কিনা — একটাই root
+/// check (data.dart admissionQuestionMatchesCategory),
+/// Practice/Make/Auto/Self সবাই এটাই মানবে। ফাঁকা category
+/// = সব প্রশ্ন (access কখনো ভাঙবে না)।
+bool admissionCategoryOk(String categoryId, Question q) =>
+    admissionQuestionMatchesCategory(categoryId,
+        board: q.board,
+        institution: q.institution,
+        sourceLabel: q.sourceLabel,
+        chapter: q.chapter);
+
 /// db (akter): বইয়ে click করলে bottom sheet নয় — পুরো
 /// screen-এ বইয়ের সব option, সেখান থেকে যার যার flow।
+/// ev (akter): Admission বইয়ে ঠিক ৫টা option — Practice,
+/// প্রশ্ন বানানো (Auto ভিতরে), Self Test, সূত্র
+/// (Intermediate-এর সব সূত্র), Super Tricks (মেডিকেল,
+/// বিষয় → অধ্যায়; data এখনো আসেনি, empty state সৎ)।
 class BookOptionsScreen extends StatelessWidget {
   const BookOptionsScreen({
     super.key,
@@ -7743,6 +8019,7 @@ class BookOptionsScreen extends StatelessWidget {
     required this.subject,
     required this.count,
     required this.englishVersion,
+    this.admissionCategoryId = '',
   });
   final int classNo;
   final String division;
@@ -7750,16 +8027,29 @@ class BookOptionsScreen extends StatelessWidget {
   final int count;
   final bool englishVersion;
 
+  /// ev: তাকে বাছা Admission category (medical/engineering/
+  /// varsity_ka/gst/agriculture/iba…) — Practice/Make/Self
+  /// ওই category-তেই scoped; '' = সব ক্যাটাগরি।
+  final String admissionCategoryId;
+
   @override
   Widget build(BuildContext context) {
     final bool isChem = subject.contains('রসায়ন') ||
         subject.toLowerCase().contains('chemistry');
     // dn: বাংলা/English-এর মতো সূত্রহীন বইয়ে সূত্র option
     // ধূসর ও disabled — tap-এ খালি screen নয়।
-    final bool hasFormulas = subjectsForVersion(
-            kFormulaSubjects[classNo] ?? const <String>[],
-            englishVersion: englishVersion)
-        .contains(subject);
+    // ev: Admission বইয়ের নাম পত্র ছাড়া (পদার্থবিজ্ঞান) বলে
+    // kFormulaSubjects[13]-এর পত্রসহ নামে মিলত না — সূত্র
+    // card disabled হয়ে থাকত। Admission-এ সূত্র =
+    // Intermediate-এর সব সূত্র (১ম+২য় পত্র), তাই সবসময় চালু।
+    final bool isAdmission = classNo == 13;
+    final AdmissionCategory? admissionCat =
+        isAdmission ? admissionCategoryById(admissionCategoryId) : null;
+    final bool hasFormulas = isAdmission ||
+        subjectsForVersion(
+                kFormulaSubjects[classNo] ?? const <String>[],
+                englishVersion: englishVersion)
+            .contains(subject);
     void go(Widget page) => Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => page));
     Widget card(IconData icon, String label, String sub, Color color,
@@ -7782,11 +8072,10 @@ class BookOptionsScreen extends StatelessWidget {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
-                      color: enabled ? color : const Color(0xFFB9C0BC),
+                      color: enabled ? color : kSoft,
                       borderRadius: BorderRadius.circular(14)),
                   child: Icon(icon,
-                      color: enabled ? Colors.white : const Color(0xFFEDF0EE),
-                      size: 26),
+                      color: enabled ? Colors.white : kDisabledText, size: 26),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -7806,7 +8095,8 @@ class BookOptionsScreen extends StatelessWidget {
                                 color: kMuted)),
                       ]),
                 ),
-                Icon(Icons.chevron_right, color: enabled ? kMuted : kBorder),
+                Icon(Icons.chevron_right,
+                    color: enabled ? kMuted : kDisabledText),
               ]),
             ),
           ),
@@ -7844,6 +8134,22 @@ class BookOptionsScreen extends StatelessWidget {
                 style: TextStyle(
                     fontSize: 22, fontWeight: FontWeight.w900, color: kInk)),
           ),
+          if (isAdmission) ...<Widget>[
+            const SizedBox(height: 4),
+            Center(
+              child: Text(
+                  admissionCat == null
+                      ? tr('ভর্তি পরীক্ষা · সব ক্যাটাগরি',
+                          'Admission · all categories')
+                      : tr('ভর্তি পরীক্ষা · ${admissionCat.nameBn}',
+                          'Admission · ${admissionCat.nameEn}'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: kPrimary)),
+            ),
+          ],
           const SizedBox(height: 20),
           card(
               Icons.menu_book,
@@ -7851,19 +8157,23 @@ class BookOptionsScreen extends StatelessWidget {
               tr('অধ্যায় ধরে প্রশ্ন অনুশীলন', 'Practise by chapter'),
               const Color(0xFF2E7D5B),
               () => go(ChapterShelfScreen(
-                  classNo: classNo, division: division, subject: subject))),
+                  classNo: classNo,
+                  division: division,
+                  subject: subject,
+                  admissionCategoryId: admissionCategoryId))),
           const SizedBox(height: 12),
           card(
               Icons.edit_note,
               tr('প্রশ্ন বানানো', 'Make questions'),
               tr('নিজের প্রশ্নপত্র তৈরি করো — Auto-ও ভিতরে',
                   'Build your own paper — Auto inside too'),
-              const Color(0xFFB5651D),
+              const Color(0xFF9E5518),
               () => go(ChapterShelfScreen(
                   classNo: classNo,
                   division: division,
                   subject: subject,
-                  makeMode: true))),
+                  makeMode: true,
+                  admissionCategoryId: admissionCategoryId))),
           const SizedBox(height: 12),
           card(
               Icons.timer,
@@ -7875,6 +8185,7 @@ class BookOptionsScreen extends StatelessWidget {
                     presetDivision: division,
                     presetSubject: subject,
                     presetEnglishVersion: englishVersion,
+                    presetAdmissionCategoryId: admissionCategoryId,
                   ))),
           // eo (akter): Auto Question বইয়ের বাইরের option নয় —
           // প্রশ্ন বানানো (Make)-এর ভিতরে: ChapterShelfScreen
@@ -7885,14 +8196,35 @@ class BookOptionsScreen extends StatelessWidget {
           card(
               Icons.functions,
               tr('সূত্র', 'Formulas'),
-              hasFormulas
-                  ? tr('এই বইয়ের সব সূত্র', 'All formulas of this book')
-                  : tr('এই বইয়ে সূত্র নেই', 'No formulas for this book'),
+              isAdmission
+                  ? tr('Intermediate-এর সব সূত্র — বিষয় → অধ্যায়',
+                      'All Intermediate formulas — subject → chapter')
+                  : hasFormulas
+                      ? tr('এই বইয়ের সব সূত্র', 'All formulas of this book')
+                      : tr('এই বইয়ে সূত্র নেই', 'No formulas for this book'),
               const Color(0xFF0E7C7B),
-              () => go(FormulaHomeScreen(
-                  presetClassNo: classNo, presetSubject: subject)),
+              // ev: Admission সূত্র Intermediate (11) বিষয়ের
+              // তালিকা থেকেই — সব বিষয়/অধ্যায় accessible,
+              // পত্র ছাড়া Admission নামে ভাঙা pack খোঁজা নয়।
+              () => go(isAdmission
+                  ? const FormulaHomeScreen(presetClassNo: 11)
+                  : FormulaHomeScreen(
+                      presetClassNo: classNo, presetSubject: subject)),
               enabled: hasFormulas),
-          if (isChem) ...<Widget>[
+          if (isAdmission) ...<Widget>[
+            const SizedBox(height: 12),
+            card(
+                Icons.bolt,
+                'Super Tricks',
+                tr('মেডিকেল Super Tricks — বিষয় → অধ্যায় (শীঘ্রই আসছে)',
+                    'Medical Super Tricks — subject → chapter (coming soon)'),
+                const Color(0xFF8E44AD),
+                () => go(const FormulaHomeScreen(
+                    presetClassNo: 13, presetShortcutMode: true))),
+          ],
+          // ev: Admission-এ ঠিক ৫টা option — পর্যায় সারণী
+          // Home/HSC Chemistry-তেই থাকবে, এখানে ৬ষ্ঠ নয়।
+          if (isChem && !isAdmission) ...<Widget>[
             const SizedBox(height: 12),
             card(
                 Icons.grid_view,
@@ -7916,6 +8248,7 @@ class ChapterShelfScreen extends StatefulWidget {
     this.makeMode = false,
     this.readMode = false,
     this.targetSetId,
+    this.admissionCategoryId = '',
   });
   final int classNo;
   final String division;
@@ -7923,6 +8256,10 @@ class ChapterShelfScreen extends StatefulWidget {
   final bool makeMode;
   final bool readMode;
   final String? targetSetId;
+
+  /// ev: Admission category scope — অধ্যায়ের প্রশ্ন, Auto,
+  /// Self সব ওই category-র প্রশ্নেই থাকবে।
+  final String admissionCategoryId;
 
   @override
   State<ChapterShelfScreen> createState() => _ChapterShelfScreenState();
@@ -8014,6 +8351,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
           chapter: chapter,
           makeMode: makeMode,
           targetSetId: widget.targetSetId,
+          admissionCategoryId: widget.admissionCategoryId,
         ),
       );
     }
@@ -8136,54 +8474,10 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
       if (makeMode)
         _ShelfWidget(Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(children: <Widget>[
-                Expanded(
-                    child: OutlinedButton.icon(
-                        onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                                builder: (_) => const LiveExamHomeScreen())),
-                        icon: const Icon(Icons.live_tv, size: 18),
-                        label: const Text('Live'))),
-                const SizedBox(width: 8),
-                Expanded(
-                    child: OutlinedButton.icon(
-                        onPressed: () =>
-                            Navigator.of(context).push(MaterialPageRoute<void>(
-                                builder: (_) => SelfTestSetupScreen(
-                                      presetClassNo: classNo,
-                                      presetDivision: division,
-                                      presetSubject: subject,
-                                    ))),
-                        icon: const Icon(Icons.timer, size: 18),
-                        label: const Text('Self'))),
-                const SizedBox(width: 8),
-                Expanded(
-                    child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF8A5A00),
-                          side: const BorderSide(
-                              color: Color(0xFFF5A400), width: 2),
-                        ),
-                        onPressed: () =>
-                            Navigator.of(context).push(MaterialPageRoute<void>(
-                                builder: (_) => AutoQuestionScreen(
-                                      presetClassNo: classNo,
-                                      presetDivision: division,
-                                      presetSubject: subject,
-                                    ))),
-                        icon: const Icon(Icons.auto_awesome, size: 18),
-                        label: Text(tr('Auto বানাও', 'Make Auto')))),
-              ]),
-              const SizedBox(height: 6),
-              Text(
-                  tr('Auto দিয়ে অটো, নিচে অধ্যায় বেছে নিজের মতো (custom) প্রশ্ন বানাও',
-                      'Auto-generate, or pick chapters below for custom questions'),
-                  style: TextStyle(color: kMuted, fontSize: 12.5)),
-            ],
-          ),
+          child: Text(
+              tr('Customized: নিচে অধ্যায় বেছে নিজের মতো প্রশ্ন বানাও। ওপরের switch থেকে Make Auto, Self বা Live।',
+                  'Customized: pick chapters below to build your own paper. Make Auto, Self or Live from the switch above.'),
+              style: TextStyle(color: kMuted, fontSize: 12.5)),
         )),
       if (isChemistry)
         const _ShelfWidget(Padding(
@@ -8422,15 +8716,25 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
           leading: exameliaBackButton(context),
           title: Text(subjectLabel(subject)),
           actions: <Widget>[fontSizeTopButton()]),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 980),
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            itemCount: items.length,
-            itemBuilder: (BuildContext context, int i) => buildItem(items[i]),
+      body: Column(
+        children: <Widget>[
+          if (makeMode)
+            MakeQuestionSwitch(
+                classNo: classNo, division: division, subject: subject),
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 980),
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  itemCount: items.length,
+                  itemBuilder: (BuildContext context, int i) =>
+                      buildItem(items[i]),
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -8962,17 +9266,25 @@ Future<(bool, bool)> checkWholeDownloadPermission(
   String requestNameSuffix = '',
 }) async {
   String status = 'none';
+  bool isPremium = false;
   List<dynamic> subjects = <dynamic>[];
   try {
+    // er: Premium অবস্থা প্রতিবার server থেকেই — পরিচালনা
+    // toggle বদলালে পরের check-এই কার্যকর, cache ধরে নয়।
     final dynamic r = await _liveRpc('examelia_formula_download_status');
     if (r is Map) {
       status = '${r['status'] ?? 'none'}';
+      isPremium = r['is_premium'] == true;
       if (r['subjects'] is List) subjects = r['subjects'] as List<dynamic>;
     }
   } catch (_) {
     status = 'none';
   }
-  if (status == 'approved' || status == 'author') return (true, false);
+  // Premium: সূত্র পুরো-বিষয় (free ২) + Grammar সব-অধ্যায়
+  // (free ৩) — দুই সীমাই bypass, quota-ও কাটে না।
+  if (isPremium || status == 'approved' || status == 'author') {
+    return (true, false);
+  }
   final List<String> keys = subjects.map((dynamic e) => '$e').toList();
   if (keys.contains(downloadKey)) return (true, false);
   // Free সীমার ভেতরে: download শেষে server-এ record হবে
@@ -9295,11 +9607,17 @@ class QuestionScreen extends StatefulWidget {
     this.chapter = '',
     this.makeMode = false,
     this.targetSetId,
+    this.admissionCategoryId = '',
   });
   final int classNo;
   final String division;
   final String subject;
   final String chapter;
+
+  /// ev: Admission category scope ('' = সব)। Server page-এর
+  /// প্রশ্নও display-তে এই filter মানবে; local/downloaded
+  /// তালিকায় _computeFiltered-এই।
+  final String admissionCategoryId;
 
   /// true = প্রশ্ন বানানোর মোড: সিলেক্ট বক্স, প্রশ্ন যোগ/edit, সেট তৈরি।
   /// false = প্র্যাকটিস/পড়ার মোড: শুধু প্রশ্ন, নিচে উত্তর (সিলেক্ট নেই)।
@@ -9433,7 +9751,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       Store.instance.chapterQuestionCount(_classNo, _subject, _chapter) > 0;
 
   String get _filterSig =>
-      '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_types.toList()..sort()).join(',')}|$_search|${(_sources.toList()..sort()).join(',')}|${(_boardsSel.toList()..sort()).join(',')}|$_year|$_reaction|$_priority|$_minRating';
+      '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_types.toList()..sort()).join(',')}|$_search|${(_sources.toList()..sort()).join(',')}|${(_boardsSel.toList()..sort()).join(',')}|$_year|$_reaction|$_priority|$_minRating|${widget.admissionCategoryId}';
 
   /// দেখানোর তালিকা: সাধারণ filter-এ server পেজের ২৫টা;
   /// marks filter, download করা অধ্যায় (background refresh
@@ -9484,7 +9802,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
 
   List<Question> _computeDisplayQuestions({bool truncate = true}) {
     bool writingOk(Question q) =>
-        _writingOk(q) && !Store.instance.tombstoneIds.contains(q.id);
+        _writingOk(q) &&
+        !Store.instance.tombstoneIds.contains(q.id) &&
+        admissionCategoryOk(widget.admissionCategoryId, q);
     if (_localFilterActive || _localDisplay) {
       final List<Question> local = _filtered.where(writingOk).toList();
       final int page = clampQuestionPage(_page, local.length);
@@ -10335,7 +10655,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           else
             FilledButton.icon(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFE65100),
+                backgroundColor: const Color(0xFFB34A08),
                 foregroundColor: Colors.white,
                 minimumSize: const Size(0, 32),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
@@ -10608,6 +10928,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
       if (evQ && !_sources.contains('english_version')) return false;
       if (!chapterMatches(e.chapter, _chapter)) return false;
       if (!subChapterMatches(e.subChapter, _subChapter)) return false;
+      if (!admissionCategoryOk(widget.admissionCategoryId, e)) return false;
       if (isEnglishPaperSubject(_classNo, _subject) &&
           isTextbookInternalSource(e.source)) {
         return false;
@@ -10908,7 +11229,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
             children: <Widget>[
               Icon(on ? Icons.check_circle : Icons.circle_outlined,
                   color: disabled
-                      ? kMuted.withValues(alpha: 0.45)
+                      ? kMuted.withValues(alpha: 0.7)
                       : on
                           ? kPrimary
                           : kMuted,
@@ -10919,7 +11240,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                     style: TextStyle(
                         fontWeight: on ? FontWeight.w800 : FontWeight.w500,
                         color: disabled
-                            ? kMuted.withValues(alpha: 0.55)
+                            ? kDisabledText
                             : on
                                 ? kPrimary
                                 : null)),
@@ -11350,8 +11671,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                 icon: Badge(
                                   isLabelVisible: _activeFilterCount > 0,
                                   label: Text('$_activeFilterCount'),
-                                  backgroundColor: kAmber,
-                                  textColor: kPrimary,
+                                  backgroundColor: kAmberFill,
+                                  textColor: kOnAmber,
                                   child: Icon(Icons.filter_list,
                                       color: kPrimary, size: 21),
                                 ),
@@ -11376,8 +11697,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                           const SizedBox(width: 8),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: kAmber,
-                              foregroundColor: kPrimary,
+                              backgroundColor: kAmberFill,
+                              foregroundColor: kOnAmber,
                               minimumSize: const Size(0, 40),
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 6),
@@ -11501,6 +11822,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
         );
         final Widget mainColumn = Column(
           children: <Widget>[
+            if (widget.makeMode)
+              MakeQuestionSwitch(
+                  classNo: _classNo, division: _division, subject: _subject),
             topBars,
             Expanded(
               child: list.isEmpty && _loadingPage
@@ -11689,15 +12013,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
                         if (selectedCount > 0)
                           IconButton(
                             tooltip: tr('সিলেকশন মুছো', 'Clear selection'),
-                            icon:
-                                Icon(Icons.delete_outline, color: Colors.white),
+                            icon: Icon(Icons.delete_outline, color: kOnPrimary),
                             onPressed: () => Store.instance.clearSelected(
                                 classNo: _classNo, subject: _subject),
                           ),
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: kAmber,
-                            foregroundColor: kPrimary,
+                            backgroundColor: kAmberFill,
+                            foregroundColor: kOnAmber,
                             minimumSize: const Size(0, 44),
                           ),
                           onPressed: selectedCount == 0
@@ -11737,34 +12060,6 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ],
             ),
             actions: <Widget>[
-              // eg: Make Question যেখানে, Auto সেখানে — chapter-এর
-              // ভেতরেও উপরে চোখে পড়ার মতো amber pill।
-              if (widget.makeMode)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: ElevatedButton.icon(
-                    // eh: ভরা amber = select করা মনে হতো। এখন
-                    // outline + 'বানাও' — চাপ দিতে হবে বোঝা যায়।
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: kSurface,
-                      foregroundColor: const Color(0xFF8A5A00),
-                      elevation: 0,
-                      side:
-                          const BorderSide(color: Color(0xFFF5A400), width: 2),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                    ),
-                    onPressed: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(
-                            builder: (_) => AutoQuestionScreen(
-                                  presetClassNo: _classNo,
-                                  presetDivision: _division,
-                                  presetSubject: _subject,
-                                ))),
-                    icon: const Icon(Icons.auto_awesome, size: 18),
-                    label: Text(tr('Auto বানাও', 'Make Auto'),
-                        style: const TextStyle(fontWeight: FontWeight.w900)),
-                  ),
-                ),
               // পরিচালনা শুধু প্রশ্ন বানানোতে (edit যেখানে হয়)।
               if (widget.makeMode) managementButton(context),
               // Author edit mode toggle (pencil): tap = প্রতি প্রশ্নে
@@ -11777,8 +12072,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 icon: Badge(
                   isLabelVisible: _activeFilterCount > 0,
                   label: Text('$_activeFilterCount'),
-                  backgroundColor: kAmber,
-                  textColor: kPrimary,
+                  backgroundColor: kAmberFill,
+                  textColor: kOnAmber,
                   child: Icon(Icons.tune),
                 ),
                 onPressed: _openFilter,
@@ -12355,7 +12650,7 @@ class _QuestionCardState extends State<QuestionCard> {
                                               Widget? _) =>
                                           Checkbox(
                                         value: sel.contains(q.id),
-                                        activeColor: const Color(0xFFD32F2F),
+                                        activeColor: kBad,
                                         onChanged: (bool? v) {
                                           final Set<String> next =
                                               Set<String>.from(sel);
@@ -12390,8 +12685,8 @@ class _QuestionCardState extends State<QuestionCard> {
                                     IconButton(
                                       tooltip: tr('পরিচালনা: delete করো',
                                           'Management: delete'),
-                                      icon: const Icon(Icons.delete_outline,
-                                          color: Colors.red),
+                                      icon: Icon(Icons.delete_outline,
+                                          color: kBad),
                                       onPressed: () async {
                                         final bool? ok = await showDialog<bool>(
                                           context: context,
@@ -12614,8 +12909,7 @@ class _QuestionCardState extends State<QuestionCard> {
                             if (isCorrectOpt)
                               Icon(Icons.check_circle, size: 22, color: kGood),
                             if (isWrongPick)
-                              Icon(Icons.cancel,
-                                  size: 22, color: const Color(0xFFD32F2F)),
+                              Icon(Icons.cancel, size: 22, color: kBad),
                           ]),
                         ),
                       );
@@ -13534,7 +13828,7 @@ class _SortScreenState extends State<SortScreen> {
                           color: autoSourceChipDisabled(
                                   _list.isEmpty ? 9 : _list.first.classNo,
                                   value)
-                              ? kMuted.withValues(alpha: 0.55)
+                              ? kDisabledText
                               : sources.contains(value)
                                   ? kOnPrimary
                                   : kPrimary),
@@ -15687,9 +15981,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                                       size: 22, color: kGood),
                                                 if (isWrongPick)
                                                   Icon(Icons.cancel,
-                                                      size: 22,
-                                                      color: const Color(
-                                                          0xFFD32F2F)),
+                                                      size: 22, color: kBad),
                                               ],
                                             ),
                                           ),
@@ -16400,7 +16692,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               }),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                activeThumbColor: kPrimary,
+                                activeThumbColor: kOnPrimary,
                                 title: Text(tr(
                                     'কলামের মাঝে দাগ', 'Line between columns')),
                                 value: _fmt.columnLine,
@@ -16491,7 +16783,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                 ),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                activeThumbColor: kPrimary,
+                                activeThumbColor: kOnPrimary,
                                 title: Text(
                                     tr('প্রশ্ন Bold করো', 'Bold questions')),
                                 value: _fmt.boldStem,
@@ -16500,7 +16792,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               ),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                activeThumbColor: kPrimary,
+                                activeThumbColor: kOnPrimary,
                                 title: Text(tr(
                                     'প্রশ্ন Italic করো', 'Italic questions')),
                                 value: _fmt.italicStem,
@@ -16509,7 +16801,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               ),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                activeThumbColor: kPrimary,
+                                activeThumbColor: kOnPrimary,
                                 title: Text(tr('প্রশ্ন Underline করো',
                                     'Underline questions')),
                                 value: _fmt.underlineStem,
@@ -16518,7 +16810,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               ),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                activeThumbColor: kPrimary,
+                                activeThumbColor: kOnPrimary,
                                 title: Text(tr('পৃষ্ঠা নম্বর', 'Page numbers')),
                                 value: _fmt.pageNumber,
                                 onChanged: (bool v) =>
@@ -16526,7 +16818,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               ),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                activeThumbColor: kPrimary,
+                                activeThumbColor: kOnPrimary,
                                 title: Text(tr(
                                     'বোর্ড/সোর্স দেখাও', 'Show board/source')),
                                 subtitle: Text(tr(
@@ -16779,8 +17071,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     final Widget field = TextField(
       controller: _headerCtrls[key],
       textAlign: align,
-      style: style.copyWith(
-          color: _showLine[key]! ? Colors.black : Colors.black38),
+      style: style.copyWith(color: _showLine[key]! ? kInk : kDisabledText),
       decoration: InputDecoration(
         hintText: key == 'footer'
             ? tr('Footer লেখো (পৃষ্ঠার নিচে)', 'Write footer (page bottom)')
@@ -17465,8 +17756,8 @@ class _OmrGenerateDialogState extends State<_OmrGenerateDialog> {
           Text(
             tr('সর্বনিম্ন ৩০, সর্বোচ্চ ৫০', 'Minimum 30, maximum 50'),
             textAlign: TextAlign.center,
-            style: const TextStyle(
-                color: Colors.red, fontSize: 12.5, fontWeight: FontWeight.w700),
+            style: TextStyle(
+                color: kBad, fontSize: 12.5, fontWeight: FontWeight.w700),
           ),
           if (widget.paperMcq > 0)
             Padding(
@@ -17490,8 +17781,7 @@ class _OmrGenerateDialogState extends State<_OmrGenerateDialog> {
           ),
           if (_error != null) ...<Widget>[
             const SizedBox(height: 12),
-            Text(_error!,
-                style: const TextStyle(color: Colors.red, height: 1.35)),
+            Text(_error!, style: TextStyle(color: kBad, height: 1.35)),
           ],
         ]),
       ),
@@ -17530,9 +17820,9 @@ class QuickActions extends StatelessWidget {
                 borderRadius: BorderRadius.circular(20),
                 boxShadow: <BoxShadow>[
                   BoxShadow(
-                      color: color.withValues(alpha: 0.35),
-                      blurRadius: 14,
-                      offset: const Offset(0, 6)),
+                      color: color.withValues(alpha: 0.32),
+                      blurRadius: 9,
+                      offset: const Offset(0, 4)),
                 ],
               ),
               child: Column(children: <Widget>[
@@ -17540,8 +17830,9 @@ class QuickActions extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(label,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        color: Colors.white,
+                    style: TextStyle(
+                        color:
+                            kDarkMode ? const Color(0xFF1F1A14) : Colors.white,
                         fontSize: 17,
                         fontWeight: FontWeight.w900)),
                 Text(sub,
@@ -17573,7 +17864,7 @@ class QuickActions extends StatelessWidget {
             Icons.timer,
             'Self Test',
             tr('সময় ধরে পরীক্ষা', 'Timed exam'),
-            const Color(0xFFE86A17),
+            const Color(0xFFB34A08),
             () => openBookshelf(context, ShelfMode.selfTest)),
       ]),
     );
@@ -17865,6 +18156,91 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
         ),
       ),
     ),
+    // es: Notification শব্দ + permission (akter, 2026-12-30)।
+    SectionTitle(tr('Notification', 'Notifications')),
+    AnimatedBuilder(
+      animation: ExameliaNotifications.instance,
+      builder: (BuildContext context, Widget? child) {
+        final ExameliaNotifications svc = ExameliaNotifications.instance;
+        svc.load();
+        final String perm = svc.permission;
+        return Column(children: <Widget>[
+          Card(
+            child: SwitchListTile(
+              secondary: CircleAvatar(
+                backgroundColor: kSoft,
+                child: Icon(Icons.volume_up_outlined, color: kPrimary),
+              ),
+              title: Text(tr('Notification-এর শব্দ', 'Notification sound'),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              subtitle: Text(tr(
+                  'নতুন notification এলে সুন্দর শব্দ হবে (default চালু)। বন্ধ করলে শুধু badge দেখাবে, শব্দ হবে না।',
+                  'A pleasant sound plays for new notifications (on by default). Off shows only the badge, silently.')),
+              value: svc.soundEnabled,
+              activeThumbColor: kPrimary,
+              onChanged: svc.setSoundEnabled,
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: kAmberSoft,
+                child: Icon(Icons.notifications_active_outlined, color: kAmber),
+              ),
+              title: Text(
+                  tr('ফোনে notification অনুমতি', 'Notification permission'),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              subtitle: Text(perm == 'granted'
+                  ? tr(
+                      'চালু আছে ✓ — app background-এ থাকলেও শব্দসহ notification আসবে।',
+                      'On ✓ — notifications arrive with sound even in the background.')
+                  : perm == 'denied'
+                      ? tr(
+                          'বন্ধ করা আছে। ফোনের Settings → Apps → Examelia → Notifications থেকে চালু করো। App-এর ভেতরে notification দেখা যাবে।',
+                          'Off. Turn it on in phone Settings → Apps → Examelia → Notifications. Notifications still appear inside the app.')
+                      : perm == 'unsupported'
+                          ? tr(
+                              'এই browser/device-এ system notification নেই — app-এর ভেতরে শব্দসহ দেখাবে।',
+                              'System notifications are not available here — they appear inside the app with sound.')
+                          : tr(
+                              'অনুমতি দিলে app background-এ থাকলেও নতুন notification-এ শব্দ হবে। বিজ্ঞাপনের notification কখনো নয়।',
+                              'Allow it so new notifications play a sound even in the background. Never advertising.')),
+              trailing: perm == 'granted' || perm == 'unsupported'
+                  ? Icon(Icons.check_circle, color: kPrimary)
+                  : FilledButton(
+                      onPressed: () async {
+                        final String r = await svc.requestPermission();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(r == 'granted'
+                                ? tr('হয়ে গেছে ✓', 'Done ✓')
+                                : r == 'unknown'
+                                    ? tr(
+                                        'এই version-এ অনুমতি চাওয়া যাচ্ছে না — app update করে আবার চেষ্টা করো।',
+                                        'Cannot request permission in this version — update the app and try again.')
+                                    : tr(
+                                        'ঠিক আছে — পরে এখান থেকেই চালু করা যাবে।',
+                                        'Okay — you can turn it on here later.'))));
+                      },
+                      child: Text(tr('অনুমতি দাও', 'Allow')),
+                    ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: kSoft,
+                child: Icon(Icons.music_note_outlined, color: kPrimary),
+              ),
+              title: Text(tr('শব্দটা শুনে দেখো', 'Hear the sound'),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              trailing: Icon(Icons.play_arrow, color: kMuted),
+              onTap: svc.previewSound,
+            ),
+          ),
+        ]);
+      },
+    ),
   ];
 }
 
@@ -17900,7 +18276,7 @@ List<Widget> _examSettings(BuildContext context, Store store) {
             'প্রশ্নপত্রে হালকা Examelia watermark (default চালু)। শুধু এখান থেকেই বদলানো যায়।',
             'Light Examelia watermark on papers (on by default). Change it only here.')),
         value: store.watermarkEnabled,
-        activeThumbColor: kPrimary,
+        activeThumbColor: kOnPrimary,
         onChanged: (bool v) => store.setWatermark(v),
       ),
     ),
@@ -17919,7 +18295,7 @@ List<Widget> _examSettings(BuildContext context, Store store) {
             'উত্তরমালায় (screen + PDF) প্রশ্নের পাশে বোর্ডের নাম ও সাল (default চালু)। বন্ধ করলে উত্তরমালায় বোর্ডের নাম আসবে না; প্রশ্নপত্র আগের মতোই থাকবে।',
             'Board name and year beside questions in the answer key (screen + PDF, on by default). Off hides it in the answer key only; the question paper stays as before.')),
         value: store.answerKeyBoardName,
-        activeThumbColor: kPrimary,
+        activeThumbColor: kOnPrimary,
         onChanged: (bool v) => store.setAnswerKeyBoardName(v),
       ),
     ),
@@ -17952,7 +18328,7 @@ List<Widget> _examSettings(BuildContext context, Store store) {
             'প্রশ্নপত্র preview-তে OMR Generate বাটন (default বন্ধ)।',
             'OMR Generate button in the question paper preview (off by default).')),
         value: store.omrInPaper,
-        activeThumbColor: kPrimary,
+        activeThumbColor: kOnPrimary,
         onChanged: (bool v) => store.setOmrInPaper(v),
       ),
     ),
@@ -17969,7 +18345,7 @@ List<Widget> _examSettings(BuildContext context, Store store) {
             'সেভ করা সেটের ভেতরে OMR Generate বাটন (default বন্ধ)।',
             'OMR Generate button inside a saved set (off by default).')),
         value: store.omrInSavedSet,
-        activeThumbColor: kPrimary,
+        activeThumbColor: kOnPrimary,
         onChanged: (bool v) => store.setOmrInSavedSet(v),
       ),
     ),
@@ -18359,7 +18735,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
                       ),
                       Switch(
                         value: _show[e.key]!,
-                        activeThumbColor: kPrimary,
+                        activeThumbColor: kOnPrimary,
                         onChanged: (bool v) => setState(() => _show[e.key] = v),
                       ),
                     ],
@@ -19283,7 +19659,8 @@ class AutoQuestionScreen extends StatefulWidget {
       this.pickForExam = false,
       this.presetClassNo,
       this.presetDivision,
-      this.presetSubject});
+      this.presetSubject,
+      this.presetAdmissionCategoryId = ''});
 
   /// Live Exam থেকে এলে: বানানো প্রশ্ন সেট সেভ না করে
   /// "পরীক্ষায় যোগ করো" চাপলে প্রশ্নগুলো ফেরত যায়।
@@ -19294,6 +19671,10 @@ class AutoQuestionScreen extends StatefulWidget {
   final int? presetClassNo;
   final String? presetDivision;
   final String? presetSubject;
+
+  /// ev: Admission বই/category থেকে এলে Auto pool ওই
+  /// category-র প্রশ্নেই scoped থাকবে।
+  final String presetAdmissionCategoryId;
   @override
   State<AutoQuestionScreen> createState() => _AutoQuestionScreenState();
 }
@@ -19624,6 +20005,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     required Random rnd,
   }) async {
     bool accept(Question q) =>
+        admissionCategoryOk(widget.presetAdmissionCategoryId, q) &&
         questionMatchesSubject(q, classNo, subject) &&
         autoSourcesMatch(sources, q.source) &&
         (classNo <= 8 ||
@@ -20078,6 +20460,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         pool: pool,
         counts: counts,
         accept: (Question q) {
+          if (!admissionCategoryOk(widget.presetAdmissionCategoryId, q)) {
+            return false;
+          }
           if (!questionMatchesSubject(q, classNo, subject)) return false;
           if (!autoSourcesMatch(sources, q.source)) return false;
           if (!chapterMatches(q.chapter, chapter)) return false;
@@ -20663,7 +21048,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                     labelStyle: TextStyle(
                                         color: autoSourceChipDisabled(
                                                 _classNo, value)
-                                            ? kMuted.withValues(alpha: 0.55)
+                                            ? kDisabledText
                                             : _sources.contains(value)
                                                 ? kOnPrimary
                                                 : kPrimary),
@@ -21025,11 +21410,16 @@ class SelfTestSetupScreen extends StatefulWidget {
     this.presetDivision,
     this.presetSubject,
     this.presetEnglishVersion,
+    this.presetAdmissionCategoryId = '',
   });
   final int? presetClassNo;
   final String? presetDivision;
   final String? presetSubject;
   final bool? presetEnglishVersion;
+
+  /// ev: Admission category scope — Self Test pool ওই
+  /// category-র প্রশ্নেই থাকবে।
+  final String presetAdmissionCategoryId;
   @override
   State<SelfTestSetupScreen> createState() => _SelfTestSetupScreenState();
 }
@@ -21158,6 +21548,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   int _poolCount = 0;
 
   bool _matches(Question e, {bool localSubject = false}) {
+    if (!admissionCategoryOk(widget.presetAdmissionCategoryId, e)) {
+      return false;
+    }
     if (!selfTestTypeAllowed(e.type)) return false;
     if (_type.isNotEmpty && e.type != _type) return false;
     if (!autoSourcesMatch(_sources, e.source)) return false;
@@ -21180,7 +21573,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
 
   int get _loadedCount {
     final String sig =
-        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|$_type|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
+        '$_classNo|$_division|$_subject|$_chapter|$_subChapter|$_type|${(_sources.toList()..sort()).join(',')}|${widget.presetAdmissionCategoryId}|${Store.instance.dataVersion.value}';
     if (sig == _poolCountSig) return _poolCount;
     int n = 0;
     for (final Question e
@@ -21217,6 +21610,9 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     final bool snapMinutesManual = _minutesManual;
     final double snapNegative = _negative;
     bool matchesSnap(Question e, {bool localSubject = false}) {
+      if (!admissionCategoryOk(widget.presetAdmissionCategoryId, e)) {
+        return false;
+      }
       if (!selfTestTypeAllowed(e.type)) return false;
       if (snapType.isNotEmpty && e.type != snapType) return false;
       if (!autoSourcesMatch(snapSources, e.source)) return false;
@@ -21675,7 +22071,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
                       selectedColor: kPrimary,
                       labelStyle: TextStyle(
                           color: autoSourceChipDisabled(_classNo, value)
-                              ? kMuted.withValues(alpha: 0.55)
+                              ? kDisabledText
                               : _sources.contains(value)
                                   ? kOnPrimary
                                   : kPrimary),
@@ -22278,7 +22674,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                   child: Row(
                     children: <Widget>[
                       Icon(_submitted ? Icons.fact_check : Icons.timer,
-                          color: Colors.white),
+                          color: kOnPrimary),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -22444,9 +22840,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                                                       size: 22, color: kGood),
                                                 if (showWrong)
                                                   Icon(Icons.cancel,
-                                                      size: 22,
-                                                      color: const Color(
-                                                          0xFFD32F2F)),
+                                                      size: 22, color: kBad),
                                               ],
                                             ),
                                           ),
@@ -22950,30 +23344,62 @@ class NotificationMenuButton extends StatefulWidget {
   State<NotificationMenuButton> createState() => _NotificationMenuButtonState();
 }
 
-class _NotificationMenuButtonState extends State<NotificationMenuButton> {
+class _NotificationMenuButtonState extends State<NotificationMenuButton>
+    with WidgetsBindingObserver {
   int _unread = 0;
   // B-audit: double-tap-এ Notification screen দুবার push নয়।
   bool _opening = false;
+  // es: app খোলা থাকলে নতুন notification শব্দসহ আসবে —
+  // ৯০ সেকেন্ড পরপর হালকা check (শুধু এই বাটন screen-এ
+  // থাকলে), app-এ ফিরলেই সঙ্গে সঙ্গে check।
+  Timer? _poll;
+  bool _loadingUnread = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadUnread();
+    _poll = Timer.periodic(const Duration(seconds: 90), (_) => _loadUnread());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadUnread();
   }
 
   Future<void> _loadUnread() async {
+    if (_loadingUnread) return;
+    _loadingUnread = true;
     try {
       final dynamic r = await _liveRpc(
           'examelia_notifications_list', null, const Duration(seconds: 8));
-      if (mounted && r is List) {
-        setState(() => _unread = r
-            .where((dynamic e) =>
-                e is Map &&
-                e['read_at'] == null &&
-                (!widget.liveOnly || '${e['kind'] ?? ''}'.startsWith('live_')))
-            .length);
+      if (r is List) {
+        // es: নতুন unread হলে একবার শব্দ/system notification
+        // (service নিজে spam রোধ করে)।
+        unawaited(ExameliaNotifications.instance.handleFetched(r));
+        if (mounted) {
+          setState(() => _unread = r
+              .where((dynamic e) =>
+                  e is Map &&
+                  e['read_at'] == null &&
+                  ExameliaNotifications.instance.isVisible(e) &&
+                  (!widget.liveOnly ||
+                      '${e['kind'] ?? ''}'.startsWith('live_')))
+              .length);
+        }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _loadingUnread = false;
+    }
   }
 
   @override
@@ -23043,8 +23469,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
           _items = r is List
               ? r
                   .where((dynamic e) =>
-                      !widget.liveOnly ||
-                      (e is Map && '${e['kind'] ?? ''}'.startsWith('live_')))
+                      e is Map &&
+                      ExameliaNotifications.instance.isVisible(e) &&
+                      (!widget.liveOnly ||
+                          '${e['kind'] ?? ''}'.startsWith('live_')))
                   .toList()
               : <dynamic>[];
           _loading = false;
@@ -23145,11 +23573,20 @@ class _NotificationScreenState extends State<NotificationScreen> {
       case 'author_login_attempt':
         return (
           Icons.security,
-          const Color(0xFFD32F2F),
+          kBad,
           tr('তোমার author account-এ login চেষ্টা হয়েছে',
               'Someone tried to log in to your author account'),
           tr('Password ঠিক ছিল, Gmail code বাকি। তুমি না হলে নিচ থেকে এই device block করো।',
               'Password was correct; Gmail code pending. Block this device if it was not you.')
+        );
+      case 'author_message':
+        return (
+          Icons.campaign_rounded,
+          kNotice,
+          title.isEmpty
+              ? tr('Examelia থেকে বার্তা', 'Message from Examelia')
+              : title,
+          '${raw['body'] ?? ''}'
         );
       case 'formula_download_request':
         return (
@@ -23168,10 +23605,26 @@ class _NotificationScreenState extends State<NotificationScreen> {
           tr('এখন সূত্র থেকে পুরো বিষয় আর সব অধ্যায়ের Grammar Note download করতে পারবে।',
               'You can now download a whole subject from Formulas and all-chapter Grammar Notes.')
         );
+      case 'premium_granted':
+        return (
+          Icons.workspace_premium,
+          kAmber,
+          tr('তুমি এখন Premium user', 'You are now a Premium user'),
+          tr('পুরো বিষয়ের সূত্র আর সব অধ্যায়ের Grammar Note এখন সীমা ছাড়াই download করতে পারবে।',
+              'Whole-subject formulas and all-chapter Grammar Notes are now unlimited for you.')
+        );
+      case 'premium_revoked':
+        return (
+          Icons.workspace_premium_outlined,
+          kMuted,
+          tr('Premium সরিয়ে দেওয়া হয়েছে', 'Premium has been removed'),
+          tr('পুরো বিষয়ের সূত্র (free ২টা) আর সব অধ্যায়ের Grammar Note (free ৩টা) download-এ আবার আগের সীমা চলবে। অধ্যায় অনুযায়ী download সবার জন্যই খোলা।',
+              'The earlier limits apply again: 2 whole-subject formula and 3 all-chapter Grammar Note downloads free. Chapter-wise download stays open for everyone.')
+        );
       case 'formula_download_rejected':
         return (
           Icons.cancel_outlined,
-          const Color(0xFFD32F2F),
+          kBad,
           tr('পুরো বিষয়ের সূত্র ও সব অধ্যায়ের Grammar Note download-এর অনুমতি দেওয়া হয়নি',
               'Whole-subject formula and all-chapter Grammar Note download permission was not granted'),
           tr('অধ্যায় অনুযায়ী সূত্র ও Grammar Note download করা যাবে।',
@@ -23195,212 +23648,282 @@ class _NotificationScreenState extends State<NotificationScreen> {
       appBar: AppBar(
         leading: exameliaBackButton(context),
         title: Text(tr('Notification', 'Notifications')),
+        actions: <Widget>[
+          // es: পরিচালনা এখান থেকে সবাইকে/নির্দিষ্ট class-কে
+          // notification পাঠাতে পারে — বাটন শুধু author দেখে,
+          // server RPC-তেও is_author যাচাই আছে।
+          Builder(builder: (BuildContext context) {
+            AuthController.instance.ensureAuthorRoleRefresh();
+            return AnimatedBuilder(
+              animation: AuthController.instance,
+              builder: (BuildContext context, Widget? child) =>
+                  AuthController.instance.isAuthor && !widget.liveOnly
+                      ? IconButton(
+                          tooltip: tr('Notification পাঠাও (পরিচালনা)',
+                              'Send notification (management)'),
+                          icon: const Icon(Icons.campaign_rounded),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                                builder: (_) => const AuthorBroadcastScreen()),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+            );
+          }),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
-          child: _loading
-              ? Center(child: CircularProgressIndicator(color: kPrimary))
-              : _loadFailed
-                  ? Center(
-                      child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(Icons.cloud_off_outlined,
-                                size: 52, color: kMuted.withValues(alpha: 0.6)),
-                            const SizedBox(height: 10),
-                            Text(
-                                tr('Notification আনা যায়নি — ইন্টারনেট দেখো।',
-                                    'Could not load notifications — check internet.'),
-                                style: TextStyle(
-                                    color: kMuted,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 12),
-                            ElevatedButton.icon(
-                              icon: const Icon(Icons.refresh),
-                              label: Text(tr('আবার চেষ্টা করো', 'Retry')),
-                              onPressed: _load,
-                            ),
-                          ]),
-                    )
-                  : _items.isEmpty
+          child: Column(children: <Widget>[
+            if (!widget.liveOnly)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(14, 14, 14, 0),
+                child: NotificationPermissionCard(),
+              ),
+            Expanded(
+              child: _loading
+                  ? Center(child: CircularProgressIndicator(color: kPrimary))
+                  : _loadFailed
                       ? Center(
                           child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
-                                Icon(Icons.forum_outlined,
+                                Icon(Icons.cloud_off_outlined,
                                     size: 52,
-                                    color: kMuted.withValues(alpha: 0.6)),
+                                    color: kMuted.withValues(alpha: 0.8)),
                                 const SizedBox(height: 10),
                                 Text(
-                                    tr('এখনো কোনো notification নেই।',
-                                        'No notifications yet.'),
+                                    tr('Notification আনা যায়নি — ইন্টারনেট দেখো।',
+                                        'Could not load notifications — check internet.'),
                                     style: TextStyle(
                                         color: kMuted,
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700)),
+                                const SizedBox(height: 12),
+                                ElevatedButton.icon(
+                                  icon: const Icon(Icons.refresh),
+                                  label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+                                  onPressed: _load,
+                                ),
                               ]),
                         )
-                      : RefreshIndicator(
-                          onRefresh: _load,
-                          child: ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
-                            itemCount: _items.length,
-                            itemBuilder: (BuildContext context, int i) {
-                              final dynamic raw = _items[i];
-                              if (raw is! Map) return const SizedBox.shrink();
-                              final (
-                                IconData icon,
-                                Color color,
-                                String head,
-                                String sub
-                              ) = _describe(raw);
-                              final bool unread = raw['read_at'] == null;
-                              final bool isRequest =
-                                  raw['kind'] == 'formula_download_request';
-                              final String status = '${raw['status'] ?? ''}';
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color: kSurface,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                      color: unread
-                                          ? kPrimary.withValues(alpha: 0.45)
-                                          : kBorder),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                      : _items.isEmpty
+                          ? Center(
+                              child: Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: <Widget>[
-                                    Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: <Widget>[
-                                          Container(
-                                            width: 38,
-                                            height: 38,
-                                            decoration: BoxDecoration(
-                                              color:
-                                                  color.withValues(alpha: 0.14),
-                                              shape: BoxShape.circle,
+                                    Icon(Icons.forum_outlined,
+                                        size: 52,
+                                        color: kMuted.withValues(alpha: 0.6)),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                        tr('এখনো কোনো notification নেই।',
+                                            'No notifications yet.'),
+                                        style: TextStyle(
+                                            color: kMuted,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700)),
+                                  ]),
+                            )
+                          : RefreshIndicator(
+                              onRefresh: _load,
+                              child: ListView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 14, 14, 26),
+                                itemCount: _items.length,
+                                itemBuilder: (BuildContext context, int i) {
+                                  final dynamic raw = _items[i];
+                                  if (raw is! Map)
+                                    return const SizedBox.shrink();
+                                  final (
+                                    IconData icon,
+                                    Color color,
+                                    String head,
+                                    String sub
+                                  ) = _describe(raw);
+                                  final bool unread = raw['read_at'] == null;
+                                  final bool isRequest =
+                                      raw['kind'] == 'formula_download_request';
+                                  final String status =
+                                      '${raw['status'] ?? ''}';
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 10),
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: kSurface,
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                          color: unread
+                                              ? kPrimary.withValues(alpha: 0.45)
+                                              : kBorder),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              Container(
+                                                width: 38,
+                                                height: 38,
+                                                decoration: BoxDecoration(
+                                                  color: color.withValues(
+                                                      alpha: 0.14),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: Icon(icon,
+                                                    color: color, size: 20),
+                                              ),
+                                              const SizedBox(width: 11),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: <Widget>[
+                                                    Text(head,
+                                                        style: TextStyle(
+                                                            color: kInk,
+                                                            fontSize: 14.5,
+                                                            fontWeight: unread
+                                                                ? FontWeight
+                                                                    .w900
+                                                                : FontWeight
+                                                                    .w700,
+                                                            height: 1.35)),
+                                                    if (sub
+                                                        .trim()
+                                                        .isNotEmpty) ...[
+                                                      const SizedBox(height: 3),
+                                                      Text(sub,
+                                                          style: TextStyle(
+                                                              color: kMuted,
+                                                              fontSize: 12.5,
+                                                              height: 1.35)),
+                                                    ],
+                                                    // es: relative time + exact date পাশে।
+                                                    if (notificationTimeLabel(
+                                                            raw['created_at'])
+                                                        .isNotEmpty) ...[
+                                                      const SizedBox(height: 4),
+                                                      Row(children: <Widget>[
+                                                        Icon(Icons.schedule,
+                                                            size: 13,
+                                                            color: kMuted),
+                                                        const SizedBox(
+                                                            width: 4),
+                                                        Expanded(
+                                                          child: Text(
+                                                            notificationTimeLabel(
+                                                                raw['created_at']),
+                                                            style: TextStyle(
+                                                                color: kMuted,
+                                                                fontSize: 11.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600),
+                                                          ),
+                                                        ),
+                                                      ]),
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                              if (unread)
+                                                Container(
+                                                  width: 9,
+                                                  height: 9,
+                                                  decoration: BoxDecoration(
+                                                      color: kPrimary,
+                                                      shape: BoxShape.circle),
+                                                ),
+                                            ]),
+                                        if (raw['kind'] ==
+                                            'author_login_attempt') ...[
+                                          const SizedBox(height: 12),
+                                          Row(children: <Widget>[
+                                            Expanded(
+                                              child: FilledButton.icon(
+                                                style: FilledButton.styleFrom(
+                                                    backgroundColor:
+                                                        const Color(
+                                                            0xFFD32F2F)),
+                                                onPressed: _deciding.contains(
+                                                        '${raw['id']}')
+                                                    ? null
+                                                    : () => _blockDevice(raw,
+                                                        status != 'blocked'),
+                                                icon: const Icon(Icons.block,
+                                                    size: 17),
+                                                label: Text(status == 'blocked'
+                                                    ? tr(
+                                                        'Block তোলো', 'Unblock')
+                                                    : tr('এই device block করো',
+                                                        'Block this device')),
+                                              ),
                                             ),
-                                            child: Icon(icon,
-                                                color: color, size: 20),
-                                          ),
-                                          const SizedBox(width: 11),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: <Widget>[
-                                                Text(head,
-                                                    style: TextStyle(
-                                                        color: kInk,
-                                                        fontSize: 14.5,
-                                                        fontWeight: unread
-                                                            ? FontWeight.w900
-                                                            : FontWeight.w700,
-                                                        height: 1.35)),
-                                                if (sub.trim().isNotEmpty) ...[
-                                                  const SizedBox(height: 3),
-                                                  Text(sub,
-                                                      style: TextStyle(
-                                                          color: kMuted,
-                                                          fontSize: 12.5,
-                                                          height: 1.35)),
-                                                ],
-                                              ],
+                                          ]),
+                                        ],
+                                        if (isRequest &&
+                                            status == 'pending') ...[
+                                          const SizedBox(height: 12),
+                                          Row(children: <Widget>[
+                                            Expanded(
+                                              child: FilledButton.icon(
+                                                onPressed: _deciding.contains(
+                                                        '${raw['id']}')
+                                                    ? null
+                                                    : () => _decide(raw, true),
+                                                icon: const Icon(Icons.check,
+                                                    size: 17),
+                                                label: Text(tr(
+                                                    'অনুমতি দাও', 'Approve')),
+                                              ),
                                             ),
-                                          ),
-                                          if (unread)
-                                            Container(
-                                              width: 9,
-                                              height: 9,
-                                              decoration: BoxDecoration(
-                                                  color: kPrimary,
-                                                  shape: BoxShape.circle),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: OutlinedButton.icon(
+                                                onPressed: _deciding.contains(
+                                                        '${raw['id']}')
+                                                    ? null
+                                                    : () => _decide(raw, false),
+                                                icon: const Icon(Icons.close,
+                                                    size: 17,
+                                                    color: Color(0xFFD32F2F)),
+                                                label: Text(
+                                                    tr('বাতিল', 'Reject'),
+                                                    style: const TextStyle(
+                                                        color:
+                                                            Color(0xFFD32F2F))),
+                                              ),
                                             ),
-                                        ]),
-                                    if (raw['kind'] ==
-                                        'author_login_attempt') ...[
-                                      const SizedBox(height: 12),
-                                      Row(children: <Widget>[
-                                        Expanded(
-                                          child: FilledButton.icon(
-                                            style: FilledButton.styleFrom(
-                                                backgroundColor:
-                                                    const Color(0xFFD32F2F)),
-                                            onPressed: _deciding
-                                                    .contains('${raw['id']}')
-                                                ? null
-                                                : () => _blockDevice(
-                                                    raw, status != 'blocked'),
-                                            icon: const Icon(Icons.block,
-                                                size: 17),
-                                            label: Text(status == 'blocked'
-                                                ? tr('Block তোলো', 'Unblock')
-                                                : tr('এই device block করো',
-                                                    'Block this device')),
-                                          ),
-                                        ),
-                                      ]),
-                                    ],
-                                    if (isRequest && status == 'pending') ...[
-                                      const SizedBox(height: 12),
-                                      Row(children: <Widget>[
-                                        Expanded(
-                                          child: FilledButton.icon(
-                                            onPressed: _deciding
-                                                    .contains('${raw['id']}')
-                                                ? null
-                                                : () => _decide(raw, true),
-                                            icon: const Icon(Icons.check,
-                                                size: 17),
-                                            label: Text(
-                                                tr('অনুমতি দাও', 'Approve')),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: OutlinedButton.icon(
-                                            onPressed: _deciding
-                                                    .contains('${raw['id']}')
-                                                ? null
-                                                : () => _decide(raw, false),
-                                            icon: const Icon(Icons.close,
-                                                size: 17,
-                                                color: Color(0xFFD32F2F)),
-                                            label: Text(tr('বাতিল', 'Reject'),
-                                                style: const TextStyle(
-                                                    color: Color(0xFFD32F2F))),
-                                          ),
-                                        ),
-                                      ]),
-                                    ] else if (isRequest &&
-                                        status.isNotEmpty) ...[
-                                      const SizedBox(height: 8),
-                                      Text(
-                                          status == 'approved'
-                                              ? tr('অনুমতি দেওয়া হয়েছে ✓',
-                                                  'Approved ✓')
-                                              : tr('বাতিল করা হয়েছে',
-                                                  'Rejected'),
-                                          style:
-                                              TextStyle(
+                                          ]),
+                                        ] else if (isRequest &&
+                                            status.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          Text(
+                                              status == 'approved'
+                                                  ? tr('অনুমতি দেওয়া হয়েছে ✓',
+                                                      'Approved ✓')
+                                                  : tr('বাতিল করা হয়েছে',
+                                                      'Rejected'),
+                                              style: TextStyle(
                                                   color: status == 'approved'
                                                       ? kGood
                                                       : kMuted,
                                                   fontSize: 12.5,
                                                   fontWeight: FontWeight.w800)),
-                                    ],
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        ),
+                                        ],
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+            ),
+          ]),
         ),
       ),
     );
@@ -23541,7 +24064,8 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
             child: Text(tr('না', 'No')),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: kBad),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: kBad, foregroundColor: kOnBad),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(tr('মুছে ফেলো', 'Delete')),
           ),
@@ -23583,7 +24107,8 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
             child: Text(tr('না', 'No')),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: kBad),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: kBad, foregroundColor: kOnBad),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(tr('মুছে ফেলো', 'Delete')),
           ),
@@ -24300,7 +24825,7 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            activeThumbColor: kPrimary,
+            activeThumbColor: kOnPrimary,
             title: Text(tr('বোর্ড/সোর্স দেখাও', 'Show board/source')),
             subtitle: Text(tr(
                 'বন্ধ করলে Live Exam-এ প্রশ্নের পাশে বোর্ড/সোর্স ও সাল আসবে না — প্রশ্নপত্রের মতোই',
@@ -24637,6 +25162,31 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     return ms <= 0 ? 0 : (ms / 1000).ceil();
   }
 
+  // ep: Live submit নিয়ম (akter) — মোট সময়ের ২০% পার
+  // হলেই যেকোনো সময় Submit করা যাবে, তার আগে নয়।
+  // আগে এই gate কোথাও ছিলই না (client/server কোনোটাতেই);
+  // বাটন আটকে থাকার আসল কারণ _restore-এর setState-হীন
+  // _restoring=false (নিচে)। minutes না থাকলে gate নয় —
+  // ছাত্র আটকে যাবে না।
+  int get _totalSeconds {
+    final Object? m = widget.data['minutes'];
+    return (m is num && m > 0) ? (m * 60).round() : 0;
+  }
+
+  bool _submitUnlocked(int leftSeconds) {
+    final int total = _totalSeconds;
+    if (total <= 0 || leftSeconds <= 0) return true;
+    // elapsed >= ২০%  <=>  left <= মোটের ৮০%
+    return leftSeconds * 5 <= total * 4;
+  }
+
+  int _submitWaitSeconds(int leftSeconds) {
+    final int total = _totalSeconds;
+    if (total <= 0) return 0;
+    final int unlockAtLeft = (total * 4) ~/ 5;
+    return leftSeconds > unlockAtLeft ? leftSeconds - unlockAtLeft : 0;
+  }
+
   TextEditingController _writtenFor(int i) =>
       _written.putIfAbsent(i, () => TextEditingController());
 
@@ -24781,6 +25331,15 @@ class _LiveExamScreenState extends State<LiveExamScreen>
       }
     } finally {
       _restoring = false;
+      // ep root fix: আগে এখানে setState ছিল না। Fresh
+      // exam-এ matching session থাকে না, তাই ভেতরের
+      // setState চলত না — Submit বাটন প্রথম build-এর
+      // disabled (_restoring=true) অবস্থাতেই আটকে থাকত।
+      // উত্তর দিলেও rebuild হতো না (MCQ setLocal, লেখা
+      // onChanged-এ setState নেই, timer শুধু ঘড়ি rebuild
+      // করে) — ২০% পার হলেও Submit চাপা যেত না (ef থেকে
+      // regression)। এখন restore শেষেই rebuild।
+      if (mounted) setState(() {});
     }
     // Restore শেষে প্রথম persist (আগে gate-এ আটকা ছিল)।
     if (restoreOk && !_endAtBroken && _result == null) _persistSession();
@@ -24878,6 +25437,10 @@ class _LiveExamScreenState extends State<LiveExamScreen>
 
   Future<void> _submit({bool auto = false}) async {
     if (_submitting || _result != null || !mounted || _restoring) return;
+    // ep: ২০%-এর আগে হাতে Submit নয় (বাটন disabled-এর
+    // পাশাপাশি root guard-ও)। সময় শেষের auto-submit আর
+    // fail-এর পর আবার Submit (left<=0) সবসময় চলবে।
+    if (!auto && !_submitUnlocked(_remainingSeconds())) return;
     setState(() => _submitting = true);
     try {
       final Map<String, dynamic> studentAnswers = <String, dynamic>{
@@ -25092,12 +25655,12 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                                     CircleAvatar(
                                       radius: 14,
                                       backgroundColor:
-                                          kPrimary.withValues(alpha: 0.12),
+                                          kPrimary.withValues(alpha: 0.08),
                                       child: Text(numStr(displayNumber),
                                           style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w800,
-                                              color: kPrimary)),
+                                              color: kPrimary2)),
                                     ),
                                     const SizedBox(width: 8),
                                     Text(typeLabel(type),
@@ -25375,16 +25938,34 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed:
-                        (_submitting || _restoring) ? null : () => _submit(),
-                    icon: _submitting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.send),
-                    label: Text(tr('Submit করো', 'Submit')),
+                  // ep: _secondsLeft শুনে শুধু বাটনটাই প্রতি
+                  // সেকেন্ডে rebuild — ২০% পার হওয়ার মুহূর্তেই
+                  // Submit চালু হয়, পুরো screen rebuild নয়।
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _secondsLeft,
+                    builder: (BuildContext context, int left, Widget? child) {
+                      final bool unlocked = _submitUnlocked(left);
+                      final int wait = _submitWaitSeconds(left);
+                      final String waitText = isEn
+                          ? '${wait ~/ 60}:${(wait % 60).toString().padLeft(2, '0')}'
+                          : '${numStr(wait ~/ 60)}:${bnNum(wait % 60).padLeft(2, '০')}';
+                      return ElevatedButton.icon(
+                        onPressed: (_submitting || _restoring || !unlocked)
+                            ? null
+                            : () => _submit(),
+                        icon: _submitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.send),
+                        label: Text(unlocked
+                            ? tr('Submit করো', 'Submit')
+                            : tr('Submit চালু হবে আর $waitText পর',
+                                'Submit opens in $waitText')),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -25728,8 +26309,7 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
                         if (given is num &&
                             given.toInt() == j &&
                             j != correctIndex)
-                          Icon(Icons.cancel,
-                              size: 22, color: const Color(0xFFD32F2F)),
+                          Icon(Icons.cancel, size: 22, color: kBad),
                       ],
                     ),
                   ),
@@ -25999,8 +26579,8 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
                             child: ListTile(
                               leading: CircleAvatar(
                                 backgroundColor:
-                                    kPrimary.withValues(alpha: 0.12),
-                                child: Icon(Icons.person, color: kPrimary),
+                                    kPrimary.withValues(alpha: 0.08),
+                                child: Icon(Icons.person, color: kPrimary2),
                               ),
                               title: Text(
                                   (raw['student_name'] ?? '').toString().isEmpty
@@ -26080,7 +26660,7 @@ class _WebUpdateButtonState extends State<_WebUpdateButton> {
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
           backgroundColor: kGood,
-          foregroundColor: Colors.white,
+          foregroundColor: kOnPrimary,
           minimumSize: const Size(0, 34),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           visualDensity: VisualDensity.compact,
@@ -27162,8 +27742,8 @@ class ClassOneEnglishGuideCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(unit,
-                            style: const TextStyle(
-                                color: Colors.white,
+                            style: TextStyle(
+                                color: kOnPrimary,
                                 fontWeight: FontWeight.w900,
                                 fontSize: 12.5)),
                       ),
@@ -29978,9 +30558,19 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
 }
 
 class FormulaHomeScreen extends StatefulWidget {
-  const FormulaHomeScreen({super.key, this.presetClassNo, this.presetSubject});
+  const FormulaHomeScreen(
+      {super.key,
+      this.presetClassNo,
+      this.presetSubject,
+      this.presetShortcutMode = false});
   final int? presetClassNo;
   final String? presetSubject;
+
+  /// ev: Admission বইয়ের Super Tricks card থেকে সরাসরি
+  /// মেডিকেল Super Tricks-এর বিষয় → অধ্যায় তালিকা।
+  /// Data এখনো আসেনি — তালিকা + সৎ empty state, fake
+  /// tricks নয়; pack (kind=shortcut) উঠলেই অধ্যায় খুলবে।
+  final bool presetShortcutMode;
   @override
   State<FormulaHomeScreen> createState() => _FormulaHomeScreenState();
 }
@@ -30013,7 +30603,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       (shelfKarigari.value ? 9 : (homeJuniorSection.value ? 6 : 11));
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = shelfEnglishVersion.value;
-  bool _shortcutMode = false;
+  late bool _shortcutMode = widget.presetShortcutMode;
   final Set<String> _cached = <String>{};
   final Set<String> _chapterFiles = <String>{};
   final Set<String> _busy = <String>{};
@@ -30076,12 +30666,22 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   }
 
   /// শুধু সূত্র আছে এমন বিষয় — list ব্যর্থ হলেও সব বিষয় নয়।
-  List<String> _visibleSubjects(int classNo) => visibleFormulaSubjects(
+  /// ev: Super Tricks entry-তে মেডিকেলের বিষয়গুলোই
+  /// (জীববিজ্ঞান/রসায়ন/পদার্থবিজ্ঞান/English/সাধারণ জ্ঞান)
+  /// বিষয় → অধ্যায় ক্রমে; data না থাকলেও তালিকাটা সৎভাবে
+  /// দেখাবে, অধ্যায়ে ঢুকলে empty state।
+  List<String> _visibleSubjects(int classNo) {
+    if (widget.presetShortcutMode && _shortcutMode && classNo == 13) {
+      return admissionCategoryById('medical')?.subjects ??
+          const <String>[];
+    }
+    return visibleFormulaSubjects(
         classNo: classNo,
         allSubjects: _allSubjects(classNo),
         isUploadedOrCached: (String sub) => _isUploaded(classNo, sub),
         englishVersion: _englishVersion,
       );
+  }
 
   List<int> get _visibleClasses =>
       _classes.where((int c) => _visibleSubjects(c).isNotEmpty).toList();
@@ -30350,9 +30950,12 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
           setState(() => _presetFailed = true);
         } else {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(tr(
-                  'সূত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
-                  'Could not load formulas — check internet and retry'))));
+              content: Text(_shortcutMode
+                  ? tr(
+                      'Super Tricks এখনো যোগ হয়নি — যোগ হলেই এখানে বিষয় → অধ্যায় ধরে দেখাবে।',
+                      'Super Tricks are not added yet — they will appear here subject → chapter once added.')
+                  : tr('সূত্র আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                      'Could not load formulas — check internet and retry'))));
         }
       }
     } finally {
@@ -30549,9 +31152,11 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     return subjectRow(
       subject: sub,
       title: sub,
-      subtitle: cached
-          ? tr('পড়ো · অফলাইনও চলবে', 'Read · works offline too')
-          : tr('পড়ো', 'Read'),
+      subtitle: widget.presetShortcutMode && _shortcutMode && !cached
+          ? tr('শীঘ্রই আসছে', 'Coming soon')
+          : cached
+              ? tr('পড়ো · অফলাইনও চলবে', 'Read · works offline too')
+              : tr('পড়ো', 'Read'),
       onTap: busy ? null : () => _openSubject(sub),
       trailing: busy
           ? const SizedBox(
@@ -30636,7 +31241,9 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       backgroundColor: kBg,
       appBar: AppBar(
         leading: exameliaBackButton(context),
-        title: Text(tr('সূত্র', 'Formulas')),
+        title: Text(widget.presetShortcutMode && _shortcutMode
+            ? 'Super Tricks'
+            : tr('সূত্র', 'Formulas')),
         actions: <Widget>[
           fontSizeTopButton(),
           managementButton(context),
@@ -30730,6 +31337,31 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                   ),
                   const SizedBox(height: 14),
                 ],
+                if (widget.presetShortcutMode && _shortcutMode) ...<Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: kSurface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: kBorder),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        const Icon(Icons.bolt,
+                            color: Color(0xFF8E44AD), size: 26),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                              tr('মেডিকেল Super Tricks এখনো যোগ হয়নি। বিষয় → অধ্যায় ধরে সাজানো থাকবে — যোগ হলেই এখানে দেখাবে।',
+                                  'Medical Super Tricks are not added yet. They will be arranged subject → chapter and appear here once added.'),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, color: kInk)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 if (_classNo == 13) ...<Widget>[
                   SegmentedButton<bool>(
                     segments: <ButtonSegment<bool>>[
@@ -30740,8 +31372,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                       ButtonSegment<bool>(
                           value: true,
                           icon: const Icon(Icons.bolt, size: 18),
-                          label:
-                              Text(tr('শর্টকাট/ট্রিকস', 'Shortcuts/Tricks'))),
+                          label: const Text('Super Tricks')),
                     ],
                     selected: <bool>{_shortcutMode},
                     onSelectionChanged: (Set<bool> v) =>
@@ -30769,7 +31400,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                     child: Column(
                       children: <Widget>[
                         Icon(Icons.functions,
-                            size: 52, color: kMuted.withValues(alpha: 0.6)),
+                            size: 52, color: kMuted.withValues(alpha: 0.8)),
                         const SizedBox(height: 10),
                         Text(
                             _listFailed
@@ -31252,8 +31883,9 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
                 // অধ্যায়ের নিজের নম্বর (অধ্যায় ৭ হলে ৭)।
                 child: Text(
                     numStr(chapterNumberKey(ch.name)?.first ?? index + 1),
-                    style: const TextStyle(
-                        color: Colors.white,
+                    style: TextStyle(
+                        color:
+                            kDarkMode ? const Color(0xFF1F1A14) : Colors.white,
                         fontSize: 17,
                         fontWeight: FontWeight.w900)),
               ),
@@ -31289,7 +31921,8 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
               width: 34,
               height: 34,
               decoration: BoxDecoration(color: kSoft, shape: BoxShape.circle),
-              child: Icon(Icons.chevron_right, color: deep, size: 21),
+              child: Icon(Icons.chevron_right,
+                  color: kDarkMode ? color : deep, size: 21),
             ),
           ],
         ),
@@ -31348,7 +31981,7 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Icon(Icons.functions,
-                            size: 52, color: kMuted.withValues(alpha: 0.6)),
+                            size: 52, color: kMuted.withValues(alpha: 0.8)),
                         const SizedBox(height: 10),
                         Text(
                             shortcutMode
@@ -31458,7 +32091,8 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
                                                       '${classLabel(classNo)} · ${numStr(chapters.length)}টি অধ্যায় · ${numStr(total)}টি সূত্র',
                                                       '${classLabel(classNo)} · ${chapters.length} chapters · $total formulas'),
                                               style: TextStyle(
-                                                  color: deep,
+                                                  color:
+                                                      kDarkMode ? color : deep,
                                                   fontSize: 13,
                                                   fontWeight: FontWeight.w800)),
                                           const SizedBox(height: 3),
@@ -31624,8 +32258,7 @@ class _FormulaBoardMcqSectionState extends State<_FormulaBoardMcqSection> {
               Padding(
                 padding: const EdgeInsets.all(14),
                 child: Text(_error,
-                    style: const TextStyle(
-                        color: Colors.red, fontWeight: FontWeight.w700)),
+                    style: TextStyle(color: kBad, fontWeight: FontWeight.w700)),
               ),
             if (_total == 0 && !_loading)
               Padding(
@@ -32364,7 +32997,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                     ),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFFD32F2F),
+                          backgroundColor: kDangerFill,
                           foregroundColor: Colors.white),
                       icon: const Icon(Icons.delete_outline, size: 18),
                       label: Text(tr('Delete করো', 'Delete')),
@@ -32489,7 +33122,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                               )
                             : FilledButton.icon(
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFFE65100),
+                                  backgroundColor: const Color(0xFFB34A08),
                                   foregroundColor: Colors.white,
                                 ),
                                 onPressed:
@@ -32925,7 +33558,7 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                             if (onToggleDeleteSelect != null)
                               Checkbox(
                                 value: deleteSelected,
-                                activeColor: const Color(0xFFD32F2F),
+                                activeColor: kBad,
                                 onChanged: (bool? v) =>
                                     onToggleDeleteSelect(v == true),
                               ),
@@ -32937,8 +33570,8 @@ Widget _formulaCard(BuildContext context, Map<dynamic, dynamic> f,
                                   chapter: chapter,
                                   index: index,
                                   shortcutMode: shortcutMode),
-                              icon: const Icon(Icons.delete_forever,
-                                  size: 24, color: Color(0xFFD32F2F)),
+                              icon: Icon(Icons.delete_forever,
+                                  size: 24, color: kBad),
                             ),
                             const Spacer(),
                             TextButton.icon(
@@ -33547,7 +34180,7 @@ Future<void> _deleteFormulasBatch(
   final bool? ok = await showDialog<bool>(
     context: context,
     builder: (BuildContext c) => AlertDialog(
-      icon: const Icon(Icons.warning_amber, color: Color(0xFFD32F2F), size: 34),
+      icon: Icon(Icons.warning_amber, color: kBad, size: 34),
       title: Text(tr('${numStr(selected.length)}টা সূত্র delete করবে?',
           'Delete ${selected.length} formulas?')),
       content: Text(tr(
@@ -33559,8 +34192,7 @@ Future<void> _deleteFormulasBatch(
             child: Text(tr('না', 'No'))),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFD32F2F),
-              foregroundColor: Colors.white),
+              backgroundColor: kDangerFill, foregroundColor: Colors.white),
           onPressed: () => Navigator.of(c).pop(true),
           child: Text(tr('হ্যাঁ, delete করো', 'Yes, delete')),
         ),
@@ -33625,7 +34257,7 @@ Future<void> _deleteFormula(
   final bool? ok = await showDialog<bool>(
     context: context,
     builder: (BuildContext c) => AlertDialog(
-      icon: const Icon(Icons.warning_amber, color: Color(0xFFD32F2F), size: 34),
+      icon: Icon(Icons.warning_amber, color: kBad, size: 34),
       title: const Text('Are you sure to delete?'),
       content: Text(tr(
           'এটা Recycle Bin-এ যাবে। ১৫ দিনের মধ্যে Restore করা যাবে, তারপর পুরোপুরি মুছে যাবে।',
@@ -33636,8 +34268,7 @@ Future<void> _deleteFormula(
             child: Text(tr('না', 'No'))),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFD32F2F),
-              foregroundColor: Colors.white),
+              backgroundColor: kDangerFill, foregroundColor: Colors.white),
           onPressed: () => Navigator.of(c).pop(true),
           child: const Text('OK, Delete'),
         ),
@@ -33821,7 +34452,7 @@ Future<void> _openFormulaRecycleBin(
                     child: Column(
                       children: <Widget>[
                         Icon(Icons.delete_outline,
-                            size: 48, color: kMuted.withValues(alpha: 0.6)),
+                            size: 48, color: kMuted.withValues(alpha: 0.8)),
                         const SizedBox(height: 10),
                         Text(
                             tr('Recycle Bin খালি — delete করা সূত্র এখানে আসবে, Restore করা যাবে।',

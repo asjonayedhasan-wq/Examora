@@ -866,7 +866,6 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   // signup details-এ 0=username, 1=নতুন password, 2=আবার password।
   int _uiStep = 0;
   bool _forward = true;
-  bool _authorOtp = false; // eh: author Gmail code ধাপ
   String? _hint;
   int _shake = 0;
   final TextEditingController _username = TextEditingController();
@@ -897,11 +896,6 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     AuthController.instance.addListener(_onAuthChanged);
     // Logout-এর পর থেকে যাওয়া account থাকলে login screen-এ
     // tap করে ঢোকার card দেখাবে।
-    if (AuthController.instance.authorOtpHold) {
-      _authorOtp = true;
-      _step = 1;
-      _email.text = AuthController.instance.authorOtpEmail;
-    }
     AuthController.instance.loadSavedAccount().then((_) {
       if (mounted) setState(() {});
     });
@@ -931,10 +925,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _success = true);
     } catch (e) {
       if (!mounted) return;
-      if (e.toString().contains('author_otp_required')) {
-        _email.text = account.email;
-        _enterAuthorOtp();
-      } else if (e.toString().contains('no-saved-password')) {
+      if (e.toString().contains('no-saved-password')) {
         setState(() {
           _isSignup = false;
           _step = 0;
@@ -1040,24 +1031,6 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     _msg(text);
   }
 
-  void _enterAuthorOtp() {
-    if (!mounted) return;
-    setState(() {
-      _authorOtp = true;
-      _isSignup = false;
-      _step = 1;
-      _uiStep = 0;
-      _forward = true;
-      _code.clear();
-      if (_email.text.trim().isEmpty) {
-        _email.text = AuthController.instance.authorOtpEmail;
-      }
-    });
-    _msg(tr('Gmail-এ verification code পাঠানো হয়েছে — code দিলেই ঢুকবে',
-        'A verification code was sent to your Gmail'));
-    _codeFocus.requestFocus();
-  }
-
   Future<void> _submit() async {
     final AuthController auth = AuthController.instance;
     final String email = _email.text.trim();
@@ -1066,8 +1039,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         _fail(tr('সঠিক email দাও', 'Enter a valid email'));
         return;
       }
-    } else if (email.isEmpty || _password.text.isEmpty) {
-      _fail(tr('Email আর password দাও', 'Enter your email and password'));
+    } else if (email.isEmpty || _password.text.length < 6) {
+      _fail(tr('Email দাও এবং password কমপক্ষে ৬ অক্ষরের দাও',
+          'Enter your email and a password of at least 6 characters'));
       return;
     }
     setState(() {
@@ -1094,12 +1068,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       }
     } catch (e) {
       if (!mounted) return;
-      if (e.toString().contains('author_otp_required')) {
-        _enterAuthorOtp();
-      } else if (e.toString().contains('author_device_blocked')) {
-        _fail(tr('এই device থেকে এই account-এ ঢোকা বন্ধ করা আছে',
-            'This device is blocked for this account'));
-      } else if (!_isSignup && e.toString().toLowerCase().contains('not confirmed')) {
+      if (!_isSignup && e.toString().toLowerCase().contains('not confirmed')) {
         _fail(tr('এই email-এর sign up শেষ হয়নি। আবার sign up করো।',
             'Sign up was not completed for this email. Please sign up again.'));
       } else {
@@ -1111,7 +1080,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _confirmCode() async {
-    if (normalizeAuthCode(_code.text).length < 6) {
+    if (_code.text.trim().length < 6) {
       _fail(tr('Email-এ আসা code-টা দাও', 'Enter the code from your email'));
       return;
     }
@@ -1120,14 +1089,8 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       _hint = null;
     });
     try {
-      if (_authorOtp) {
-        await AuthController.instance
-            .verifyAuthorCode(normalizeAuthCode(_code.text));
-        if (mounted) setState(() => _success = true);
-        return;
-      }
       final bool isNew = await AuthController.instance
-          .verifySignupCode(normalizeAuthEmail(_email.text), normalizeAuthCode(_code.text));
+          .verifySignupCode(_email.text, _code.text);
       if (!mounted) return;
       if (!isNew) {
         setState(() {
@@ -1195,23 +1158,15 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _cancelSignup() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await AuthController.instance.cancelSignup();
-      if (mounted) {
-        setState(() {
-          _step = 0;
-          _uiStep = 0;
-          _isSignup = true;
-          _forward = false;
-          _hint = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) _showError(context, e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    await AuthController.instance.cancelSignup();
+    if (mounted) {
+      setState(() {
+        _step = 0;
+        _uiStep = 0;
+        _isSignup = true;
+        _forward = false;
+        _hint = null;
+      });
     }
   }
 
@@ -1224,11 +1179,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       await AuthController.instance.signInWithGoogle();
       if (mounted) setState(() => _success = true);
     } catch (e) {
-      if (e.toString().contains('author_otp_required')) {
-        _enterAuthorOtp();
-      } else if (mounted) {
-        _showError(context, e);
-      }
+      if (mounted) _showError(context, e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1334,7 +1285,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         icon: Icons.key_outlined,
         keyboardType: TextInputType.number,
         autofillHints: const <String>[AutofillHints.oneTimeCode],
-        maxLength: 12,
+        maxLength: 8,
         letterSpacing: 6,
         enabled: !_busy,
         onSubmitted: (_) => _advance(),
@@ -1557,20 +1508,13 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                 _busy
                     ? null
                     : () async {
-                        setState(() => _busy = true);
                         try {
-                          if (_authorOtp) {
-                            await AuthController.instance.resendAuthorCode();
-                          } else {
-                            await AuthController.instance
-                                .resendSignupCode(normalizeAuthEmail(_email.text));
-                          }
+                          await AuthController.instance
+                              .resendSignupCode(_email.text);
                           _msg(tr('নতুন code পাঠানো হয়েছে',
                               'A new code has been sent'));
                         } catch (e) {
                           if (mounted) _showError(context, e);
-                        } finally {
-                          if (mounted) setState(() => _busy = false);
                         }
                       }),
           if (_step == 2)
@@ -1634,11 +1578,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _hint = null;
     });
     try {
-      await AuthController.instance.sendPasswordResetCode(normalizeAuthEmail(_email.text));
+      await AuthController.instance.sendPasswordResetCode(_email.text);
       if (mounted) {
         setState(() {
           _sent = true;
-          _sentEmail = normalizeAuthEmail(_email.text);
+          _sentEmail = _email.text.trim();
           _uiStep = 1;
           _forward = true;
         });
@@ -1654,9 +1598,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Future<void> _resendCode() async {
     setState(() => _busy = true);
     try {
-      await AuthController.instance.sendPasswordResetCode(normalizeAuthEmail(_email.text));
+      await AuthController.instance.sendPasswordResetCode(_email.text);
       if (mounted) {
-        setState(() => _sentEmail = normalizeAuthEmail(_email.text));
+        setState(() => _sentEmail = _email.text.trim());
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(tr('নতুন code পাঠানো হয়েছে — email দেখো',
                 'A new code was sent — check your email'))));
@@ -1685,7 +1629,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     });
     try {
       await AuthController.instance
-          .resetPasswordWithCode(normalizeAuthEmail(_email.text), normalizeAuthCode(_code.text), _password.text);
+          .resetPasswordWithCode(_email.text, _code.text, _password.text);
       if (!mounted) return;
       // spinner → checkmark pop দেখিয়ে login-এ ফেরে।
       setState(() => _success = true);
@@ -1707,7 +1651,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           _fail(tr('সঠিক email দাও', 'Enter a valid email'));
           return;
         }
-        if (_sent && normalizeAuthEmail(email) == _sentEmail) {
+        if (_sent && email == _sentEmail) {
           // একই email-এ code আগেই গেছে — আবার না পাঠিয়ে এগোয়।
           setState(() {
             _uiStep = 1;
@@ -1719,7 +1663,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           _sendCode();
         }
       case 1:
-        if (normalizeAuthCode(_code.text).length < 6) {
+        if (_code.text.trim().length < 6) {
           _fail(
               tr('Email-এ আসা code-টা দাও', 'Enter the code from your email'));
           return;
@@ -1758,7 +1702,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           icon: Icons.key_outlined,
           keyboardType: TextInputType.number,
           autofillHints: const <String>[AutofillHints.oneTimeCode],
-          maxLength: 12,
+          maxLength: 8,
           letterSpacing: 6,
           enabled: !_busy,
           onSubmitted: (_) => _advance(),
@@ -1881,8 +1825,7 @@ class ProfileSetupScreen extends StatefulWidget {
 }
 
 class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
-  late final TextEditingController _username = TextEditingController(
-      text: AuthController.instance.profile?.username ?? '');
+  final TextEditingController _username = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _password2 = TextEditingController();
   final FocusNode _passwordFocus = FocusNode();
@@ -1937,7 +1880,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     });
     try {
       await AuthController.instance.completeProfileSetup(
-        username: _username.text.trim(),
+        username: _username.text,
         password: _password.text,
       );
       if (mounted) setState(() => _success = true);
@@ -2052,20 +1995,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       ),
       footer: _success
           ? null
-          : _textLink(
-              tr('বাতিল / Sign out', 'Cancel / Sign out'),
-              _busy
-                  ? null
-                  : () async {
-                      setState(() => _busy = true);
-                      try {
-                        await AuthController.instance.signOut();
-                      } catch (e) {
-                        if (mounted) _showError(context, e);
-                      } finally {
-                        if (mounted) setState(() => _busy = false);
-                      }
-                    }),
+          : _textLink(tr('বাতিল / Sign out', 'Cancel / Sign out'),
+              _busy ? null : () => AuthController.instance.signOut()),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -2166,13 +2097,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onPressed: _busy
                 ? null
                 : () async {
-                    final String? usernameError =
-                        usernamePolicyError(_username.text);
-                    if (usernameError != null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(usernameError)));
-                      return;
-                    }
                     if (_usernameChanged && _currentPassword.text.isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                           content: Text(tr(
@@ -2182,7 +2106,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     }
                     setState(() => _busy = true);
                     try {
-                      await auth.updateProfile(_name.text.trim(), _username.text.trim(),
+                      await auth.updateProfile(_name.text, _username.text,
                           currentPassword: _currentPassword.text);
                       if (mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -2260,19 +2184,9 @@ class ProgressScreen extends StatelessWidget {
               subtitle: Text(AuthController.instance.lastSyncMessage ??
                   tr('সেট আর অগ্রগতি তোমার অ্যাকাউন্টে সেভ থাকে',
                       'Sets and progress stay saved in your account')),
-              trailing: ValueListenableBuilder<bool>(
-                valueListenable: _syncBusy,
-                builder: (BuildContext context, bool busy, Widget? child) =>
-                    busy
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2))
-                        : IconButton(
-                            icon: const Icon(Icons.sync),
-                            onPressed: () => _runSyncGuarded(context),
-                          ),
+              trailing: IconButton(
+                icon: const Icon(Icons.sync),
+                onPressed: () => AuthController.instance.syncAll(),
               ),
             ),
           ),
@@ -2286,33 +2200,6 @@ class ProgressScreen extends StatelessWidget {
 /// বিষয় ধরে download নেই — প্রশ্ন database থেকে পেজ ধরে
 /// আসে, download চাইলে প্রশ্নের তালিকার ওপরে অধ্যায়
 /// download বাটন। এখানে download করা অধ্যায়ের তালিকা।
-// ef: sync button shared guard — double sync/unhandled
-// error নয়, busy + feedback দুই screen-এই একই।
-final ValueNotifier<bool> _syncBusy = ValueNotifier<bool>(false);
-
-Future<void> _runSyncGuarded(BuildContext context,
-    {VoidCallback? onDone}) async {
-  if (_syncBusy.value || AuthController.instance.syncing) return;
-  _syncBusy.value = true;
-  try {
-    await AuthController.instance.syncAll();
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(AuthController.instance.lastSyncMessage ??
-              tr('Sync হয়ে গেছে ✓', 'Synced ✓'))));
-    }
-  } catch (_) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr('Sync হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
-              'Sync failed — check internet and retry'))));
-    }
-  } finally {
-    _syncBusy.value = false;
-    onDone?.call();
-  }
-}
-
 class OfflinePacksScreen extends StatefulWidget {
   const OfflinePacksScreen({super.key});
   @override
@@ -2337,23 +2224,18 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
               subtitle: Text(tr(
                   'Supabase থেকে আসা প্রশ্ন এখন ${numStr(Store.instance.remoteCount)}টি cache-এ আছে',
                   '${numStr(Store.instance.remoteCount)} Supabase questions are cached now')),
-              trailing: ValueListenableBuilder<bool>(
-                valueListenable: _syncBusy,
-                builder: (BuildContext context, bool busy, Widget? child) =>
-                    (busy || AuthController.instance.syncing)
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2))
-                        : IconButton(
-                            icon: const Icon(Icons.sync),
-                            onPressed: () => _runSyncGuarded(context,
-                                onDone: () {
-                              if (mounted) setState(() {});
-                            }),
-                          ),
-              ),
+              trailing: AuthController.instance.syncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : IconButton(
+                      icon: const Icon(Icons.sync),
+                      onPressed: () async {
+                        await AuthController.instance.syncAll();
+                        if (mounted) setState(() {});
+                      },
+                    ),
             ),
           ),
           const SizedBox(height: 10),
@@ -2397,7 +2279,6 @@ Future<void> showLogoutDialog(BuildContext context) async {
   String? error;
   await showDialog<void>(
     context: context,
-    barrierDismissible: false,
     builder: (BuildContext c) => StatefulBuilder(
       builder: (BuildContext c, StateSetter setD) {
         Future<void> doLogout(bool save) async {
@@ -2416,7 +2297,6 @@ Future<void> showLogoutDialog(BuildContext context) async {
                 savePassword: save, password: password.text);
             if (c.mounted) Navigator.of(c).pop();
           } catch (e) {
-            if (!c.mounted) return;
             setD(() {
               busy = false;
               error = e.toString().contains('wrong-current-password')
@@ -2427,9 +2307,7 @@ Future<void> showLogoutDialog(BuildContext context) async {
           }
         }
 
-        return PopScope(
-          canPop: !busy,
-          child: AlertDialog(
+        return AlertDialog(
           title: const Text('Logout'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2484,14 +2362,11 @@ Future<void> showLogoutDialog(BuildContext context) async {
                       : tr('Save করে Logout', 'Save and log out')),
             ),
           ],
-          ),
         );
       },
     ),
   );
-  // eg: exit animation শেষ হওয়ার আগে controller dispose নয়।
-  WidgetsBinding.instance
-      .addPostFrameCallback((_) => password.dispose());
+  password.dispose();
 }
 
 /// About পরিচিতি (akter, 2026-12-25): hamburger About tap-এ
@@ -2595,8 +2470,8 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
               children: <Widget>[
                 CircleAvatar(
                   radius: 26,
-                  backgroundColor: kAmber,
-                  child: Icon(Icons.person, color: kPrimary, size: 28),
+                  backgroundColor: kAmberFill,
+                  child: Icon(Icons.person, color: kOnAmber, size: 28),
                 ),
                 const SizedBox(height: 10),
                 Text(
@@ -2666,9 +2541,9 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
           ),
           ListTile(
             leading:
-                Icon(Icons.delete_forever_outlined, color: Colors.red.shade700),
+                Icon(Icons.delete_forever_outlined, color: kBad),
             title: Text(tr('Delete account', 'Delete account'),
-                style: TextStyle(color: Colors.red.shade700)),
+                style: TextStyle(color: kBad)),
             onTap: () => go(const DeleteAccountScreen()),
           ),
           const Divider(),

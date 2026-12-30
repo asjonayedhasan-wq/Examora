@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -831,7 +832,21 @@ class Store extends ChangeNotifier {
   /// লিখতে গিয়ে ব্যর্থ/ধীর হয়।
   static const String _cleanupVersionKey =
       'examelia_huge_prefs_cleanup_version';
-  static const String _cleanupVersion = '3';
+  // ey: v4 — আগে flag '3' বসে গেলে cleanup আর কখনো চলত না,
+  // অথচ passage/formula/cq/chunk-এর বড় copy prefs-এই থেকে
+  // যেত (eo report-এও prefs read failed)। এখন flag শুধু
+  // তথ্য: প্রতি startup-এ in-memory key তালিকা দেখা হয়
+  // (সস্তা), বড় copy থাকলেই migrate/backup+remove হয়।
+  static const String _cleanupVersion = '4';
+
+  /// Speed report-এর জন্য prefs স্বাস্থ্য (ey): rescue/cleanup
+  /// কী করেছে, শেষ error কী — মান/secret কখনো নয়।
+  static String prefsHealthReport = 'prefs rescue/cleanup: not run yet';
+
+  /// নিজের প্রশ্ন/marks-এর আসল ঘর এখন file (mobile, ey):
+  /// prefs-এ বড় string থাকলেই পুরো prefs read ব্যর্থ হতো।
+  static const String _localQuestionsFile = 'local_questions_v1.json';
+  static const String _marksFile = 'marks_v1.json';
   Future<void>? _cleanupJob;
   bool _cleanupAttempted = false;
 
@@ -839,6 +854,16 @@ class Store extends ChangeNotifier {
   /// পুরো prefs scan + file যাচাই নয় (Home/download slow)।
   /// এই session-এ একবার চেষ্টা; version flag শুধু সব
   /// যাচাই শেষ হলেই বসে, নাহলে পরের startup-এ আবার।
+  @visibleForTesting
+  Future<void> cleanupHugePrefsForTest(SharedPreferences prefs) =>
+      _cleanupHugePrefsCacheInner(prefs);
+
+  @visibleForTesting
+  void resetPrefsRescueForTest() {
+    _rescueAttempted = false;
+    _cleanupAttempted = false;
+  }
+
   Future<void> _cleanupHugePrefsCache(SharedPreferences prefs) {
     if (_cleanupAttempted) return Future<void>.value();
     return _cleanupJob ??= _cleanupHugePrefsCacheInner(prefs).whenComplete(() {
@@ -847,130 +872,477 @@ class Store extends ChangeNotifier {
     });
   }
 
+  /// ey: prefs copy সরানোর আগে file-এ হুবহু backup +
+  /// readback মিল (দৈর্ঘ্য+hash) — decode না হলেও byte
+  /// হারাবে না, অথচ prefs হালকা হবে। সফল হলেই true।
+  Future<bool> _backupRawToFile(String fileName, String raw) async {
+    try {
+      final (bool wrote, String _) = await _writePack(fileName, raw);
+      if (!wrote) return false;
+      final String? back = await readPackFile(fileName);
+      return back != null &&
+          back.length == raw.length &&
+          _packHash(back) == _packHash(raw);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// ey: auth_service-এর readPackCache যে file নামে খোঁজে
+  /// হুবহু সেই নাম (cache_<safe>_<hash>.json) — passage/
+  /// grammar/cq cache migrate হলেও offline-এই পাওয়া যাবে।
+  /// ওই function বদলালে এটাও বদলাতে হবে।
+  static String _packCacheFileNameFor(String prefsKey) {
+    int h = 5381;
+    for (final int c in prefsKey.codeUnits) {
+      h = ((h * 33) ^ c) & 0x7fffffff;
+    }
+    final String safe = prefsKey.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+    return 'cache_${safe}_${h.toRadixString(16)}.json';
+  }
+
+  static String _prefsBackupFileName(String key) =>
+      'prefs_backup_${key.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}_${_packHash(key).substring(0, 8)}.json';
+
+  /// ey: বড় prefs copy-র file গন্তব্য; null হলে এই key
+  /// cleanup-এর আওতায় নয় (set/settings/session কখনো নয়)।
+  String? _hugePrefsFileTarget(String key) {
+    if (key == _remoteCacheKey) return 'remote_cache_v1.json';
+    if (key == _savedSetQuestionsKey) return _savedSetQuestionsFile;
+    if (key == _questionsKey) return _localQuestionsFile;
+    if (key == _marksKey) return _marksFile;
+    if (key.startsWith('examelia_pack_cache_v2_')) {
+      return _subjectPackFileName(
+          key.substring('examelia_pack_cache_v2_'.length));
+    }
+    if (key.startsWith('examelia_chapter_pack_v1_')) {
+      return 'ch_${key.substring('examelia_chapter_pack_v1_'.length)}.json';
+    }
+    if (key.startsWith('passage_pack_') ||
+        key.startsWith('grammar_rules_') ||
+        key.startsWith('cq_answers_')) {
+      return _packCacheFileNameFor(key);
+    }
+    if (key.startsWith('formula_chapter_') ||
+        key.startsWith('formula_pack_') ||
+        key.startsWith('examelia_download_queue_v1_corrupt_') ||
+        key == 'examelia_dashboard_cache_v1' ||
+        key == 'examelia_chapter_taxonomy' ||
+        key == 'examelia_chapter_taxonomy_v1' ||
+        key == 'examelia_shelf_counts' ||
+        key == 'examelia_shelf_counts_v1' ||
+        key == 'examelia_home_counts_v1' ||
+        key == 'examelia_author_counts_v1' ||
+        key == 'examelia_periodic_overrides_v1') {
+      return _prefsBackupFileName(key);
+    }
+    return null;
+  }
+
+  static bool _isChunkKey(String key) =>
+      key.startsWith('examelia_chapter_pack_chunk_v1_') ||
+      key.startsWith('examelia_chapter_pack_chunks_v1_');
+
   Future<void> _cleanupHugePrefsCacheInner(SharedPreferences prefs) async {
     bool unverifiedRemain = false;
+    int removedKeys = 0;
+    int removedChars = 0;
     try {
-      if (prefs.getString(_cleanupVersionKey) == _cleanupVersion) {
-        return;
-      }
-      // eh: pack file সত্যিই থাকলেই prefs copy মুছবে —
-      // file না থাকলে prefs copy-ই একমাত্র data, মুছলে
-      // download করা অধ্যায়/বিষয় চিরতরে হারাত। অনিশ্চিত
-      // হলে রাখা হয় (নিরাপদ দিক)।
-      final Map<String, bool> fileOk = <String, bool>{};
-      // ei: শুধু file থাকলেই prefs copy মোছা নয় — file
-      // decode করে count/meta যাচাই হলেই (ভাঙা file থাকলে
-      // prefs copy-ই একমাত্র ভালো data)।
-      Future<bool> packFilePresent(String name,
-          {String? expectedKey, String? expectedHash}) async {
-        final String cacheKey =
-            '$name|${expectedKey ?? ''}|${expectedHash ?? ''}';
-        final bool? hit = fileOk[cacheKey];
-        if (hit != null) return hit;
-        bool ok = false;
-        try {
-          final String? raw = await readPackFile(name);
-          if (raw != null && raw.isNotEmpty) {
-            ok = await _packRawDecodes(raw,
-                expectedKey: expectedKey, expectedHash: expectedHash);
-          }
-        } catch (_) {
-          ok = false;
-        }
-        fileOk[cacheKey] = ok;
-        return ok;
-      }
+      // ey: flag মিললেও বড় copy আবার জমতে পারে (file fail-এ
+      // fallback লেখা) — তাই flag দিয়ে return নয়। বড়
+      // candidate-ই না থাকলে নিচের loop সস্তায় শেষ হয়।
+      if (!packFilesSupported) return;
+      final List<String> keys = prefs.getKeys().toList();
 
-      for (final String key in prefs.getKeys().toList()) {
-        // ed: web-এ pack file নেই — remote cache আর subject
-        // pack-এর একমাত্র ঘরই prefs। আগে web-এও এগুলো মুছে
-        // যেত, তাই প্রতি startup-এ cache/download করা pack
-        // হারিয়ে আবার নামাতে হতো (marker থাকত, data থাকত
-        // না)। File-ওয়ালা platform-এই শুধু prefs copy অপ্রয়োজনীয়।
-        // eh: passage_pack-ও web-এ মুছবে না — web-এ ওটাই
-        // একমাত্র ঘর, প্রতি startup-এ passage আবার নামত।
-        if (!packFilesSupported) continue;
-        // ei: passage pack-এর file copy নেই — যাচাই ছাড়া
-        // prefs copy মোছা নয় (offline passage হারাত)।
-        bool regenerable = false;
-        if (key == _remoteCacheKey) {
-          regenerable = await packFilePresent('remote_cache_v1.json');
-        } else if (key.startsWith('examelia_pack_cache_v2_')) {
-          final String subjectKey =
-              key.substring('examelia_pack_cache_v2_'.length);
-          regenerable = await packFilePresent(_subjectPackFileName(subjectKey),
-              expectedKey: subjectKey);
-        } else if (key.startsWith('examelia_chapter_pack_v1_')) {
-          final String hash = key.substring('examelia_chapter_pack_v1_'.length);
-          regenerable =
-              await packFilePresent('ch_$hash.json', expectedHash: hash);
-        } else if (key.startsWith('examelia_chapter_pack_chunk_v1_')) {
-          // chunk key: ..._chunk_v1_<hash>[_g<gen>]_<i>
-          final String rest =
-              key.substring('examelia_chapter_pack_chunk_v1_'.length);
-          final String hash = rest.split('_').first;
-          regenerable = hash.isNotEmpty &&
-              await packFilePresent('ch_$hash.json', expectedHash: hash);
-        } else if (key.startsWith('examelia_chapter_pack_chunks_v1_')) {
-          final String hash =
-              key.substring('examelia_chapter_pack_chunks_v1_'.length);
-          regenerable = hash.isNotEmpty &&
-              await packFilePresent('ch_$hash.json', expectedHash: hash);
+      // ey: chunk pack আগে — meta ধরে অংশ জোড়া দিয়ে আসল
+      // ch_<hash>.json file-এ, readback decode মিললেই chunk
+      // সরবে। আগে chunk migrate হতোই না (fileName null),
+      // file না থাকলে চিরকাল prefs-এ থেকে read ভাঙত।
+      final Set<String> chunkHashes = <String>{
+        for (final String k in keys)
+          if (k.startsWith('examelia_chapter_pack_chunks_v1_'))
+            k.substring('examelia_chapter_pack_chunks_v1_'.length),
+      };
+      for (final String hash in chunkHashes) {
+        if (hash.isEmpty) continue;
+        final String metaKey = 'examelia_chapter_pack_chunks_v1_$hash';
+        final List<String> partKeys = keys
+            .where((String k) =>
+                k.startsWith('examelia_chapter_pack_chunk_v1_${hash}_'))
+            .toList();
+        int totalChars = 0;
+        for (final String k in partKeys) {
+          final Object? v = prefs.get(k);
+          if (v is String) totalChars += v.length;
         }
-        if (!regenerable && key == _savedSetQuestionsKey) {
-          regenerable = await packFilePresent(_savedSetQuestionsFile);
-        }
-        if (!regenerable) {
-          // en: file যাচাই না হলে বড় prefs copy চিরকাল থেকে
-          // prefs read PlatformException দিত (em mobile
-          // report)। এখন prefs copy-টাই file-এ migrate করে
-          // readback যাচাই হলেই prefs থেকে সরবে — data
-          // হারাবে না, prefs হালকা হবে।
-          String? fileName;
-          if (key == _remoteCacheKey) {
-            fileName = 'remote_cache_v1.json';
-          } else if (key == _savedSetQuestionsKey) {
-            fileName = _savedSetQuestionsFile;
-          } else if (key.startsWith('examelia_pack_cache_v2_')) {
-            fileName = _subjectPackFileName(
-                key.substring('examelia_pack_cache_v2_'.length));
-          } else if (key.startsWith('examelia_chapter_pack_v1_')) {
-            fileName =
-                'ch_${key.substring('examelia_chapter_pack_v1_'.length)}.json';
+        if (totalChars == 0) continue;
+        bool done = false;
+        // Meta-র generation/সংখ্যা ধরে সঠিক ক্রমে জোড়া।
+        String gen = '';
+        int n = 0;
+        try {
+          final Object? meta = prefs.get(metaKey);
+          if (meta is String && meta.isNotEmpty) {
+            final Object? d = jsonDecode(meta);
+            if (d is Map) {
+              gen = '${d['g'] ?? ''}';
+              n = (d['n'] as num?)?.toInt() ?? 0;
+            }
+          } else if (meta is int) {
+            n = meta;
           }
-          final Object? rawObj = fileName == null ? null : prefs.get(key);
-          if (fileName != null && rawObj is String && rawObj.isNotEmpty) {
-            final (bool wrote, String _) = await _writePack(fileName, rawObj);
-            if (wrote) {
+        } catch (_) {}
+        if (n > 0) {
+          final StringBuffer buf = StringBuffer();
+          bool complete = true;
+          for (int i = 0; i < n; i++) {
+            final Object? part = prefs.get(gen.isEmpty
+                ? 'examelia_chapter_pack_chunk_v1_${hash}_$i'
+                : 'examelia_chapter_pack_chunk_v1_${hash}_g${gen}_$i');
+            if (part is! String) {
+              complete = false;
+              break;
+            }
+            buf.writeln(part);
+          }
+          if (complete) {
+            final String raw = buf.toString();
+            final String fileName = 'ch_$hash.json';
+            final String? existing = await readPackFile(fileName);
+            if (existing != null &&
+                existing.isNotEmpty &&
+                await _packRawDecodes(existing, expectedHash: hash)) {
+              done = true; // file-ই আসল, chunk বাড়তি copy
+            } else if (await _backupRawToFile(fileName, raw)) {
               final String? back = await readPackFile(fileName);
-              if (back != null &&
-                  back.isNotEmpty &&
-                  await _packRawDecodes(back)) {
-                regenerable = true;
+              done = back != null &&
+                  await _packRawDecodes(back, expectedHash: hash);
+              if (!done) {
+                // Decode হয় না এমন raw file-এ রেখে আসল pack
+                // নাম দখল করা নয় — backup নামে সরিয়ে রাখো।
+                done = await _backupRawToFile(
+                    _prefsBackupFileName('chunk_$hash'), raw);
               }
             }
           }
         }
-        if (!regenerable) {
-          // যাচাই হয়নি এমন বড় cache থাকলে version flag
-          // বসবে না — পরের startup-এ আবার যাচাই হবে।
-          if (key == _remoteCacheKey ||
-              key == _savedSetQuestionsKey ||
-              key.startsWith('examelia_pack_cache_v2_') ||
-              key.startsWith('examelia_chapter_pack')) {
-            unverifiedRemain = true;
+        if (!done && totalChars > 256 * 1024) {
+          // অসম্পূর্ণ/ভাঙা chunk: byte backup-এ রেখে তবেই সরবে।
+          final StringBuffer buf = StringBuffer();
+          final List<String> sorted = List<String>.of(partKeys)..sort();
+          for (final String k in sorted) {
+            final Object? v = prefs.get(k);
+            if (v is String) buf.writeln(v);
           }
-          continue;
+          done = await _backupRawToFile(
+              _prefsBackupFileName('chunk_$hash'), buf.toString());
         }
-        // dp: chunk প্রতি <128KB হলেও শত শত chunk-এ prefs
-        // বিশাল হয়ে read PlatformException দিত (speed report)।
-        // Regenerable cache সবই সরবে; set/প্রশ্ন/marks নয়।
-        await prefs.remove(key);
+        if (done) {
+          for (final String k in <String>[...partKeys, metaKey]) {
+            await prefs.remove(k);
+            removedKeys++;
+          }
+          removedChars += totalChars;
+        } else if (totalChars > 64 * 1024) {
+          unverifiedRemain = true;
+        }
       }
+
+      for (final String key in keys) {
+        if (_isChunkKey(key)) continue;
+        final String? fileName = _hugePrefsFileTarget(key);
+        if (fileName == null) continue;
+        final Object? rawObj = prefs.get(key);
+        if (rawObj is! String || rawObj.isEmpty) continue;
+        // ছোট copy prefs-এই থাক (settings/marker-এর মতোই
+        // হালকা) — শুধু বড় string-ই read ভাঙে। নিজের
+        // প্রশ্ন/marks-এর ঘর file, তাই সেগুলো আকার যাই হোক
+        // file-এ গেলেই prefs copy সরবে (load file-first)।
+        final bool userData = key == _questionsKey || key == _marksKey;
+        if (!userData && rawObj.length <= 64 * 1024) continue;
+        bool done = false;
+        final String? existing = await readPackFile(fileName);
+        if (existing != null && existing.isNotEmpty) {
+          // File-এ একই/ভালো copy থাকলে prefs-টা বাড়তি।
+          // প্রশ্ন pack হলে decode যাচাই, নাহলে হুবহু মিল।
+          done = existing == rawObj ||
+              (fileName.startsWith('ch_') ||
+                      fileName.startsWith('sub_') ||
+                      fileName == 'remote_cache_v1.json' ||
+                      fileName == _savedSetQuestionsFile
+                  ? await _packRawDecodes(existing)
+                  : false);
+        }
+        if (!done) {
+          // Prefs copy-টাই file-এ: readback হুবহু মিললেই
+          // সরবে। Decode যাচাই বাড়তি সুরক্ষা, কিন্তু decode
+          // না হলেও byte backup থাকায় data হারায় না।
+          done = await _backupRawToFile(fileName, rawObj);
+        }
+        if (done) {
+          await prefs.remove(key);
+          removedKeys++;
+          removedChars += rawObj.length;
+        } else {
+          unverifiedRemain = true;
+        }
+      }
+
+      // ey: সেটের prefs copy — file envelope-এ সব id+deleted
+      // থাকলেই বাড়তি copy সরবে, নাহলে backup file-এ রেখে।
+      final Object? setsObj = prefs.get(_setsKey);
+      if (setsObj is String && setsObj.length > 64 * 1024) {
+        bool done = false;
+        try {
+          final List<QuestionSet>? prefsSets = _parseSetsRaw(setsObj);
+          final String? fileRaw = await readPackFile(_setsFileName);
+          if (prefsSets != null && fileRaw != null && fileRaw.isNotEmpty) {
+            final Object? decoded = jsonDecode(fileRaw);
+            if (decoded is Map && decoded['sets'] is List) {
+              final Set<String> fileIds = <String>{
+                for (final dynamic e in decoded['sets'] as List<dynamic>)
+                  if (e is Map) '${e['id'] ?? ''}',
+              };
+              done = prefsSets.every((QuestionSet s) =>
+                  fileIds.contains(s.id) || deletedSetIds.contains(s.id));
+            }
+          }
+        } catch (_) {}
+        // ey: file-এ সব set প্রমাণ না হলে prefs copy সরবে না
+        // (backup file load পড়ে না — set অদৃশ্য হতো)। পরের
+        // save-এ envelope file-এ গেলে পরের startup-এ সরবে।
+        if (done) {
+          await prefs.remove(_setsKey);
+          removedKeys++;
+          removedChars += setsObj.length;
+        } else {
+          unverifiedRemain = true;
+        }
+      }
+
       if (!unverifiedRemain) {
         await prefs.setString(_cleanupVersionKey, _cleanupVersion);
       }
-    } catch (_) {}
+      prefsHealthReport =
+          'prefs cleanup v4: removed $removedKeys keys, '
+          '${(removedChars / 1024).toStringAsFixed(0)} K chars'
+          '${unverifiedRemain ? ', unverified large copy remains' : ''}';
+    } catch (e) {
+      prefsHealthReport =
+          'prefs cleanup v4: failed (${e.runtimeType}), removed $removedKeys keys';
+    }
+  }
+
+  // ---- ey: prefs rescue (getInstance-ই ব্যর্থ হলে) ----
+  // Root: prefs XML-এ MB-র string জমলে Android-এ getAll-এর
+  // উত্তর binder সীমা পেরিয়ে PlatformException দেয়; তখন
+  // getInstance কখনোই সফল হয় না, cleanup চলার সুযোগও পায়
+  // না — প্রতি startup-এ একই ব্যর্থতা (em→eo report)। Rescue
+  // getInstance ছাড়াই legacy channel-এ শুধু নির্দিষ্ট বড়
+  // candidate key চায় (native allowList filter, উত্তর ছোট),
+  // file-এ backup+readback মিললেই ওই key remove করে। তারপর
+  // getInstance আবার চেষ্টা হয়। Session/login key candidate-এ
+  // নেই — login ছোঁয়া হয় না। Web-এ channel নেই, rescue নয়।
+  static const MethodChannel _legacyPrefsChannel =
+      MethodChannel('plugins.flutter.io/shared_preferences');
+  bool _rescueAttempted = false;
+
+  Future<Map<String, Object?>> _legacyReadKeys(List<String> keys) async {
+    final Map<String, Object?>? raw =
+        await _legacyPrefsChannel.invokeMapMethod<String, Object?>(
+      'getAllWithParameters',
+      <String, dynamic>{
+        'prefix': 'flutter.',
+        'allowList': <String>[for (final String k in keys) 'flutter.$k'],
+      },
+    );
+    final Map<String, Object?> out = <String, Object?>{};
+    raw?.forEach((String k, Object? v) {
+      out[k.startsWith('flutter.') ? k.substring(8) : k] = v;
+    });
+    return out;
+  }
+
+  Future<bool> _legacyRemoveKey(String key) async {
+    final bool? ok = await _legacyPrefsChannel.invokeMethod<bool>(
+        'remove', <String, dynamic>{'key': 'flutter.$key'});
+    return ok ?? false;
+  }
+
+  List<String> _rescueCandidateKeys() {
+    final Set<String> out = <String>{
+      _remoteCacheKey,
+      _savedSetQuestionsKey,
+      _setsKey,
+      _questionsKey,
+      _marksKey,
+      'examelia_dashboard_cache_v1',
+      'examelia_chapter_taxonomy',
+      'examelia_chapter_taxonomy_v1',
+      'examelia_shelf_counts',
+      'examelia_shelf_counts_v1',
+      'examelia_home_counts_v1',
+      'examelia_author_counts_v1',
+      'examelia_periodic_overrides_v1',
+      'examelia_pack_cache_index_v2',
+      'examelia_pack_complete_v1',
+      'examelia_pack_cursor_v1',
+      'examelia_pack_stamp_v1',
+      'examelia_chapter_pack_index_v1',
+      'examelia_downloaded_chapters_v1',
+      'examelia_download_queue_v1',
+    };
+    for (final int c in classOptions) {
+      for (final String subject in allSubjectsFor(c)) {
+        out.add(_packCacheKey(subjectCacheKey(c, subject)));
+        out.add('passage_pack_${normalizeClassNo(c)}_$subject');
+        out.add('grammar_rules_${normalizeClassNo(c)}_$subject');
+      }
+    }
+    for (final String chapterKey in _downloadedChapters) {
+      out.add(_chapterPackPrefsKey(chapterKey));
+      out.add(_chapterPackChunkMetaKey(chapterKey));
+    }
+    return out.toList();
+  }
+
+  /// getInstance ব্যর্থ হলে একবার rescue; startup আটকায় না
+  /// (load background-এই চলে, সময়-বাজেট 25s)। ফেরত report।
+  Future<void> rescueHugePrefs() async {
+    if (_rescueAttempted || !packFilesSupported) return;
+    _rescueAttempted = true;
+    final Stopwatch sw = Stopwatch()..start();
+    int found = 0;
+    int removed = 0;
+    int removedChars = 0;
+    int failed = 0;
+    try {
+      await _loadPackIndexFile();
+      final List<String> candidates = _rescueCandidateKeys();
+      // Batch-এ চাওয়া: বেশিরভাগ key নেই, উত্তর ছোট। একটা
+      // বিশাল value batch ভাঙলে ওই batch একটা একটা করে।
+      const int batchSize = 40;
+      for (int i = 0; i < candidates.length; i += batchSize) {
+        if (sw.elapsed > const Duration(seconds: 25)) break;
+        final List<String> batch = candidates.sublist(
+            i, i + batchSize > candidates.length ? candidates.length : i + batchSize);
+        Map<String, Object?> values;
+        try {
+          values = await _legacyReadKeys(batch)
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {
+          values = <String, Object?>{};
+          for (final String k in batch) {
+            try {
+              values.addAll(await _legacyReadKeys(<String>[k])
+                  .timeout(const Duration(seconds: 6)));
+            } catch (_) {
+              // একটা value-ই binder সীমার বেশি — পড়া যাচ্ছে
+              // না বলে মুছাও নয় (data loss), বাকিগুলো চলবে;
+              // মোট আকার কমলে getInstance দিয়ে cleanup হবে।
+              failed++;
+            }
+          }
+        }
+        for (final MapEntry<String, Object?> e in values.entries) {
+          final Object? v = e.value;
+          if (v is! String || v.length <= 32 * 1024) continue;
+          found++;
+          final String? target = _hugePrefsFileTarget(e.key);
+          // ey: সেটের prefs copy rescue-তে সরবে না — sets
+          // file-এ সব আছে কিনা এখানে প্রমাণ হয় না, set
+          // অদৃশ্য হওয়ার ঝুঁকি। বাকি বড় key সরলেই
+          // getInstance চলবে, তখন cleanup যাচাই করে সরাবে।
+          if (target == null) continue;
+          if (await _backupRawToFile(target, v)) {
+            if (await _legacyRemoveKey(e.key)) {
+              removed++;
+              removedChars += v.length;
+            } else {
+              failed++;
+            }
+          } else {
+            failed++;
+          }
+        }
+      }
+      // Chunk অংশ: meta পাওয়া chapter-গুলোর অংশ একটা একটা
+      // করে (প্রতি অংশ <128KB, channel-এ আসবে), জোড়া দিয়ে
+      // file-এ backup+readback হলেই অংশ+meta সরবে।
+      for (final String chapterKey in _downloadedChapters.toList()) {
+        if (sw.elapsed > const Duration(seconds: 25)) break;
+        try {
+          final Map<String, Object?> metaMap = await _legacyReadKeys(
+                  <String>[_chapterPackChunkMetaKey(chapterKey)])
+              .timeout(const Duration(seconds: 6));
+          final Object? meta = metaMap[_chapterPackChunkMetaKey(chapterKey)];
+          String gen = '';
+          int n = 0;
+          if (meta is String && meta.isNotEmpty) {
+            final Object? d = jsonDecode(meta);
+            if (d is Map) {
+              gen = '${d['g'] ?? ''}';
+              n = (d['n'] as num?)?.toInt() ?? 0;
+            }
+          } else if (meta is int) {
+            n = meta;
+          }
+          if (n <= 0) continue;
+          final StringBuffer buf = StringBuffer();
+          bool complete = true;
+          for (int i = 0; i < n; i++) {
+            final String partKey = gen.isEmpty
+                ? _chapterPackChunkKey(chapterKey, i)
+                : _chapterPackChunkGenKey(chapterKey, gen, i);
+            final Map<String, Object?> partMap =
+                await _legacyReadKeys(<String>[partKey])
+                    .timeout(const Duration(seconds: 6));
+            final Object? part = partMap[partKey];
+            if (part is! String) {
+              complete = false;
+              break;
+            }
+            buf.writeln(part);
+          }
+          if (!complete) continue;
+          final String raw = buf.toString();
+          if (raw.length <= 32 * 1024) continue;
+          found++;
+          // ey: ভালো pack file আগেই থাকলে chunk raw দিয়ে
+          // overwrite নয় (পুরনো copy rollback হতো)।
+          final String? existingPack =
+              await readPackFile(_chapterPackFileName(chapterKey));
+          final bool packAlreadyGood = existingPack != null &&
+              existingPack.isNotEmpty &&
+              await _packRawDecodes(existingPack,
+                  expectedHash: _packHash(chapterKey));
+          if (packAlreadyGood ||
+              await _backupRawToFile(_chapterPackFileName(chapterKey), raw)) {
+            for (int i = 0; i < n; i++) {
+              await _legacyRemoveKey(gen.isEmpty
+                  ? _chapterPackChunkKey(chapterKey, i)
+                  : _chapterPackChunkGenKey(chapterKey, gen, i));
+            }
+            await _legacyRemoveKey(_chapterPackChunkMetaKey(chapterKey));
+            removed++;
+            removedChars += raw.length;
+          } else {
+            failed++;
+          }
+        } catch (_) {
+          failed++;
+        }
+      }
+      prefsHealthReport =
+          'prefs rescue: $found large keys, removed $removed, '
+          '${(removedChars / 1024).toStringAsFixed(0)} K chars, '
+          'failed $failed, ${sw.elapsed.inSeconds}s';
+    } catch (e) {
+      prefsHealthReport =
+          'prefs rescue: failed (${e.runtimeType}'
+          '${e is PlatformException ? ' code=${e.code}' : ''}), '
+          'removed $removed keys before failure';
+    }
   }
 
   /// Pack raw-এর meta/count যাচাই + decode: declared count
@@ -2512,9 +2884,11 @@ class Store extends ChangeNotifier {
       try {
         final String? raw = await readPackFile(_setsFileName);
         if (raw != null && raw.isNotEmpty) {
-          fileRead = true;
           final Object? decoded = jsonDecode(raw);
           if (decoded is Map && decoded['sets'] is List) {
+            // ew: fileRead শুধু সত্যিই parse হলেই — corrupt
+            // file-কে 'পড়া হয়েছে' ধরে ০ সেট দেখানো নয়।
+            fileRead = true;
             fromFile.addAll(
                 _parseSetsRaw(jsonEncode(decoded['sets'])) ?? <QuestionSet>[]);
             final Object? del = decoded['deleted'];
@@ -2522,6 +2896,7 @@ class Store extends ChangeNotifier {
               deletedSetIds.addAll(del.map((dynamic e) => e.toString()));
             }
           } else if (decoded is List) {
+            fileRead = true;
             fromFile.addAll(_parseSetsRaw(raw) ?? <QuestionSet>[]);
           } else {
             _setsFileCorrupt = true;
@@ -2534,9 +2909,28 @@ class Store extends ChangeNotifier {
         _setsFileCorrupt = true;
       }
     }
+    // ew: file-এর সেট সঙ্গে সঙ্গে memory-তে — Home count/
+    // Saved list বড় prefs পড়ার অপেক্ষায় আটকাবে না (prefs
+    // ধীর/hang হলেও আসল সংখ্যা file থেকেই দেখাবে)। Prefs
+    // union পরে এসে যোগ/বাদ ঠিক করে দেবে।
+    if (fromFile.isNotEmpty && sets.isEmpty) {
+      sets = fromFile
+          .where((QuestionSet e) => !deletedSetIds.contains(e.id))
+          .toList();
+      if (sets.isNotEmpty) {
+        cachedHomeCounts['sets'] = sets.length;
+        dataVersion.value++;
+        notifyListeners();
+      }
+    }
     final List<QuestionSet> fromPrefs = <QuestionSet>[];
+    bool prefsRead = false;
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      // ew: বড় prefs-এ getInstance আটকে থাকলে চিরকাল
+      // অপেক্ষা নয় — timeout-এ file-এর সেটই চলবে।
+      final SharedPreferences prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 4));
+      prefsRead = true;
       // মুছে ফেলা set-এর id সেটের আগেই — নাহলে মুছে ফেলা
       // set এক মুহূর্তের জন্য ফিরে দেখাত/sync-এ ফিরে আসত।
       try {
@@ -2576,7 +2970,7 @@ class Store extends ChangeNotifier {
         .toList();
     if (sets.isEmpty) {
       sets = loaded;
-    } else if (loaded.isNotEmpty) {
+    } else {
       // এর মধ্যে memory-তে নতুন/বদলানো সেট থাকলে সেটাই
       // জিতবে; disk-এর বাকিগুলো শুধু যোগ হবে।
       final Set<String> have = sets.map((QuestionSet e) => e.id).toSet();
@@ -2585,7 +2979,20 @@ class Store extends ChangeNotifier {
         ...loaded.where((QuestionSet e) => !have.contains(e.id)),
       ];
     }
-    setsLoaded = true;
+    // ew: setsLoaded শুধু সত্যিই পড়া গেলে (file parse বা
+    // prefs পড়া)। দুটোই ব্যর্থ হলে Home/Saved '০ সেট' ভুল
+    // দেখাবে না — cached সংখ্যা থাকবে, job ছেড়ে দেওয়ায়
+    // পরের loadSetsFast call-এ আবার চেষ্টা হবে।
+    if (fileRead || prefsRead) {
+      setsLoaded = true;
+      if (sets.isNotEmpty) {
+        cachedHomeCounts['sets'] = sets.length;
+      } else {
+        cachedHomeCounts.remove('sets');
+      }
+    } else {
+      _setsLoadJob = null;
+    }
     dataVersion.value++;
     notifyListeners();
     // সেটের প্রশ্নগুলোও ফোনের cache থেকে সঙ্গে সঙ্গে memory-তে
@@ -3569,6 +3976,14 @@ class Store extends ChangeNotifier {
       }
     }
     sets = merged.values.toList();
+    // ew: Home count/Saved list dataVersion শোনে — sync-এ
+    // সেট বদলালে সংখ্যা/তালিকা সঙ্গে সঙ্গে টাটকা হবে।
+    if (sets.isNotEmpty) {
+      cachedHomeCounts['sets'] = sets.length;
+    } else {
+      cachedHomeCounts.remove('sets');
+    }
+    dataVersion.value++;
     notifyListeners();
     _persistSetsInBackground();
     // Sync-এ আসা সেটের প্রশ্ন memory-তে থাকলে local cache-এও
@@ -3697,7 +4112,22 @@ class Store extends ChangeNotifier {
     // সেভ করা সেট সবার আগে (শুধু ছোট prefs পড়া): Saved tab/
     // Home-এর count বড় cache decode-এর জন্য অপেক্ষা করবে না।
     await loadSetsFast();
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    // ey: prefs বিশাল হলে getInstance-ই PlatformException
+    // দেয়, cleanup চলতেই পারত না (em→eo একই report)। আগে
+    // rescue (শুধু বড় candidate key file-এ সরিয়ে), তারপর
+    // আবার getInstance। Load background-এ, Home আটকায় না।
+    SharedPreferences prefs;
+    try {
+      prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 8));
+    } catch (e) {
+      prefsHealthReport =
+          'prefs read failed (${e.runtimeType}'
+          '${e is PlatformException ? ' code=${e.code}' : ''}), rescue চলছে';
+      await rescueHugePrefs();
+      prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 8));
+    }
     // dl: prefs failure-এর root — পুরনো বিশাল cache/chunk
     // prefs-এ জমে getInstance/read ব্যর্থ ও ধীর হতো। Load-এর
     // শুরুতেই regenerable বড় cache মুছে prefs হালকা করা হয়
@@ -3751,7 +4181,14 @@ class Store extends ChangeNotifier {
     if (!_settingsLoaded) await loadSettingsFast();
     currentPalette = paletteFor(themeName);
     if (fontMigrated && !_settingsDirty) await _saveSettings();
-    final String? marksRaw = prefs.getString(_marksKey);
+    // ey: marks-এর ঘর file; পুরনো prefs copy fallback।
+    String? marksRaw;
+    if (packFilesSupported) {
+      marksRaw = await readPackFile(_marksFile);
+    }
+    if (marksRaw == null || marksRaw.isEmpty) {
+      marksRaw = prefs.getString(_marksKey);
+    }
     if (marksRaw != null && marksRaw.isNotEmpty) {
       try {
         final Map<String, dynamic> j =
@@ -3770,7 +4207,14 @@ class Store extends ChangeNotifier {
         marksVersion.value++;
       } catch (_) {}
     }
-    final String? qRaw = prefs.getString(_questionsKey);
+    // ey: নিজের প্রশ্নের ঘর file; পুরনো prefs copy fallback।
+    String? qRaw;
+    if (packFilesSupported) {
+      qRaw = await readPackFile(_localQuestionsFile);
+    }
+    if (qRaw == null || qRaw.isEmpty) {
+      qRaw = prefs.getString(_questionsKey);
+    }
     if (qRaw != null && qRaw.isNotEmpty) {
       // eb: entry ধরে parse — একটা ভাঙা entry-র জন্য সব
       // local প্রশ্ন বাদ যেত, তারপর খালি তালিকা prefs-এ
@@ -4029,13 +4473,23 @@ class Store extends ChangeNotifier {
     // eb: disk-এর local JSON parse হয়নি আর memory খালি —
     // খালি তালিকা লিখে আসল copy মোছা যাবে না।
     if (_localRawCorrupt && _localQuestions.isEmpty) return;
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _questionsKey,
-      jsonEncode(
-        _localQuestions.map((Question q) => q.toJson()).toList(),
-      ),
+    final String encoded = jsonEncode(
+      _localQuestions.map((Question q) => q.toJson()).toList(),
     );
+    // ey: mobile-এ file-ই ঘর — বড় string prefs-এ আবার নয়।
+    if (packFilesSupported) {
+      if (await _backupRawToFile(_localQuestionsFile, encoded)) {
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.remove(_questionsKey);
+        } catch (_) {}
+        return;
+      }
+      // File ব্যর্থ হলে prefs fallback (data হারানো নয়)।
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_questionsKey, encoded);
   }
 
   Future<bool> _saveSets() {
@@ -4398,6 +4852,8 @@ class Store extends ChangeNotifier {
     }
     sets.removeWhere((QuestionSet e) => e.id == set.id);
     sets.insert(0, set);
+    // ew: Home-এর cached সেট-সংখ্যা সঙ্গে সঙ্গে টাটকা।
+    cachedHomeCounts['sets'] = sets.length;
     dataVersion.value++;
     notifyListeners();
     bool ok = false;
@@ -4506,6 +4962,12 @@ class Store extends ChangeNotifier {
   Future<void> deleteSet(String id) async {
     sets.removeWhere((QuestionSet e) => e.id == id);
     deletedSetIds.add(id);
+    // ew: Home-এর cached সেট-সংখ্যা সঙ্গে সঙ্গে টাটকা।
+    if (sets.isNotEmpty) {
+      cachedHomeCounts['sets'] = sets.length;
+    } else {
+      cachedHomeCounts.remove('sets');
+    }
     dataVersion.value++;
     notifyListeners();
     _persistSetsInBackground();
@@ -4887,15 +5349,24 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _saveMarks() async {
+    final String encoded = jsonEncode(<String, dynamic>{
+      'reactions': reactions,
+      'priorities': priorities,
+      'ratings': ratings,
+    });
+    // ey: mobile-এ file-ই ঘর; readback মিললেই prefs copy সরবে।
+    if (packFilesSupported) {
+      if (await _backupRawToFile(_marksFile, encoded)) {
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.remove(_marksKey);
+        } catch (_) {}
+        return;
+      }
+    }
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _marksKey,
-      jsonEncode(<String, dynamic>{
-        'reactions': reactions,
-        'priorities': priorities,
-        'ratings': ratings,
-      }),
-    );
+    await prefs.setString(_marksKey, encoded);
   }
 
   Timer? _marksSaveTimer;

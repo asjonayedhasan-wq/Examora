@@ -136,6 +136,410 @@ Future<void> _boot() async {
 
 final GlobalKey<NavigatorState> exameliaNavKey = GlobalKey<NavigatorState>();
 
+/// es contrast (akter: Ocean-এ লেখা পড়া যায় না, Settings-সহ):
+/// আগে ColorScheme.fromSeed ছিল — subtitle/hint/disabled/nav/
+/// dialog/menu/chip-এর রঙ seed থেকে আসত, palette-এর সঙ্গে
+/// মেলানো নয়। এখন সব component রঙ palette token থেকে,
+/// প্রতিটা জোড়া contrast মেপে বসানো (normal লেখা >=4.5:1,
+/// বড় লেখা/icon >=3:1, disabled muted 0.75 alpha)।
+/// White bg আগের মতোই খাঁটি সাদা; login screen-এর নিজের
+/// রঙে হাত দেওয়া হয়নি।
+ThemeData _exameliaTheme(AppPalette pal) {
+  final bool dark = pal.brightness == Brightness.dark;
+  final Color onPrimary = dark ? const Color(0xFF06231E) : Colors.white;
+  final Color bad = dark ? const Color(0xFFF3B7B0) : const Color(0xFF8F3B32);
+  final Color badBg = dark ? const Color(0xFF3A2428) : const Color(0xFFFBE9E7);
+  final Color onBad = dark ? const Color(0xFF3A1410) : Colors.white;
+  final Color disabled = pal.muted.withValues(alpha: 0.75);
+  final ColorScheme scheme = ColorScheme(
+    brightness: pal.brightness,
+    primary: pal.primary,
+    onPrimary: onPrimary,
+    primaryContainer: pal.soft,
+    onPrimaryContainer: pal.ink,
+    secondary: pal.amber,
+    onSecondary: dark ? pal.onAmber : Colors.white,
+    secondaryContainer: pal.amberSoft,
+    onSecondaryContainer: pal.ink,
+    tertiary: pal.primary2,
+    onTertiary: onPrimary,
+    tertiaryContainer: pal.soft,
+    onTertiaryContainer: pal.ink,
+    error: bad,
+    onError: onBad,
+    errorContainer: badBg,
+    onErrorContainer: bad,
+    surface: pal.surface,
+    onSurface: pal.ink,
+    onSurfaceVariant: pal.muted,
+    surfaceDim: pal.bg,
+    surfaceBright: pal.surface,
+    surfaceContainerLowest: pal.bg,
+    surfaceContainerLow: pal.soft,
+    surfaceContainer: pal.surface,
+    surfaceContainerHigh: pal.surface,
+    surfaceContainerHighest: pal.soft,
+    outline: pal.muted,
+    outlineVariant: pal.border,
+    inverseSurface: pal.ink,
+    onInverseSurface: pal.bg,
+    inversePrimary: dark ? const Color(0xFF146B5A) : pal.amberFill,
+    shadow: Colors.black,
+    scrim: Colors.black,
+  );
+  WidgetStateProperty<Color> stateColor(Color on, Color off, [Color? dis]) =>
+      WidgetStateProperty.resolveWith((Set<WidgetState> states) {
+        if (states.contains(WidgetState.disabled)) return dis ?? disabled;
+        if (states.contains(WidgetState.selected)) return on;
+        return off;
+      });
+  final ButtonStyle filledStyle = FilledButton.styleFrom(
+    backgroundColor: pal.primary,
+    foregroundColor: onPrimary,
+    disabledBackgroundColor: pal.soft,
+    disabledForegroundColor: disabled,
+    minimumSize: const Size.fromHeight(50),
+    textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    fontFamily: 'LiberationSerif',
+    fontFamilyFallback: const <String>['SolaimanLipi', 'HindSiliguri', 'serif'],
+    brightness: pal.brightness,
+    scaffoldBackgroundColor: pal.bg,
+    colorScheme: scheme,
+    textTheme: const TextTheme().apply(
+      bodyColor: pal.ink,
+      displayColor: pal.ink,
+      decorationColor: pal.ink,
+    ),
+    iconTheme: IconThemeData(color: pal.ink),
+    primaryIconTheme: IconThemeData(color: onPrimary),
+    disabledColor: disabled,
+    hintColor: pal.muted,
+    dividerColor: pal.border,
+    focusColor: pal.primary.withValues(alpha: 0.12),
+    hoverColor: pal.primary.withValues(alpha: 0.08),
+    splashColor: pal.primary.withValues(alpha: 0.12),
+    highlightColor: pal.primary.withValues(alpha: 0.12),
+    shadowColor: Colors.black.withValues(alpha: 0.25),
+    appBarTheme: AppBarTheme(
+      backgroundColor: pal.appBar,
+      foregroundColor: pal.ink,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      iconTheme: IconThemeData(color: pal.ink),
+      actionsIconTheme: IconThemeData(color: pal.ink),
+      titleTextStyle: TextStyle(
+        color: pal.ink,
+        fontSize: 18,
+        fontWeight: FontWeight.w800,
+      ),
+    ),
+    cardTheme: CardThemeData(
+      color: pal.surface,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: pal.border),
+      ),
+    ),
+    listTileTheme: ListTileThemeData(
+      textColor: pal.ink,
+      iconColor: pal.primary,
+      selectedColor: pal.primary,
+      selectedTileColor: pal.soft,
+      titleTextStyle: TextStyle(color: pal.ink),
+      subtitleTextStyle: TextStyle(color: pal.muted),
+      leadingAndTrailingTextStyle: TextStyle(color: pal.muted),
+    ),
+    dividerTheme: DividerThemeData(color: pal.border, thickness: 1, space: 1),
+    elevatedButtonTheme: ElevatedButtonThemeData(style: filledStyle),
+    filledButtonTheme: FilledButtonThemeData(style: filledStyle),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: pal.primary,
+        disabledForegroundColor: disabled,
+        textStyle: const TextStyle(fontWeight: FontWeight.w800),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: pal.primary,
+        disabledForegroundColor: disabled,
+        side: BorderSide(color: pal.border),
+        textStyle: const TextStyle(fontWeight: FontWeight.w800),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: pal.ink,
+        disabledForegroundColor: pal.muted.withValues(alpha: 0.6),
+      ),
+    ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: pal.primary,
+      foregroundColor: onPrimary,
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: stateColor(onPrimary, pal.muted),
+      trackColor:
+          stateColor(pal.primary, pal.soft, pal.soft.withValues(alpha: 0.6)),
+      trackOutlineColor: stateColor(pal.primary, pal.muted),
+      trackOutlineWidth: const WidgetStatePropertyAll<double>(1.5),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: stateColor(
+          pal.primary, Colors.transparent, pal.soft.withValues(alpha: 0.6)),
+      checkColor: WidgetStatePropertyAll<Color>(onPrimary),
+      side: BorderSide(color: pal.muted, width: 1.8),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: stateColor(pal.primary, pal.muted),
+    ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: pal.primary,
+      inactiveTrackColor: pal.border,
+      thumbColor: pal.primary,
+      overlayColor: pal.primary.withValues(alpha: 0.12),
+      valueIndicatorColor: pal.primary,
+      valueIndicatorTextStyle: TextStyle(
+          color: onPrimary, fontSize: 13, fontWeight: FontWeight.w800),
+      disabledActiveTrackColor: pal.muted.withValues(alpha: 0.6),
+      disabledInactiveTrackColor: pal.border.withValues(alpha: 0.5),
+      disabledThumbColor: pal.muted,
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: pal.surface,
+      selectedColor: pal.primary,
+      secondarySelectedColor: pal.primary,
+      disabledColor: pal.soft,
+      labelStyle: TextStyle(color: pal.ink),
+      secondaryLabelStyle: TextStyle(color: onPrimary),
+      checkmarkColor: onPrimary,
+      deleteIconColor: pal.muted,
+      iconTheme: IconThemeData(color: pal.primary),
+      side: BorderSide(color: pal.border),
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      pressElevation: 0,
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        backgroundColor: stateColor(
+            pal.primary, pal.surface, pal.soft.withValues(alpha: 0.6)),
+        foregroundColor: stateColor(onPrimary, pal.ink),
+        side: WidgetStatePropertyAll<BorderSide>(BorderSide(color: pal.border)),
+        textStyle: const WidgetStatePropertyAll<TextStyle>(
+            TextStyle(fontWeight: FontWeight.w800)),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: pal.surface,
+      labelStyle: TextStyle(color: pal.muted),
+      floatingLabelStyle: TextStyle(color: pal.primary),
+      hintStyle: TextStyle(color: pal.muted),
+      helperStyle: TextStyle(color: pal.muted),
+      errorStyle: TextStyle(color: bad),
+      prefixIconColor: pal.muted,
+      suffixIconColor: pal.muted,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: pal.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: pal.border),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: pal.border.withValues(alpha: 0.6)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: pal.amber, width: 2),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: bad),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: bad, width: 2),
+      ),
+    ),
+    dropdownMenuTheme: DropdownMenuThemeData(
+      textStyle: TextStyle(color: pal.ink),
+      menuStyle: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll<Color>(pal.surface),
+        surfaceTintColor:
+            const WidgetStatePropertyAll<Color>(Colors.transparent),
+      ),
+    ),
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll<Color>(pal.surface),
+        surfaceTintColor:
+            const WidgetStatePropertyAll<Color>(Colors.transparent),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: pal.surface,
+      surfaceTintColor: Colors.transparent,
+      textStyle: TextStyle(color: pal.ink),
+      labelTextStyle:
+          WidgetStatePropertyAll<TextStyle>(TextStyle(color: pal.muted)),
+      iconColor: pal.ink,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: pal.surface,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle:
+          TextStyle(color: pal.ink, fontSize: 19, fontWeight: FontWeight.w800),
+      contentTextStyle: TextStyle(color: pal.ink, fontSize: 15, height: 1.45),
+      iconColor: pal.amber,
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: pal.surface,
+      surfaceTintColor: Colors.transparent,
+      modalBackgroundColor: pal.surface,
+      dragHandleColor: pal.muted,
+    ),
+    drawerTheme: DrawerThemeData(
+      backgroundColor: pal.surface,
+      surfaceTintColor: Colors.transparent,
+    ),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: pal.ink,
+      contentTextStyle: TextStyle(color: pal.bg, fontWeight: FontWeight.w700),
+      actionTextColor: scheme.inversePrimary,
+      disabledActionTextColor: disabled,
+      closeIconColor: pal.bg,
+      behavior: SnackBarBehavior.floating,
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: pal.surface,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
+      indicatorColor: pal.primary,
+      elevation: 0,
+      iconTheme: WidgetStateProperty.resolveWith((Set<WidgetState> states) =>
+          IconThemeData(
+              color: states.contains(WidgetState.selected)
+                  ? onPrimary
+                  : pal.muted)),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+          (Set<WidgetState> states) => TextStyle(
+                color:
+                    states.contains(WidgetState.selected) ? pal.ink : pal.muted,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              )),
+    ),
+    bottomAppBarTheme: BottomAppBarThemeData(
+      color: pal.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: pal.primary,
+      unselectedLabelColor: pal.muted,
+      indicatorColor: pal.primary,
+      dividerColor: pal.border,
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: pal.primary,
+      linearTrackColor: pal.soft,
+      circularTrackColor: pal.soft,
+      refreshBackgroundColor: pal.surface,
+    ),
+    badgeTheme: BadgeThemeData(
+      backgroundColor: pal.amberFill,
+      textColor: pal.onAmber,
+      textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900),
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: pal.ink,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      textStyle: TextStyle(color: pal.bg, fontWeight: FontWeight.w700),
+    ),
+    expansionTileTheme: ExpansionTileThemeData(
+      textColor: pal.ink,
+      collapsedTextColor: pal.ink,
+      iconColor: pal.primary,
+      collapsedIconColor: pal.muted,
+      backgroundColor: pal.surface,
+      collapsedBackgroundColor: Colors.transparent,
+    ),
+    searchBarTheme: SearchBarThemeData(
+      backgroundColor: WidgetStatePropertyAll<Color>(pal.surface),
+      surfaceTintColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
+      textStyle: WidgetStatePropertyAll<TextStyle>(TextStyle(color: pal.ink)),
+      hintStyle: WidgetStatePropertyAll<TextStyle>(TextStyle(color: pal.muted)),
+      side: WidgetStatePropertyAll<BorderSide>(BorderSide(color: pal.border)),
+    ),
+    searchViewTheme: SearchViewThemeData(
+      backgroundColor: pal.bg,
+      surfaceTintColor: Colors.transparent,
+      dividerColor: pal.border,
+      headerHintStyle: TextStyle(color: pal.muted),
+      headerTextStyle: TextStyle(color: pal.ink),
+    ),
+    bannerTheme: MaterialBannerThemeData(
+      backgroundColor: pal.amberSoft,
+      contentTextStyle: TextStyle(color: pal.ink),
+      surfaceTintColor: Colors.transparent,
+    ),
+    dataTableTheme: DataTableThemeData(
+      headingTextStyle: TextStyle(color: pal.ink, fontWeight: FontWeight.w900),
+      dataTextStyle: TextStyle(color: pal.ink),
+      dividerThickness: 1,
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thumbColor:
+          WidgetStatePropertyAll<Color>(pal.muted.withValues(alpha: 0.6)),
+      trackColor:
+          WidgetStatePropertyAll<Color>(pal.border.withValues(alpha: 0.4)),
+    ),
+    datePickerTheme: DatePickerThemeData(
+      backgroundColor: pal.surface,
+      surfaceTintColor: Colors.transparent,
+      headerBackgroundColor: pal.primary,
+      headerForegroundColor: onPrimary,
+      dayForegroundColor: stateColor(onPrimary, pal.ink),
+      dayBackgroundColor:
+          stateColor(pal.primary, Colors.transparent, Colors.transparent),
+      todayForegroundColor: stateColor(onPrimary, pal.primary),
+      todayBorder: BorderSide(color: pal.primary),
+      yearForegroundColor: stateColor(onPrimary, pal.ink),
+      yearBackgroundColor:
+          stateColor(pal.primary, Colors.transparent, Colors.transparent),
+      rangePickerBackgroundColor: pal.surface,
+      rangeSelectionBackgroundColor: pal.soft,
+    ),
+    timePickerTheme: TimePickerThemeData(
+      backgroundColor: pal.surface,
+      dialBackgroundColor: pal.soft,
+      dialHandColor: pal.primary,
+      dialTextColor: pal.ink,
+      hourMinuteColor: pal.soft,
+      hourMinuteTextColor: pal.ink,
+      dayPeriodColor: pal.soft,
+      dayPeriodTextColor: pal.ink,
+      entryModeIconColor: pal.muted,
+      helpTextStyle: TextStyle(color: pal.muted),
+    ),
+  );
+}
+
 class ExameliaApp extends StatefulWidget {
   const ExameliaApp({super.key});
 
@@ -224,77 +628,7 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
           navigatorObservers: <NavigatorObserver>[ExameliaNavObserver()],
           title: 'Examelia',
           debugShowCheckedModeBanner: false,
-          theme: ThemeData(
-            useMaterial3: true,
-            // English: Times-ধাঁচের Liberation Serif; বাংলা glyph
-            // এতে নেই বলে Hind Siliguri fallback-এ সুন্দর বাংলায় আসে।
-            fontFamily: 'LiberationSerif',
-            fontFamilyFallback: const <String>[
-              'SolaimanLipi',
-              'HindSiliguri',
-              'serif'
-            ],
-            brightness: pal.brightness,
-            scaffoldBackgroundColor: pal.bg,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: pal.primary,
-              brightness: pal.brightness,
-              primary: pal.primary,
-              secondary: pal.amber,
-              surface: pal.surface,
-            ),
-            appBarTheme: AppBarTheme(
-              backgroundColor: pal.appBar,
-              foregroundColor: pal.ink,
-              elevation: 0,
-              titleTextStyle: TextStyle(
-                color: pal.ink,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            cardTheme: CardThemeData(
-              color: pal.surface,
-              elevation: 0,
-              margin: const EdgeInsets.only(bottom: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: pal.border),
-              ),
-            ),
-            elevatedButtonTheme: ElevatedButtonThemeData(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: pal.primary,
-                foregroundColor: pal.brightness == Brightness.dark
-                    ? const Color(0xFF06231E)
-                    : Colors.white,
-                minimumSize: const Size.fromHeight(50),
-                textStyle: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-            ),
-            inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: pal.surface,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: pal.border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: pal.border),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: pal.amber, width: 2),
-              ),
-            ),
-          ),
+          theme: _exameliaTheme(pal),
           builder: (BuildContext context, Widget? child) {
             final MediaQueryData mq = MediaQuery.of(context);
             return MediaQuery(
@@ -616,8 +950,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   bool _userPickedTab = false;
 
   /// Background-এ process মরে গেলেও (recent apps থেকে ফিরলে)
-  /// যেখানে ছিল সেখানেই ফেরা: tab + history ফোনে save থাকে,
-  /// ২ ঘণ্টার মধ্যে ফিরলে restore হয়। পুরোপুরি exit (double
+  /// যেখানে ছিল সেখানেই ফেরা: tab ফোনে save থাকে,
+  /// ২ ঘণ্টার মধ্যে ফিরলে restore হয়। পুরোপুরি exit (Home-এ
   /// Back) বা logout-এ save মুছে যায় — তখন Home থেকে শুরু।
   static const String _navKey = 'examelia_shell_nav_v1';
 
@@ -628,7 +962,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         _navKey,
         jsonEncode(<String, dynamic>{
           'tab': _tab,
-          'history': _tabHistory,
           'visited': _visitedTabs.toList(),
           'at': DateTime.now().millisecondsSinceEpoch,
         }),
@@ -667,24 +1000,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               .where((int i) => i != 1)
               .toList()
           : <int>[];
-      // eo: history-তে পরপর একই tab/বর্তমান tab থাকলে
-      // back চেপে একই জায়গায় আটকে থাকত — পরিষ্কার করে নাও।
-      final List<int> cleanHistory = <int>[];
-      for (final int h in navList(m['history'])) {
-        if (h != tab && (cleanHistory.isEmpty || cleanHistory.last != h)) {
-          cleanHistory.add(h);
-        }
-      }
+      // es: পুরনো save-এ 'history' থাকলেও আর পড়া হয় না —
+      // back-এ tab history replay বন্ধ (akter, ২০২৬-১২-৩০)।
       setState(() {
         _tab = tab;
         _visitedTabs
           ..add(tab)
           ..addAll(navList(m['visited']));
-        _tabHistory
-          ..clear()
-          ..addAll(cleanHistory.length > 30
-              ? cleanHistory.sublist(cleanHistory.length - 30)
-              : cleanHistory);
       });
       // eo: restore করা tab-এর frame Home নামে মাপা হতো।
       SpeedMeter.instance.mark(const <String>[
@@ -714,16 +1036,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     }
   }
 
-  // ব্যাক বাটন: আগের tab/function-এ ধাপে ধাপে ফেরা।
-  // ভেতরের screen (Navigator.push) আগের মতোই এক ধাপ করে pop হয়;
-  // tab বদলালে আগের tab এই history-তে থাকে, ব্যাকে সেখানে ফেরে।
-  // একদম হোমে পৌঁছালে পরপর দুইবার ব্যাক চাপলে তবেই app বন্ধ হয়।
-  final List<int> _tabHistory = <int>[];
+  // ব্যাক বাটন (es, akter ২০২৬-১২-৩০): tab history replay নয়।
+  // ভেতরের screen (Navigator.push) এক ধাপ করে pop হয়; কোনো
+  // tab-এর মূলে back দিলে সরাসরি Home tab; Home-এর মূলে back
+  // দিলে app থেকে বেরিয়ে যাওয়া (একবারেই, double-back নয়)।
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _syncingTab = false;
   bool _drawerOpen = false;
   bool _exiting = false;
-  DateTime? _lastHomeBackAt;
 
   @override
   void initState() {
@@ -753,16 +1073,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _selectTab(exameliaTab.value);
   }
 
-  void _selectTab(int i, {bool record = true}) {
+  void _selectTab(int i) {
     _userPickedTab = true;
     i = i.clamp(0, 5);
     if (i == 1) i = 0; // eh: Bookshelf tab সরানো
     if (i == _tab) return;
-    if (record && (_tabHistory.isEmpty || _tabHistory.last != _tab)) {
-      _tabHistory.add(_tab);
-      if (_tabHistory.length > 30) _tabHistory.removeAt(0);
-    }
-    _lastHomeBackAt = null;
     SpeedMeter.instance.mark(const <String>[
       'Home',
       'Bookshelf',
@@ -789,47 +1104,31 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       scaffold.closeDrawer();
       return;
     }
-    if (_tabHistory.isNotEmpty) {
-      final int prev = _tabHistory.removeLast();
-      _selectTab(prev, record: false);
-      return;
-    }
+    // Home ছাড়া অন্য tab-এর মূলে back = সরাসরি Home
+    // (আগের tab-গুলো একে একে replay নয়)।
     if (_tab != 0) {
-      _selectTab(0, record: false);
+      _selectTab(0);
       return;
     }
-    final DateTime now = DateTime.now();
-    if (_lastHomeBackAt != null &&
-        now.difference(_lastHomeBackAt!) < const Duration(seconds: 2)) {
-      if (_exiting) return;
-      _exiting = true;
-      // পুরোপুরি exit: পরেরবার Home থেকেই শুরু হবে।
-      // ef: clear শেষ হওয়ার পরেই pop — আগে unawaited clear-এর
-      // আগেই pop হয়ে পুরনো stack restore হতো।
-      unawaited(() async {
-        try {
-          final SharedPreferences prefs = await SharedPreferences.getInstance();
-          await prefs.remove(_navKey);
-          await prefs.remove('examelia_nav_stack_v1');
-          // eb: আসল stack file-এ থাকে — শুধু prefs key
-          // মুছলে পরের খোলায় formula screen restore হতো।
-          await clearExameliaNavStack();
-        } catch (_) {}
-        await SystemNavigator.pop();
-      }());
-      return;
-    }
-    _lastHomeBackAt = now;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            tr('আবার ব্যাক চাপলে app বন্ধ হবে', 'Press back again to exit'),
-          ),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    // Home-এর মূলে back = app থেকে বেরিয়ে যাওয়া।
+    // Web-এ এই পথ আসে না: canPop true থাকায় browser-এর
+    // back নিজেই পেজ ছেড়ে যায় (নিচে PopScope দেখো)।
+    if (_exiting) return;
+    _exiting = true;
+    // পুরোপুরি exit: পরেরবার Home থেকেই শুরু হবে।
+    // ef: clear শেষ হওয়ার পরেই pop — আগে unawaited clear-এর
+    // আগেই pop হয়ে পুরনো stack restore হতো।
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_navKey);
+        await prefs.remove('examelia_nav_stack_v1');
+        // eb: আসল stack file-এ থাকে — শুধু prefs key
+        // মুছলে পরের খোলায় formula screen restore হতো।
+        await clearExameliaNavStack();
+      } catch (_) {}
+      await SystemNavigator.pop();
+    }());
   }
 
   @override
@@ -852,7 +1151,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       Icons.settings,
     ];
     return PopScope<void>(
-      canPop: false,
+      // es: web-এ Home-এর মূলে browser back আটকানো নয় —
+      // পেজ ছেড়ে বাইরে যাবে। অন্য tab-এ/drawer খোলা থাকলে
+      // আটকে _handleBack (Home/drawer বন্ধ)। Mobile-এ সবসময়
+      // আটকে _handleBack, Home-এ সেখান থেকে SystemNavigator.pop।
+      // Pushed screen এই PopScope-এর আওতায় নয়: ওপরের route
+      // নিজেই এক ধাপ pop হয় (Live Exam lock-এর মতো নিজস্ব
+      // PopScope থাকলে সেটাই আগে কাজ করে)।
+      canPop: kIsWeb && _tab == 0 && !_drawerOpen,
       onPopInvokedWithResult: (bool didPop, void result) {
         if (!didPop) _handleBack();
       },
@@ -878,8 +1184,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 ),
               ),
         appBar: AppBar(
-          // Home ছাড়া অন্য tab/function-এ থাকলে বাঁয়ে back button:
-          // এক ধাপ করে আগের tab/function, শেষে Home। Home-এ শুধু মেনু।
+          // Home ছাড়া অন্য tab-এ থাকলে বাঁয়ে back button:
+          // চাপলে সরাসরি Home (system back-এর একই নিয়ম)।
+          // Home-এ শুধু মেনু।
           leading: _tab != 0
               ? IconButton(
                   tooltip: tr('পেছনে', 'Back'),

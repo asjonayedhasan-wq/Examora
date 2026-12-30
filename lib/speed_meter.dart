@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'pack_file_stub.dart' if (dart.library.io) 'pack_file_io.dart';
@@ -86,6 +87,9 @@ class SpeedMeter {
       String biggestKey = '';
       int biggest = 0;
       int failedKeys = 0;
+      // ey: সবচেয়ে বড় ৩ key — কোন copy prefs ভারী করছে
+      // report-এই দেখা যাবে (মান নয়, শুধু নাম+আকার)।
+      final List<(String, int)> sizes = <(String, int)>[];
       final Set<String> keys = prefs.getKeys();
       for (final String k in keys) {
         int n = 8;
@@ -107,15 +111,31 @@ class SpeedMeter {
           biggest = n;
           biggestKey = k;
         }
+        if (n > 32 * 1024) sizes.add((k, n));
       }
+      sizes.sort(((String, int) a, (String, int) b) => b.$2.compareTo(a.$2));
       // eo: String.length অক্ষর-সংখ্যা, byte নয় (বাংলা
       // UTF-8-এ ৩ byte) — 'KB' বলে কম দেখাত, এখন K chars।
       b.writeln(
           'prefs: ${(bytes / 1024).toStringAsFixed(0)} K chars, ${keys.length} keys, biggest: $biggestKey ${(biggest / 1024).toStringAsFixed(0)} K chars'
           '${failedKeys > 0 ? ', unreadable keys: $failedKeys' : ''}');
+      for (final (String k, int n) in sizes.take(3)) {
+        b.writeln(
+            'prefs large key: $k ${(n / 1024).toStringAsFixed(0)} K chars');
+      }
     } catch (e) {
-      b.writeln('prefs: read failed (${e.runtimeType})');
+      // ey: শুধু type নয়, আসল code/message-ও (মান/secret
+      // নয়, 120 অক্ষরে কাটা) — size/binder, corrupt, নাকি
+      // timeout, report দেখেই বোঝা যাবে।
+      String detail = '';
+      if (e is PlatformException) {
+        final String msg = (e.message ?? '').replaceAll('\n', ' ');
+        detail =
+            ' code=${e.code}${msg.isEmpty ? '' : ' msg=${msg.length > 120 ? msg.substring(0, 120) : msg}'}';
+      }
+      b.writeln('prefs: read failed (${e.runtimeType}$detail)');
     }
+    b.writeln(Store.prefsHealthReport);
     b.writeln('cached questions in memory: ${Store.instance.questions.length}');
     b.writeln('saved sets: ${Store.instance.sets.length}');
     // en: না ঢুকলেও সব জায়গার ঝুঁকি detect — pack file

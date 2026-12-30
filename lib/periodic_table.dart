@@ -1728,18 +1728,26 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   Text(_catNames(cat).$1,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           fontSize: 12,
                                           height: 1.3,
                                           fontWeight: FontWeight.w900,
-                                          color: _candyInk)),
+                                          color: (_cat != null &&
+                                                  _cat != cat &&
+                                                  kDarkMode)
+                                              ? kInk
+                                              : _candyInk)),
                                   Text(_catNames(cat).$2,
                                       style: TextStyle(
                                           fontSize: 11.5,
                                           height: 1.35,
                                           fontWeight: FontWeight.w700,
-                                          color: _candyInk.withValues(
-                                              alpha: 0.8))),
+                                          color: (_cat != null &&
+                                                  _cat != cat &&
+                                                  kDarkMode)
+                                              ? kInk
+                                              : _candyInk.withValues(
+                                                  alpha: 0.8))),
                                 ],
                               ),
                             ),

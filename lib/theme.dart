@@ -11,7 +11,7 @@ final RegExp _eoRe2 = RegExp(r'[\s_-]+');
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-eo';
+const String kBuildMarker = 'build 2026.12.30-fa';
 
 class AppPalette {
   const AppPalette({
@@ -65,7 +65,7 @@ const AppPalette kWhitePalette = AppPalette(
   surface: Color(0xFFFFFFFF),
   ink: Color(0xFF1F1A14),
   muted: Color(0xFF4E6B63),
-  border: Color(0xFFE3E3E3),
+  border: Color(0xFFC9C9C9),
   soft: Color(0xFFF4F4F4),
   amberSoft: Color(0xFFFFF3D6),
   notice: Color(0xFF9A6206),
@@ -83,7 +83,7 @@ const AppPalette kDarkPalette = AppPalette(
   surface: Color(0xFF102228),
   ink: Color(0xFFEAF4F1),
   muted: Color(0xFFA7C0BB),
-  border: Color(0xFF23414A),
+  border: Color(0xFF2E5563),
   soft: Color(0xFF142B32),
   amberSoft: Color(0xFF3B3320),
   notice: Color(0xFFFFC65C),
@@ -101,7 +101,7 @@ const AppPalette kAmoledPalette = AppPalette(
   surface: Color(0xFF102228),
   ink: Color(0xFFEAF4F1),
   muted: Color(0xFFA7C0BB),
-  border: Color(0xFF1D343B),
+  border: Color(0xFF2A4A55),
   soft: Color(0xFF0D2027),
   amberSoft: Color(0xFF3B3320),
   notice: Color(0xFFFFC65C),
@@ -114,15 +114,17 @@ const AppPalette kAmoledPalette = AppPalette(
 /// static রঙ — কোনো নড়াচড়া নেই, slow করবে না।
 const AppPalette kOceanPalette = AppPalette(
   // eg contrast: primary2 surface-এ 2.06:1 ছিল, এখন 5.42:1।
+  // es contrast: amber surface-এ 4.38:1 ছিল, এখন 4.95:1;
+  // border bg-তে 1.91:1 ছিল, এখন 2.93:1 (card/input ধার)।
   primary: Color(0xFF56C8F8),
   primary2: Color(0xFF7DD3FC),
   appBar: Color(0xFF073B4C),
-  amber: Color(0xFFF5A400),
+  amber: Color(0xFFFFB03A),
   bg: Color(0xFF0B3C5D),
   surface: Color(0xFF114E6B),
   ink: Color(0xFFF0F9FF),
   muted: Color(0xFFBFE3F2),
-  border: Color(0xFF1D6A8A),
+  border: Color(0xFF3589AD),
   soft: Color(0xFF0E4A68),
   amberSoft: Color(0xFF3B3320),
   notice: Color(0xFFFFC65C),
@@ -204,6 +206,17 @@ Color get kBadBg => modeColor(const Color(0xFFFBE9E7), const Color(0xFF3A2428));
 /// kBad ভরা বাটনের ওপরের লেখা: light-এ সাদা, dark-এ
 /// kBad হালকা গোলাপি বলে গাঢ় ink (legal delete বাটন)।
 Color get kOnBad => modeColor(Colors.white, const Color(0xFF3A1410));
+
+/// es contrast: disabled লেখা/icon — muted-এর 0.75 alpha
+/// (Ocean surface-এ 4.53:1), enabled থেকে স্পষ্ট আলাদা
+/// কিন্তু পড়া যায়। আগে জায়গায় জায়গায় 0.45–0.55 alpha
+/// ছিল (2.62–3.18:1)।
+Color get kDisabledText => kMuted.withValues(alpha: 0.75);
+
+/// ভরা danger পৃষ্ঠ (delete বাটন) — ওপরে সাদা লেখা 4.98:1।
+/// লেখা/icon হিসেবে এটা নয়, kBad (Ocean surface-এ 5.25:1);
+/// এই লাল লেখা হিসেবে Ocean-এ মাত্র 1.81:1 ছিল।
+const Color kDangerFill = Color(0xFFD32F2F);
 
 /// বাংলা Version / English Version menu (akter, ২০২৬-১২-২২):
 /// বিষয় তালিকার ওপরে দুটো menu, default বাংলা Version।
