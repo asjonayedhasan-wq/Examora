@@ -1412,7 +1412,13 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
         _sampleTitle = '${decoded['title'] ?? ''}'.trim();
         _sampleText = '${decoded['sampleText'] ?? ''}'.trim();
         if (_sampleText.isNotEmpty) {
+          // ed: sample pack-ও session জুড়ে জমত; সর্বশেষ
+          // ৪টাই memory-তে, বাকি আবার download হবে।
+          _cache.remove(path);
           _cache[path] = (_sampleTitle, _sampleText);
+          while (_cache.length > 4) {
+            _cache.remove(_cache.keys.first);
+          }
         }
       }
       if (_sampleText.isEmpty) throw StateError('EMPTY');

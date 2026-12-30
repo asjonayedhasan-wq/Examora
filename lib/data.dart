@@ -8,8 +8,103 @@ const List<String> divisions = <String>[
   'সাধারণ',
   'বিজ্ঞান',
   'মানবিক',
-  'ব্যবসায় শিক্ষা'
+  'ব্যবসায় শিক্ষা',
+  // ee: কারিগরি সব জায়গায় (Auto/Practice/প্রশ্ন বানানো/Self/
+  // Live/Board/সূত্র/Search/Author/Download) — আগে এই এক
+  // তালিকায় না থাকায় সব picker থেকেই বাদ পড়ত, শুধু Home
+  // তাক আর Board tab-এ আলাদা toggle ছিল (akter, 2026-12-30)।
+  'কারিগরি'
 ];
+
+/// কারিগরি বিভাগের canonical নাম।
+const String kKarigariDivision = 'কারিগরি';
+
+/// Database/import-এ বিভাগ নানা রূপে আসে ('কারিগরি বোর্ড',
+/// 'Technical', 'Vocational', 'BM', 'Science'…) — exact match-এ
+/// ওই প্রশ্ন/বই সব filter থেকে হারিয়ে যেত। সব রূপ এক
+/// canonical নামে মিলবে (boardVariants-এর একই নিয়ম)।
+String canonicalDivision(String division) {
+  final String d = division.trim();
+  if (d.isEmpty) return '';
+  const Map<String, String> alias = <String, String>{
+    'সাধারণ': 'সাধারণ',
+    'general': 'সাধারণ',
+    'General': 'সাধারণ',
+    'বিজ্ঞান': 'বিজ্ঞান',
+    'science': 'বিজ্ঞান',
+    'Science': 'বিজ্ঞান',
+    'মানবিক': 'মানবিক',
+    'humanities': 'মানবিক',
+    'Humanities': 'মানবিক',
+    'arts': 'মানবিক',
+    'Arts': 'মানবিক',
+    'ব্যবসায় শিক্ষা': 'ব্যবসায় শিক্ষা',
+    'ব্যবসায়': 'ব্যবসায় শিক্ষা',
+    'commerce': 'ব্যবসায় শিক্ষা',
+    'Commerce': 'ব্যবসায় শিক্ষা',
+    'business studies': 'ব্যবসায় শিক্ষা',
+    'Business Studies': 'ব্যবসায় শিক্ষা',
+    'কারিগরি': 'কারিগরি',
+    'কারিগরি বোর্ড': 'কারিগরি',
+    'কারিগরি শিক্ষা': 'কারিগরি',
+    'ভোকেশনাল': 'কারিগরি',
+    'technical': 'কারিগরি',
+    'Technical': 'কারিগরি',
+    'technical board': 'কারিগরি',
+    'Technical Board': 'কারিগরি',
+    'vocational': 'কারিগরি',
+    'Vocational': 'কারিগরি',
+    'TB': 'কারিগরি',
+    'BM': 'কারিগরি',
+    'বিএম': 'কারিগরি',
+    'english version': 'English Version',
+    'English Version': 'English Version',
+  };
+  return alias[d] ?? d;
+}
+
+bool isKarigariDivision(String division) =>
+    canonicalDivision(division) == kKarigariDivision;
+
+/// ক্লাস অনুযায়ী বিভাগ তালিকা: ক্লাস ১-৮-এ বিভাগ নেই,
+/// SSC/HSC/Admission-এ কারিগরিসহ সব বিভাগ সব জায়গায়।
+List<String> divisionsFor(int classNo) =>
+    // ক্লাস ১-৮: বিভাগ নেই বলে একটাই ফাঁকা বিভাগ — download/
+    // pack/author loop-এ ক্লাসটাই বাদ পড়বে না।
+    normalizeClassNo(classNo) <= 8 ? const <String>[''] : divisions;
+
+/// SSC কারিগরির নিজস্ব বিষয় (সাধারণ বিষয়ের -২ রূপ + ট্রেড)।
+const List<String> karigariSubjects = <String>[
+  'বাংলা-২',
+  'ইংরেজি-২',
+  'গণিত-২',
+  'বাংলাদেশ ও বিশ্বপরিচয়-২',
+  'পদার্থবিজ্ঞান-২',
+  'রসায়ন-২',
+  'কম্পিউটার অ্যাপ্লিকেশন-২',
+  'আত্মকর্মসংস্থান ও ব্যবসায় উদ্যোগ',
+  'ইসলাম শিক্ষা-২',
+  'জেনারেল ইলেকট্রনিক্স',
+  'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস',
+];
+
+bool isKarigariSubject(String subject) =>
+    karigariSubjects.contains(canonicalSubject(subject).trim());
+
+/// ক্লাসের সব বিভাগের সব বিষয় একসঙ্গে (সূত্র/download/author/
+/// shelf হিসাবের জন্য) — কোনো বিভাগের বই বাদ নয়।
+List<String> allSubjectsFor(int classNo) {
+  final int c = normalizeClassNo(classNo);
+  final Set<String> out = <String>{};
+  if (c <= 8) {
+    out.addAll(subjectsFor(c, ''));
+  } else {
+    for (final String d in divisions) {
+      out.addAll(subjectsFor(c, d));
+    }
+  }
+  return out.toList();
+}
 
 /// যেসব বিষয় একাধিক বিভাগে পড়ানো হয় কিন্তু প্রশ্ন database-এ
 /// একবারই (এক বিভাগের নামে) তোলা থাকে। key: 'classNo|subject',
@@ -133,8 +228,23 @@ bool isCommonDivisionSubject(String subject, {int classNo = 9}) {
 
 bool subjectVisibleInDivision(
     int classNo, String subject, String storedDivision, String wantDivision) {
-  final String stored = storedDivision.isEmpty ? 'সাধারণ' : storedDivision;
-  if (stored == wantDivision) return true;
+  // ee: দুই পাশেই canonical — 'কারিগরি বোর্ড'/'Technical' নামে
+  // তোলা প্রশ্নও কারিগরিতে দেখাবে, অন্য বিভাগের variant-ও।
+  final String want = canonicalDivision(wantDivision);
+  // বিভাগ বাছা না থাকলে (সব বিভাগ) সবকিছুই access পাবে।
+  if (want.isEmpty) return true;
+  String stored = canonicalDivision(storedDivision);
+  if (stored.isEmpty) stored = 'সাধারণ';
+  if (stored == want) return true;
+  // কারিগরির নিজস্ব বিষয় (-২/ট্রেড) অন্য বিভাগে ঢুকবে না,
+  // আর কারিগরিতে ওই বিষয় যেকোনো stored বিভাগেই দেখাবে
+  // (database-এ সাধারণ নামে তোলা থাকলেও হারাবে না)।
+  if (isKarigariSubject(subject)) return want == kKarigariDivision;
+  if (want == kKarigariDivision &&
+      subjectsFor(classNo, kKarigariDivision)
+          .contains(canonicalSubject(subject).trim())) {
+    return true;
+  }
   // Common/ঐচ্ছিক বিষয় সব বিভাগে (database-এ যেকোনো
   // বিভাগের নামে তোলা থাকলেও)।
   if (isCommonDivisionSubject(subject, classNo: classNo)) return true;
@@ -142,7 +252,7 @@ bool subjectVisibleInDivision(
       sharedSubjectDivisions['${normalizeClassNo(classNo)}|$subject'];
   if (shared != null &&
       shared.contains(stored) &&
-      shared.contains(wantDivision)) {
+      shared.contains(want)) {
     return true;
   }
   // Database-এ 'সাধারণ' নামে তোলা বিভাগীয় বিষয় (যেমন
@@ -151,7 +261,7 @@ bool subjectVisibleInDivision(
   // দেখাত (akter, ২০২৬-১২-২৪)। নিজের বিভাগ = ওই
   // বিভাগের বিষয়-তালিকায় নাম আছে।
   if (stored == 'সাধারণ' &&
-      subjectsFor(classNo, wantDivision)
+      subjectsFor(classNo, want)
           .contains(canonicalSubject(subject).trim())) {
     return true;
   }
@@ -441,7 +551,9 @@ bool subChapterScope(int classNo, String subject) {
   final String base =
       banglaSubjectForEnglishVersion(subject) ?? canonicalSubject(subject);
   if (c >= 6 && c <= 8) return base == 'গণিত';
-  if (c == 9) return base == 'গণিত' || base == 'উচ্চতর গণিত';
+  if (c == 9) {
+    return base == 'গণিত' || base == 'উচ্চতর গণিত' || base == 'গণিত-২';
+  }
   if (c == 11) {
     return base == 'উচ্চতর গণিত ১ম পত্র' || base == 'উচ্চতর গণিত ২য় পত্র';
   }
@@ -672,6 +784,9 @@ bool isEnglishVersionSubject(String subject) =>
 bool subjectInVersion(String subject, {required bool englishVersion}) {
   final String t = subject.trim();
   if (t.isEmpty) return false;
+  // ee: কারিগরি বই বাংলা মাধ্যমেরই — English Version menu
+  // on থাকলেও কারিগরি বই হারাবে না (সব জায়গায় access)।
+  if (isKarigariSubject(t)) return true;
   if (isEnglishVersionSubject(t)) return englishVersion;
   final bool common = t == 'বাংলা' ||
       t.startsWith('বাংলা ') ||
@@ -725,7 +840,7 @@ bool questionIsEnglishVersion(
     String subject, String sourceLabel, String division) {
   return isEnglishVersionSubject(subject) ||
       sourceLabel.contains('English Version') ||
-      division.trim() == 'English Version';
+      canonicalDivision(division) == 'English Version';
 }
 
 /// পুরনো duplicate built-in id (…-c10-… / …-c12-…) মূল SSC/HSC id-তে বদলায়,
@@ -4225,6 +4340,7 @@ String classShortName(int classNo) {
 /// ক্লাস ও বিভাগ অনুযায়ী বিষয়ের তালিকা।
 List<String> subjectsFor(int classNo, String division) {
   classNo = normalizeClassNo(classNo);
+  division = canonicalDivision(division);
   if (classNo <= 2) {
     // ক্লাস ১-২ (NCTB): শুধু বাংলা, English, গণিত।
     // সাধারণ জ্ঞান/ধর্ম শিক্ষা/পরিবেশ পরিচিতি এই ক্লাসে নেই —
@@ -4324,19 +4440,11 @@ List<String> subjectsFor(int classNo, String division) {
     if (division == 'কারিগরি') {
       // SSC কারিগরি (Vocational, akter 2026-12-30): সাধারণ
       // বিষয় + ট্রেড; database-এ division='কারিগরি'।
-      return const <String>[
-        'বাংলা-২',
-        'ইংরেজি-২',
-        'গণিত-২',
-        'বাংলাদেশ ও বিশ্বপরিচয়-২',
-        'পদার্থবিজ্ঞান-২',
-        'রসায়ন-২',
-        'কম্পিউটার অ্যাপ্লিকেশন-২',
-        'আত্মকর্মসংস্থান ও ব্যবসায় উদ্যোগ',
-        'ইসলাম শিক্ষা-২',
-        'জেনারেল ইলেকট্রনিক্স',
-        'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস',
-      ];
+      return karigariSubjects;
+    }
+    if (division != 'ব্যবসায় শিক্ষা') {
+      // ee: অজানা/ফাঁকা বিভাগে ব্যবসায়ের বই নয় — সাধারণ।
+      return subjectsFor(classNo, 'সাধারণ');
     }
     // ব্যবসায় শিক্ষা
     return const <String>[
@@ -4390,6 +4498,20 @@ List<String> subjectsFor(int classNo, String division) {
         'গণিত',
         'সাধারণ জ্ঞান',
         'তথ্য ও যোগাযোগ প্রযুক্তি',
+      ];
+    }
+    if (division == 'কারিগরি') {
+      // ee: Admission-এও কারিগরি access — সাধারণ ভর্তি বিষয়
+      // + কারিগরি বিষয়; বাকি ট্রেড database থেকে dynamic।
+      return const <String>[
+        'বাংলা',
+        'English',
+        'গণিত',
+        'সাধারণ জ্ঞান',
+        'তথ্য ও যোগাযোগ প্রযুক্তি',
+        'কম্পিউটার অ্যাপ্লিকেশন-২',
+        'জেনারেল ইলেকট্রনিক্স',
+        'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস',
       ];
     }
     return const <String>[
@@ -4459,6 +4581,31 @@ List<String> subjectsFor(int classNo, String division) {
       'গার্হস্থ্য বিজ্ঞান ২য় পত্র',
       'পরিসংখ্যান ১ম পত্র',
       'পরিসংখ্যান ২য় পত্র',
+    ];
+  }
+  if (division == 'কারিগরি') {
+    // ee: HSC কারিগরি (BM) access — সাধারণ আবশ্যিক বিষয়;
+    // ট্রেড/ব্যবসায় বিষয় database থেকে dynamic আসবে,
+    // বানানো তালিকা নয়।
+    return const <String>[
+      'বাংলা ১ম পত্র',
+      'বাংলা ২য় পত্র',
+      'English 1st Paper',
+      'English 2nd Paper',
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'হিসাববিজ্ঞান ১ম পত্র',
+      'হিসাববিজ্ঞান ২য় পত্র',
+    ];
+  }
+  if (division != 'ব্যবসায় শিক্ষা') {
+    // ee: অজানা/ফাঁকা বিভাগে আগে ব্যবসায়ের তালিকা আসত —
+    // ভুল বই দেখাত। এখন সাধারণ আবশ্যিক বিষয়ই আসবে।
+    return const <String>[
+      'বাংলা ১ম পত্র',
+      'বাংলা ২য় পত্র',
+      'English 1st Paper',
+      'English 2nd Paper',
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
     ];
   }
   // ব্যবসায় শিক্ষা

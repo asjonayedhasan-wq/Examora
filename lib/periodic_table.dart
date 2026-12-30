@@ -640,6 +640,7 @@ class PeriodicTableScreen extends StatefulWidget {
 class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   String _q = '';
   Timer? _searchTimer;
+  AnimationController? _centreAnim;
   String? _cat;
   // null = পুরো সারণী screen-এ fit (সব মৌল একসঙ্গে দেখা
   // যায়); zoom বাটনে manual আকার (akter, ২০২৬-১২-২৪)।
@@ -823,6 +824,10 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   @override
   void dispose() {
     _searchTimer?.cancel();
+    // ed: চলমান centre-animation থামাও — নাহলে dispose-এর
+    // পরেও listener disposed _viewCtl-এ লিখত (crash)।
+    _centreAnim?.dispose();
+    _centreAnim = null;
     _legendScroll.dispose();
     _viewCtl.dispose();
     _webVScroll.dispose();
@@ -901,14 +906,25 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       ..translateByDouble(
           view.width / 2 - cx * scale, view.height / 2 - cy * scale, 0, 1)
       ..scaleByDouble(scale, scale, scale, 1);
+    // ed: আগের animation চললে থামাও — দ্রুত পরপর tap-এ
+    // দুটো animation একই _viewCtl নিয়ে টানাটানি করত।
+    _centreAnim?.dispose();
     final AnimationController anim = AnimationController(
         vsync: Navigator.of(context).overlay!,
         duration: const Duration(milliseconds: 350));
+    _centreAnim = anim;
     final Animation<Matrix4> tween =
         Matrix4Tween(begin: _viewCtl.value, end: target)
             .animate(CurvedAnimation(parent: anim, curve: Curves.easeOut));
-    tween.addListener(() => _viewCtl.value = tween.value);
-    anim.forward().whenComplete(anim.dispose);
+    tween.addListener(() {
+      if (mounted && identical(_centreAnim, anim)) {
+        _viewCtl.value = tween.value;
+      }
+    });
+    anim.forward().whenComplete(() {
+      if (identical(_centreAnim, anim)) _centreAnim = null;
+      anim.dispose();
+    });
   }
 
   bool _match(_El e, String q) {

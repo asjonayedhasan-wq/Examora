@@ -1815,7 +1815,7 @@ int _karigariMemoKey = -1;
   int qs = 0;
   Store.instance.groupCounts.forEach(((String, bool, int, String) key, int n) {
     final (String sub, bool _, int c, String div) = key;
-    if (normalizeClassNo(c) == 9 && div == 'কারিগরি') {
+    if (normalizeClassNo(c) == 9 && isKarigariDivision(div)) {
       subs.add(sub);
       qs += n;
     }
@@ -2847,15 +2847,15 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
     Store.instance.groupCounts
         .forEach(((String, bool, int, String) key, int n) {
       final (String sub, bool e, int c, String div) = key;
-      if (normalizeClassNo(c) == 9 && div == 'কারিগরি') {
+      if (normalizeClassNo(c) == 9 && isKarigariDivision(div)) {
         karigariNames.add(sub);
       }
       if (normalizeClassNo(c) != classNo) return;
       if (karigari) {
-        if (div == 'কারিগরি') groups['কারিগরি']!.add(sub);
+        if (isKarigariDivision(div)) groups['কারিগরি']!.add(sub);
         return;
       }
-      if (div == 'কারিগরি' || e != ev) return;
+      if (isKarigariDivision(div) || e != ev) return;
       groups[divisions.contains(div) ? div : 'সাধারণ']!.add(sub);
     });
     if (!karigari) {
@@ -4196,6 +4196,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
 }
 
 IconData divisionIcon(String division) {
+  if (isKarigariDivision(division)) return Icons.precision_manufacturing;
   if (division == 'বিজ্ঞান') return Icons.science;
   if (division == 'মানবিক') return Icons.palette;
   if (division == 'ব্যবসায় শিক্ষা') return Icons.storefront;
@@ -4479,7 +4480,8 @@ class _FilterCascadeState extends State<FilterCascade> {
                   filled: true,
                   fillColor: white ? Colors.white : kSurface,
                 ),
-                items: divisions
+                // ee: কারিগরিসহ সব বিভাগ (divisionsFor)।
+                items: divisionsFor(classNo ?? 9)
                     .map((String d) => DropdownMenuItem<String>(
                           value: d,
                           child: Text(divisionLabel(d)),
@@ -5854,7 +5856,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
     // subjectsFor(c,'') শুধু ব্যবসায় তালিকা দিত, তাই
     // সব বিভাগের union নেওয়া হয়।
     final List<String> subjects = subjectsForVersion(
-        division == 'কারিগরি'
+        isKarigariDivision(division)
             ? subjectsFor(classNo, division)
             : division.isNotEmpty
                 ? Store.instance.subjectsWithRemote(classNo, division)
@@ -5925,6 +5927,9 @@ class _SubjectScreenState extends State<SubjectScreen> {
           'বিজ্ঞান',
           'ব্যবসায় শিক্ষা',
           'মানবিক',
+          // ee: সব-বিভাগ তাকে কারিগরি নিজের heading-এ —
+          // মিশেও নয়, বাদও নয়।
+          'কারিগরি',
         ];
         final Set<String> placed = <String>{};
         for (final String d in order) {
@@ -5974,7 +5979,8 @@ class _SubjectScreenState extends State<SubjectScreen> {
       if (widget.shelfMode == ShelfMode.formula) {
         await Navigator.of(context).push(MaterialPageRoute<void>(
           settings: const RouteSettings(name: 'formula-home'),
-          builder: (_) => FormulaHomeScreen(presetClassNo: classNo),
+          builder: (_) => FormulaHomeScreen(
+              presetClassNo: classNo, presetSubject: sub),
         ));
         return;
       }
@@ -7236,8 +7242,9 @@ class _GrammarRulesCardState extends State<GrammarRulesCard> {
     final String key = grammarRulesCacheKey(widget.classNo, widget.subject);
     bool cachedHit = false;
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      cachedHit = _apply(prefs.getString(key));
+      // ed: pack file cache (আগে পুরো JSON SharedPreferences-এ
+      // ছিল); পুরনো prefs cache প্রথম পড়াতেই migration হয়।
+      cachedHit = _apply(await readPackCache(key));
     } catch (_) {}
     // Cache-এ এই topic-এর নিয়ম থাকলে প্রতি English অধ্যায়ে
     // ঢুকলেই পুরো grammar pack download + SharedPreferences
@@ -7250,8 +7257,7 @@ class _GrammarRulesCardState extends State<GrammarRulesCard> {
               .timeout(const Duration(seconds: 25));
       if (json != null && json.isNotEmpty) {
         _apply(json);
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setString(key, json);
+        await writePackCache(key, json);
       }
     } catch (_) {
       // Offline/pack নেই: cache-এর নিয়মই থাকবে, error দেখানো নয়।
@@ -7384,9 +7390,8 @@ class _GrammarNotePdfButtonState extends State<GrammarNotePdfButton> {
     try {
       String? json;
       try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        json = prefs
-            .getString(grammarRulesCacheKey(widget.classNo, widget.subject));
+        json = await readPackCache(
+            grammarRulesCacheKey(widget.classNo, widget.subject));
       } catch (_) {}
       if ((json == null || json.isEmpty) && mounted) {
         json = await showFilePackDownloading<String?>(
@@ -7398,9 +7403,7 @@ class _GrammarNotePdfButtonState extends State<GrammarNotePdfButton> {
         );
         if (json != null && json.isNotEmpty) {
           try {
-            final SharedPreferences prefs =
-                await SharedPreferences.getInstance();
-            await prefs.setString(
+            await writePackCache(
                 grammarRulesCacheKey(widget.classNo, widget.subject), json);
           } catch (_) {}
         }
@@ -7754,8 +7757,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
         try {
           final QuestionPageResult r = await _fetchPageFromServer(page + 1);
           if (!mounted || sig != _filterSig) return;
-          _pageCache[key] = r;
-          _sharedPageCacheAt[key] = DateTime.now().millisecondsSinceEpoch;
+          // ed: prefetch সরাসরি map-এ বসালে LRU cap পেরিয়ে
+          // cache অনির্দিষ্ট বাড়ত (প্রতি filter/page-এ ২৫
+          // প্রশ্ন করে)। একই cap-ওয়ালা পথেই রাখো।
+          _putPageCache(key, r, freshFromServer: true);
         } catch (_) {}
       }());
     });
@@ -7896,8 +7901,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// [freshFromServer] false = cache hit: timestamp বদলাবে
   /// না (ea) — আগে hit-এই timestamp refresh হয়ে ২ মিনিটের
   /// TTL কখনো শেষ হতো না, পুরনো পেজই চিরকাল চলত।
-  void _rememberServerPage(
-      String cacheKey, String sig, QuestionPageResult result,
+  void _putPageCache(String cacheKey, QuestionPageResult result,
       {bool freshFromServer = true}) {
     // LRU ক্রম: hit-এও শেষে সরাও, timestamp অপরিবর্তিত।
     _pageCache.remove(cacheKey);
@@ -7912,6 +7916,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
       _pageCache.remove(oldest);
       _sharedPageCacheAt.remove(oldest);
     }
+  }
+
+  void _rememberServerPage(
+      String cacheKey, String sig, QuestionPageResult result,
+      {bool freshFromServer = true}) {
+    _putPageCache(cacheKey, result, freshFromServer: freshFromServer);
     // পেজের প্রশ্ন cache-এ মেশে: select করে সেট বানানো,
     // offline-এ আবার দেখা — দুটোই চলবে।
     if (result.questions.isNotEmpty) {
@@ -8243,9 +8253,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
               await downloadGrammarRulesPack(_classNo, _subject)
                   .timeout(const Duration(seconds: 25));
           if (json != null && json.isNotEmpty) {
-            final SharedPreferences prefs =
-                await SharedPreferences.getInstance();
-            await prefs.setString(
+            await writePackCache(
                 grammarRulesCacheKey(_classNo, _subject), json);
           }
         } catch (_) {}
@@ -16764,11 +16772,22 @@ List<Question> sortEnglishBoardOrder(
 
 /// Auto প্রশ্ন — ধরন অনুযায়ী সংখ্যা দিলে এলোমেলো প্রশ্নে সেট বানায়।
 class AutoQuestionScreen extends StatefulWidget {
-  const AutoQuestionScreen({super.key, this.pickForExam = false});
+  const AutoQuestionScreen(
+      {super.key,
+      this.pickForExam = false,
+      this.presetClassNo,
+      this.presetDivision,
+      this.presetSubject});
 
   /// Live Exam থেকে এলে: বানানো প্রশ্ন সেট সেভ না করে
   /// "পরীক্ষায় যোগ করো" চাপলে প্রশ্নগুলো ফেরত যায়।
   final bool pickForExam;
+
+  /// ee: কারিগরি তাক থেকে এলে SSC+কারিগরি preset — Auto/Live-এ
+  /// আবার খুঁজতে হবে না, তবু সব ক্লাস/বিভাগ বদলানো যাবে।
+  final int? presetClassNo;
+  final String? presetDivision;
+  final String? presetSubject;
   @override
   State<AutoQuestionScreen> createState() => _AutoQuestionScreenState();
 }
@@ -16801,6 +16820,22 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   List<Question> _lastPool = <Question>[];
   String _poolSig = '';
   Map<String, int> _poolCounts = <String, int>{};
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.presetClassNo != null) _classNo = widget.presetClassNo!;
+    if (widget.presetDivision != null && widget.presetDivision!.isNotEmpty) {
+      _division = canonicalDivision(widget.presetDivision!);
+    } else if (shelfKarigari.value) {
+      _classNo = 9;
+      _division = kKarigariDivision;
+      _subject = karigariSubjects.first;
+    }
+    if (widget.presetSubject != null && widget.presetSubject!.isNotEmpty) {
+      _subject = widget.presetSubject!;
+    }
+  }
 
   bool _standard = false;
   final Map<String, int> _slotCounts = <String, int>{};
@@ -17386,11 +17421,6 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    // Auto-তে download জিজ্ঞেস করে হয় (generate-এর সময় popup)।
-  }
 
   void _clearGenerated() {
     _genToken++;
@@ -18336,9 +18366,15 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     super.initState();
     if (widget.presetClassNo != null) _classNo = widget.presetClassNo!;
     if (widget.presetDivision != null && widget.presetDivision!.isNotEmpty) {
-      _division = widget.presetDivision!;
+      _division = canonicalDivision(widget.presetDivision!);
     }
     if (widget.presetSubject != null) _subject = widget.presetSubject!;
+    // ee: কারিগরি তাক থেকে Self Test-এ এলেও কারিগরি preset।
+    if (widget.presetDivision == null && shelfKarigari.value) {
+      _classNo = 9;
+      _division = kKarigariDivision;
+      if (widget.presetSubject == null) _subject = karigariSubjects.first;
+    }
     _englishVersion = widget.presetEnglishVersion ?? shelfEnglishVersion.value;
     _loadResume();
   }
@@ -19810,6 +19846,20 @@ Future<String?> liveCqSignedUrl(String path) {
   }();
   _liveCqUrlCache[path] =
       (future, DateTime.now().add(const Duration(minutes: 50)));
+  // ed: মেয়াদ শেষ entry কখনো সরত না — অনেক ছাত্রের খাতা
+  // দেখলে cache অনির্দিষ্ট বাড়ত। বড় হলেই মেয়াদোত্তীর্ণ/
+  // পুরনো entry ছাঁটো (সর্বশেষ ~১২৮টা)।
+  if (_liveCqUrlCache.length > 128) {
+    final DateTime now = DateTime.now();
+    _liveCqUrlCache.removeWhere(
+        (String k, (Future<String?>, DateTime) v) =>
+            k != path && !now.isBefore(v.$2));
+    while (_liveCqUrlCache.length > 128) {
+      final String oldest = _liveCqUrlCache.keys.first;
+      if (oldest == path) break;
+      _liveCqUrlCache.remove(oldest);
+    }
+  }
   unawaited(future.then((String? url) {
     if (url == null && _liveCqUrlCache[path]?.$1 == future) {
       _liveCqUrlCache.remove(path);
@@ -23548,6 +23598,23 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
   static final Map<String, List<Map<dynamic, dynamic>>> _parsedCache =
       <String, List<Map<dynamic, dynamic>>>{};
 
+  // ed: pack-এর raw JSON + parsed copy দুটোই MB-মাপের;
+  // অনেক class/subject খুললে সবই session জুড়ে জমে পুরনো
+  // ফোনে memory চাপ/OOM হতো। সর্বশেষ ৩টা pack-ই memory-তে,
+  // বাকি file/server থেকে আবার আসবে।
+  static void _trimPassageCaches(String keep) {
+    for (final Map<dynamic, dynamic> cache in <Map<dynamic, dynamic>>[
+      _passageMemoryCache,
+      _parsedCache,
+    ]) {
+      final Object? current = cache.remove(keep);
+      if (current != null) cache[keep] = current;
+      while (cache.length > 3) {
+        cache.remove(cache.keys.first);
+      }
+    }
+  }
+
   Future<List<Map<dynamic, dynamic>>> _parseOnce(String json) async {
     try {
       return await compute(parsePassagesJson, json);
@@ -23757,6 +23824,7 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
         passages = await _parseOnce(json);
         if (passages.isEmpty) throw StateError('DL-PARSE');
         _passageMemoryCache[_destName] = json;
+        _trimPassageCaches(_destName);
         unawaited(() async {
           try {
             if (packFilesSupported) {
@@ -23767,6 +23835,7 @@ class _EnglishPassageEntryState extends State<EnglishPassageEntry> {
         if (mounted) setState(() => _cached = true);
       }
       _parsedCache[_destName] = passages;
+      _trimPassageCaches(_destName);
       if (!mounted) return;
       await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => PassagePackScreen(
@@ -26586,6 +26655,13 @@ const Map<int, List<String>> kFormulaSubjects = <int, List<String>>{
     'তথ্য ও যোগাযোগ প্রযুক্তি',
     'হিসাববিজ্ঞান',
     'ফিন্যান্স ও ব্যাংকিং',
+    // ee: কারিগরি বইয়ের সূত্র option disabled থাকত।
+    'গণিত-২',
+    'পদার্থবিজ্ঞান-২',
+    'রসায়ন-২',
+    'কম্পিউটার অ্যাপ্লিকেশন-২',
+    'জেনারেল ইলেকট্রনিক্স',
+    'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস',
   ],
   11: <String>[
     'উচ্চতর গণিত ১ম পত্র',
@@ -26881,11 +26957,24 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   // (akter, ২০২৬-১২-২৪)। Refresh বাটনে জোর করে নতুন list।
   static final Map<int, Set<String>> _sessionUploaded = <int, Set<String>>{};
   static final Map<String, String> _sessionPacks = <String, String>{};
+
+  // ed: প্রতি বিষয়ের পুরো সূত্র pack session জুড়ে জমত —
+  // অনেক বিষয় ঘুরলে memory ফুলে পুরনো ফোন slow/OOM।
+  // সর্বশেষ ৮টা pack memory-তে; বাকি cache file/server
+  // থেকে আবার আসবে (খোলা screen নিজের copy ধরে রাখে)।
+  static void putSessionPack(String key, String json) {
+    _sessionPacks.remove(key);
+    _sessionPacks[key] = json;
+    while (_sessionPacks.length > 8) {
+      _sessionPacks.remove(_sessionPacks.keys.first);
+    }
+  }
+
   static bool _sessionListLoaded = false;
   static final Set<String> _sessionRefreshed = <String>{};
 
-  late int _classNo =
-      widget.presetClassNo ?? (homeJuniorSection.value ? 6 : 11);
+  late int _classNo = widget.presetClassNo ??
+      (shelfKarigari.value ? 9 : (homeJuniorSection.value ? 6 : 11));
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = shelfEnglishVersion.value;
   bool _shortcutMode = false;
@@ -26922,15 +27011,9 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   }
 
   List<String> _computeAllSubjects(int classNo) {
-    final Set<String> out = <String>{};
-    for (final String d in const <String>[
-      'সাধারণ',
-      'বিজ্ঞান',
-      'মানবিক',
-      'ব্যবসায় শিক্ষা'
-    ]) {
-      out.addAll(subjectsFor(classNo, d));
-    }
+    // ee: কারিগরিসহ সব বিভাগের বিষয় — গণিত-২/পদার্থবিজ্ঞান-২/
+    // রসায়ন-২-এর সূত্র pack থাকলেও আগে তালিকায়ই আসত না।
+    final Set<String> out = allSubjectsFor(classNo).toSet();
     // Version অনুযায়ী: English Version-এ English নামের বই,
     // বাংলা Version-এ বাংলা বই — মিশবে না।
     return subjectsForVersion(out.toList(), englishVersion: _englishVersion);
@@ -27158,7 +27241,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
       if (!usable(cached)) cached = null;
     }
     if (!forceDownload && cached != null && cached.isNotEmpty) {
-      _sessionPacks[key] = cached;
+      putSessionPack(key, cached);
       if (mounted) {
         setState(() => _busy.remove(key));
         _open(subject, cached);
@@ -27188,7 +27271,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
                 : _packFromDownloadedChapters(prefs, subject));
       }
       if (json == null || json.isEmpty) throw Exception('empty');
-      _sessionPacks[key] = json;
+      putSessionPack(key, json);
       // আগে screen খোলো, cache লেখা পেছনে — বড় prefs-এ
       // setString await করলেই সূত্র খুলত না (আসল কারণ)।
       if (mounted) _open(subject, json);
@@ -27210,7 +27293,7 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
   }
 
   Future<void> _savePackCache(String key, String json) async {
-    _sessionPacks[key] = json;
+    putSessionPack(key, json);
     // cp: পেছনে নতুন pack এলে খোলা সূত্র screen-ও সঙ্গে
     // সঙ্গে নতুনটা দেখাবে (একটাই মূল pack, copy নয়)।
     _formulaCache.clear();
@@ -27686,7 +27769,7 @@ final ValueNotifier<int> _formulaPackVersion = ValueNotifier<int>(0);
 
 void _publishFormulaPackJson(int packClassNo, String subject, String encoded) {
   final String key = 'formula_pack_${packClassNo}_$subject';
-  _FormulaHomeScreenState._sessionPacks[key] = encoded;
+  _FormulaHomeScreenState.putSessionPack(key, encoded);
   _FormulaHomeScreenState._sessionRefreshed.add(key);
   _formulaCache.clear();
   _formulaLastJson = null;
@@ -28723,15 +28806,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   /// back না গিয়ে একই class-এর যেকোনো subject-এর যেকোনো
   /// chapter-এ সরাসরি যাওয়া যাবে।
   Future<void> _openSubjectChapterFilter() async {
-    final Set<String> all = <String>{};
-    for (final String d in const <String>[
-      'সাধারণ',
-      'বিজ্ঞান',
-      'মানবিক',
-      'ব্যবসায় শিক্ষা'
-    ]) {
-      all.addAll(subjectsFor(_packClassNo, d));
-    }
+    // ee: সূত্রের ভেতরের filter-এও কারিগরিসহ সব বিষয়।
+    final Set<String> all = allSubjectsFor(_packClassNo).toSet();
     final List<String> subjects = subjectsForVersion(all.toList(),
         englishVersion: shelfEnglishVersion.value);
     if (!subjects.contains(widget.subject)) subjects.insert(0, widget.subject);
@@ -28748,7 +28824,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
         json = await downloadFormulaPack(_packClassNo, sub)
             .timeout(const Duration(seconds: 25));
         if (json != null && json.isNotEmpty) {
-          _FormulaHomeScreenState._sessionPacks[key] = json;
+          _FormulaHomeScreenState.putSessionPack(key, json);
         }
       }
       if (json == null || json.isEmpty) return const <_FormulaChapter>[];

@@ -673,11 +673,16 @@ class Store extends ChangeNotifier {
   Future<void> _cleanupHugePrefsCache(SharedPreferences prefs) async {
     try {
       for (final String key in prefs.getKeys().toList()) {
-        final bool regenerable = key == _remoteCacheKey ||
-            key.startsWith('passage_pack_') ||
-            key.startsWith('examelia_pack_cache_v2_') ||
+        // ed: web-এ pack file নেই — remote cache আর subject
+        // pack-এর একমাত্র ঘরই prefs। আগে web-এও এগুলো মুছে
+        // যেত, তাই প্রতি startup-এ cache/download করা pack
+        // হারিয়ে আবার নামাতে হতো (marker থাকত, data থাকত
+        // না)। File-ওয়ালা platform-এই শুধু prefs copy অপ্রয়োজনীয়।
+        final bool regenerable = key.startsWith('passage_pack_') ||
             (packFilesSupported &&
-                (key.startsWith('examelia_chapter_pack_v1_') ||
+                (key == _remoteCacheKey ||
+                    key.startsWith('examelia_pack_cache_v2_') ||
+                    key.startsWith('examelia_chapter_pack_v1_') ||
                     key.startsWith('examelia_chapter_pack_chunk_v1_')));
         if (!regenerable) continue;
         // dp: chunk প্রতি <128KB হলেও শত শত chunk-এ prefs
@@ -1261,23 +1266,39 @@ class Store extends ChangeNotifier {
       int classNo, String subject, String chapter) async {
     final String key = chapterCacheKey(classNo, subject, chapter);
     final String tmp = '${_chapterPackFileName(key)}.part';
+    // ed: .part যাচাই — meta line-এর key এই অধ্যায়েরই কিনা
+    // (hash collision/পুরনো file হলে অন্য অধ্যায়ের প্রশ্ন এই
+    // অধ্যায়ের pack-এ ঢুকত), আর শেষ লাইন অর্ধেক লেখা থাকলে
+    // (kill মাঝপথে) পুরো progress ফেলে না দিয়ে ভালো লাইন
+    // গুলো রেখে file পরিষ্কার করে resume। আগে decode fail
+    // মানেই শুরু থেকে — আবার cursor page থেকে শুরু হলে
+    // মাঝের page চিরকাল বাদ যেত (caller এখন সেটাও যাচাই করে)।
     if (packFilesSupported && !_streamBuffers.containsKey(tmp)) {
       final String? raw = await readPackFile(tmp);
       if (raw != null && raw.isNotEmpty) {
-        try {
-          final (List<Question>, Set<String>) decoded =
-              await compute(_decodeRemoteCache, raw);
-          final Set<String> ids = decoded.$1.map((Question q) => q.id).toSet();
-          if (ids.isNotEmpty) return (tmp, ids);
-        } catch (_) {}
+        final (Set<String>, String)? got =
+            await compute(_salvageChapterPart, (raw, key));
+        if (got != null) {
+          if (got.$2.length != raw.length) {
+            final (bool ok, String _) = await _writePack(tmp, got.$2);
+            if (!ok) {
+              final String fresh =
+                  await beginChapterPackStream(classNo, subject, chapter);
+              return (fresh, <String>{});
+            }
+          }
+          return (tmp, got.$1);
+        }
       }
     }
     if (_streamBuffers.containsKey(tmp)) {
-      try {
-        final (List<Question>, Set<String>) decoded =
-            await compute(_decodeRemoteCache, _streamBuffers[tmp]!.toString());
-        return (tmp, decoded.$1.map((Question q) => q.id).toSet());
-      } catch (_) {}
+      final (Set<String>, String)? got = await compute(
+          _salvageChapterPart, (_streamBuffers[tmp]!.toString(), key));
+      if (got != null) {
+        _streamBuffers[tmp] = StringBuffer(got.$2);
+        return (tmp, got.$1);
+      }
+      _streamBuffers.remove(tmp);
     }
     final String fresh =
         await beginChapterPackStream(classNo, subject, chapter);
@@ -2151,11 +2172,30 @@ class Store extends ChangeNotifier {
   Future<bool> mergeRemotePack(List<Question> pack, Set<String> tombstones,
       {bool persist = true,
       bool subjectPack = false,
-      bool packComplete = false}) async {
+      bool packComplete = false,
+      bool tombstonesAuthoritative = false}) async {
+    // ed: tombstone replace শুধু authoritative set-এ (server থেকে
+    // পুরো তালিকা পেজ ধরে আনা হলে)। আগে সবসময় union হতো —
+    // server-এ tombstone মুছলে (প্রশ্ন ফেরত/duplicate merge
+    // undo) ফোনে চিরকাল মোছাই থাকত। কিন্তু সব caller
+    // authoritative নয়: pack-file download const {} পাঠায়,
+    // local caller বর্তমান set-ই পাঠায় — সেগুলোতে replace
+    // করলে সব tombstone মুছে মোছা প্রশ্ন ফিরে আসত। তাই
+    // default আগের union-ই; authoritative caller আলাদা করে
+    // বলে দেয়। ফাঁকা authoritative set-ও বিশ্বাস নয় যখন
+    // local-এ tombstone আছে (RLS/আংশিক উত্তরে ০ row এলে
+    // সব ফিরে আসত) — সেক্ষেত্রে union-ই থাকে, নিরাপদ দিক।
+    final Set<String> wantTombs = tombstonesAuthoritative &&
+            !(tombstones.isEmpty && _tombstoneIds.isNotEmpty)
+        ? tombstones.map(remapQuestionId).toSet()
+        : <String>{
+            ..._tombstoneIds,
+            ...tombstones.map(remapQuestionId),
+          };
     // Background sync-এ একই প্রশ্ন আবার এলে পুরো তালিকা rebuild +
     // screen refilter হবে না — tap/keyboard আটকাবে না।
-    final bool tombChanged = tombstones.length != _tombstoneIds.length ||
-        !tombstones.containsAll(_tombstoneIds);
+    final bool tombChanged = wantTombs.length != _tombstoneIds.length ||
+        !wantTombs.containsAll(_tombstoneIds);
     // শুধু সত্যিই বদলানো/নতুন প্রশ্ন merge হবে: sync-এ ৬০০০
     // row এলেও ৫টা বদলালে ৫টাই index-এ বসবে, পুরো bank নয়।
     final List<Question> effectivePack = <Question>[];
@@ -2191,8 +2231,11 @@ class Store extends ChangeNotifier {
     }
     // ছোট pack + নতুন tombstone নেই: পুরো cache rebuild নয়,
     // শুধু এই প্রশ্নগুলোই index-এ বসবে (পেজ বদল/search)।
+    // Tombstone সেট হুবহু একই হলেই incremental; একটা সরলেও
+    // (restore) পুরো rebuild — নাহলে _remoteQuestions-এ থাকা
+    // ফেরত-আসা প্রশ্ন তালিকায় উঠত না।
     final bool canIncremental = effectivePack.length <= 2000 &&
-        _tombstoneIds.containsAll(tombstones) &&
+        !tombChanged &&
         !effectivePack.any((Question q) => _tombstoneIds.contains(q.id));
     if (canIncremental) {
       _mergeIncremental(effectivePack);
@@ -2205,8 +2248,7 @@ class Store extends ChangeNotifier {
       for (final Question q in effectivePack) {
         byId[q.id] = q;
       }
-      await applyRemoteQuestions(
-          byId.values.toList(), <String>{..._tombstoneIds, ...tombstones},
+      await applyRemoteQuestions(byId.values.toList(), wantTombs,
           persist: persist);
     }
     // সেটের প্রশ্ন memory-তে এলেই (id ধরে টানা/chapter load)
@@ -2541,13 +2583,27 @@ class Store extends ChangeNotifier {
         _localRawCorrupt = true;
       }
     }
-    String? remoteRaw =
-        packFilesSupported ? await readPackFile('remote_cache_v1.json') : null;
+    String? remoteRaw;
+    if (packFilesSupported) {
+      // ed: আকার আগে দেখো — giant file পুরোটা memory-তে
+      // তুলে তারপর ফেললে startup-এই OOM/slow, আর file না
+      // মুছলে প্রতি খোলায় একই ঘটনা। বড় হলে file-ই মুছে
+      // prefs-এর ছোট copy থাকলে সেটাই চলবে।
+      final int remoteFileBytes = await packFileLength('remote_cache_v1.json');
+      if (remoteFileBytes > 25 * 1024 * 1024) {
+        await deletePackFile('remote_cache_v1.json');
+      } else if (remoteFileBytes > 0) {
+        remoteRaw = await readPackFile('remote_cache_v1.json');
+      }
+    }
     remoteRaw ??= prefs.getString(_remoteCacheKey);
     if (remoteRaw != null && remoteRaw.length > 25 * 1024 * 1024) {
       // পুরনো giant cache decode করলে OOM — ফেলে দাও, বিষয়
       // খুললে pack download হবে।
       await prefs.remove(_remoteCacheKey);
+      if (packFilesSupported) {
+        await deletePackFile('remote_cache_v1.json');
+      }
     } else if (remoteRaw != null && remoteRaw.isNotEmpty) {
       // ৭৫ হাজার প্রশ্নের cache decode main thread-এ নয়:
       // আলাদা isolate-এ, তাই app খোলা/chapter tap আটকায় না।
@@ -3489,6 +3545,8 @@ class Store extends ChangeNotifier {
   /// 'সাধারণ' বিভাগে দেখায় (যাতে হারিয়ে না যায়)।
   List<String> subjectsWithRemote(int classNo, String division) {
     classNo = normalizeClassNo(classNo);
+    // ee: বিভাগের variant ('কারিগরি বোর্ড'/'Technical') canonical।
+    division = canonicalDivision(division);
     final String cacheKey = '$classNo|$division';
     final List<String>? hit = _subjectsCache[cacheKey];
     if (hit != null) return List<String>.of(hit);
@@ -3496,7 +3554,7 @@ class Store extends ChangeNotifier {
     // eb: কারিগরিতে সাধারণ/EV বিষয় যোগ নয় — কারিগরির
     // নিজের তালিকাই (বাংলা-২, গণিত-২…) থাকবে, সাধারণ
     // SSC বই ঢুকে তাক/filter নোংরা করত।
-    final bool karigari = division == 'কারিগরি';
+    final bool karigari = isKarigariDivision(division);
     // সাধারণ বিষয় (বাংলা/English/ICT/গণিত) যেকোনো বিভাগ থেকেই
     // দেখা যাবে — fresh phone-এ বিজ্ঞান বাছলেও যেন হারিয়ে না যায়।
     if (classNo > 8 && division != 'সাধারণ' && !karigari) {
@@ -3517,7 +3575,13 @@ class Store extends ChangeNotifier {
       // 'সাধারণ'-এ visible হলেই সব বিভাগে যোগ হতো, তাই
       // বিজ্ঞানে মানবিক/ব্যবসায়ের, মানবিকে বিজ্ঞানের
       // বিষয়ও দেখাত (akter, ২০২৬-১২-২৪)।
-      if (karigari && !divs.contains('কারিগরি')) return;
+      // ee: stored division variant হলেও কারিগরি বিষয় আসবে;
+      // কারিগরি বিষয় অন্য বিভাগে ঢুকবে না (subjectVisible)।
+      if (karigari &&
+          !divs.any((String d) => isKarigariDivision(d)) &&
+          !isKarigariSubject(subject)) {
+        return;
+      }
       if (classNo > 8 &&
           !divs.any((String d) =>
               subjectVisibleInDivision(classNo, subject, d, division))) {
@@ -3811,6 +3875,39 @@ String _encodeRemoteCache(Map<String, dynamic> data) => jsonEncode(data);
 /// এক page batch-এর প্রশ্ন JSONL লাইনে (isolate-এ encode)।
 String _encodeQuestionLines(List<Map<String, dynamic>> rows) =>
     rows.map(jsonEncode).join('\n') + (rows.isEmpty ? '' : '\n');
+
+/// ed: মাঝপথে থামা chapter .part যাচাই (isolate-এ): meta
+/// key এই অধ্যায়েরই কিনা, ভাঙা/অর্ধেক শেষ লাইন বাদ দিয়ে
+/// ভালো প্রশ্নের id + পরিষ্কার JSONL। মিল না হলে null —
+/// caller নতুন stream শুরু করে, ভুল অধ্যায়ের প্রশ্ন ঢোকে না।
+(Set<String>, String)? _salvageChapterPart((String, String) args) {
+  final String raw = args.$1;
+  final String key = args.$2;
+  final List<String> lines = raw.split('\n');
+  if (lines.isEmpty) return null;
+  try {
+    final dynamic meta = jsonDecode(lines.first.trim());
+    if (meta is! Map || '${meta['key'] ?? ''}' != key) return null;
+  } catch (_) {
+    return null;
+  }
+  final Set<String> ids = <String>{};
+  final List<String> good = <String>[lines.first.trim()];
+  for (final String line in lines.skip(1)) {
+    final String t = line.trim();
+    if (t.isEmpty) continue;
+    try {
+      final Question q =
+          Question.fromJson(jsonDecode(t) as Map<String, dynamic>);
+      if (q.id.isEmpty) continue;
+      if (ids.add(q.id)) good.add(t);
+    } catch (_) {
+      // অর্ধেক/ভাঙা লাইন বাদ — ওই প্রশ্ন আবার নামবে।
+    }
+  }
+  if (ids.isEmpty) return null;
+  return (ids, '${good.join('\n')}\n');
+}
 
 /// Cache decode isolate-এ (main thread/UI আটকায় না)।
 (List<Question>, Set<String>) _decodeRemoteCache(String raw) {

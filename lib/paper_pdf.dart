@@ -8,6 +8,7 @@
 // গণিতের stacked ভগ্নাংশও app-এর মতোই দেখাবে।
 // Web-এ ফাইল download হয়, mobile-এ share/save sheet আসে।
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -28,6 +29,59 @@ import 'math_text.dart';
 import 'store.dart';
 import 'web_update_stub.dart'
     if (dart.library.js_interop) 'web_update_web.dart';
+
+/// ed: ছবি-পৃষ্ঠার PDF save আলাদা isolate-এ। আগে
+/// doc.save() main thread-এ চলত — বড় সূত্র/প্রশ্নপত্র PDF-এ
+/// PNG embed+compress-এ screen জমে "Page Unresponsive"
+/// হতো, timeout-ও sync কাজ থামাতে পারে না। এখন পৃষ্ঠার
+/// PNG গুলো isolate-এ গিয়ে সেখানে Document তৈরি+save হয়;
+/// UI/spinner চলতে থাকে। Web-এ isolate নেই (compute main
+/// thread-ই) আর ছোট PDF-এ copy-র খরচ বাঁচাতে সরাসরি save।
+/// Isolate ব্যর্থ হলে (timeout ছাড়া) main thread-এই আবার
+/// চেষ্টা — PDF যেভাবেই হোক তৈরি হবে, আগের পথেই।
+Future<Uint8List> _saveImagePdfIsolate(Map<String, dynamic> args) async {
+  final List<Uint8List> pages =
+      (args['pages'] as List<dynamic>).cast<Uint8List>();
+  final double width = (args['width'] as num).toDouble();
+  final double height = (args['height'] as num).toDouble();
+  final pw.Document doc = pw.Document(title: '${args['title'] ?? ''}');
+  for (final Uint8List png in pages) {
+    doc.addPage(pw.Page(
+      pageFormat: PdfPageFormat(width, height),
+      margin: pw.EdgeInsets.zero,
+      build: (pw.Context context) => pw.Image(pw.MemoryImage(png),
+          width: width, height: height, fit: pw.BoxFit.contain),
+    ));
+  }
+  return doc.save();
+}
+
+Future<Uint8List> buildImagePdfBytes({
+  required String title,
+  required List<Uint8List> pages,
+  required double width,
+  required double height,
+  Duration timeout = const Duration(seconds: 60),
+}) async {
+  final Map<String, dynamic> args = <String, dynamic>{
+    'title': title,
+    'pages': pages,
+    'width': width,
+    'height': height,
+  };
+  if (kIsWeb || pages.length <= 2) {
+    return _saveImagePdfIsolate(args).timeout(timeout);
+  }
+  try {
+    return await compute(_saveImagePdfIsolate, args).timeout(timeout);
+  } on TimeoutException {
+    // Isolate এখনো চলছে হতে পারে — main thread-এ আবার শুরু
+    // করলে দ্বিগুণ চাপ, পুরনো ফোনে আরও খারাপ। Error-ই সৎ।
+    rethrow;
+  } catch (_) {
+    return _saveImagePdfIsolate(args).timeout(timeout);
+  }
+}
 
 /// প্রশ্নপত্রের page setup: ফন্ট, লাইন, কলাম, অপশন, মার্জিন ইত্যাদি।
 /// Watermark সবসময় Examelia (default ON) — বদলানো যায় শুধু
@@ -4222,7 +4276,7 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
       _error = null;
     });
     try {
-      final pw.Document doc = pw.Document(title: widget.title);
+      final List<Uint8List> pagePngs = <Uint8List>[];
       for (int pi = 0; pi < _pages.length; pi++) {
         if (!mounted) return;
         setState(() => _page = pi);
@@ -4249,22 +4303,20 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
           }
         }
         if (png == null) throw StateError('capture-failed');
-        final Uint8List pngBytes = png;
+        pagePngs.add(png);
         // dt: প্রতি পৃষ্ঠার পর yield — বড় সূত্র PDF-এ শেষের
         // দিকে Page Unresponsive/fail হতো (akter)।
         await Future<void>.delayed(const Duration(milliseconds: 16));
-        doc.addPage(pw.Page(
-          pageFormat: PdfPageFormat.a4,
-          margin: pw.EdgeInsets.zero,
-          build: (pw.Context context) => pw.Image(pw.MemoryImage(pngBytes),
-              width: PdfPageFormat.a4.width,
-              height: PdfPageFormat.a4.height,
-              fit: pw.BoxFit.contain),
-        ));
       }
       await Future<void>.delayed(const Duration(milliseconds: 16));
-      final Uint8List bytes =
-          await doc.save().timeout(const Duration(seconds: 120));
+      // ed: save isolate-এ — বড় সূত্র PDF-এ screen জমবে না।
+      final Uint8List bytes = await buildImagePdfBytes(
+        title: widget.title,
+        pages: pagePngs,
+        width: PdfPageFormat.a4.width,
+        height: PdfPageFormat.a4.height,
+        timeout: const Duration(seconds: 120),
+      );
       if (!mounted) return;
       await savePdfBytes(context, bytes: bytes, filename: widget.filename);
       // আসল download সফল — তবেই quota record (ea)। একই
@@ -4861,7 +4913,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       return;
     }
     try {
-      final pw.Document doc = pw.Document(title: widget.title);
+      final List<Uint8List> pagePngs = <Uint8List>[];
       final int totalPages = _pageCount;
       if (totalPages <= 0) {
         // ea: প্রশ্ন খালি হলে clamp/capture crash নয় — ফাঁকা অবস্থা।
@@ -4930,26 +4982,19 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
           }
         }
         if (png == null) throw lastError ?? StateError('capture-failed');
-        final Uint8List pngBytes = png;
-        doc.addPage(
-          pw.Page(
-            pageFormat: widget.format.pdfFormat,
-            margin: pw.EdgeInsets.zero,
-            build: (pw.Context context) => pw.Image(
-              pw.MemoryImage(pngBytes),
-              width: widget.format.pdfFormat.width,
-              height: widget.format.pdfFormat.height,
-              fit: pw.BoxFit.contain,
-            ),
-          ),
-        );
+        pagePngs.add(png);
         // প্রতি পৃষ্ঠার পর UI-কে এক frame শ্বাস নিতে দাও —
         // নাহলে spinner-সহ পুরো screen জমে slow মনে হয়।
         await Future<void>.delayed(const Duration(milliseconds: 16));
       }
       if (!mounted || _cancelled) return;
-      final Uint8List bytes =
-          await doc.save().timeout(const Duration(seconds: 60));
+      // ed: save isolate-এ — spinner/screen জমবে না।
+      final Uint8List bytes = await buildImagePdfBytes(
+        title: widget.title,
+        pages: pagePngs,
+        width: widget.format.pdfFormat.width,
+        height: widget.format.pdfFormat.height,
+      );
       final String filename = _fileName(widget.title, widget.answerKeyOnly);
       if (widget.printMode) {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)

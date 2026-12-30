@@ -70,6 +70,7 @@ class DownloadUnit {
     this.count = 0,
     this.bytes = 0,
     this.version = '',
+    this.etag = '',
     this.state = DownloadUnitState.pending,
     this.doneQuestions = 0,
     this.partBytes = 0,
@@ -99,6 +100,13 @@ class DownloadUnit {
   int count;
   int bytes;
   String version;
+
+  /// ed: .part file কোন server file-এর অংশ তার validator
+  /// (ETag/Last-Modified)। Range resume-এ If-Range হিসেবে
+  /// যায় — server file বদলে গেলে 200 পুরোটা আসে, পুরনো
+  /// .part-এর সঙ্গে নতুন tail জোড়া লাগে না। Queue file-এ
+  /// থাকে, তাই kill-এর পরেও resume নিরাপদ।
+  String etag;
   DownloadUnitState state;
 
   /// এই unit-এ হয়ে যাওয়া প্রশ্ন (persisted — resume-এর ভিত্তি)।
@@ -131,6 +139,7 @@ class DownloadUnit {
         'count': count,
         'bytes': bytes,
         'version': version,
+        'etag': etag,
         'state': state.name,
         'doneQuestions': doneQuestions,
         'partBytes': partBytes,
@@ -153,6 +162,7 @@ class DownloadUnit {
         count: (j['count'] as num?)?.toInt() ?? 0,
         bytes: (j['bytes'] as num?)?.toInt() ?? 0,
         version: '${j['version'] ?? ''}',
+        etag: '${j['etag'] ?? ''}',
         state: DownloadUnitState.values.firstWhere(
           (DownloadUnitState s) => s.name == '${j['state'] ?? ''}',
           orElse: () => DownloadUnitState.pending,
@@ -285,6 +295,10 @@ class DownloadProgressSink {
   final DownloadUnit unit;
 
   bool get pauseRequested => _engine._pauseRequested.contains(job.id);
+
+  /// ed: queue state এখনই disk-এ (validator বসানোর পর —
+  /// kill হলেও .part কোন version-এর তা জানা থাকবে)।
+  Future<void> persistNow() => _engine._persistNow();
   bool get cancelRequested => _engine._cancelRequested.contains(job.id);
 
   /// Pause/cancel চাওয়া হলে executor এখান থেকে থামবে —
@@ -585,9 +599,15 @@ class DownloadEngine extends ChangeNotifier {
 
   /// Job তালিকা থেকে সরাও (data মোছা caller-এর কাজ)।
   Future<void> removeJob(String jobId) async {
+    final DownloadJob? job = jobById(jobId);
     jobs.removeWhere((DownloadJob j) => j.id == jobId);
     _pauseRequested.remove(jobId);
     _cancelRequested.remove(jobId);
+    // ed: সরানো job-এর waiter complete করো — নাহলে
+    // enqueue-এর Future (যেমন pack download-এর caller)
+    // চিরকাল ঝুলে থাকত, বিশেষ করে waitingNetwork job
+    // সরালে probe আর সেটাকে খুঁজেই পেত না।
+    if (job != null) _completeWaiter(job);
     await _persistNow();
     notifyListeners();
   }
@@ -768,7 +788,7 @@ class DownloadEngine extends ChangeNotifier {
 
   void _scheduleProbe() {
     _probeTimer?.cancel();
-    if (probe == null) return;
+    if (probe == null || probeDelays.isEmpty) return;
     final Duration delay =
         probeDelays[_probeStep.clamp(0, probeDelays.length - 1)];
     _probeTimer = Timer(delay, () async {

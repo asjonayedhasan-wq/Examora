@@ -40,6 +40,7 @@ const Map<String, String> _divisionEn = <String, String>{
   'বিজ্ঞান': 'Science',
   'মানবিক': 'Humanities',
   'ব্যবসায় শিক্ষা': 'Business Studies',
+  'কারিগরি': 'Vocational (Technical)',
 };
 
 /// বিভাগের দেখানোর নাম (ভিতরের মান বাংলাতেই থাকে)।

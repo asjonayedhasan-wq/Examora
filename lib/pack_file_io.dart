@@ -15,13 +15,26 @@ import 'package:path_provider/path_provider.dart';
 
 bool get packFilesSupported => true;
 
-Future<Directory> _packDir() async {
-  final Directory base = await getApplicationSupportDirectory();
-  final Directory dir = Directory('${base.path}/examelia_packs');
-  if (!await dir.exists()) {
-    await dir.create(recursive: true);
-  }
-  return dir;
+// ed: প্রতি pack file operation-এ platform channel +
+// exists check চলত (chapter download-এ শত শত বার)।
+// Directory একবারই বের করে cache; ব্যর্থ হলে cache
+// ছেড়ে পরের call-এ আবার চেষ্টা।
+Future<Directory>? _packDirJob;
+
+Future<Directory> _packDir() {
+  return _packDirJob ??= () async {
+    try {
+      final Directory base = await getApplicationSupportDirectory();
+      final Directory dir = Directory('${base.path}/examelia_packs');
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      return dir;
+    } catch (_) {
+      _packDirJob = null;
+      rethrow;
+    }
+  }();
 }
 
 String _codeFor(Object e) {

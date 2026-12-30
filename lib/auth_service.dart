@@ -383,6 +383,7 @@ class PackDownloadException implements Exception {
 /// HSC-তে সব বিভাগই ধরা হয় (Admission row-ও আসে)।
 List<String>? packDivisionsFor(int classNo, String subject, String division) {
   classNo = normalizeClassNo(classNo);
+  division = canonicalDivision(division);
   if (classNo <= 8 || division.isEmpty) return null;
   return <String>{
     division,
@@ -395,7 +396,12 @@ List<String>? packDivisionsFor(int classNo, String subject, String division) {
     if (classNo == 9 || classNo == 11 || classNo == 13) ...const <String>[
       'বিজ্ঞান',
       'মানবিক',
-      'ব্যবসায় শিক্ষা'
+      'ব্যবসায় শিক্ষা',
+      // ee: কারিগরি row pack/download-এ বাদ পড়ত।
+      'কারিগরি',
+      'কারিগরি বোর্ড',
+      'Technical',
+      'Vocational',
     ],
   }.toList();
 }
@@ -2735,50 +2741,89 @@ class AuthController extends ChangeNotifier {
     unawaited(_loadHomeStats());
 
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    // Cursor না থাকলে শেষ ৭ দিন থেকে শুরু (পুরো ইতিহাস নয়);
-    // পুরনো প্রশ্ন বিষয়-pack খুললেই আসে।
-    String cursor = prefs.getString(_syncCursorKey) ??
-        DateTime.now()
-            .toUtc()
-            .subtract(const Duration(days: 7))
-            .toIso8601String();
-    final DateTime? parsed = DateTime.tryParse(cursor);
-    if (parsed == null) {
-      cursor = DateTime.now()
+    // ed: sync cursor keyset (updated_at + id)। আগে শুধু
+    // updated_at + offset range ছিল: একই updated_at-এ
+    // ৬০০০-এর বেশি row থাকলে (bulk import-এ হয়) cursor
+    // ওই timestamp-এই আটকে প্রতি refresh একই প্রথম ৬০০০
+    // আবার টানত, বাকি কখনো আসত না; pagination চলাকালে
+    // row বদলালে offset সরে row বাদও পড়তে পারত। এখন
+    // শেষ row-এর (updated_at,id) জোড়াই cursor — পরের
+    // page ঠিক তার পর থেকে, বাদ/আটকানো নেই। পুরনো
+    // plain-timestamp cursor-ও পড়া হয় (id ফাঁকা = ওই
+    // সময় থেকে gte, আগের মতোই), নতুনটা JSON-এ সেভ হয়।
+    String cursorU = '';
+    String cursorId = '';
+    final String? rawCursor = prefs.getString(_syncCursorKey);
+    if (rawCursor != null && rawCursor.startsWith('{')) {
+      try {
+        final dynamic decoded = jsonDecode(rawCursor);
+        if (decoded is Map) {
+          cursorU = '${decoded['u'] ?? ''}';
+          cursorId = '${decoded['i'] ?? ''}';
+        }
+      } catch (_) {}
+    } else if (rawCursor != null) {
+      cursorU = rawCursor;
+    }
+    if (DateTime.tryParse(cursorU) == null) {
+      // Cursor না থাকলে/ভাঙা হলে শেষ ৭ দিন থেকে শুরু
+      // (পুরো ইতিহাস নয়); পুরনো প্রশ্ন বিষয়-pack খুললেই আসে।
+      cursorU = DateTime.now()
           .toUtc()
           .subtract(const Duration(days: 7))
           .toIso8601String();
+      cursorId = '';
     }
-    // ১ ঘণ্টা overlap: merge-এ duplicate হয় না, সীমানার row বাদ পড়ে না।
-    final String since = DateTime.parse(cursor).toUtc().toIso8601String();
-    String maxUpdated = cursor;
+    // id থাকলে server-এর timestamp হুবহু রাখা হয় (eq মিলের
+    // জন্য precision জরুরি); id না থাকলে UTC ISO-তে সাজানো।
+    String sinceU = cursorId.isEmpty
+        ? DateTime.parse(cursorU).toUtc().toIso8601String()
+        : cursorU;
+    String sinceId = cursorId;
     const int page = 1000;
     bool complete = false;
     // সব page জমিয়ে একবার merge: প্রতি page-এ পুরো তালিকা
     // rebuild + সব screen refilter হতো (chapter tap আটকাত)।
     final List<Question> allFresh = <Question>[];
+    Future<void> saveCursor() => prefs.setString(_syncCursorKey,
+        jsonEncode(<String, String>{'u': sinceU, 'i': sinceId}));
+    // PostgREST or() মানের ভেতরে comma/paren থাকলে quote
+    // লাগে; ভেতরের quote/backslash escape করে বসানো হয়।
+    String orValue(String v) =>
+        v.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
     for (int p = 0; p < _syncMaxPages; p++) {
-      final int from = p * page;
+      final String pageU = sinceU;
+      final String pageId = sinceId;
       final List<dynamic> rows;
       try {
         rows = await _fetchPage(
-          () => _db
-              .from('questions')
-              .select(_qCols)
-              .eq('is_published', true)
-              .eq('is_deleted', false)
-              .gte('updated_at', since)
-              .order('updated_at')
-              .order('id')
-              .range(from, from + page - 1),
+          () {
+            dynamic q = _db
+                .from('questions')
+                .select(_qCols)
+                .eq('is_published', true)
+                .eq('is_deleted', false);
+            if (pageId.isEmpty) {
+              q = q.gte('updated_at', pageU);
+            } else {
+              q = q.or('updated_at.gt."${orValue(pageU)}",'
+                  'and(updated_at.eq."${orValue(pageU)}",'
+                  'id.gt."${orValue(pageId)}")');
+            }
+            return q.order('updated_at').order('id').limit(page);
+          },
           attempts: 2,
         );
       } catch (e) {
-        // এক page fail হলে আগের page-গুলো merge হয়েই আছে;
-        // cursor এগিয়ে রাখা হয় যাতে পরের refresh বাকিটা টানে।
+        // এক page fail হলেও আগের page-গুলো merge হয়, তারপরই
+        // cursor সেভ — পরের refresh ঠিক বাকিটা টানবে, হয়ে
+        // যাওয়া অংশ আবার নয়। Merge-এর আগে cursor নয়:
+        // merge ব্যর্থ হলে cursor এগোলে row হারাত।
         if (allFresh.isNotEmpty) {
-          await Store.instance
-              .mergeRemotePack(allFresh, await _tombstonesSafe());
+          await Store.instance.mergeRemotePack(
+              allFresh, await _tombstonesSafe(),
+              tombstonesAuthoritative: true);
+          await saveCursor();
           notifyListeners();
         }
         if (Store.instance.questions.isNotEmpty) return false;
@@ -2790,7 +2835,11 @@ class AuthController extends ChangeNotifier {
             Map<String, dynamic>.from(rows[i] as Map);
         fresh.add(_questionFromRow(row));
         final String u = (row['updated_at'] ?? '').toString();
-        if (u.compareTo(maxUpdated) > 0) maxUpdated = u;
+        final String id = (row['id'] ?? '').toString();
+        if (u.isNotEmpty && id.isNotEmpty) {
+          sinceU = u;
+          sinceId = id;
+        }
         // ১০০০ row এক frame-এ convert নয়: মাঝে মাঝে UI-কে
         // frame দেওয়া, Home tap/scroll আটকাবে না।
         if (i > 0 && i % 100 == 0) {
@@ -2804,10 +2853,12 @@ class AuthController extends ChangeNotifier {
       }
     }
     if (allFresh.isNotEmpty) {
-      await Store.instance.mergeRemotePack(allFresh, await _tombstonesSafe());
+      await Store.instance.mergeRemotePack(
+          allFresh, await _tombstonesSafe(),
+          tombstonesAuthoritative: true);
       notifyListeners();
     }
-    await prefs.setString(_syncCursorKey, maxUpdated);
+    await saveCursor();
     return complete;
   }
 
@@ -2902,15 +2953,36 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// Server-এর পুরো tombstone তালিকা, id keyset ধরে পেজে
+  /// পেজে। ed: আগে limit(10000) ছিল — তার বেশি হলে বাকিগুলো
+  /// চুপচাপ বাদ যেত, আর এখন authoritative replace হওয়ায়
+  /// বাদ যাওয়া tombstone-এর প্রশ্ন ফিরে আসত। পুরো তালিকা
+  /// না এলে throw — _tombstonesSafe তখন local set-ই রাখে
+  /// (replace হয় না), আংশিক তালিকা দিয়ে replace নয়।
   Future<Set<String>> fetchTombstones() async {
-    final List<dynamic> rows = await _db
-        .from('question_tombstones')
-        .select('id')
-        .limit(10000)
-        .timeout(const Duration(seconds: 10));
-    return rows
-        .map((dynamic r) => remapQuestionId((r as Map)['id'].toString()))
-        .toSet();
+    final Set<String> out = <String>{};
+    String after = '';
+    while (true) {
+      dynamic q = _db.from('question_tombstones').select('id');
+      if (after.isNotEmpty) q = q.gt('id', after);
+      final List<dynamic> rows =
+          await (q.order('id').limit(1000) as Future<List<dynamic>>)
+              .timeout(const Duration(seconds: 10));
+      if (rows.isEmpty) break;
+      String lastRaw = '';
+      for (final dynamic r in rows) {
+        // Keyset cursor server-এর আসল id — remap করা id দিয়ে
+        // gt করলে ক্রম মিলত না, row বাদ/loop হতে পারত।
+        lastRaw = (r as Map)['id'].toString();
+        out.add(remapQuestionId(lastRaw));
+      }
+      if (rows.length < 1000) break;
+      if (lastRaw.isEmpty || lastRaw == after) {
+        throw StateError('tombstone page stuck');
+      }
+      after = lastRaw;
+    }
+    return out;
   }
 
   /// চলমান pack download (একই বিষয় দুইবার একসাথে টানা হয় না)।
@@ -3659,10 +3731,29 @@ class AuthController extends ChangeNotifier {
           search: '',
           page: pg,
         );
-    // Resume: আগেরবার মাঝপথে থামলে cursor page থেকে শুরু,
-    // .part file-এ থাকা প্রশ্ন আবার নামে না (২৫% rule)।
-    final int startPage = int.tryParse(sink?.unit.cursor ?? '') ?? 1;
-    final QuestionPageResult first = await page(startPage < 1 ? 1 : startPage);
+    // ed: resume যাচাই — cursor page বিশ্বাস করার আগে .part-এ
+    // সত্যিই তত প্রশ্ন আছে কিনা। আগে cursor এগিয়ে থাকলেও
+    // .part হারালে/অর্ধেক হলে মাঝের page আর নামত না, আর
+    // finish-এর expectedTotal ছিল seenIds.length নিজেই —
+    // আংশিক অধ্যায়ই "সফল download" হয়ে marker বসত।
+    // এখন: .part-এ প্রশ্ন cursor-এর হিসাবের চেয়ে এক page-এর
+    // বেশি কম হলে শুরু থেকে (seen id dedupe-এ থাকে, শুধু
+    // বাদ পড়া page আবার নামে — হয়ে যাওয়া অংশ আবার নয়)।
+    final (String tmp, Set<String> seenIds) =
+        await Store.instance.resumeChapterPackStream(classNo, subject, chapter);
+    int startPage = int.tryParse(sink?.unit.cursor ?? '') ?? 1;
+    if (startPage < 1) startPage = 1;
+    final int expectedBefore = (startPage - 1) * kQuestionsPerPage;
+    if (startPage > 1 && seenIds.length + kQuestionsPerPage < expectedBefore) {
+      startPage = 1;
+    }
+    QuestionPageResult first = await page(startPage);
+    if (first.total > 0 && startPage > questionPageCount(first.total)) {
+      // Cursor মোট page-এর বাইরে (অধ্যায় ছোট হয়েছে/পুরনো
+      // cursor): শুরু থেকে যাচাই, পুরনো .part দিয়ে সফল নয়।
+      startPage = 1;
+      first = await page(1);
+    }
     if (first.total <= 0 || first.questions.isEmpty) {
       if (startPage <= 1) {
         throw const PackDownloadException('empty', 'D0');
@@ -3675,8 +3766,6 @@ class AuthController extends ChangeNotifier {
     // শেষে এক বিশাল encode-ও নয়। শুধু id set থাকে
     // (dedupe/count), প্রশ্ন নয়। Percent batch ধরে
     // (প্রতি ১০০ প্রশ্নে একবার) — UI scroll আটকায় না।
-    final (String tmp, Set<String> seenIds) =
-        await Store.instance.resumeChapterPackStream(classNo, subject, chapter);
     int lastPct = -1;
     void reportProgress({int nextPage = 0}) {
       final int pct =
@@ -3707,20 +3796,34 @@ class AuthController extends ChangeNotifier {
         reportProgress();
       }
 
+      Future<void> fetchPages(int from, int to) async {
+        for (int start = from; start <= to; start += 4) {
+          sink?.throwIfStopped();
+          final List<int> batch = <int>[
+            for (int pg = start; pg < start + 4 && pg <= to; pg++) pg,
+          ];
+          final List<QuestionPageResult> results =
+              await Future.wait<QuestionPageResult>(batch.map(page));
+          for (final QuestionPageResult r in results) {
+            await writeBatch(r.questions);
+          }
+          reportProgress(nextPage: start + batch.length);
+        }
+      }
+
       sink?.throwIfStopped();
       await writeBatch(first.questions);
       reportProgress(nextPage: startPage + 1);
-      for (int start = startPage + 1; start <= pages; start += 4) {
-        sink?.throwIfStopped();
-        final List<int> batch = <int>[
-          for (int pg = start; pg < start + 4 && pg <= pages; pg++) pg,
-        ];
-        final List<QuestionPageResult> results =
-            await Future.wait<QuestionPageResult>(batch.map(page));
-        for (final QuestionPageResult r in results) {
-          await writeBatch(r.questions);
-        }
-        reportProgress(nextPage: start + batch.length);
+      await fetchPages(startPage + 1, pages);
+      // ed: resume-এ বাদ পড়া অংশের যাচাই — সব page শেষেও
+      // মোটের কম থাকলে আর resume করে থাকলে, cursor-এর
+      // আগের page-গুলো একবার আবার টেনে ফাঁক ভরো (dedupe-এ
+      // থাকা প্রশ্ন আবার লেখা হয় না)। Fresh download-এ এই
+      // repair নয়: server total-এ duplicate id থাকলে
+      // unique কম হতেই পারে, প্রতি download দ্বিগুণ হবে না।
+      if (startPage > 1 && seenIds.length < first.total) {
+        await fetchPages(1, startPage - 1);
+        reportProgress(nextPage: pages + 1);
       }
     } catch (e) {
       // .part file মোছা হয় না: net/pause/kill-এ হয়ে যাওয়া
@@ -4003,6 +4106,80 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// ed: .part file-এর নামে manifest version — নতুন version-এর
+  /// download পুরনো version-এর .part-এ resume হবে না (আগে
+  /// একই নাম ছিল: server file বদলালে পুরনো head + নতুন
+  /// tail জোড়া লেগে ভাঙা/মিশ্র JSON হতো, retry-তেও একই
+  /// .part থেকে আবার ভাঙত)। Version না থাকলে আগের নামই,
+  /// তখন If-Range validator-ই ভরসা।
+  String _versionedPartName(String base, String version) {
+    if (version.trim().isEmpty) return base;
+    int h = 5381;
+    for (final int c in version.codeUnits) {
+      h = ((h * 33) ^ c) & 0x7fffffff;
+    }
+    final String stem =
+        base.endsWith('.part') ? base.substring(0, base.length - 5) : base;
+    return '$stem.v${h.toRadixString(16)}.part';
+  }
+
+  /// Range request-এ If-Range validator বসাও (থাকলে)।
+  /// Server file বদলে গেলে সে 200 পুরোটা পাঠাবে — caller
+  /// তখন .part ফেলে শুরু থেকে নেয়, মিশ্র file হয় না।
+  void _addRangeHeaders(
+      http.Request request, DownloadUnit unit, int have) {
+    if (have <= 0) return;
+    request.headers['Range'] = 'bytes=$have-';
+    if (unit.etag.isNotEmpty) request.headers['If-Range'] = unit.etag;
+  }
+
+  /// Response-এর validator unit-এ রাখো + queue-তে সেভ করো,
+  /// যাতে kill-এর পরের resume-ও একই file যাচাই করতে পারে।
+  Future<void> _captureValidator(
+      http.StreamedResponse response, DownloadUnit unit,
+      DownloadProgressSink sink) async {
+    final String v = response.headers['etag'] ??
+        response.headers['last-modified'] ??
+        '';
+    if (v.isNotEmpty && v != unit.etag) {
+      unit.etag = v;
+      await sink.persistNow();
+    }
+  }
+
+  /// 206 উত্তরের Content-Range যাচাই: শুরু ঠিক have থেকে
+  /// কিনা, আর মোট আকার জানা থাকলে manifest-এর সঙ্গে মেলে
+  /// কিনা। না মিললে false — caller .part ফেলে আবার চেষ্টা
+  /// করবে (ভুল জায়গা থেকে append হলে file নষ্ট হতো)।
+  bool _rangeMatches(http.StreamedResponse response, int have,
+      int expectedTotal) {
+    final String cr = response.headers['content-range'] ?? '';
+    final RegExpMatch? m =
+        RegExp(r'bytes\s+(\d+)-(\d+)/(\d+|\*)').firstMatch(cr);
+    if (m == null) return false;
+    if (int.tryParse(m.group(1) ?? '') != have) return false;
+    final int? total = int.tryParse(m.group(3) ?? '');
+    if (expectedTotal > 0 && total != null && total != expectedTotal) {
+      return false;
+    }
+    return true;
+  }
+
+  /// 416 (Range Not Satisfiable) মানেই .part পুরোটা — শুধু
+  /// তখনই, যখন আকার জানা মোটের সঙ্গে মেলে। File ছোট হয়ে
+  /// গেলে have মোটের বেশি হয়; আগে তবু verify-তে গিয়ে
+  /// পুরনো/বড় .part-ই সফল ধরা হতো।
+  bool _partIsComplete(
+      http.StreamedResponse response, int have, int expectedTotal) {
+    if (have <= 0) return false;
+    if (expectedTotal > 0 && have != expectedTotal) return false;
+    final String cr = response.headers['content-range'] ?? '';
+    final RegExpMatch? m = RegExp(r'bytes\s+\*/(\d+)').firstMatch(cr);
+    final int? total = m == null ? null : int.tryParse(m.group(1) ?? '');
+    if (total != null && total != have) return false;
+    return true;
+  }
+
   /// Subject pack file Range-resume করে .part-এ নামিয়ে,
   /// অধ্যায় ধরে ভাগ করে chapter file + marker বসায়।
   /// Pack file না থাকলে (404) database পথে যায়।
@@ -4012,8 +4189,14 @@ class AuthController extends ChangeNotifier {
       await _downloadSubjectDbUnit(unit, sink);
       return;
     }
-    final String partName =
+    final String legacyPart =
         '${unit.path.replaceAll('/', '_').replaceAll('.json', '')}.part';
+    final String partName = _versionedPartName(legacyPart, unit.version);
+    if (partName != legacyPart) {
+      // পুরনো নামের .part অন্য version-এর হতে পারে — resume
+      // নয়, জায়গা ছাড়তে মুছে ফেলো।
+      await deletePackFile(legacyPart);
+    }
     int have = await packFileLength(partName);
     if (unit.bytes > 0 && have > unit.bytes) {
       await deletePackFile(partName);
@@ -4027,24 +4210,35 @@ class AuthController extends ChangeNotifier {
         Uri.parse(
             '$kSupabaseUrl/storage/v1/object/public/$formulasBucket/${unit.path}'),
       )..headers['apikey'] = kSupabaseAnonKey;
-      if (have > 0) request.headers['Range'] = 'bytes=$have-';
+      _addRangeHeaders(request, unit, have);
       final http.StreamedResponse response =
           await client.send(request).timeout(const Duration(seconds: 30));
       if (response.statusCode == 404) {
         await _downloadSubjectDbUnit(unit, sink);
         return;
       }
+      await _captureValidator(response, unit, sink);
       if (response.statusCode == 416) {
+        if (!_partIsComplete(response, have, unit.bytes)) {
+          // .part পুরোটা নয়/আকার মেলে না: ফেলে পরের চেষ্টায়
+          // শুরু থেকে (waitingNetwork পথে নিজে resume হবে)।
+          await deletePackFile(partName);
+          throw const DownloadNetworkException('DL-NET');
+        }
         // .part ইতিমধ্যে পুরোটা — verify-তে যাও।
       } else if (response.statusCode == 200) {
-        // Server Range মানেনি / file বদলেছে: শুধু এই
-        // subject আবার শুরু, বাকি class-এর progress থাকে।
+        // Server Range মানেনি / file বদলেছে (If-Range মেলেনি):
+        // শুধু এই subject আবার শুরু, বাকি class-এর progress থাকে।
         if (have > 0) {
           await deletePackFile(partName);
           have = 0;
         }
         await _streamToPart(response, partName, unit, sink, have);
       } else if (response.statusCode == 206) {
+        if (!_rangeMatches(response, have, unit.bytes)) {
+          await deletePackFile(partName);
+          throw const DownloadNetworkException('DL-NET');
+        }
         await _streamToPart(response, partName, unit, sink, have);
       } else if (response.statusCode >= 500 ||
           response.statusCode == 408 ||
@@ -4070,11 +4264,28 @@ class AuthController extends ChangeNotifier {
     if (bytes == null || bytes.isEmpty) {
       throw StateError('DL-VERIFY-EMPTY');
     }
-    final List<Map<String, dynamic>> rows =
-        await compute(decodeQuestionPackRows, utf8.decode(bytes));
+    final List<Map<String, dynamic>> rows;
+    try {
+      rows = await compute(decodeQuestionPackRows, utf8.decode(bytes));
+    } catch (_) {
+      // ed: ভাঙা/মিশ্র .part রেখে দিলে প্রতি retry একই
+      // জায়গায় ভাঙত — ফেলে দাও, পরের চেষ্টা শুরু থেকে।
+      await deletePackFile(partName);
+      throw StateError('DL-VERIFY-JSON');
+    }
     if (rows.isEmpty) {
       await deletePackFile(partName);
       throw StateError('DL-VERIFY-EMPTY');
+    }
+    if (unit.count > 0) {
+      final int unique =
+          rows.map((Map<String, dynamic> r) => '${r['id'] ?? ''}').toSet().length;
+      if (unique < unit.count) {
+        // Manifest-এর চেয়ে কম প্রশ্ন: আংশিক/পুরনো file —
+        // .part রেখে 416-verify loop নয়, শুরু থেকে আবার।
+        await deletePackFile(partName);
+        throw StateError('partial:$unique/${unit.count}');
+      }
     }
     await _splitSubjectQuestions(
       unit,
@@ -4199,8 +4410,13 @@ class AuthController extends ChangeNotifier {
       _packFileMemoryCache[unit.destName] = json;
       return;
     }
-    final String partName = '${unit.destName}.part';
+    final String partName =
+        _versionedPartName('${unit.destName}.part', unit.version);
     int have = await packFileLength(partName);
+    if (unit.bytes > 0 && have > unit.bytes) {
+      await deletePackFile(partName);
+      have = 0;
+    }
     sink.report(partBytes: have);
     final http.Client client = http.Client();
     try {
@@ -4209,12 +4425,19 @@ class AuthController extends ChangeNotifier {
         Uri.parse(
             '$kSupabaseUrl/storage/v1/object/public/examelia-formulas/${unit.path}'),
       )..headers['apikey'] = kSupabaseAnonKey;
-      if (have > 0) request.headers['Range'] = 'bytes=$have-';
+      _addRangeHeaders(request, unit, have);
       final http.StreamedResponse response =
           await client.send(request).timeout(const Duration(seconds: 30));
+      await _captureValidator(response, unit, sink);
       if (response.statusCode == 200 && have > 0) {
+        // Range মানেনি/file বদলেছে: পুরনো অংশ ফেলে শুরু থেকে।
         await deletePackFile(partName);
         have = 0;
+      }
+      if (response.statusCode == 206 &&
+          !_rangeMatches(response, have, unit.bytes)) {
+        await deletePackFile(partName);
+        throw const DownloadNetworkException('DL-NET');
       }
       if (response.statusCode == 200 || response.statusCode == 206) {
         if (response.contentLength != null) {
@@ -4222,6 +4445,10 @@ class AuthController extends ChangeNotifier {
         }
         await _streamToPart(response, partName, unit, sink, have);
       } else if (response.statusCode == 416) {
+        if (!_partIsComplete(response, have, unit.bytes)) {
+          await deletePackFile(partName);
+          throw const DownloadNetworkException('DL-NET');
+        }
         // পুরোটা আগেই আছে।
       } else if (response.statusCode >= 500 ||
           response.statusCode == 408 ||
@@ -4244,6 +4471,30 @@ class AuthController extends ChangeNotifier {
     }
     final int len = await packFileLength(partName);
     if (len <= 0) throw StateError('DL-VERIFY-EMPTY');
+    if (unit.bytes > 0 && len != unit.bytes) {
+      // আকার মেলে না মানেই আংশিক/মিশ্র file — dest-এ rename
+      // করে ভালো pack নষ্ট করা নয়; .part ফেলে আবার চেষ্টা।
+      await deletePackFile(partName);
+      throw const DownloadNetworkException('DL-NET');
+    }
+    // ed: rename-এর আগে JSON যাচাই (সূত্র/grammar/passage
+    // সবই JSON pack)। আগে যাচাই ছাড়াই rename হতো — মিশ্র/
+    // অর্ধেক file ভালো pack-এর জায়গা নিত, reader চুপচাপ
+    // ফাঁকা দেখাত। ভাঙা হলে .part ফেলে error, পুরনো dest
+    // অক্ষত থাকে।
+    final String? raw = await readPackFile(partName);
+    bool jsonOk = false;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        jsonOk = await compute(_isValidJson, raw);
+      } catch (_) {
+        jsonOk = false;
+      }
+    }
+    if (!jsonOk) {
+      await deletePackFile(partName);
+      throw StateError('DL-VERIFY-JSON');
+    }
     final (bool ok, String code) =
         await renamePackFile(partName, unit.destName);
     if (!ok) throw StateError(code);
@@ -4341,12 +4592,8 @@ class AuthController extends ChangeNotifier {
     final int want = normalizeClassNo(classNo);
     final Set<String> seen = <String>{};
     final List<DownloadUnit> units = <DownloadUnit>[];
-    for (final String division in <String>[
-      'সাধারণ',
-      'বিজ্ঞান',
-      'মানবিক',
-      'ব্যবসায় শিক্ষা',
-    ]) {
+    // ee: download centre-এ কারিগরিসহ সব বিভাগের বই।
+    for (final String division in divisionsFor(want)) {
       for (final String subject in subjectsFor(want, division)) {
         final String canonical = questionPackSubject(want, subject);
         if (!seen.add(canonical)) continue;
@@ -4988,12 +5235,8 @@ class AuthController extends ChangeNotifier {
     final Set<String> seen = <String>{};
     final List<(int, String)> jobs = <(int, String)>[];
     for (final int classNo in <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13]) {
-      for (final String division in <String>[
-        'সাধারণ',
-        'বিজ্ঞান',
-        'মানবিক',
-        'ব্যবসায় শিক্ষা',
-      ]) {
+      // ee: pack generation-এও কারিগরি বই বাদ নয়।
+      for (final String division in divisionsFor(classNo)) {
         for (final String subject in subjectsFor(classNo, division)) {
           final String key =
               '$classNo|${questionPackSubject(classNo, subject)}';
@@ -5313,10 +5556,13 @@ class AuthController extends ChangeNotifier {
           // অধ্যায় download: শুধু memory-তে; শেষে অধ্যায় pack
           // file-এ লেখা হবে (downloadChapter)। মাঝপথে পুরো
           // বিষয় prefs-এ লিখতে গিয়েই বড় অধ্যায় ব্যর্থ হতো।
-          await Store.instance.mergeRemotePack(batch, tombs, persist: false);
+          await Store.instance.mergeRemotePack(batch, tombs,
+              persist: false, tombstonesAuthoritative: true);
         } else {
           await Store.instance.mergeRemotePack(batch, tombs,
-              subjectPack: true, packComplete: markComplete);
+              subjectPack: true,
+              packComplete: markComplete,
+              tombstonesAuthoritative: true);
         }
         notifyListeners();
       }
@@ -5520,8 +5766,9 @@ class AuthController extends ChangeNotifier {
             _questionFromRow(Map<String, dynamic>.from(r as Map))));
       }
       if (collected.isNotEmpty) {
-        await Store.instance
-            .mergeRemotePack(collected, await _tombstonesSafe());
+        await Store.instance.mergeRemotePack(
+            collected, await _tombstonesSafe(),
+            tombstonesAuthoritative: true);
         notifyListeners();
       }
     } catch (_) {
@@ -5835,9 +6082,9 @@ class AuthController extends ChangeNotifier {
   }
 
   String _normDivision(int classNo, String division) {
-    final String d = division.trim();
+    final String d = canonicalDivision(division);
     if (classNo <= 8) return '';
-    if (d.isEmpty || d.toLowerCase() == 'general') return 'সাধারণ';
+    if (d.isEmpty) return 'সাধারণ';
     return d;
   }
 
@@ -7308,7 +7555,7 @@ class AuthController extends ChangeNotifier {
         try {
           final SharedPreferences prefs =
               await SharedPreferences.getInstance();
-          await prefs.remove('cq_answers_$path');
+          await removePackCache('cq_answers_$path');
           await prefs.remove('cq_answers_at_$path');
         } catch (_) {}
         totalAnswers += outAnswers.length;
@@ -8503,6 +8750,81 @@ Future<String?> downloadGrammarRulesPack(
   );
 }
 
+/// ed: JSON যাচাই isolate-এ (pack rename-এর আগে)।
+bool _isValidJson(String raw) {
+  try {
+    jsonDecode(raw);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// ed: বড় pack JSON-এর cache — SharedPreferences নয়, pack
+/// file-এ। Grammar/CQ pack আগে পুরোটা prefs string-এ থাকত:
+/// prefs-এর পুরো XML প্রতি লেখায় rewrite + startup-এ memory,
+/// বড় pack-এ লেখা ব্যর্থও হতো (chapter pack-এ একই কারণে
+/// file-এ যাওয়া হয়েছিল)। এখন: mobile-এ atomic pack file,
+/// web-এ আগের prefs-ই (file নেই)। পুরনো prefs cache থাকলে
+/// প্রথম পড়াতেই file-এ migration + prefs থেকে মোছা — data
+/// হারায় না, offline cache আগেরটাই থাকে। File লেখা ব্যর্থ
+/// হলে prefs fallback, কোনো অবস্থাতেই cache হারানো নয়।
+String _packCacheFileName(String prefsKey) {
+  int h = 5381;
+  for (final int c in prefsKey.codeUnits) {
+    h = ((h * 33) ^ c) & 0x7fffffff;
+  }
+  final String safe =
+      prefsKey.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+  return 'cache_${safe}_${h.toRadixString(16)}.json';
+}
+
+Future<String?> readPackCache(String prefsKey) async {
+  try {
+    if (packFilesSupported) {
+      final String? fromFile = await readPackFile(_packCacheFileName(prefsKey));
+      if (fromFile != null && fromFile.isNotEmpty) return fromFile;
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? old = prefs.getString(prefsKey);
+    if (old != null && old.isNotEmpty && packFilesSupported) {
+      final (bool ok, String _) =
+          await writePackFileAtomic(_packCacheFileName(prefsKey), old);
+      if (ok) await prefs.remove(prefsKey);
+    }
+    return old;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> writePackCache(String prefsKey, String json) async {
+  try {
+    if (packFilesSupported) {
+      final (bool ok, String _) =
+          await writePackFileAtomic(_packCacheFileName(prefsKey), json);
+      if (ok) {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.remove(prefsKey);
+        return;
+      }
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(prefsKey, json);
+  } catch (_) {}
+}
+
+Future<void> removePackCache(String prefsKey) async {
+  try {
+    if (packFilesSupported) {
+      await deletePackFile(_packCacheFileName(prefsKey));
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove(prefsKey);
+  } catch (_) {}
+}
+
 /// CQ উত্তর pack: file storage থেকে একবার, ফোনে cache, অফলাইনেও
 /// চলবে। Pack না থাকলে/ভাঙা হলে খালি map — উত্তর আগের মতোই।
 final Map<String, Map<String, String>> _cqAnswerCache =
@@ -8536,7 +8858,7 @@ Future<Map<String, String>> _loadCqAnswersInner(String path) async {
   // মুছে যায় (upload পথে), তাই নতুন উত্তর সঙ্গে সঙ্গে আসবে।
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? cached = prefs.getString('cq_answers_$path');
+    final String? cached = await readPackCache('cq_answers_$path');
     if (cached != null && cached.isNotEmpty) {
       final Map<String, String> answers =
           await compute(_parseCqAnswerJson, cached);
@@ -8563,8 +8885,8 @@ Future<Map<String, String>> _refreshCqAnswers(String path) async {
           await compute(_parseCqAnswerJson, json);
       if (answers.isNotEmpty) {
         _cqAnswerCache[path] = answers;
+        await writePackCache('cq_answers_$path', json);
         final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setString('cq_answers_$path', json);
         await prefs.setInt(
             'cq_answers_at_$path', DateTime.now().millisecondsSinceEpoch);
         return answers;
