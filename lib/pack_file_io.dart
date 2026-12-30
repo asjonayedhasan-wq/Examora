@@ -25,7 +25,14 @@ bool _validPackName(String name) =>
     !name.contains('/') &&
     !name.contains('\\') &&
     !name.contains('\u0000') &&
-    !name.split('.').contains('');
+    !name.split('.').contains('') &&
+    // eo: '.tmp'/'.bak' দিয়ে শেষ হওয়া আসল pack list থেকে
+    // বাদ যেত আর orphan cleanup-এ মুছেও যেত — এমন নাম নয়।
+    !name.contains('.tmp') &&
+    !name.contains('.bak') &&
+    // eo: অতিরিক্ত লম্বা নামে ENAMETOOLONG generic error —
+    // আগেই BadName হিসেবে ধরা।
+    name.length <= 200;
 
 int _packNameCounter = 0;
 String _uniqueSuffix() =>
@@ -37,7 +44,12 @@ String _uniqueSuffix() =>
 // ছেড়ে পরের call-এ আবার চেষ্টা।
 Future<Directory>? _packDirJob;
 
-Future<Directory> _packDir() async {
+// eo: directory বারবার মুছে গেলে অসীম recursion নয় —
+// depth শুধু recursive call-এ বাড়ে, parallel call-এ নয়।
+Future<Directory> _packDir([int depth = 0]) async {
+  if (depth > 3) {
+    throw StateError('DL-PACK-DIR');
+  }
   final Future<Directory> job = _packDirJob ??= () async {
     try {
       final Directory base = await getApplicationSupportDirectory();
@@ -57,7 +69,7 @@ Future<Directory> _packDir() async {
   // পর্যন্ত। না থাকলে cache বাতিল করে recreate।
   if (!await dir.exists()) {
     if (identical(_packDirJob, job)) _packDirJob = null;
-    final Directory fresh = await _packDir();
+    final Directory fresh = await _packDir(depth + 1);
     return fresh;
   }
   return dir;
@@ -75,8 +87,7 @@ String _codeFor(Object e) {
 
 // ef: প্রতি file write chain — parallel atomic write-এ
 // পুরনো temp-এর rename নতুনের পরে বসে rollback হতো।
-final Map<String, Future<void>> _packWriteChains =
-    <String, Future<void>>{};
+final Map<String, Future<void>> _packWriteChains = <String, Future<void>>{};
 
 /// eh: একই file-এর সব mutation (write/append/rename/delete)
 /// এক chain-এ — আগে শুধু atomic write serial ছিল, append বা
@@ -84,8 +95,7 @@ final Map<String, Future<void>> _packWriteChains =
 Future<T> _serializedPackOp<T>(String name, Future<T> Function() op) {
   final Future<void> prev = _packWriteChains[name] ?? Future<void>.value();
   final Future<T> result = prev.then((_) => op());
-  final Future<void> tail =
-      result.then<void>((_) {}, onError: (Object _) {});
+  final Future<void> tail = result.then<void>((_) {}, onError: (Object _) {});
   _packWriteChains[name] = tail;
   // ei: chain map cleanup — শেষ হলে entry সরাও, নাহলে
   // প্রতি pack নামে map চিরকাল বাড়ত।
@@ -173,15 +183,15 @@ Future<String?> readPackFile(String name) {
 Future<bool> deletePackFile(String name) {
   if (!_validPackName(name)) return Future<bool>.value(false);
   return _serializedPackOp<bool>(name, () async {
-      try {
-        final Directory dir = await _packDir();
-        final File f = File('${dir.path}/$name');
-        if (await f.exists()) await f.delete();
-        return true;
-      } catch (_) {
-        return false;
-      }
-    });
+    try {
+      final Directory dir = await _packDir();
+      final File f = File('${dir.path}/$name');
+      if (await f.exists()) await f.delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
 }
 
 /// eh: file সত্যিই আছে কিনা — missing (false) আর unreadable
@@ -204,14 +214,24 @@ Future<bool?> packFileExists(String name) {
 /// ছোঁয়া হয় না)। List/storage হিসাবের সময় চলে।
 Future<void> _cleanupOrphanTmp(Directory dir) async {
   try {
-    final DateTime cutoff =
-        DateTime.now().subtract(const Duration(hours: 1));
+    final DateTime cutoff = DateTime.now().subtract(const Duration(hours: 1));
     await for (final FileSystemEntity e in dir.list()) {
       if (e is! File) continue;
       final String name = e.uri.pathSegments.last;
       if (!name.contains('.tmp') && !name.contains('.bak')) continue;
       try {
         if ((await e.stat()).modified.isBefore(cutoff)) {
+          // eo: .bak-ই একমাত্র copy হলে (rename-এর মাঝে
+          // kill, আসল file নেই) মোছা নয় — আসল জায়গায়
+          // ফিরিয়ে দাও, নাহলে pack চিরতরে হারাত।
+          final int bakAt = name.indexOf('.bak');
+          if (bakAt > 0) {
+            final File dest = File('${dir.path}/${name.substring(0, bakAt)}');
+            if (!await dest.exists()) {
+              await e.rename(dest.path);
+              continue;
+            }
+          }
           await e.delete();
         }
       } catch (_) {}
@@ -243,15 +263,15 @@ Future<(bool, String)> appendPackFile(String name, String contents) {
     return Future<(bool, String)>.value((false, 'DL-SAVE-BadName'));
   }
   return _serializedPackOp<(bool, String)>(name, () async {
-      try {
-        final Directory dir = await _packDir();
-        final File f = File('${dir.path}/$name');
-        await f.writeAsString(contents, mode: FileMode.append, flush: true);
-        return (true, '');
-      } catch (e) {
-        return (false, _codeFor(e));
-      }
-    });
+    try {
+      final Directory dir = await _packDir();
+      final File f = File('${dir.path}/$name');
+      await f.writeAsString(contents, mode: FileMode.append, flush: true);
+      return (true, '');
+    } catch (e) {
+      return (false, _codeFor(e));
+    }
+  });
 }
 
 Future<(bool, String)> renamePackFile(String from, String to) {
@@ -302,15 +322,15 @@ Future<(bool, String)> appendPackBytes(String name, List<int> bytes) {
     return Future<(bool, String)>.value((false, 'DL-SAVE-BadName'));
   }
   return _serializedPackOp<(bool, String)>(name, () async {
-      try {
-        final Directory dir = await _packDir();
-        final File f = File('${dir.path}/$name');
-        await f.writeAsBytes(bytes, mode: FileMode.append, flush: true);
-        return (true, '');
-      } catch (e) {
-        return (false, _codeFor(e));
-      }
-    });
+    try {
+      final Directory dir = await _packDir();
+      final File f = File('${dir.path}/$name');
+      await f.writeAsBytes(bytes, mode: FileMode.append, flush: true);
+      return (true, '');
+    } catch (e) {
+      return (false, _codeFor(e));
+    }
+  });
 }
 
 Future<List<int>?> readPackBytes(String name) {
@@ -339,7 +359,11 @@ Future<Map<String, int>> listPackFileSizes() async {
         // eh: .part/.tmp-ও আসল storage — হিসাবে থাকবে,
         // নাহলে অর্ধেক download-এর জায়গা অদৃশ্য থাকত।
         final String name = e.uri.pathSegments.last;
-        out[name] = await e.length();
+        // eo: একটা file-এর length ব্যর্থ হলে বাকি সব
+        // হিসাব বাদ নয় — ওইটাই শুধু বাদ।
+        try {
+          out[name] = await e.length();
+        } catch (_) {}
       }
     }
   } catch (_) {}

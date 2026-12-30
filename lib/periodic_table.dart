@@ -19,6 +19,11 @@ import 'paper_pdf.dart' show exameliaPdfWatermark, savePdfBytes;
 import 'i18n.dart';
 import 'theme.dart';
 
+// eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
+final RegExp _eoRe1 = RegExp(r'[০-৯]');
+final RegExp _eoRe2 = RegExp(r'\bchem(istry)?\b', caseSensitive: false);
+final RegExp _eoRe3 = RegExp(r'\s+');
+
 class _El {
   const _El(this.z, this.sym, this.en, this.bn, this.mass, this.group,
       this.period, this.row, this.cat);
@@ -134,6 +139,8 @@ double periodicPdfCornerFontSize({
 }
 
 String periodicCellMassLabel(String sym, double mass, {bool edited = false}) {
+  // eo: NaN/Infinity/ঋণাত্মক ভরে 'NaN'/'-5' cell-এ নয়।
+  if (!mass.isFinite || mass <= 0) return '—';
   if (edited) {
     // Edit করা ভর cell-এ হুবহু দেখাবে — round করলে
     // 55.845→55.85 বদল cell-এ বোঝাই যেত না (list-এ
@@ -284,14 +291,12 @@ int get periodicElementCount => _elements.length;
 /// Override মান type-safe পড়া: server pack-এ ভুল type
 /// (যেমন string ভর) থাকলে cast crash নয়, built-in মানই
 /// থাকবে।
-double? _overrideNum(Object? v) =>
-    v is num && v.isFinite ? v.toDouble() : null;
+double? _overrideNum(Object? v) => v is num && v.isFinite ? v.toDouble() : null;
 
 String? _overrideName(Object? v) =>
     v is String && v.trim().isNotEmpty ? v : null;
 
-_El _applyPeriodicOverride(
-    _El e, Map<int, Map<String, dynamic>> overrides) {
+_El _applyPeriodicOverride(_El e, Map<int, Map<String, dynamic>> overrides) {
   final Map<String, dynamic>? o = overrides[e.z];
   if (o == null) return e;
   return e.copyWith(
@@ -312,20 +317,27 @@ _El _applyPeriodicOverride(
 /// সরলে (যেমন Fe→Co-এর জায়গা) byPos-এ একটা হারাত।
 Map<int, Map<String, dynamic>> _cleanPeriodicOverrides(
     Map<int, Map<String, dynamic>> loaded) {
-  final Map<int, Map<String, dynamic>> clean =
-      <int, Map<String, dynamic>>{};
+  final Map<int, Map<String, dynamic>> clean = <int, Map<String, dynamic>>{};
   loaded.forEach((int z, Map<String, dynamic> o) {
     if (z < 1 || z > _elements.length) return;
     final Map<String, dynamic> m = <String, dynamic>{...o};
     final double? mass = _overrideNum(m['mass']);
-    if (m.containsKey('mass') && (mass == null || mass <= 0)) {
+    // eo: বিশাল ভর (1e308) cell/PDF overflow করত — আসল
+    // মৌলের ভর ১০০০-এর ভেতরেই।
+    if (m.containsKey('mass') && (mass == null || mass <= 0 || mass > 1000)) {
       m.remove('mass');
     }
-    if (m.containsKey('en') && _overrideName(m['en']) == null) {
-      m.remove('en');
-    }
-    if (m.containsKey('bn') && _overrideName(m['bn']) == null) {
-      m.remove('bn');
+    // eo: নামে newline/অতিরিক্ত লম্বা লেখা cell/PDF ভাঙত —
+    // এক লাইনে, সীমার ভেতরে।
+    for (final String nameKey in <String>['en', 'bn']) {
+      final String? name = _overrideName(m[nameKey]);
+      if (m.containsKey(nameKey) && name == null) {
+        m.remove(nameKey);
+      } else if (name != null) {
+        m[nameKey] = name.replaceAll(_eoRe3, ' ').trim().length > 60
+            ? name.replaceAll(_eoRe3, ' ').trim().substring(0, 60)
+            : name.replaceAll(_eoRe3, ' ').trim();
+      }
     }
     final double? group = _overrideNum(m['group']);
     if (m.containsKey('group') &&
@@ -343,7 +355,10 @@ Map<int, Map<String, dynamic>> _cleanPeriodicOverrides(
             period > 7)) {
       m.remove('period');
     }
-    clean[z] = m;
+    // eo: সব field বাদ গেলে ফাঁকা override রাখা নয় —
+    // containsKey দেখে 'edited' ধরে Cl-এর ভর 35.450
+    // দেখাত, যদিও কিছুই edit হয়নি।
+    if (m.isNotEmpty) clean[z] = m;
   });
   int rowOf(_El raw, {required bool home}) {
     if (raw.cat == 'lanthanide') return 9;
@@ -581,6 +596,8 @@ String _superscript(int n) {
 /// 1 → '1s¹', 26 → '[Ar] 3d⁶ 4s²', 46 → '[Kr] 4d¹⁰'।
 /// সব ১১৮টির electron যোগফল = পারমাণবিক সংখ্যা (test-এ যাচাই)।
 String electronConfiguration(int z) {
+  // eo: সীমার বাইরের z-এ ভুল/অর্ধেক বিন্যাস নয় — ফাঁকা।
+  if (z < 1 || z > 118) return '';
   (String, int)? core;
   for (final (String, int) c in _nobleCores) {
     if (c.$2 < z) core = c;
@@ -624,7 +641,9 @@ String electronConfiguration(int z) {
 }
 
 bool isChemistrySubject(String subject) =>
-    subject.contains('রসায়ন') || subject.toLowerCase().contains('chem');
+    subject.contains('রসায়ন') ||
+    // eo: 'Scheme'/'Alchemy'-তে 'chem' থাকলেই রসায়ন নয়।
+    _eoRe2.hasMatch(subject);
 
 // Candy Bright (akter preview 4 confirm): pastel candy, dark ink text.
 const Map<String, Color> _catColors = <String, Color>{
@@ -890,9 +909,14 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     groupCtl.dispose();
     periodCtl.dispose();
     if (go != true || !mounted) return;
-    final double? mass = double.tryParse(massText.trim());
+    // eo: বাংলা অঙ্কে লিখলেও (৫৫.৮৫) সেভ হবে — আগে
+    // tryParse fail করে ভুল বার্তা দিত।
+    String asciiNum(String t) => t.replaceAllMapped(
+        _eoRe1, (Match m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}');
+    final double? mass =
+        double.tryParse(asciiNum(massText.trim()).replaceAll(',', '.'));
     // ef: NaN/Infinity পেরিয়ে যেত (NaN <= 0 false)।
-    if (mass == null || !mass.isFinite || mass <= 0) {
+    if (mass == null || !mass.isFinite || mass <= 0 || mass > 1000) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('পারমাণবিক ভর ঠিক করে লেখো (যেমন 55.85)',
               'Enter a valid atomic mass (e.g. 55.85)'))));
@@ -900,8 +924,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     }
     // ef: group/period range validation — ভুল মানে মৌল
     // সারণীর বাইরে হারিয়ে যেত।
-    final int? group = int.tryParse(groupText.trim());
-    final int? period = int.tryParse(periodText.trim());
+    final int? group = int.tryParse(asciiNum(groupText.trim()));
+    final int? period = int.tryParse(asciiNum(periodText.trim()));
     if (group == null ||
         group < 1 ||
         group > 18 ||
@@ -1114,10 +1138,13 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     if (q.isEmpty) return true;
     // eh: বাংলা সংখ্যায় খোঁজা (২৬) — আগে মিলত না।
     String asciiDigits(String t) => t.replaceAllMapped(
-        RegExp(r'[০-৯]'), (Match m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}');
+        _eoRe1, (Match m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}');
     final String qq = asciiDigits(q);
+    // eo: ১-২ অক্ষরের খোঁজে English নামের ভেতরে মিল
+    // ('fe' → Fermium/Life জাতীয়) নয় — প্রতীক/সংখ্যা/
+    // বাংলা নামেই মিলবে, লম্বা খোঁজে নামের অংশও চলবে।
     return e.sym.toLowerCase() == qq ||
-        e.en.toLowerCase().contains(qq) ||
+        (qq.length >= 3 && e.en.toLowerCase().contains(qq)) ||
         e.bn.contains(_q) ||
         asciiDigits(e.bn).contains(qq) ||
         '${e.z}' == qq;
@@ -1273,9 +1300,15 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                       fontWeight: FontWeight.w700,
                       color: _candyInk.withValues(alpha: 0.78)))),
           const SizedBox(width: 12),
-          Text(v,
-              style: const TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w900, color: _candyInk)),
+          // eo: লম্বা মানে row overflow নয়।
+          Flexible(
+            child: Text(v,
+                textAlign: TextAlign.end,
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    color: _candyInk)),
+          ),
         ]),
       );
 
@@ -1315,6 +1348,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   /// বড় ভরে (≥100) 1 decimal, পূর্ণসংখ্যা ভর যেমন আছে
   /// তেমনই (98, 294) — মান _El.mass থেকেই, বানানো নয়।
   static String _massLabel(double mass) {
+    if (!mass.isFinite || mass <= 0) return '—';
     if (mass == mass.roundToDouble()) return '${mass.toInt()}';
     if (mass >= 100) {
       final String s = mass.toStringAsFixed(1);
@@ -1382,7 +1416,9 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       ),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _editMode ? () => _editElement(raw) : () => _centreOn(raw),
+        // eo web check: cell tap-এ detail-ই খুলবে (Fe-তেও) —
+        // আগে শুধু centre হতো, detail list থেকেই আসত।
+        onTap: _editMode ? () => _editElement(raw) : () => _detail(raw),
         child: Padding(
           padding: EdgeInsets.all(pad),
           child: Column(
@@ -1528,7 +1564,9 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                                   style: TextStyle(
                                       fontSize: _cell * 0.2,
                                       fontWeight: FontWeight.w900,
-                                      color: kInk)),
+                                      // eo: pastel cell-এ dark mode-এর
+                                      // হালকা kInk পড়া যেত না।
+                                      color: _candyInk)),
                             )
                           else
                             SizedBox(width: _cell, height: _cell),
@@ -1737,6 +1775,21 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                     // পুরো তালিকা আবার scan হতো)।
                     final List<_El> shown =
                         _elements.where((e) => _match(_eff(e), q)).toList();
+                    // eo: কোনো মৌল না মিললে ফাঁকা পর্দা নয়,
+                    // স্পষ্ট বার্তা।
+                    if (shown.isEmpty) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            tr('কোনো মৌল মেলেনি — প্রতীক, নাম বা সংখ্যা দিয়ে খোঁজো',
+                                'No element matched — search by symbol, name or number'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: kMuted, height: 1.45),
+                          ),
+                        ),
+                      );
+                    }
                     return ListView.builder(
                       itemCount: shown.length,
                       itemBuilder: (BuildContext ctx, int i) {
@@ -1795,7 +1848,9 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                         maxScale: periodicMaxScale,
                         scaleEnabled: true,
                         panEnabled: true,
-                        boundaryMargin: const EdgeInsets.all(double.infinity),
+                        // eo: অসীম boundary-তে সারণী টেনে পুরো
+                        // পর্দার বাইরে হারিয়ে যেত, ফেরার পথ ছিল না।
+                        boundaryMargin: const EdgeInsets.all(240),
                         child: table,
                       ),
               ),

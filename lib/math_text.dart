@@ -3,6 +3,66 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+// eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
+final RegExp _eoRe1 = RegExp(r'(?:^|[^A-Z])([A-Z])(?![A-Z])');
+final RegExp _eoRe2 = RegExp(r'(?:^|\n)\s*\|');
+final RegExp _eoRe3 = RegExp(r'([A-Z])([A-Z])([A-Z])');
+final RegExp _eoRe4 = RegExp(r'([A-Z])([A-Z])([A-Z])([A-Z])');
+final RegExp _eoRe5 = RegExp(r'(\((?:[a-e]|i{1,3}|iv|v)\))\s*');
+final RegExp _eoRe6 = RegExp(r',$');
+final RegExp _eoRe7 =
+    RegExp(r'Box\s*:\s*([^\n]*(?:;[^\n]*){4,})', caseSensitive: false);
+final RegExp _eoRe8 = RegExp(r'[ \t]{2,}');
+final RegExp _eoRe9 = RegExp(r'[,\-–—]$');
+final RegExp _eoRe10 = RegExp(r'[.:](?:\s+|(?=[A-Z]))');
+final RegExp _eoRe11 = RegExp(r'[=+\-−/<>^×÷]');
+final RegExp _eoRe12 = RegExp(r'[=+^√<>]');
+final RegExp _eoRe13 = RegExp(r'[=²³√^θ∫<>]');
+final RegExp _eoRe14 = RegExp(r'[A-Za-z\u0980-\u09FF0-9]');
+final RegExp _eoRe15 = RegExp(r'[A-Za-z\u0980-\u09FF]{3,}');
+final RegExp _eoRe16 = RegExp(r'[\s,|]+');
+final RegExp _eoRe17 = RegExp(r'[\s_]+');
+final RegExp _eoRe18 = RegExp(r'[\u0332\u0333]');
+final RegExp _eoRe19 = RegExp(r'[\u0370-\u03FF]');
+final RegExp _eoRe20 = RegExp(r'[\u0980-\u09FEA-Za-z]');
+final RegExp _eoRe21 = RegExp(r'[\u0980-\u09FF]');
+final RegExp _eoRe22 = RegExp(r'[|/]');
+final RegExp _eoRe23 = RegExp(r'\((?:[a-e]|i{1,3}|iv|v)\)\s');
+final RegExp _eoRe24 = RegExp(r'\.$');
+final RegExp _eoRe25 = RegExp(r'\[([A-Za-z][^\[\]]*)\]');
+final RegExp _eoRe26 = RegExp(r'\[([^\[\]]*\|[^\[\]]*)\]');
+final RegExp _eoRe27 = RegExp(r'\bBox\s*:', caseSensitive: false);
+final RegExp _eoRe28 = RegExp(r'\bgraph\b|\bchart\b');
+final RegExp _eoRe29 = RegExp(r'\n{3,}');
+final RegExp _eoRe30 = RegExp(r'\s*[-–]\s*');
+final RegExp _eoRe31 = RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$');
+final RegExp _eoRe32 = RegExp(r'\s*\([^)]*\)\s*$');
+final RegExp _eoRe33 = RegExp(r'\s+');
+final RegExp _eoRe34 =
+    RegExp(r'^(column|part)[\s\-–—]*[abc]?$', caseSensitive: false);
+final RegExp _eoRe35 = RegExp(r'^-\s');
+final RegExp _eoRe36 = RegExp(r'^:?-+:?$');
+final RegExp _eoRe37 = RegExp(r'^Column\s+([ABC123]):$', caseSensitive: false);
+final RegExp _eoRe38 = RegExp(r'^[0-9০-৯A-Za-z\s=+\-−*/^√<>≤≥().,]+$');
+final RegExp _eoRe39 = RegExp(r'^[0-9০-৯A-Za-z]');
+final RegExp _eoRe40 = RegExp(r'^[0-9০-৯A-Za-z°%().\-−+×½¼¾⅓⅔ ]+$');
+final RegExp _eoRe41 = RegExp(r'^[0-9০-৯A-Za-z°%().\-−½¼¾⅓⅔ ]+$');
+final RegExp _eoRe42 = RegExp(r'^[0-9০-৯]+$');
+final RegExp _eoRe43 = RegExp(r'^[0-9০-৯][0-9০-৯.,]*\s+([A-Za-z]+)$');
+final RegExp _eoRe44 = RegExp(r'^[A-Za-z]+$');
+final RegExp _eoRe45 = RegExp(r'^[a-z]');
+final RegExp _eoRe46 = RegExp(r'^[|\s]*$');
+final RegExp _eoRe47 = RegExp(r'^[|\s]+$');
+final RegExp _eoRe48 = RegExp(r'^\(');
+final RegExp _eoRe49 = RegExp(r'^\([A-Za-z][^)]{0,24}\)');
+final RegExp _eoRe50 = RegExp(r'^\s*\d+\s*[.)]\s*');
+final RegExp _eoRe51 =
+    RegExp(r'columns?\s*[-–—:]?\s*([abc123])\b', caseSensitive: false);
+final RegExp _eoRe52 =
+    RegExp(r'columns?\s*[-–—:]?\s*[abc123]\b', caseSensitive: false);
+final RegExp _eoRe53 = RegExp(r'flow\s*chart\s+showing', caseSensitive: false);
+final RegExp _eoRe54 = RegExp(r'→|->');
+
 /// Renders plain question text with book / Word-equation style maths.
 ///
 /// Bengali (and other non-maths) text passes through unchanged with the
@@ -176,8 +236,7 @@ final Map<String, MatchingColumns?> _matchingCache =
     <String, MatchingColumns?>{};
 
 MatchingColumns? parseMatchingColumns(String text) {
-  if (!RegExp(r'columns?\s*[-–—:]?\s*[abc123]\b', caseSensitive: false)
-      .hasMatch(text)) {
+  if (!_eoRe52.hasMatch(text)) {
     return null;
   }
   final String cacheKey = text;
@@ -256,7 +315,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
               caseSensitive: false),
           (Match m) => '\n${m.group(1)}');
   final List<String> rawLines = <String>[];
-  final RegExp flatMarkerRe = RegExp(r'\((?:[a-e]|i{1,3}|iv|v)\)\s');
+  final RegExp flatMarkerRe = _eoRe23;
   for (final String rawLine in flat.split('\n')) {
     final List<RegExpMatch> ms = flatMarkerRe.allMatches(rawLine).toList();
     if (ms.length < 2) {
@@ -284,9 +343,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     final String line = raw.trim();
     if (line.isEmpty) continue;
     if (multiHeadingRe.hasMatch(line)) {
-      for (final RegExpMatch m
-          in RegExp(r'columns?\s*[-–—:]?\s*([abc123])\b', caseSensitive: false)
-              .allMatches(line)) {
+      for (final RegExpMatch m in _eoRe51.allMatches(line)) {
         final int idx = headingIndex(m.group(1)!);
         lines.add('Column ${'ABC'[idx]}:');
         if (!headers.contains('Column ${'ABC'[idx]}')) {
@@ -321,8 +378,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     }
     lines.add(line);
   }
-  final RegExp headLineRe =
-      RegExp(r'^Column\s+([ABC123]):$', caseSensitive: false);
+  final RegExp headLineRe = _eoRe37;
   final int firstHeading =
       lines.indexWhere((String e) => headLineRe.hasMatch(e));
   if (firstHeading < 0) return null;
@@ -353,9 +409,8 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
         // cell-এর ধারাবাহিকতা — label-ছাড়া আসল cell
         // (বড় হাতের শুরু) আলাদা cell-ই থাকবে।
         final bool continuation = cell.isNotEmpty &&
-            (RegExp(r'^[a-z]').hasMatch(cell) ||
-                merged.isNotEmpty &&
-                    RegExp(r'[,\-–—]$').hasMatch(merged.last.trim()));
+            (_eoRe45.hasMatch(cell) ||
+                merged.isNotEmpty && _eoRe9.hasMatch(merged.last.trim()));
         if (merged.isNotEmpty &&
             continuation &&
             !itemRe.hasMatch(cell) &&
@@ -371,7 +426,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
     // পাশাপাশি row এক লাইনে থাকলে marker ধরে ভাঙা।
     if (cells.length < hCount * 3) {
       final List<String> split = <String>[];
-      final RegExp markerRe = RegExp(r'(\((?:[a-e]|i{1,3}|iv|v)\))\s*');
+      final RegExp markerRe = _eoRe5;
       for (final String cell in cells) {
         final List<RegExpMatch> ms = markerRe.allMatches(cell).toList();
         if (ms.length < 2) {
@@ -436,7 +491,7 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
       continue;
     }
     // শুধু চিহ্ন/OCR আবর্জনা লাইন বাদ।
-    if (!RegExp(r'[A-Za-z\u0980-\u09FF0-9]').hasMatch(raw)) continue;
+    if (!_eoRe14.hasMatch(raw)) continue;
     if (raw.startsWith('\u0001')) {
       current.add(raw.substring(1).trim());
       continue;
@@ -511,8 +566,7 @@ List<String> _pipeCells(String line) {
 }
 
 bool _isPipeSeparator(List<String> cells) =>
-    cells.isNotEmpty &&
-    cells.every((String c) => RegExp(r'^:?-+:?$').hasMatch(c));
+    cells.isNotEmpty && cells.every((String c) => _eoRe36.hasMatch(c));
 
 // eb: parse ফল LRU cache-এ — scroll/rebuild-এ একই লেখা
 // বারবার parse হতো। Null-ও cache (containsKey)।
@@ -611,7 +665,7 @@ PipeTable? _parsePipeTableUncached(String text) {
   final List<List<String>> raw = <List<String>>[];
   for (int i = start; i < lines.length; i++) {
     final String t = lines[i].trim();
-    if (t.isEmpty || RegExp(r'^[|\s]+$').hasMatch(t)) {
+    if (t.isEmpty || _eoRe47.hasMatch(t)) {
       // টেবিলের ভেতরের ফাঁক — পরের সারি pipe হলে চলবে,
       // নাহলে এখানেই শেষ ধরা হবে নিচের break-এ।
       continue;
@@ -692,12 +746,10 @@ PipeTable? _parsePipeTableUncached(String text) {
     final List<String> allCells = <String>[
       for (final List<String> r in rows) ...r
     ];
-    final bool mathOnly = allCells.every((String c) =>
-        c.trim().isEmpty ||
-        RegExp(r'^[0-9০-৯A-Za-z\s=+\-−*/^√<>≤≥().,]+$').hasMatch(c.trim()));
-    final bool hasWordHeader = rows.first.any((String c) =>
-        RegExp(r'[A-Za-z\u0980-\u09FF]{3,}').hasMatch(c) &&
-        !RegExp(r'[=+^√<>]').hasMatch(c));
+    final bool mathOnly = allCells
+        .every((String c) => c.trim().isEmpty || _eoRe38.hasMatch(c.trim()));
+    final bool hasWordHeader = rows.first
+        .any((String c) => _eoRe15.hasMatch(c) && !_eoRe12.hasMatch(c));
     if (!anyBordered && mathOnly && !hasWordHeader) return null;
     if (rows.length < 2 && !anyBordered) return null;
   }
@@ -770,7 +822,7 @@ PipeTable? _parsePipeTableUncached(String text) {
           if (i == 0 ||
               seenRows.add(rows[i]
                   .map((String c) =>
-                      c.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase())
+                      c.trim().replaceAll(_eoRe33, ' ').toLowerCase())
                   .join('\u0001')))
             rows[i],
       ];
@@ -778,8 +830,7 @@ PipeTable? _parsePipeTableUncached(String text) {
   }
   final bool header = hadSeparator ||
       rows.first.every((String c) =>
-          RegExp(r'^(column|part)[\s\-–—]*[abc]?$', caseSensitive: false)
-              .hasMatch(c) ||
+          _eoRe34.hasMatch(c) ||
           c.toLowerCase().contains('information') ||
           c.toLowerCase() == 'topic');
   return PipeTable(
@@ -787,7 +838,7 @@ PipeTable? _parsePipeTableUncached(String text) {
     rows,
     lines
         .sublist(end + 1)
-        .where((String l) => !RegExp(r'^[|\s]*$').hasMatch(l.trim()))
+        .where((String l) => !_eoRe46.hasMatch(l.trim()))
         .join('\n')
         .trim(),
     header: header,
@@ -911,8 +962,8 @@ ClozeBox? _parseClozeBoxUncached(String text) {
               cells.any((String c) =>
                   c.isEmpty ||
                   c.length > 24 ||
-                  c.split(RegExp(r'\s+')).length > 3 ||
-                  RegExp(r'^:?-+:?$').hasMatch(c))) {
+                  c.split(_eoRe33).length > 3 ||
+                  _eoRe36.hasMatch(c))) {
             ok = false;
             break;
           }
@@ -958,7 +1009,7 @@ ClozeBox? _parseClozeBoxUncached(String text) {
           words.addAll(t
               .replaceAll('[', ' ')
               .replaceAll(']', ' ')
-              .split(RegExp(r'[\s,|]+'))
+              .split(_eoRe16)
               .map((String e) => e.trim())
               .where((String e) => e.isNotEmpty));
         }
@@ -970,8 +1021,7 @@ ClozeBox? _parseClozeBoxUncached(String text) {
     }
   }
   // [word | word | ...] রূপ।
-  final RegExpMatch? pipe =
-      RegExp(r'\[([^\[\]]*\|[^\[\]]*)\]').firstMatch(text);
+  final RegExpMatch? pipe = _eoRe26.firstMatch(text);
   if (pipe != null) {
     final List<String> words = pipe
         .group(1)!
@@ -995,8 +1045,8 @@ ClozeBox? _parseClozeBoxUncached(String text) {
   if (boxPipe != null) {
     final List<String> words = boxPipe
         .group(1)!
-        .split(RegExp(r'[|/]'))
-        .map((String w) => w.trim().replaceAll(RegExp(r'\.$'), '').trim())
+        .split(_eoRe22)
+        .map((String w) => w.trim().replaceAll(_eoRe24, '').trim())
         .where((String w) => w.isNotEmpty)
         .toList();
     final String after = text.substring(boxPipe.end).trim();
@@ -1011,14 +1061,12 @@ ClozeBox? _parseClozeBoxUncached(String text) {
   // প্রশ্ন বানানো/paper/PDF সব জায়গায়। Phrase-এ dot থাকতে
   // পারে ('what's....like'), তাই semicolon-ই separator।
   // কড়া শর্ত: পরে (a) বাক্য/passage থাকতে হবে।
-  final RegExpMatch? boxSemi =
-      RegExp(r'Box\s*:\s*([^\n]*(?:;[^\n]*){4,})', caseSensitive: false)
-          .firstMatch(text);
+  final RegExpMatch? boxSemi = _eoRe7.firstMatch(text);
   if (boxSemi != null) {
     final List<String> words = boxSemi
         .group(1)!
         .split(';')
-        .map((String w) => w.trim().replaceAll(RegExp(r'\.$'), '').trim())
+        .map((String w) => w.trim().replaceAll(_eoRe24, '').trim())
         .where((String w) => w.isNotEmpty)
         .toList();
     final String after = text.substring(boxSemi.end).trim();
@@ -1092,8 +1140,7 @@ ClozeBox? _parseClozeBoxUncached(String text) {
   }
   // [word, word, ...] রূপ (box-এর কথা stem-এ থাকলেই)।
   if (text.toLowerCase().contains('box')) {
-    final RegExpMatch? comma =
-        RegExp(r'\[([A-Za-z][^\[\]]*)\]').firstMatch(text);
+    final RegExpMatch? comma = _eoRe25.firstMatch(text);
     if (comma != null && comma.group(1)!.contains(',')) {
       final List<String> words = comma
           .group(1)!
@@ -1148,8 +1195,8 @@ FlowChartBoxes? _parseFlowChartBoxesUncached(String text) {
   if (m == null) return null;
   final List<String> boxes = m
       .group(1)!
-      .split(RegExp(r'→|->'))
-      .map((String e) => e.trim().replaceAll(RegExp(r'\.$'), '').trim())
+      .split(_eoRe54)
+      .map((String e) => e.trim().replaceAll(_eoRe24, '').trim())
       .where((String e) => e.isNotEmpty)
       .toList();
   if (boxes.length < 3 || boxes.length > 8) return null;
@@ -1758,7 +1805,7 @@ List<MarkupSegment> markupSegments(String textIn) {
 List<MarkupSegment> _markupSegmentsUncached(String textIn) {
   // Combining low-line (U+0332/U+0333) extraction-এর দাগ —
   // কোনো পথেই (code fence-সহ) দেখাবে না।
-  final String text = textIn.replaceAll(RegExp(r'[\u0332\u0333]'), '');
+  final String text = textIn.replaceAll(_eoRe18, '');
   // Gap blank (_____ ) underline নয় (cd): __ শুধু তখনই
   // underline markup যখন লম্বা underscore run-এর অংশ নয়,
   // নইলে দুই gap-এর মাঝের পুরো লেখা underline হতো।
@@ -1775,8 +1822,8 @@ List<MarkupSegment> _markupSegmentsUncached(String textIn) {
     // সমীকরণ চিহ্ন থাকলে, বা দুই পাশে ফাঁক থাকলে নয়।
     final bool italicOk = inner.trim().length >= 2 &&
         inner == inner.trim() &&
-        !RegExp(r'[=+\-−/<>^×÷]').hasMatch(inner) &&
-        RegExp(r'[\u0980-\u09FEA-Za-z]').hasMatch(inner);
+        !_eoRe11.hasMatch(inner) &&
+        _eoRe20.hasMatch(inner);
     if (!isBold && !isUnderline && !italicOk) continue;
     if (m.start > last) out.add(MarkupSegment(text.substring(last, m.start)));
     out.add(MarkupSegment(inner,
@@ -1845,7 +1892,7 @@ String formatCqStem(String text) {
     _cqStemCache[text] = hit;
     return hit;
   }
-  final String clean = text.replaceAll(RegExp(r'[\u0332\u0333]'), '');
+  final String clean = text.replaceAll(_eoRe18, '');
   final String out =
       _formatCqStemInner(_formatRearrangeItems(_formatRomanItems(clean)));
   if (_cqStemCache.length >= 300) {
@@ -2009,8 +2056,8 @@ String _formatRearrangeItems(String text) {
     if (after.startsWith('—') ||
         after.startsWith('–') ||
         after.startsWith('___') ||
-        RegExp(r'^\([A-Za-z][^)]{0,24}\)').hasMatch(after) ||
-        RegExp(r'^-\s').hasMatch(after)) {
+        _eoRe49.hasMatch(after) ||
+        _eoRe35.hasMatch(after)) {
       gapLike++;
     }
   }
@@ -2086,20 +2133,19 @@ QuestionInstruction? splitQuestionInstruction(String stem) {
   // ('showing the functions of education') — split করে
   // ফেললে Practice/paper-এ topic হারিয়ে যেত। পুরো stem
   // হুবহু থাকবে, header-এ generic instruction+marks একবার।
-  if (RegExp(r'flow\s*chart\s+showing', caseSensitive: false).hasMatch(t)) {
+  if (_eoRe53.hasMatch(t)) {
     return null;
   }
   // শুরুর নম্বর/চিহ্ন থাকলে বাদ দিয়ে দেখা।
-  t = t.replaceFirst(RegExp(r'^\s*\d+\s*[.)]\s*'), '');
+  t = t.replaceFirst(_eoRe50, '');
   if (!_instructionStartRe.hasMatch(t)) return null;
   // Cloze box-এর আগে instruction শেষ: [word | ...] / Box: /
   // pipe-row clue box ('| of | out | ...') — pipe রূপ আগে
   // চেনা যেত না বলে instruction+marks+box একসঙ্গে body-তে
   // যেত (2026-12-27-bc)।
   final int bracket = t.indexOf('[');
-  final RegExpMatch? boxM =
-      RegExp(r'\bBox\s*:', caseSensitive: false).firstMatch(t);
-  final RegExpMatch? pipeM = RegExp(r'(?:^|\n)\s*\|').firstMatch(t);
+  final RegExpMatch? boxM = _eoRe27.firstMatch(t);
+  final RegExpMatch? pipeM = _eoRe2.firstMatch(t);
   int cut = -1;
   if (bracket > 0 && t.substring(bracket).contains('|')) cut = bracket;
   if (boxM != null && boxM.start > 0 && (cut < 0 || boxM.start < cut)) {
@@ -2119,7 +2165,7 @@ QuestionInstruction? splitQuestionInstruction(String stem) {
                 r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?\s*$',
                 caseSensitive: false),
             '')
-        .replaceAll(RegExp(r'\s*[\[(]\s*\d+\s*[\])]\s*$'), '')
+        .replaceAll(_eoRe31, '')
         .trim();
     final String body = t.substring(cut).trim();
     if (ins.length <= 340 && body.length > 10) {
@@ -2130,8 +2176,7 @@ QuestionInstruction? splitQuestionInstruction(String stem) {
   // হলেই সঙ্গে যাবে; আসল প্রশ্ন/passage body-তে থাকে।
   // 'context.Health' (marks/board মোছার পর জোড়া) হলেও
   // বাক্য শেষ ধরা হবে — passage-এর প্রথম বাক্য হারাবে না।
-  final List<RegExpMatch> ends =
-      RegExp(r'[.:](?:\s+|(?=[A-Z]))').allMatches(t).toList();
+  final List<RegExpMatch> ends = _eoRe10.allMatches(t).toList();
   int instrEnd = -1;
   for (int i = 0; i < ends.length; i++) {
     final int end = ends[i].start + 1;
@@ -2243,7 +2288,7 @@ String canonicalChapterInstruction(String chapter) {
     return 'Make a flow chart showing the information in the passage. (No. 1 has been done for you.)';
   }
   // 'paragraph'-এ 'graph' আছে বলে word-boundary ছাড়া নয়।
-  if (RegExp(r'\bgraph\b|\bchart\b').hasMatch(c)) {
+  if (_eoRe28.hasMatch(c)) {
     return 'Describe the following graph/chart in your own words. You should highlight and summarize the information given in the graph/chart.';
   }
   if (c.contains('summary')) {
@@ -2369,7 +2414,7 @@ bool isRearrangeOrderText(String text) {
         !bare.contains(',') &&
         !bare.contains('>')) {
       final List<String> parts = bare
-          .split(RegExp(r'\s*[-–]\s*'))
+          .split(_eoRe30)
           .map((String e) => e.trim().toLowerCase())
           .where((String e) => e.isNotEmpty)
           .toList();
@@ -3156,7 +3201,7 @@ class _Parser {
     String numeratorPrefix = '';
     if (_hasBengali(numeratorRaw)) {
       final List<String> words = numeratorRaw
-          .split(RegExp(r'\s+'))
+          .split(_eoRe33)
           .where((String e) => e.isNotEmpty)
           .toList();
       if (words.length > 4) {
@@ -3169,34 +3214,31 @@ class _Parser {
     if (!numBn && !denBn) return false;
     // Greek অক্ষরকে Latin ধরে যাচাই: উচ্চতা/sinθ, σ/প্রত্যাশিত আয়,
     // 360°/সর্বনিম্ন ঘূর্ণন কোণ — আগে এই তিন ধরনই slash থেকে যেত।
-    String mathy(String t) => t.replaceAll(RegExp(r'[\u0370-\u03FF]'), 'x');
+    String mathy(String t) => t.replaceAll(_eoRe19, 'x');
     if (!denBn &&
         denominatorRaw.length > 2 &&
-        !RegExp(r'^[0-9০-৯]+$').hasMatch(denominatorRaw) &&
-        !RegExp(r'^[A-Za-z]+$').hasMatch(denominatorRaw) &&
-        !RegExp(r'^[0-9০-৯A-Za-z°%().\-−+×½¼¾⅓⅔ ]+$')
-            .hasMatch(mathy(denominatorRaw))) {
+        !_eoRe42.hasMatch(denominatorRaw) &&
+        !_eoRe44.hasMatch(denominatorRaw) &&
+        !_eoRe40.hasMatch(mathy(denominatorRaw))) {
       return false;
     }
     // 365/প্রাপ্য আবর্তন, EBIT/সুদ ব্যয় — numerator সংখ্যা/Latin
     // হলেও denominator বাংলা হলে ভগ্নাংশ।
-    if (!numBn &&
-        !RegExp(r'^[0-9০-৯A-Za-z°%().\-−½¼¾⅓⅔ ]+$')
-            .hasMatch(mathy(numeratorRaw))) {
+    if (!numBn && !_eoRe41.hasMatch(mathy(numeratorRaw))) {
       return false;
     }
     // 'a/b=c/d হলে b/a' — numerator phrase-এ আগের গণিত আর
     // বাংলা prose মিশে গেলে (d হলে b) সেটা শব্দ-সূত্র নয়;
     // সাধারণ fraction parser-ই শুধু b নেবে।
     if (numBn &&
-        RegExp(r'^[0-9০-৯A-Za-z]').hasMatch(numeratorRaw.trim()) &&
+        _eoRe39.hasMatch(numeratorRaw.trim()) &&
         numeratorRaw.contains(' ')) {
       return false;
     }
     // Denominator-ও একই: 'c/d হলে (a+b)/b'-তে denominator
     // 'd হলে (a' গিলে ফেলত।
     if (denBn &&
-        RegExp(r'^[0-9০-৯A-Za-z]').hasMatch(denominatorRaw.trim()) &&
+        _eoRe39.hasMatch(denominatorRaw.trim()) &&
         denominatorRaw.contains(' ')) {
       return false;
     }
@@ -3343,8 +3385,8 @@ class _Parser {
         return byComma.where((String c) => c.isNotEmpty).toList();
       }
       return r
-          .split(RegExp(r'\s+'))
-          .map((String c) => c.replaceAll(RegExp(r',$'), ''))
+          .split(_eoRe33)
+          .map((String c) => c.replaceAll(_eoRe6, ''))
           .where((String c) => c.isNotEmpty)
           .toList();
     }
@@ -3601,7 +3643,7 @@ class _Parser {
     // শেষ অক্ষর s-এর superscript হবে, raw ^ থেকে যাবে না।
     final bool latinProduct = previous.isNotEmpty &&
         previous.last.kind == _Kind.text &&
-        RegExp(r'^[A-Za-z]+$').hasMatch(previous.last.raw);
+        _eoRe44.hasMatch(previous.last.raw);
     if (previous.isEmpty ||
         (previous.last.kind != _Kind.operand && !latinProduct)) {
       return null;
@@ -3889,8 +3931,7 @@ class _Parser {
 
     // সংখ্যা + unit/unit: 332 m/s, 11.2 km/s — numerator-এ
     // সংখ্যাটাও টেনে নেওয়া হয় বলে আলাদা করে plain রাখা।
-    final RegExpMatch? numUnit = RegExp(r'^[0-9০-৯][0-9০-৯.,]*\s+([A-Za-z]+)$')
-        .firstMatch(numeratorRaw.trim());
+    final RegExpMatch? numUnit = _eoRe43.firstMatch(numeratorRaw.trim());
     if (numUnit != null &&
         _units.contains(numUnit.group(1)) &&
         _units.contains(denominatorWord)) {
@@ -4423,7 +4464,9 @@ MemoryImage? _figureDataUriImage(String spec) {
   }
   if (bytes == null || bytes.isEmpty) return null;
   final MemoryImage image = MemoryImage(bytes);
-  if (spec.length <= 2 * 1024 * 1024) {
+  // eo: ২৪টা × 2MB spec key + bytes memory চাপ দিত —
+  // ছোট ছবিই cache, বড়টা প্রতি বার decode হলেও ঠিক।
+  if (spec.length <= 512 * 1024) {
     _figureDataUriCache[spec] = image;
     while (_figureDataUriCache.length > 24) {
       _figureDataUriCache.remove(_figureDataUriCache.keys.first);
@@ -4456,7 +4499,9 @@ class QuestionFigure extends StatelessWidget {
     // placeholder box, যাতে বোঝা যায় চিত্র ছিল।
     Widget placeholder() => Container(
           width: 220,
-          height: 160,
+          // eo: ছবি 220x180, placeholder 160 ছিল — load/error-এ
+          // layout লাফ দিত।
+          height: 180,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             border: Border.all(color: figureInk.withValues(alpha: 0.5)),
@@ -4504,19 +4549,27 @@ class QuestionFigure extends StatelessWidget {
     // পুরো child-টাই FittedBox-এ অনুপাতে ছোট হয়, label
     // কাটে না/আকার বদলায় না। সরু জায়গায় তার চেয়েও ছোট।
     final double targetW = compact ? 220 * kMcqFigureScale : 220;
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: compact ? 5 : 8),
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints box) {
-          final double maxW = box.maxWidth.isFinite ? box.maxWidth : targetW;
-          final double w = maxW < targetW ? maxW : targetW;
-          return Center(
-            child: SizedBox(
-              width: w,
-              child: FittedBox(fit: BoxFit.scaleDown, child: child),
-            ),
-          );
-        },
+    // eo: screen reader-এ চিত্রের কোনো পরিচয় ছিল না।
+    return Semantics(
+      image: true,
+      label: 'চিত্র',
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: compact ? 5 : 8),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints box) {
+            final double maxW = box.maxWidth.isFinite ? box.maxWidth : targetW;
+            final double w = maxW < targetW ? maxW : targetW;
+            return Center(
+              child: SizedBox(
+                width: w,
+                // eo slow: চিত্র নিজের layer-এ, scroll-এ
+                // আশপাশের লেখার সঙ্গে repaint নয়।
+                child: RepaintBoundary(
+                    child: FittedBox(fit: BoxFit.scaleDown, child: child)),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -4975,7 +5028,9 @@ class _FigurePainter extends CustomPainter {
     }
     if (kind == 'number-line') {
       arrow(const Offset(16, 84), const Offset(206, 84), thin);
-      final int n = labels.isEmpty ? 6 : labels.length;
+      // eo: শত শত label আঁকা/জড়াজড়ি নয়।
+      final int n =
+          labels.isEmpty ? 6 : (labels.length > 21 ? 21 : labels.length);
       for (int i = 0; i < n; i++) {
         final double x = 30 + i * (160 / math.max(1, n - 1));
         canvas.drawLine(Offset(x, 76), Offset(x, 92), thin);
@@ -4994,7 +5049,8 @@ class _FigurePainter extends CustomPainter {
         final double? v =
             dash > 0 ? double.tryParse(e.substring(dash + 1)) : null;
         names.add(v == null ? e : e.substring(0, dash));
-        pct.add(v ?? 0);
+        // eo: negative/NaN/Infinity percent-এ sweep ভাঙত।
+        pct.add(v != null && v.isFinite && v > 0 ? v : 0);
       }
       final double total = pct.fold<double>(0, (double a, double b) => a + b);
       double start = -math.pi / 2;
@@ -5060,19 +5116,20 @@ List<(String, String?)> figureTextSegments(String text) {
   final RegExp re = RegExp(
       r'\[figure:([^\]]+)\]|\[চিত্র:\s*([^\]]+)\]|\[\s*(?:চিত্র|figure)\s*\]',
       caseSensitive: false);
-  // প্রথম pass: আসল চিত্র আছে কিনা (placeholder মোছার সিদ্ধান্ত)।
-  bool hasFig = false;
-  for (final RegExpMatch m in re.allMatches(text)) {
-    if (m.group(1) != null) hasFig = true;
-    if (m.group(2) != null && figureSpecFromDescription(m.group(2)!) != null) {
-      hasFig = true;
-    }
-  }
+  // eo slow: দুই pass + প্রতি match-এ description parse
+  // দুবার নয় — এক pass-এ match/spec জমিয়ে রাখো।
+  final List<RegExpMatch> matches = re.allMatches(text).toList();
+  final List<String?> specs = <String?>[
+    for (final RegExpMatch m in matches)
+      m.group(1) ??
+          (m.group(2) == null ? null : figureSpecFromDescription(m.group(2)!)),
+  ];
+  final bool hasFig = specs.any((String? e) => e != null);
   final List<(String, String?)> out = <(String, String?)>[];
   int cursor = 0;
-  for (final RegExpMatch m in re.allMatches(text)) {
-    final String? spec = m.group(1) ??
-        (m.group(2) == null ? null : figureSpecFromDescription(m.group(2)!));
+  for (int mi = 0; mi < matches.length; mi++) {
+    final RegExpMatch m = matches[mi];
+    final String? spec = specs[mi];
     if (spec == null && hasFig) {
       // dc: আসল চিত্র থাকলে খালি/চেনা-না-যাওয়া placeholder
       // লেখা stem-এ দেখাবে না — চিত্রটাই থাকবে।
@@ -5104,9 +5161,7 @@ List<(String, String?)> figureTextSegments(String text) {
       if (fig == null) segText,
   ].join();
   if (figs.isNotEmpty) {
-    clean = clean
-        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n');
+    clean = clean.replaceAll(_eoRe8, ' ').replaceAll(_eoRe29, '\n\n');
   }
   return (clean.trim(), figs);
 }
@@ -5119,12 +5174,11 @@ String? figureSpecFromDescription(String desc) {
   // আসল চিত্র data-তে [figure:draw:...] spec-এ আসবে।
   final bool simple = desc.length <= 60 && !desc.contains(';');
   if (!simple) return null;
-  final RegExp tri = RegExp(r'([A-Z])([A-Z])([A-Z])');
+  final RegExp tri = _eoRe3;
   final RegExpMatch? tm = tri.firstMatch(desc);
   final String labels =
       tm == null ? '' : ':${tm.group(1)},${tm.group(2)},${tm.group(3)}';
-  final RegExpMatch? qm =
-      RegExp(r'([A-Z])([A-Z])([A-Z])([A-Z])').firstMatch(desc);
+  final RegExpMatch? qm = _eoRe4.firstMatch(desc);
   final String quad = qm == null
       ? ''
       : ':${qm.group(1)},${qm.group(2)},${qm.group(3)},${qm.group(4)}';
@@ -5140,8 +5194,7 @@ String? figureSpecFromDescription(String desc) {
     // ef: তিন set-এর ভেন venn2 হয়ে যেত। 'তিন/৩' বা আলাদা
     // করে লেখা তিনটি set নাম (A, B ও C) থাকলে venn3।
     final List<String> sets = <String>[];
-    for (final RegExpMatch m
-        in RegExp(r'(?:^|[^A-Z])([A-Z])(?![A-Z])').allMatches(desc)) {
+    for (final RegExpMatch m in _eoRe1.allMatches(desc)) {
       if (!sets.contains(m.group(1))) sets.add(m.group(1)!);
     }
     final bool three = desc.contains('তিন') ||
@@ -5206,7 +5259,7 @@ String _formulaDisplayTitleInner(String title, String formula) {
       .replaceAll('−', '-')
       .replaceAll('–', '-')
       .replaceAll('×', '*')
-      .replaceAll(RegExp(r'[\s_]+'), '')
+      .replaceAll(_eoRe17, '')
       .replaceAll('²', '^2')
       .replaceAll('³', '^3')
       .replaceAll('₁', '1')
@@ -5220,7 +5273,7 @@ String _formulaDisplayTitleInner(String title, String formula) {
   if (f.contains(norm(t))) return '';
   // নামের শেষে বন্ধনীতে qualifier থাকলে মূল অংশটা মেলাও:
   // "sin²θ (cos দিয়ে)" → "sin²θ" সূত্রে থাকলেই redundant।
-  final String base = t.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '').trim();
+  final String base = t.replaceFirst(_eoRe32, '').trim();
   if (base.isNotEmpty &&
       base != t &&
       norm(base).length >= 3 &&
@@ -5251,8 +5304,8 @@ bool formulaTopicIsFragment(String topic) {
 bool _formulaTopicIsFragmentInner(String topic) {
   final String t = topic.trim();
   if (t.isEmpty) return true;
-  if (RegExp(r'[=²³√^θ∫<>]').hasMatch(t)) return true;
-  if (RegExp(r'^\(').hasMatch(t)) return true;
+  if (_eoRe13.hasMatch(t)) return true;
+  if (_eoRe48.hasMatch(t)) return true;
   const Set<String> frag = <String>{
     'sin',
     'cos',
@@ -5319,12 +5372,11 @@ String formulaTopicOf(Map<dynamic, dynamic> f) {
   // Topic নেই/টুকরো: title-এর মূল নামটাই heading
   // ('মধ্যক (শ্রেণিবদ্ধ)' → 'মধ্যক')। Title নিজে সূত্রের
   // টুকরো হলে heading নয় — আগের নিয়মই থাকে।
-  final String base =
-      title.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '').trim();
+  final String base = title.replaceFirst(_eoRe32, '').trim();
   // শুধু আসল নামই heading: বাংলা নাম বা SQL/pH জাতীয়
   // পরিচিত নাম। '2(a²+b²)'→'2', 'ab (যোগ-বিয়োগ)'→'ab'
   // জাতীয় টুকরো heading হবে না।
-  final bool realName = RegExp(r'[\u0980-\u09FF]').hasMatch(base) ||
+  final bool realName = _eoRe21.hasMatch(base) ||
       const <String>{'SQL', 'pH', 'HTML', 'CSS'}.contains(base);
   if (base.isNotEmpty && realName && !formulaTopicIsFragment(base)) {
     return base;

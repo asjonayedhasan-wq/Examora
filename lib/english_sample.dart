@@ -15,7 +15,13 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'auth_service.dart' show kSupabaseAnonKey, kSupabaseUrl;
-import 'data.dart' show normalizeClassNo;
+import 'data.dart'
+    show
+        EnglishSection,
+        EnglishTopic,
+        isKarigariEnglishSubject,
+        karigariEnglishSections,
+        normalizeClassNo;
 import 'math_text.dart' show MathText, parseMatchingColumns, parsePipeTable;
 import 'i18n.dart';
 import 'paper_pdf.dart' show NotePdfItem, pushNotePdf;
@@ -40,6 +46,16 @@ String? englishSamplePaper(int classNo, String subject) {
     return isEnglishSubject ? 'admission' : null;
   }
   if (!const <int>[6, 7, 8, 9, 11].contains(c)) return null;
+  // কারিগরি English (ইংরেজি-১/-২): BTEB pattern, সাধারণ
+  // 1st/2nd Paper নয়। SSC ইংরেজি-১-এর slot মানবণ্টন
+  // যাচাই হয়নি (held) — card-ই আসবে না, ভুল table নয়।
+  if (isKarigariEnglishSubject(subject)) {
+    final bool second =
+        subject.trim().endsWith('-২') || subject.trim().endsWith('-2');
+    if (c == 9 && !second) return null;
+    if (c == 9 || c == 11) return second ? 'karigari2' : 'karigari1';
+    return null;
+  }
   // শুধু English বিষয়েই — বাংলা ১ম পত্রে '১ম' দেখে English
   // card আসবে না (বাংলার নিজের card আছে)।
   if (!isEnglishSubject) return null;
@@ -167,6 +183,24 @@ const List<SampleMarkRow> _first68 = <SampleMarkRow>[
 
 List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
   final int c = normalizeClassNo(classNo);
+  // কারিগরি English: data.dart-র BTEB slot থেকেই table
+  // (মোট চূড়ান্ত ৬০; ধারাবাহিক ৪০ মিলে বিষয় ১০০) —
+  // আলাদা তালিকা নয়, drift হবে না।
+  if (paper == 'karigari1' || paper == 'karigari2') {
+    final String subject = paper == 'karigari2' ? 'ইংরেজি-২' : 'ইংরেজি-১';
+    return <SampleMarkRow>[
+      for (final EnglishSection section in karigariEnglishSections(c, subject))
+        for (final EnglishTopic topic in section.topics)
+          (
+            q: RegExp(r'Q(\d+)').firstMatch(topic.marks)?.group(1) ?? '',
+            item: topic.marksExpression.isEmpty
+                ? topic.title
+                : '${topic.title} (${topic.marksExpression})',
+            section: section.title,
+            marks: int.tryParse(topic.marks.split('·').last.trim()) ?? 0,
+          ),
+    ];
+  }
   if (paper == '1st' && c >= 6 && c <= 8) return _first68;
   if (paper == '1st' && c == 9) {
     // SSC নতুন pattern (Reading 70 + Writing 30)।
@@ -594,7 +628,11 @@ class EnglishSampleEntryCard extends StatelessWidget {
         ? 'বাংলা ${paper == '1st' ? '১ম' : '২য়'} পত্র'
         : paper == 'admission'
             ? 'Admission English'
-            : 'English ${paper == '1st' ? '1st' : '2nd'} Paper';
+            : paper == 'karigari1'
+                ? 'ইংরেজি-১ (কারিগরি)'
+                : paper == 'karigari2'
+                    ? 'ইংরেজি-২ (কারিগরি)'
+                    : 'English ${paper == '1st' ? '1st' : '2nd'} Paper';
     // ef: Admission-এ total 0 হলে '0 Marks' নয়।
     final int sampleTotal = sampleMarksFor(kind, classNo, paper)
         .fold<int>(0, (int a, SampleMarkRow r) => a + r.marks);
@@ -1586,7 +1624,11 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
         ? 'বাংলা ${widget.paper == '1st' ? '১ম' : '২য়'} পত্র'
         : widget.paper == 'admission'
             ? 'Admission English'
-            : 'English ${widget.paper == '1st' ? '1st' : '2nd'} Paper';
+            : widget.paper == 'karigari1'
+                ? 'ইংরেজি-১ (কারিগরি)'
+                : widget.paper == 'karigari2'
+                    ? 'ইংরেজি-২ (কারিগরি)'
+                    : 'English ${widget.paper == '1st' ? '1st' : '2nd'} Paper';
     // ef: hardcoded সাল নয় — pack title-এর সাল, না থাকলে
     // শুধু Board Question।
     final String? sampleYear =

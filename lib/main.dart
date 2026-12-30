@@ -82,7 +82,10 @@ Future<void> main() async {
             .timeout(const Duration(milliseconds: 1200));
       } catch (_) {}
     }(),
-  ]).timeout(const Duration(seconds: 4), onTimeout: () => <void>[]);
+    // eo web check: web-এ ৪s blank সাদা পর্দা — local পড়া
+    // ১.৫s-এ না এলে loading/Home frame-ই আসবে, blank নয়।
+  ]).timeout(Duration(milliseconds: kIsWeb ? 1500 : 4000),
+      onTimeout: () => <void>[]);
   if (kIsWeb) {
     // Browser pinch zoom বন্ধ, app-এর centre-anchored pinch
     // zoom চালু (WebZoomCentre) — zoom হবে, pan drift নয়।
@@ -299,7 +302,11 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
                 // eg audit: app fontScale system text size-কে
                 // মুছে দেবে না — দুটো গুণ হয়ে চলবে, যাতে
                 // accessibility বড় লেখা বাছাই থাকলেও থাকে।
-                textScaler: TextScaler.linear(Store.instance.fontScale *
+                // eo: fontScale NaN/অস্বাভাবিক হলে পুরো app-এর
+                // লেখা NaN মাপে crash — নিরাপদ সীমায় আটকাও।
+                textScaler: TextScaler.linear((Store.instance.fontScale.isFinite
+                        ? Store.instance.fontScale.clamp(0.5, 2.0)
+                        : 0.95) *
                     (mq.textScaler.scale(10) / 10).clamp(0.5, 4.0)),
               ),
               // Root: inherited/fallback হলুদ double underline
@@ -604,6 +611,9 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _tab = 0;
   final Set<int> _visitedTabs = <int>{0};
+  // eo: restore শেষ হওয়ার আগেই user tab বদলালে পুরনো
+  // save করা tab তার বাছাইকে overwrite করত।
+  bool _userPickedTab = false;
 
   /// Background-এ process মরে গেলেও (recent apps থেকে ফিরলে)
   /// যেখানে ছিল সেখানেই ফেরা: tab + history ফোনে save থাকে,
@@ -627,6 +637,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   Future<void> _restoreNav() async {
+    // eo web check: browser reload = নতুন শুরু (Home) —
+    // আগের Board tab-এ ফিরে যাওয়া বিভ্রান্তিকর। Mobile-এ
+    // background থেকে ফেরার restore আগের মতোই।
+    if (kIsWeb) return;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final String? raw = prefs.getString(_navKey);
@@ -644,7 +658,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       // নয় — কাছের বৈধ tab-এ ফিরবে।
       final Object? tabRaw = m['tab'];
       int tab = (tabRaw is num ? tabRaw.toInt() : 0).clamp(0, 5);
-      if (!mounted) return;
+      if (!mounted || _userPickedTab) return;
       if (tab == 1) tab = 0; // eh: Bookshelf tab নেই — Home
       List<int> navList(Object? raw) => raw is List
           ? raw
@@ -653,6 +667,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               .where((int i) => i != 1)
               .toList()
           : <int>[];
+      // eo: history-তে পরপর একই tab/বর্তমান tab থাকলে
+      // back চেপে একই জায়গায় আটকে থাকত — পরিষ্কার করে নাও।
+      final List<int> cleanHistory = <int>[];
+      for (final int h in navList(m['history'])) {
+        if (h != tab && (cleanHistory.isEmpty || cleanHistory.last != h)) {
+          cleanHistory.add(h);
+        }
+      }
       setState(() {
         _tab = tab;
         _visitedTabs
@@ -660,8 +682,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           ..addAll(navList(m['visited']));
         _tabHistory
           ..clear()
-          ..addAll(navList(m['history']));
+          ..addAll(cleanHistory.length > 30
+              ? cleanHistory.sublist(cleanHistory.length - 30)
+              : cleanHistory);
       });
+      // eo: restore করা tab-এর frame Home নামে মাপা হতো।
+      SpeedMeter.instance.mark(const <String>[
+        'Home',
+        'Bookshelf',
+        'Board',
+        'Make',
+        'Saved',
+        'Settings'
+      ][tab]);
       if (exameliaTab.value != tab) {
         _syncingTab = true;
         exameliaTab.value = tab;
@@ -702,7 +735,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     // পর, login shell তৈরি হলে।
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final NavigatorState? nav = exameliaNavKey.currentState;
-      if (nav != null) unawaited(restoreExameliaNavStack(nav));
+      if (nav != null && !kIsWeb) {
+        unawaited(restoreExameliaNavStack(nav));
+      }
     });
   }
 
@@ -719,6 +754,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   void _selectTab(int i, {bool record = true}) {
+    _userPickedTab = true;
     i = i.clamp(0, 5);
     if (i == 1) i = 0; // eh: Bookshelf tab সরানো
     if (i == _tab) return;
@@ -798,7 +834,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final bool wide = MediaQuery.of(context).size.width >= 900;
+    final bool wide = MediaQuery.sizeOf(context).width >= 900;
     final List<String> labels = <String>[
       tr('হোম', 'Home'),
       tr('বইয়ের তাক', 'Bookshelf'),
@@ -1134,9 +1170,16 @@ const MethodChannel _updateChannel = MethodChannel('examelia/app');
 /// built-in default link। ভুল/অন্য host-এর APK install নয়।
 String _validApkUrl(String url, String fallback) {
   final Uri? uri = Uri.tryParse(url.trim());
+  // eo: শুধু নিজের Supabase host নয় — নিজের bucket path-ই,
+  // userinfo/অস্বাভাবিক port/fragment-ও নয় (একই host-এর
+  // অন্য bucket-এর APK install হয়ে যেত)।
   if (uri == null ||
       uri.scheme != 'https' ||
       uri.host != Uri.parse(_kApkArm64Url).host ||
+      uri.userInfo.isNotEmpty ||
+      (uri.hasPort && uri.port != 443) ||
+      uri.fragment.isNotEmpty ||
+      !uri.path.startsWith('/storage/v1/object/public/examelia-apk/') ||
       !uri.path.toLowerCase().endsWith('.apk')) {
     return fallback;
   }
@@ -1202,19 +1245,29 @@ Future<int> _checkUpdateOnce({bool forceDialog = false}) async {
   _lastUpdateCheck = now;
   _updateChecking = true;
   try {
+    // eo: native fetch ঝুললে _updateChecking চিরকাল true
+    // থেকে manual check-ও আটকে থাকত — timeout।
     final String? raw = await _updateChannel.invokeMethod<String>(
       'fetchUrl',
       <String, String>{
         'url': '$_kUpdateJsonUrl?t=${now.millisecondsSinceEpoch}'
       },
-    );
+    ).timeout(const Duration(seconds: 15));
     if (raw == null || raw.isEmpty) return -1;
     final dynamic j = jsonDecode(raw);
     if (j is! Map) return -1;
-    final int build = int.tryParse('${j['build']}') ?? 0;
+    final Object? rawBuild = j['build'];
+    final int build = rawBuild is num
+        ? rawBuild.toInt()
+        : int.tryParse('$rawBuild') ??
+            double.tryParse('$rawBuild')?.toInt() ??
+            0;
     if (build <= kExameliaBuild) return 0;
-    final String version = '${j['version'] ?? ''}';
-    final String notes = '${j['notes'] ?? ''}'.trim();
+    // eo: server থেকে আসা লেখার সীমা — বিশাল notes-এ
+    // dialog/notification ভেঙে যেত।
+    String cap(String s, int n) => s.length <= n ? s : s.substring(0, n);
+    final String version = cap('${j['version'] ?? ''}'.trim(), 40);
+    final String notes = cap('${j['notes'] ?? ''}'.trim(), 600);
     // update.json-এ APK link থাকলে সেটাই; না থাকলে উপরের default।
     final String apkArm64 = '${j['apkArm64'] ?? ''}'.trim();
     final String apkArm32 = '${j['apkArm32'] ?? ''}'.trim();
@@ -1244,9 +1297,12 @@ Future<int> _checkUpdateOnce({bool forceDialog = false}) async {
         final SharedPreferences prefs = await SharedPreferences.getInstance();
         final int snoozeBuild = prefs.getInt('upd_snooze_build') ?? 0;
         final int snoozeAt = prefs.getInt('upd_snooze_at') ?? 0;
+        // eo: ঘড়ি পেছালে snoozeAt ভবিষ্যতে — তখন diff
+        // ঋণাত্মক বলে চিরকাল snoozed থাকত।
+        final int snoozeAge = DateTime.now().millisecondsSinceEpoch - snoozeAt;
         snoozed = snoozeBuild == build &&
-            DateTime.now().millisecondsSinceEpoch - snoozeAt <
-                const Duration(hours: 24).inMilliseconds;
+            snoozeAge >= 0 &&
+            snoozeAge < const Duration(hours: 24).inMilliseconds;
       } catch (_) {}
     }
     if (!snoozed) {
@@ -1279,6 +1335,13 @@ Future<void> checkExameliaUpdateManual() async {
     say('আপডেট check হচ্ছে…', 'Checking for update…');
   }
   if (kIsWeb) {
+    // eo: নিজের build জানা না থাকলে (0) 'সর্বশেষ version'
+    // বা ভুয়া update dialog নয় — স্পষ্ট বার্তা।
+    if (kExameliaBuild <= 0) {
+      say('এই build-এর তথ্য পাওয়া যায়নি — আপডেট check করা যাচ্ছে না।',
+          'Build information is unavailable — cannot check for updates.');
+      return;
+    }
     final int latest = await checkWebUpdateNow(kExameliaBuild);
     if (latest < 0) {
       say('আপডেট check করা গেল না — internet দেখে আবার চেষ্টা করো।',

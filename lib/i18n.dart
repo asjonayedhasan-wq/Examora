@@ -9,6 +9,29 @@ import 'data.dart';
 import 'store.dart';
 import 'theme.dart';
 
+// eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
+final RegExp _eoRe1 = RegExp(r'(?<![0-9])(19|20)\d\d(?![0-9])');
+final RegExp _eoRe2 = RegExp(r'[A-Za-z]');
+final RegExp _eoRe3 = RegExp(r'[\)\]\s]+$');
+final RegExp _eoRe4 = RegExp(r'[\u0980-\u09FF]');
+final RegExp _eoRe5 = RegExp(r'[\u09E6-\u09EF]');
+final RegExp _eoRe6 = RegExp(r'[_-]+');
+final RegExp _eoRe7 =
+    RegExp(r'\s*(education\s+)?board\s*$', caseSensitive: false);
+final RegExp _eoRe8 = RegExp(r'\s*(শিক্ষা\s*)?বোর্ড\s*$');
+final RegExp _eoRe9 = RegExp(r'\s+');
+final RegExp _eoRe10 = RegExp(r'^(.*?)\s*\(([^()]*)\)\s*$');
+final RegExp _eoRe11 = RegExp(r'^(19|20)\d\d$');
+final RegExp _eoRe12 = RegExp(r'^(\(?|\[?)([কখগঘঙa-eA-E])([.)\]]?)$');
+final RegExp _eoRe13 = RegExp(r'^[0-9০-৯]+$');
+final RegExp _eoRe14 = RegExp(r'^[A-Z]{2,6}$');
+final RegExp _eoRe15 = RegExp(r'^[A-Za-z]{2,6}$');
+final RegExp _eoRe16 = RegExp(r'^[\[\(\s]+');
+final RegExp _eoRe17 = RegExp(r'^[\[\(]+|[\]\)]+$');
+final RegExp _eoRe18 =
+    RegExp(r'^\(?\s*(i{1,3}|iv|v)\s*[.)]?$', caseSensitive: false);
+final RegExp _eoRe19 = RegExp(r'board', caseSensitive: false);
+
 bool get isEn => Store.instance.language == 'en';
 
 /// UI লেখা: বাংলা মোডে [bn], English মোডে [en]।
@@ -44,8 +67,14 @@ const Map<String, String> _divisionEn = <String, String>{
 };
 
 /// বিভাগের দেখানোর নাম (ভিতরের মান বাংলাতেই থাকে)।
-String divisionLabel(String division) =>
-    isEn ? (_divisionEn[division] ?? division) : division;
+String divisionLabel(String division) {
+  // eo: variant ('কারিগরি বোর্ড'/'Technical'/'ব্যবসায়')
+  // canonical করে label — আগে English UI-তে বাংলা variant
+  // আর বাংলা UI-তে English variant হুবহু থেকে যেত।
+  final String canon = canonicalDivision(division);
+  final String base = canon.isEmpty ? division.trim() : canon;
+  return isEn ? (_divisionEn[base] ?? base) : base;
+}
 
 const Map<String, String> _sourceEn = <String, String>{
   'general': 'General',
@@ -81,13 +110,16 @@ String sourceLabelOf(String source) {
 /// অজানা key-র পড়ার মতো রূপ: underscore/hyphen বাদ,
 /// প্রতি শব্দের প্রথম অক্ষর বড়।
 String _humanizeKey(String key) {
-  final String t = key.replaceAll(RegExp(r'[_-]+'), ' ').trim();
+  final String t = key.replaceAll(_eoRe6, ' ').trim();
   if (t.isEmpty) return key;
-  return t
-      .split(RegExp(r'\s+'))
-      .map((String w) =>
-          w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
-      .join(' ');
+  return t.split(_eoRe9).map((String w) {
+    if (w.isEmpty) return w;
+    // eo: প্রথম code unit নয়, প্রথম rune — emoji/জোড়া
+    // অক্ষরে অর্ধেক surrogate ভাঙত।
+    final int first = w.runes.first;
+    final String head = String.fromCharCode(first);
+    return '${head.toUpperCase()}${w.substring(head.length)}';
+  }).join(' ');
 }
 
 const Map<String, String> _typeEn = <String, String>{
@@ -143,7 +175,7 @@ String cleanSourceLabel(String label) {
   String out = label.trim();
   // eg audit: '1st Paper'/'2nd Paper' আসল নাম — stray
   // সংখ্যা ভেবে কেটে শুধু 'Paper' করা যাবে না।
-  final String bare = out.replaceAll(RegExp(r'^[\[\(]+|[\]\)]+$'), '').trim();
+  final String bare = out.replaceAll(_eoRe17, '').trim();
   if (RegExp(r'^(1st|2nd|3rd|first|second|third|১ম|২য়|৩য়)\s+(paper|পত্র)$',
           caseSensitive: false)
       .hasMatch(bare)) {
@@ -162,7 +194,7 @@ String cleanSourceLabel(String label) {
       r'DB|CTGB|CB|RB|JB|BB|SB|DinB|MB|MadB|TB|NU|DU|CU|RU|JU|KU|BUET|KUET|RUET|CUET|Dhaka|Rajshahi|Cumilla|Jashore|Chattogram|Barishal|Sylhet|Dinajpur|Mymensingh|ঢাকা|রাজশাহী|কুমিল্লা|যশোর|চট্টগ্রাম|বরিশাল|সিলেট|দিনাজপুর|ময়মনসিংহ)';
   for (int i = 0; i < 5; i++) {
     final String next = out
-        .replaceFirst(RegExp(r'^[\[\(\s]+'), '')
+        .replaceFirst(_eoRe16, '')
         // digit/ordinal prefix: 2, ১, 1st, 2nd, ১ম, ২য় …
         .replaceFirst(
             RegExp(r'^[0-9\u09E6-\u09EF]+(?:st|nd|rd|th|ম|য়|য়)?[\s._\-]*',
@@ -184,8 +216,9 @@ String cleanSourceLabel(String label) {
                     r')',
                 caseSensitive: false),
             '')
-        .replaceFirst(
-            RegExp(out.contains('(') ? r'[\]\s]+$' : r'[\]\)\s]+$'), '')
+        // eo: '(Dhaka)'-র শেষ ')'-ও যাবে — আগে '(' থাকলেই
+        // trailing ')' রাখা হতো, label হতো 'Dhaka)'।
+        .replaceFirst(_eoRe3, '')
         .trim();
     if (next == out) break;
     out = next;
@@ -203,12 +236,15 @@ String cleanBoardName(String board) => cleanSourceLabel(board);
 /// নয় — শুধু পূর্ণ 19xx/20xx) বের করে। সাল কোথাও না
 /// থাকলে ফাঁকা — সাল বানানো হয় না (HOLD)।
 String boardYearOf(String board, String year) {
-  final String y = year.trim().replaceAllMapped(RegExp(r'[\u09E6-\u09EF]'),
-      (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
-  if (RegExp(r'^(19|20)\d\d').hasMatch(y)) return y.substring(0, 4);
-  final String bn = board.replaceAllMapped(RegExp(r'[\u09E6-\u09EF]'),
-      (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
-  final RegExpMatch? m = RegExp(r'(19|20)\d\d').firstMatch(bn);
+  final String y = year.trim().replaceAllMapped(
+      _eoRe5, (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
+  // eo: '20235' পাঁচ অঙ্কের সংখ্যাকে 2023 বানানো নয় —
+  // সাল ঠিক চার অঙ্কের হলেই।
+  if (_eoRe11.hasMatch(y)) return y;
+  final String bn = board.replaceAllMapped(
+      _eoRe5, (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
+  // eo: লম্বা সংখ্যার ভেতরের অংশ ('12023') সাল নয়।
+  final RegExpMatch? m = _eoRe1.firstMatch(bn);
   return m?.group(0) ?? '';
 }
 
@@ -226,11 +262,7 @@ String boardLabel(String board) {
   // 'Dhaka Education Board' — suffix বাদ দিয়ে মূল নামের
   // English রূপ, নাহলে পুরো বাংলা নামটাই English UI-তে
   // থেকে যেত।
-  String base = cleaned
-      .replaceAll(RegExp(r'\s*(শিক্ষা\s*)?বোর্ড\s*$'), '')
-      .replaceAll(
-          RegExp(r'\s*(education\s+)?board\s*$', caseSensitive: false), '')
-      .trim();
+  String base = cleaned.replaceAll(_eoRe8, '').replaceAll(_eoRe7, '').trim();
   if (base.isEmpty) base = cleaned;
   return _boardEn[base] ?? _boardEn[cleaned] ?? base;
 }
@@ -278,7 +310,7 @@ String boardShortName(String board) {
     'islamic university': 'IU',
     'shahjalal university': 'SUST',
   };
-  final String uniKey = b.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final String uniKey = b.replaceAll(_eoRe9, ' ').trim();
   if (universities.containsKey(uniKey)) return universities[uniKey]!;
   if (b.contains('university') || board.contains('বিশ্ববিদ্যালয়')) {
     return board;
@@ -323,16 +355,40 @@ String boardShortName(String board) {
   if (b.contains('dinajpur') || b.contains('দিনাজপুর')) return 'DinB';
   if (b.contains('mymensingh') || b.contains('ময়মনসিংহ')) return 'MB';
   final List<String> words = board
-      .replaceAll(RegExp(r'board', caseSensitive: false), '')
+      .replaceAll(_eoRe19, '')
       .replaceAll('বোর্ড', '')
       .trim()
-      .split(RegExp(r'\s+'))
-      .where((String w) => w.isNotEmpty)
+      .split(_eoRe9)
+      // eo: সাল/শুধু-সংখ্যা শব্দ initials-এ নয়
+      // ('Foo Board 2023' → 'F2B' হতো)।
+      .where((String w) => w.isNotEmpty && !_eoRe13.hasMatch(w))
       .toList();
   if (words.isEmpty) return '';
   // cw: NU/DU-র মতো তৈরি abbreviation যেমন আছে তেমনই
   // (আগে NU→NB, DU→DB হয়ে যেত)।
-  if (words.length == 1 && RegExp(r'^[A-Z]{2,6}$').hasMatch(words.first)) {
+  // eo: ছোট হাতের abbreviation-ও ('du'→'DB' হতো,
+  // 'nu'→'NB', 'buet'→'BB') — বড় হাতের রূপটাই।
+  if (words.length == 1 &&
+      _eoRe15.hasMatch(words.first) &&
+      words.first == words.first.toLowerCase() &&
+      const <String>{
+        'du',
+        'nu',
+        'cu',
+        'ru',
+        'ju',
+        'ku',
+        'buet',
+        'kuet',
+        'ruet',
+        'cuet',
+        'sust',
+        'jnU',
+        'jnu'
+      }.contains(words.first)) {
+    return words.first.toUpperCase();
+  }
+  if (words.length == 1 && _eoRe14.hasMatch(words.first)) {
     return words.first;
   }
   return '${words.map((String w) => w[0].toUpperCase()).join()}B';
@@ -363,13 +419,13 @@ bool subjectUsesEnglishOptionLetters(String? subject,
   if (isEnglishVersionSubject(s)) return true;
   if (s.isNotEmpty) {
     if (s == 'ICT') return false;
-    final bool banglaScript = RegExp(r'[\u0980-\u09FF]').hasMatch(s);
-    if (!banglaScript && RegExp(r'[A-Za-z]').hasMatch(s)) return true;
+    final bool banglaScript = _eoRe4.hasMatch(s);
+    if (!banglaScript && _eoRe2.hasMatch(s)) return true;
     return false;
   }
   if (sampleText.isNotEmpty) {
-    final int latin = RegExp(r'[A-Za-z]').allMatches(sampleText).length;
-    final int bangla = RegExp(r'[\u0980-\u09FF]').allMatches(sampleText).length;
+    final int latin = _eoRe2.allMatches(sampleText).length;
+    final int bangla = _eoRe4.allMatches(sampleText).length;
     return latin > bangla;
   }
   return false;
@@ -408,15 +464,12 @@ List<String> optionLettersForSubject(String? subject,
 String displayOptionAnswer(String answer, String? subject) {
   final String a = answer.trim();
   // Roman উত্তরও (i / ii. / iii) — English-এ dot সহ ফেরত।
-  final RegExpMatch? rm =
-      RegExp(r'^\(?\s*(i{1,3}|iv|v)\s*[.)]?$', caseSensitive: false)
-          .firstMatch(a);
+  final RegExpMatch? rm = _eoRe18.firstMatch(a);
   if (rm != null && isEnglishSubjectName(subject)) {
     return '${rm.group(1)!.toLowerCase()}.';
   }
   // eh: (ক) / [a] বন্ধনী রূপও — আগে মিলত না, raw থাকত।
-  final RegExpMatch? m =
-      RegExp(r'^(\(?|\[?)([কখগঘঙa-eA-E])([.)\]]?)$').firstMatch(a);
+  final RegExpMatch? m = _eoRe12.firstMatch(a);
   if (m == null) return answer;
   final String letter = m.group(2)!;
   final int idx = 'কখগঘঙ'.contains(letter)
@@ -503,15 +556,26 @@ const Map<String, String> _subjectEn = <String, String>{
 };
 
 /// বিষয়ের দেখানোর নাম; ভিতরের মান (database/filter) বদলায় না।
+final Map<String, String> _subjectLabelCache = <String, String>{};
 String subjectLabel(String subject) {
   if (!isEn) return subject;
+  // eo slow: প্রতি card-এ regex+suffix scan নয়, memo।
+  final String? hit = _subjectLabelCache[subject];
+  if (hit != null) return hit;
+  final String result = _subjectLabelEn(subject);
+  if (_subjectLabelCache.length > 512) _subjectLabelCache.clear();
+  _subjectLabelCache[subject] = result;
+  return result;
+}
+
+String _subjectLabelEn(String subject) {
   String s = subject.trim();
   String suffix = '';
   // Paren strip: 'গণিত (সাধারণ)'/'বাংলা (১ম পত্র)' —
   // বন্ধনীর অংশ আলাদা করে মূল নাম অনুবাদ হয়, নাহলে
   // পুরো নামটাই বাংলায় থেকে যেত। বন্ধনীর ভেতরটা
   // পরিচিত হলে অনুবাদ, নাহলে যেমন আছে তেমনই থাকে।
-  final RegExpMatch? paren = RegExp(r'^(.*?)\s*\(([^()]*)\)\s*$').firstMatch(s);
+  final RegExpMatch? paren = _eoRe10.firstMatch(s);
   if (paren != null && paren.group(1)!.trim().isNotEmpty) {
     final String inner = paren.group(2)!.trim();
     const Map<String, String> innerEn = <String, String>{
@@ -528,26 +592,33 @@ String subjectLabel(String subject) {
     s = paren.group(1)!.trim();
   }
   // কারিগরি '-২' রূপ ('বাংলা-২'): মূল নাম অনুবাদ + -2।
-  if (suffix.isEmpty && (s.endsWith('-২') || s.endsWith('-2'))) {
-    suffix = '-2';
+  // eo: '-১'/'-1' রূপও (কারিগরি বাংলা-১) — আগে শুধু
+  // '-২' চিনত, '-১'সহ পুরো নাম বাংলায় থেকে যেত।
+  if (suffix.isEmpty &&
+      (s.endsWith('-২') ||
+          s.endsWith('-2') ||
+          s.endsWith('-১') ||
+          s.endsWith('-1'))) {
+    suffix = (s.endsWith('-২') || s.endsWith('-2')) ? '-2' : '-1';
     s = s.substring(0, s.length - 2).trim();
   }
   // eh: মেশানো রূপও ('পদার্থবিজ্ঞান 1st Paper') — আগে
   // suffix না মিলে পুরো বাংলা নাম English UI-তে থাকত।
   for (final e in (suffix.isNotEmpty
-      ? const <String, String>{}
-      : const <String, String>{
-          ' ১ম পত্র': ' 1st Paper',
-          ' ২য় পত্র': ' 2nd Paper',
-          ' 1st Paper': ' 1st Paper',
-          ' 2nd Paper': ' 2nd Paper',
-          ' 1st paper': ' 1st Paper',
-          ' 2nd paper': ' 2nd Paper',
-          ' ১ম': ' 1st',
-          ' ২য়': ' 2nd',
-          ' 1st': ' 1st',
-          ' 2nd': ' 2nd'
-        }).entries) {
+          ? const <String, String>{}
+          : const <String, String>{
+              ' ১ম পত্র': ' 1st Paper',
+              ' ২য় পত্র': ' 2nd Paper',
+              ' 1st Paper': ' 1st Paper',
+              ' 2nd Paper': ' 2nd Paper',
+              ' 1st paper': ' 1st Paper',
+              ' 2nd paper': ' 2nd Paper',
+              ' ১ম': ' 1st',
+              ' ২য়': ' 2nd',
+              ' 1st': ' 1st',
+              ' 2nd': ' 2nd'
+            })
+      .entries) {
     if (s.endsWith(e.key)) {
       suffix = e.value;
       s = s.substring(0, s.length - e.key.length).trim();
@@ -561,9 +632,14 @@ String subjectLabel(String subject) {
 /// বাছলেই সঙ্গে সঙ্গে পুরো app-এ প্রয়োগ ও save হয়।
 Widget fontSizeTopButton() {
   return AnimatedBuilder(
-    animation: Store.instance,
+    // eo slow: font/appearance বদলেই, প্রতি Store notify-তে নয়।
+    animation: Store.instance.appearanceVersion,
     builder: (BuildContext context, Widget? child) {
-      final double cur = Store.instance.fontScale;
+      // eo: fontScale NaN/০ হলে menu-র fontSize NaN হয়ে
+      // layout crash করত — নিরাপদ মানে আটকাও।
+      final double rawCur = Store.instance.fontScale;
+      final double cur =
+          rawCur.isFinite && rawCur > 0 ? rawCur.clamp(0.5, 2.0) : 0.95;
       final List<(double, String)> sizes = <(double, String)>[
         (0.80, tr('সবচেয়ে ছোট', 'Extra Small')),
         (0.95, tr('খুব ছোট', 'Very Small')),

@@ -19,6 +19,14 @@ import 'screens.dart' show DownloadCentreScreen;
 import 'store.dart';
 import 'theme.dart';
 
+// eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
+final RegExp _eoRe1 = RegExp(r'[0-9]');
+final RegExp _eoRe2 = RegExp(r'[0-9০-৯]');
+final RegExp _eoRe3 = RegExp(r'[\s,]');
+final RegExp _eoRe4 = RegExp(r'[০-৯]');
+final RegExp _eoRe5 = RegExp(r'\n---\n?');
+final RegExp _eoRe6 = RegExp(r'^\uFEFF?\s*');
+
 // Admission (13) প্রশ্ন HSC (11)-তেও দেখাবে; HSC প্রশ্ন Admission-এ নয়।
 // এই helper data.dart-তেও আছে; এখানে আবার রাখা হলো যাতে কোনো একটা
 // ফাইল GitHub-এ না পৌঁছালেও build না ভাঙে (local definition-ই আগে
@@ -63,7 +71,7 @@ String _friendlyAuthorError(Object e) {
 String _bnDigits(String text) => isEn
     ? text
     : text.replaceAllMapped(
-        RegExp(r'[0-9]'), (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+        _eoRe1, (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
 
 /// ধ্বংসাত্মক/বদলে-দেওয়া কাজের আগে একই confirm dialog।
 Future<bool> _confirmAuthorAction(
@@ -577,7 +585,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   }
 
   String _fmtBytes(num? b) {
-    if (b == null) return '—';
+    if (b == null || !b.isFinite || b < 0) return '—';
     final double v = b.toDouble();
     if (v >= 1024 * 1024 * 1024) {
       return _bnDigits('${(v / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB');
@@ -606,14 +614,24 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         ),
       );
     }
-    final num dbUsed = (st['database_bytes'] as num?) ?? 0;
-    final num qUsed = (st['questions_bytes'] as num?) ?? 0;
-    final num fileUsed = (st['storage_bytes'] as num?) ?? 0;
+    // eo: RPC মান string আকারে এলে cast crash-এ পুরো
+    // পরিচালনা পর্দা ভাঙত — সংখ্যা হিসেবে পড়ো।
+    num bytesOf(Object? v) => v is num ? v : num.tryParse('${v ?? ''}') ?? 0;
+    final num dbUsed = bytesOf(st['database_bytes']);
+    final num qUsed = bytesOf(st['questions_bytes']);
+    final num fileUsed = bytesOf(st['storage_bytes']);
     const num dbLimit = 500 * 1024 * 1024; // Supabase Free database
     const num fileLimit = 1024 * 1024 * 1024; // Supabase Free storage
     final num dbFree = dbLimit - dbUsed;
-    final double dbPct = (dbUsed / dbLimit).clamp(0, 1).toDouble();
-    final double filePct = (fileUsed / fileLimit).clamp(0, 1).toDouble();
+    // eo: NaN/ঋণাত্মক মানে progress bar-এর value NaN হয়ে
+    // assert crash করত।
+    double pctOf(num used, num limit) {
+      final double p = (used / limit).toDouble();
+      return p.isFinite ? p.clamp(0, 1).toDouble() : 0;
+    }
+
+    final double dbPct = pctOf(dbUsed, dbLimit);
+    final double filePct = pctOf(fileUsed, fileLimit);
     Widget bar(String label, num used, num limit, double pct) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -680,10 +698,20 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
   Widget _dashboardCard() {
     final List<DashboardRow> dash = _dash ?? <DashboardRow>[];
-    final int publishedTotal =
-        dash.fold(0, (int a, DashboardRow r) => a + r.total);
-    final int hiddenTotal =
-        dash.fold(0, (int a, DashboardRow r) => a + r.hidden);
+    // eo slow: দুই fold + প্রতি class-এ where/fold/where নয়,
+    // এক pass-এ সব হিসাব।
+    int publishedTotal = 0;
+    int hiddenTotal = 0;
+    final Map<int, (int, int)> classTotals = <int, (int, int)>{};
+    for (final DashboardRow r in dash) {
+      publishedTotal += r.total;
+      hiddenTotal += r.hidden;
+      for (final int c in classOptions) {
+        if (!classVisibleIn(r.classNo, c)) continue;
+        final (int t, int u) = classTotals[c] ?? (0, 0);
+        classTotals[c] = (t + r.total, u + (r.total > 0 ? 1 : 0));
+      }
+    }
     Widget headerCell(String text) => SizedBox(
           width: 42,
           child: Text(text,
@@ -787,14 +815,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w900)),
                   subtitle: Text(
                     () {
-                      final List<DashboardRow> rows = dash
-                          .where((DashboardRow r) =>
-                              classVisibleIn(r.classNo, classNo))
-                          .toList();
-                      final int total =
-                          rows.fold(0, (int a, DashboardRow r) => a + r.total);
-                      final int uploadedRows =
-                          rows.where((DashboardRow r) => r.total > 0).length;
+                      final (int total, int uploadedRows) =
+                          classTotals[classNo] ?? (0, 0);
                       return tr(
                           'মোট ${numStr(total)}টি প্রশ্ন · ${numStr(uploadedRows)}টি সারিতে প্রশ্ন উঠেছে',
                           '${numStr(total)} questions · ${numStr(uploadedRows)} rows uploaded');
@@ -1327,9 +1349,33 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     return true;
   }
 
-  int get _total => _facets.where((Map<String, dynamic> f) => _matches(f)).fold(
-      0,
-      (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
+  // eo slow: facets scan প্রতি build/filter-option-এ নয় —
+  // filter signature ধরে total+options memo।
+  String? _facetMemoSig;
+  int _totalMemo = 0;
+  final Map<String, List<(String, int)>> _optionsMemo =
+      <String, List<(String, int)>>{};
+  String get _facetSig =>
+      '${identityHashCode(_facets)}|${_facets.length}|$_classNo|'
+      '$_division|$_subject|$_englishVersion|$_chapter|$_source|'
+      '$_board|$_year|$_type';
+  void _facetMemoCheck() {
+    final String sig = _facetSig;
+    if (_facetMemoSig != sig) {
+      _facetMemoSig = sig;
+      _optionsMemo.clear();
+      int t = 0;
+      for (final Map<String, dynamic> f in _facets) {
+        if (_matches(f)) t += (f['n'] as num?)?.toInt() ?? 0;
+      }
+      _totalMemo = t;
+    }
+  }
+
+  int get _total {
+    _facetMemoCheck();
+    return _totalMemo;
+  }
 
   /// এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
   /// বিষয় শুধু বাছা version-এর (বাংলা/English মিশবে না)।
@@ -1344,6 +1390,16 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   }
 
   List<(String, int)> _optionsRaw(String field, String except) {
+    _facetMemoCheck();
+    final String key = '$field|$except';
+    final List<(String, int)>? hit = _optionsMemo[key];
+    if (hit != null) return hit;
+    final List<(String, int)> result = _optionsRawUncached(field, except);
+    _optionsMemo[key] = result;
+    return result;
+  }
+
+  List<(String, int)> _optionsRawUncached(String field, String except) {
     final Map<String, int> m = <String, int>{};
     for (final Map<String, dynamic> f in _facets) {
       if (!_matches(f, except: except)) continue;
@@ -1624,7 +1680,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
       isScrollControlled: true,
       builder: (BuildContext c) => SafeArea(
         child: SizedBox(
-          height: MediaQuery.of(c).size.height * 0.88,
+          height: MediaQuery.sizeOf(c).height * 0.88,
           child: Column(
             children: <Widget>[
               Expanded(
@@ -1855,12 +1911,46 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     return true;
   }
 
-  int get _total => _facets.where((Map<String, dynamic> f) => _matches(f)).fold(
-      0,
-      (int a, Map<String, dynamic> f) => a + ((f['n'] as num?)?.toInt() ?? 0));
+  // eo slow: facets scan প্রতি build/filter-option-এ নয় —
+  // filter signature ধরে total+options memo।
+  String? _facetMemoSig;
+  int _totalMemo = 0;
+  final Map<String, List<(String, int)>> _optionsMemo =
+      <String, List<(String, int)>>{};
+  String get _facetSig =>
+      '${identityHashCode(_facets)}|${_facets.length}|$_classNo|'
+      '$_division|$_subject|$_englishVersion|$_chapter|$_source|'
+      '$_board|$_year|$_type';
+  void _facetMemoCheck() {
+    final String sig = _facetSig;
+    if (_facetMemoSig != sig) {
+      _facetMemoSig = sig;
+      _optionsMemo.clear();
+      int t = 0;
+      for (final Map<String, dynamic> f in _facets) {
+        if (_matches(f)) t += (f['n'] as num?)?.toInt() ?? 0;
+      }
+      _totalMemo = t;
+    }
+  }
+
+  int get _total {
+    _facetMemoCheck();
+    return _totalMemo;
+  }
 
   /// Facets থেকে এক filter-এর option + সংখ্যা (অন্য filter মেনে)।
   List<(String, int)> _facetOptions(String field, String except) {
+    _facetMemoCheck();
+    final String key = '$field|$except';
+    final List<(String, int)>? hit = _optionsMemo[key];
+    if (hit != null) return hit;
+    final List<(String, int)> result = _facetOptionsUncached(field, except);
+    _optionsMemo[key] = result;
+    return result;
+  }
+
+  List<(String, int)> _facetOptionsUncached(String field, String except) {
     final Map<String, int> m = <String, int>{};
     for (final Map<String, dynamic> f in _facets) {
       if (!_matches(f, except: except)) continue;
@@ -2016,7 +2106,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
       isScrollControlled: true,
       builder: (BuildContext c) => SafeArea(
         child: SizedBox(
-          height: MediaQuery.of(c).size.height * 0.88,
+          height: MediaQuery.sizeOf(c).height * 0.88,
           child: Column(
             children: <Widget>[
               Expanded(
@@ -2566,7 +2656,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                     keyboard: TextInputType.number,
                     formatters: <TextInputFormatter>[
                   // বাংলা/ইংরেজি সংখ্যা দুটোই চলবে, সর্বোচ্চ ৪ ঘর।
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9০-৯]')),
+                  FilteringTextInputFormatter.allow(_eoRe2),
                   LengthLimitingTextInputFormatter(4),
                 ])),
           ]),
@@ -2658,7 +2748,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                     // সাল যাচাই: বাংলা সংখ্যা ইংরেজিতে বদলে,
                     // খালি অথবা 19xx/20xx পূর্ণ সাল।
                     final String yearNorm = _year.text.trim().replaceAllMapped(
-                        RegExp(r'[০-৯]'),
+                        _eoRe4,
                         (Match m) => '${m.group(0)!.codeUnitAt(0) - 0x09E6}');
                     final int? yearVal = int.tryParse(yearNorm);
                     if (yearNorm.isNotEmpty &&
@@ -2676,7 +2766,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         (_options.text.contains('\n---')
                                 ? _options.text
                                     .replaceAll('\r\n', '\n')
-                                    .split(RegExp(r'\n---\n?'))
+                                    .split(_eoRe5)
                                 : _options.text.split('\n'))
                             .map((String e) => e.trim())
                             .where((String e) => e.isNotEmpty)
@@ -3645,7 +3735,7 @@ class _JsonQuestionScanner {
           'No JSON array found (is this a questions JSON file?)'));
     }
     if (_state == 1) {
-      final String rest = _pending.replaceAll(RegExp(r'[\s,]'), '');
+      final String rest = _pending.replaceAll(_eoRe3, '');
       if (rest.isNotEmpty) {
         throw FormatException(tr(
             'ফাইলটা অসম্পূর্ণ/ভাঙা মনে হচ্ছে (শেষের দিকে কাটা?) — '
@@ -3665,7 +3755,7 @@ class _JsonQuestionScanner {
     if (_state == 0) {
       String s = _pending;
       // BOM + শুরুর ফাঁকা জায়গা বাদ।
-      s = s.replaceFirst(RegExp(r'^\uFEFF?\s*'), '');
+      s = s.replaceFirst(_eoRe6, '');
       if (s.isEmpty) {
         _pending = '';
         return;

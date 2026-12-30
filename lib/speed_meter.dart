@@ -51,7 +51,12 @@ class SpeedMeter {
         timings.length > 120 ? timings.sublist(timings.length - 120) : timings;
     final _Agg agg = _byScreen.putIfAbsent(_screen, () => _Agg());
     for (final ui.FrameTiming t in list) {
-      final double total = t.totalSpan.inMicroseconds / 1000.0;
+      // eo: totalSpan-এ vsync অপেক্ষা (idle) থাকে — 60Hz-এ
+      // মসৃণ frame-ও ~16.7ms দেখিয়ে সব screen-ই janky
+      // মনে হতো। আসল কাজ = build + raster।
+      final double total =
+          (t.buildDuration.inMicroseconds + t.rasterDuration.inMicroseconds) /
+              1000.0;
       agg.frames++;
       agg.sumMs += total;
       agg.buildSumMs += t.buildDuration.inMicroseconds / 1000.0;
@@ -103,8 +108,10 @@ class SpeedMeter {
           biggestKey = k;
         }
       }
+      // eo: String.length অক্ষর-সংখ্যা, byte নয় (বাংলা
+      // UTF-8-এ ৩ byte) — 'KB' বলে কম দেখাত, এখন K chars।
       b.writeln(
-          'prefs: ${(bytes / 1024).toStringAsFixed(0)} KB, ${keys.length} keys, biggest: $biggestKey ${(biggest / 1024).toStringAsFixed(0)} KB'
+          'prefs: ${(bytes / 1024).toStringAsFixed(0)} K chars, ${keys.length} keys, biggest: $biggestKey ${(biggest / 1024).toStringAsFixed(0)} K chars'
           '${failedKeys > 0 ? ', unreadable keys: $failedKeys' : ''}');
     } catch (e) {
       b.writeln('prefs: read failed (${e.runtimeType})');
@@ -115,11 +122,16 @@ class SpeedMeter {
     // সংখ্যা/আকার, memory data; বড় হলে কোন screen ধীর
     // হবে তার কারণসহ নিচে।
     try {
-      final List<String> packs = await listPackFileNames()
-          .timeout(const Duration(seconds: 5));
+      final List<String> packs =
+          await listPackFileNames().timeout(const Duration(seconds: 5));
+      // eo: প্রতি file পরপর await নয় (শত শত pack-এ report
+      // ঝুলত), timeout-সহ parallel।
+      final List<int> lengths =
+          await Future.wait<int>(packs.map((String n) => packFileLength(n)))
+              .timeout(const Duration(seconds: 5));
       int packBytes = 0;
-      for (final String n in packs) {
-        packBytes += await packFileLength(n);
+      for (final int len in lengths) {
+        packBytes += len;
       }
       b.writeln(
           'pack files: ${packs.length}, ${(packBytes / 1048576).toStringAsFixed(1)} MB');
@@ -136,20 +148,48 @@ class SpeedMeter {
         ? '- saved sets ${Store.instance.sets.length}: Saved/Sort slow risk'
         : '- saved sets ${Store.instance.sets.length}: ok');
     b.writeln('');
-    b.writeln('screen | frames | avg ms | worst ms | >16 | >32 | >100 | build avg | raster avg');
+    b.writeln(
+        'screen | frames | avg ms | worst ms | >16 | >32 | >100 | build avg | raster avg');
     final List<MapEntry<String, _Agg>> rows = _byScreen.entries.toList()
-      ..sort((a, c) => c.value.over32.compareTo(a.value.over32));
+      ..sort((a, c) {
+        final int byJank = c.value.over32.compareTo(a.value.over32);
+        // eo: সমান jank-এ নামের ক্রম — report প্রতি বার
+        // একই রকম, তুলনা করা যায়।
+        return byJank != 0 ? byJank : a.key.compareTo(c.key);
+      });
     if (rows.isEmpty) {
       b.writeln('(no frames measured yet — scroll some screens first)');
     }
     const List<String> knownScreens = <String>[
-      'Home', 'Bookshelf', 'Board', 'Make', 'Saved', 'Settings',
-      'Subject', 'Chapter shelf', 'Make Question', 'Practice list',
-      'Practice', 'Make Auto Question', 'Sort set', 'Saved set',
-      'Paper preview', 'Answer key', 'Self Test setup', 'Self Test',
-      'Search', 'Board paper', 'Live Exam home', 'Live Exam take',
-      'Live Exam results', 'Download centre', 'Notifications',
-      'Passage pack', 'Formula home', 'Formula pack', 'Formula chapter',
+      'Home',
+      'Bookshelf',
+      'Board',
+      'Make',
+      'Saved',
+      'Settings',
+      'Subject',
+      'Chapter shelf',
+      'Make Question',
+      'Practice list',
+      'Practice',
+      'Make Auto Question',
+      'Sort set',
+      'Saved set',
+      'Paper preview',
+      'Answer key',
+      'Self Test setup',
+      'Self Test',
+      'Search',
+      'Board paper',
+      'Live Exam home',
+      'Live Exam take',
+      'Live Exam results',
+      'Download centre',
+      'Notifications',
+      'Passage pack',
+      'Formula home',
+      'Formula pack',
+      'Formula chapter',
     ];
     for (final MapEntry<String, _Agg> e in rows) {
       final _Agg a = e.value;

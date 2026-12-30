@@ -4,10 +4,14 @@
 
 import 'package:flutter/material.dart';
 
+// eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
+final RegExp _eoRe1 = RegExp(r'[0-9]');
+final RegExp _eoRe2 = RegExp(r'[\s_-]+');
+
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-en';
+const String kBuildMarker = 'build 2026.12.30-eo';
 
 class AppPalette {
   const AppPalette({
@@ -140,26 +144,33 @@ String _trTheme(String bn, String en) => appIsEn ? en : bn;
 /// eh: count বাংলা মোডে বাংলা সংখ্যায় (theme i18n import
 /// করলে cycle, তাই appIsEn flag দিয়েই)।
 String _countLabel(int count) => appIsEn
-    ? '$count'
+    // eo: ঋণাত্মক count (ভাঙা server হিসাব) '-৫' দেখাত —
+    // count কখনো ঋণাত্মক নয়, ০-তেই থামবে।
+    ? '${count < 0 ? 0 : count}'
     // em: ঋণাত্মক count-এ '-' int.parse crash করত।
-    : '$count'.replaceAllMapped(
-        RegExp(r'[0-9]'), (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+    : '${count < 0 ? 0 : count}'.replaceAllMapped(
+        _eoRe1, (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
 
 AppPalette paletteFor(String themeName) {
   // Normalize: save করা মানের case/ফাঁকা জায়গা/alias যাই
   // হোক একই palette — ' Dark ' বা 'AMOLED' আগে White
   // হয়ে যেত।
-  switch (themeName.trim().toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '')) {
+  switch (themeName.trim().toLowerCase().replaceAll(_eoRe2, '')) {
     case 'dark':
+    case 'darkmode':
       return kDarkPalette;
     case 'amoled':
+    case 'amoledblack':
     case 'black':
       return kAmoledPalette;
     case 'ocean':
+    case 'oceanblue':
     case 'sea':
       return kOceanPalette;
     case 'white':
+    case 'whitemode':
     case 'light':
+    case 'lightmode':
     default:
       return kWhitePalette;
   }
@@ -227,85 +238,91 @@ class VersionMenu extends StatelessWidget {
     Widget tab(String label, bool value, int? count, {double stair = 0}) {
       final bool on = !karigari && englishVersion == value;
       return Expanded(
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: on ? null : () => onChanged(value),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOut,
-              margin: EdgeInsets.only(top: stair),
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-              decoration: BoxDecoration(
-                gradient: on
-                    ? const LinearGradient(
-                        colors: <Color>[Color(0xFF146B5A), Color(0xFF1F8271)])
-                    : null,
-                // eh dark contrast: unselected সাদা-আভা bg-তে
-                // হালকা kInk পড়া যেত না — dark-এ গাঢ় surface।
-                color: on
-                    ? null
-                    : kDarkMode
-                        ? kSurface.withValues(alpha: 0.85)
-                        : Colors.white.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                    color: on
-                        ? const Color(0xFF146B5A)
-                        : kDarkMode
-                            ? Colors.white.withValues(alpha: 0.35)
-                            : Colors.white.withValues(alpha: 0.9),
-                    width: on ? 2 : 1),
-                boxShadow: on
-                    ? const <BoxShadow>[
-                        BoxShadow(
-                            color: Color(0x40146B5A),
-                            blurRadius: 12,
-                            offset: Offset(0, 5)),
-                      ]
-                    : const <BoxShadow>[],
-              ),
-              // eh: পুরো নাম (কাটা নয়) — নাম ওপরে, সংখ্যা নিচে।
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      softWrap: false,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: on ? 16.5 : 15,
-                        fontWeight: FontWeight.w900,
-                        color: on ? Colors.white : kInk,
-                      ),
-                    ),
-                  ),
-                  if (count != null) ...<Widget>[
-                    const SizedBox(height: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: on
-                            ? const Color(0xFF1F1A14)
-                            : kAmber.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
+        child: Semantics(
+          button: true,
+          selected: on,
+          label: label,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: on ? null : () => onChanged(value),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOut,
+                margin: EdgeInsets.only(top: stair),
+                padding:
+                    const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+                decoration: BoxDecoration(
+                  gradient: on
+                      ? const LinearGradient(
+                          colors: <Color>[Color(0xFF146B5A), Color(0xFF1F8271)])
+                      : null,
+                  // eh dark contrast: unselected সাদা-আভা bg-তে
+                  // হালকা kInk পড়া যেত না — dark-এ গাঢ় surface।
+                  color: on
+                      ? null
+                      : kDarkMode
+                          ? kSurface.withValues(alpha: 0.85)
+                          : Colors.white.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                      color: on
+                          ? const Color(0xFF146B5A)
+                          : kDarkMode
+                              ? Colors.white.withValues(alpha: 0.35)
+                              : Colors.white.withValues(alpha: 0.9),
+                      width: on ? 2 : 1),
+                  boxShadow: on
+                      ? const <BoxShadow>[
+                          BoxShadow(
+                              color: Color(0x40146B5A),
+                              blurRadius: 12,
+                              offset: Offset(0, 5)),
+                        ]
+                      : const <BoxShadow>[],
+                ),
+                // eh: পুরো নাম (কাটা নয়) — নাম ওপরে, সংখ্যা নিচে।
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
                       child: Text(
-                        _countLabel(count),
+                        label,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: on ? 16.5 : 15,
                           fontWeight: FontWeight.w900,
-                          color: on ? kAmberFill : kInk,
+                          color: on ? Colors.white : kInk,
                         ),
                       ),
                     ),
+                    if (count != null) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: on
+                              ? const Color(0xFF1F1A14)
+                              : kAmber.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _countLabel(count),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                            color: on ? kAmberFill : kInk,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

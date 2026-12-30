@@ -12,7 +12,6 @@ extension type _SWContainer(JSObject _) implements JSObject {
 }
 
 extension type _SWRegistration(JSObject _) implements JSObject {
-  external String get scope;
   external _SWWorker? get waiting;
   external JSPromise<JSAny?> update();
   external JSPromise<JSBoolean> unregister();
@@ -43,7 +42,6 @@ external _Location get _location;
 extension type _Location(JSObject _) implements JSObject {
   external String get origin;
   external String get pathname;
-  external String get search;
   external String get hash;
   external void replace(JSString url);
   external void reload();
@@ -54,6 +52,7 @@ external _Document get _document;
 
 extension type _Document(JSObject _) implements JSObject {
   external void addEventListener(String type, JSFunction cb);
+  external String get visibilityState;
 }
 
 void reloadPage() => _location.reload();
@@ -62,11 +61,11 @@ int _latestBuild = 0;
 Timer? _pollTimer;
 bool _visibilityListenerAdded = false;
 void Function()? _pendingUpdateCallback;
-// ef: সর্বশেষ watch-এর check/build/callback — visibility
-// listener প্রথম closure ধরে পুরনোটা ডাকত।
-Future<void> Function()? _latestWatchCheck;
-int _watchBuild = 0;
-bool _updateShown = false;
+// eo: visibility listener প্রথম watch-এর পুরনো build/check
+// ধরে রাখত — দ্বিতীয় watch-এর পরেও পুরনো build দিয়ে
+// ভুয়া update prompt আসত। সবসময় সর্বশেষ check-টাই।
+Future<void> Function()? _latestCheck;
+bool _checkInFlight = false;
 
 /// নতুন web version আছে কিনা: update.json (প্রতি build-এ workflow
 /// লেখে, build = run_number) no-store fetch করে নিজের build-এর
@@ -75,55 +74,81 @@ bool _updateShown = false;
 /// Update বাটন আসতই না (akter, 2026-12-23)।
 void watchWebUpdate(int build, void Function() onUpdate) {
   if (build <= 0) return;
-  if (_pendingUpdateCallback != onUpdate) _updateShown = false;
+  bool shown = false;
   _pendingUpdateCallback = onUpdate;
-  _watchBuild = build;
   void show() {
-    if (_updateShown) return;
-    _updateShown = true;
-    _pendingUpdateCallback?.call();
+    if (shown) return;
+    shown = true;
+    (_pendingUpdateCallback ?? onUpdate)();
   }
 
   Future<void> check() async {
-    if (_updateShown) return;
+    // eo: একসঙ্গে একটাই check (poll+visibility মিলে
+    // pending fetch জমত), fetch/SW-তে timeout-ও।
+    if (shown || _checkInFlight) return;
+    _checkInFlight = true;
     try {
-      final int t = DateTime.now().millisecondsSinceEpoch;
-      final _Response r = await _fetch(
-        '/update.json?t=$t'.toJS,
-        <String, String>{'cache': 'no-store'}.jsify()! as JSObject,
-      ).toDart;
-      final String raw = (await r.text().toDart).toDart;
-      final dynamic j = jsonDecode(raw);
-      if (j is Map) {
-        final int latest = int.tryParse('${j['build']}') ?? 0;
-        if (latest > _watchBuild) {
-          _latestBuild = latest;
-          show();
-          return;
+      try {
+        final int t = DateTime.now().millisecondsSinceEpoch;
+        final _Response r = await _fetch(
+          '/update.json?t=$t'.toJS,
+          <String, String>{'cache': 'no-store'}.jsify()! as JSObject,
+        ).toDart.timeout(const Duration(seconds: 10));
+        final String raw =
+            (await r.text().toDart.timeout(const Duration(seconds: 10))).toDart;
+        final dynamic j = jsonDecode(raw);
+        if (j is Map) {
+          final int latest = _parseBuild(j['build']);
+          if (latest > build) {
+            _latestBuild = latest;
+            show();
+            return;
+          }
         }
-      }
-    } catch (_) {}
-    try {
-      final _SWRegistration? reg = await _swContainer?.ready.toDart;
-      if (reg == null) return;
-      if (reg.waiting != null) show();
-      await reg.update().toDart;
-      if (reg.waiting != null) show();
-    } catch (_) {}
+      } catch (_) {}
+      try {
+        final _SWRegistration? reg = await _swContainer?.ready.toDart
+            .timeout(const Duration(seconds: 5), onTimeout: () => null);
+        if (reg == null) return;
+        if (reg.waiting != null) show();
+        await reg.update().toDart.timeout(const Duration(seconds: 10));
+        if (reg.waiting != null) show();
+      } catch (_) {}
+    } finally {
+      _checkInFlight = false;
+    }
   }
 
-  _latestWatchCheck = check;
+  _latestCheck = check;
+
   unawaited(check());
   _pollTimer?.cancel();
-  _pollTimer = Timer.periodic(
-      const Duration(minutes: 2), (_) => unawaited(_latestWatchCheck?.call()));
+  _pollTimer =
+      Timer.periodic(const Duration(minutes: 2), (_) => unawaited(check()));
   if (!_visibilityListenerAdded) {
     _visibilityListenerAdded = true;
     try {
-      _document.addEventListener('visibilitychange',
-          (() => unawaited(_latestWatchCheck?.call())).toJS);
+      _document.addEventListener(
+          'visibilitychange',
+          (() {
+            // eo: hidden হওয়ার মুহূর্তে fetch নয়, শুধু
+            // visible হলে; সর্বশেষ watch-এর check-ই চলবে।
+            if (_document.visibilityState == 'visible') {
+              final Future<void> Function()? c = _latestCheck;
+              if (c != null) unawaited(c());
+            }
+          }).toJS);
     } catch (_) {}
   }
+}
+
+/// eo: build সংখ্যা int/double/string যেভাবেই আসুক
+/// ('123.0'-তে int.tryParse fail করে update হারাত)।
+int _parseBuild(Object? v) {
+  if (v is num) return v.toInt();
+  return int.tryParse('${v ?? ''}'.trim()) ??
+      double.tryParse('${v ?? ''}'.trim())?.toInt() ??
+      0;
 }
 
 /// Manual "Check for update" (akter, 2026-12-25): update.json
@@ -131,18 +156,17 @@ void watchWebUpdate(int build, void Function() onUpdate) {
 Future<int> checkWebUpdateNow(int build) async {
   try {
     final int t = DateTime.now().millisecondsSinceEpoch;
+    // eo: manual check ঝুলে থাকবে না — timeout-এ -1।
     final _Response r = await _fetch(
       '/update.json?t=$t'.toJS,
       <String, String>{'cache': 'no-store'}.jsify()! as JSObject,
-    ).toDart;
-    final String raw = (await r.text().toDart).toDart;
+    ).toDart.timeout(const Duration(seconds: 10));
+    final String raw =
+        (await r.text().toDart.timeout(const Duration(seconds: 10))).toDart;
     final dynamic j = jsonDecode(raw);
     if (j is Map) {
-      final int latest = int.tryParse('${j['build']}') ?? -1;
-      // ef: manual check-এও _latestBuild বসবে — নইলে force
-      // update v=0 দিয়ে reload হতো।
-      if (latest > 0) _latestBuild = latest;
-      return latest;
+      final int latest = _parseBuild(j['build']);
+      return latest > 0 ? latest : -1;
     }
   } catch (_) {}
   return -1;
@@ -152,19 +176,10 @@ Future<int> checkWebUpdateNow(int build) async {
 /// সব cache মুছে version query দিয়ে reload। সাধারণ reload-এ
 /// পুরনো cache থেকে যাওয়ার সমস্যা এতে থাকে না।
 Future<void> forceWebUpdate() async {
-  // ef: origin-এর সব SW/cache নয় — শুধু এই app-এর scope-এর
-  // registration আর Flutter/Examelia cache; অন্য app-এর ক্ষতি নয়।
-  final String origin = _location.origin;
-  final String path = _location.pathname;
-  final String dir = path.endsWith('/')
-      ? path
-      : path.substring(0, path.lastIndexOf('/') + 1);
   try {
     final JSArray<_SWRegistration> regs =
         await _swContainer!.getRegistrations().toDart;
     for (final _SWRegistration r in regs.toDart) {
-      final String scope = r.scope;
-      if (scope != '$origin/' && scope != '$origin$dir') continue;
       try {
         await r.unregister().toDart;
       } catch (_) {}
@@ -173,34 +188,30 @@ Future<void> forceWebUpdate() async {
   try {
     final JSArray<JSString> keys = await _caches!.keys().toDart;
     for (final JSString k in keys.toDart) {
-      final String name = k.toDart.toLowerCase();
-      if (!name.contains('flutter') && !name.contains('examelia')) {
-        continue;
-      }
       try {
         await _caches!.delete(k).toDart;
       } catch (_) {}
     }
   } catch (_) {}
   final int t = DateTime.now().millisecondsSinceEpoch;
-  // ef: route (hash/query) সংরক্ষণ — শুধু v/t বদলায়।
-  final List<String> kept = <String>[
-    for (final String part in _location.search.replaceFirst('?', '').split('&'))
-      if (part.isNotEmpty &&
-          !part.startsWith('v=') &&
-          !part.startsWith('t='))
-        part,
-  ];
-  final String query = <String>[...kept, 'v=$_latestBuild', 't=$t'].join('&');
-  _location.replace('$origin$path?$query${_location.hash}'.toJS);
+  // eo: hash (deep-link অবস্থা) update reload-এ হারাবে না।
+  _location.replace(
+      '${_location.origin}${_location.pathname}?v=$_latestBuild&t=$t${_location.hash}'
+          .toJS);
 }
 
 @JS('window.open')
-external void _windowOpen(JSString url, JSString target);
+external void _windowOpen(JSString url, JSString target, JSString features);
 
 /// APK download নতুন tab-এ — cross-origin ফাইলে browser
 /// নিজেই download শুরু করে, এই page হারায় না।
-void openDownloadUrl(String url) => _windowOpen(url.toJS, '_blank'.toJS);
+void openDownloadUrl(String url) {
+  // eo: javascript:/data: জাতীয় scheme নতুন tab-এ খোলা
+  // নয়, আর noopener — খোলা page মূল page ছুঁতে পারবে না।
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) return;
+  _windowOpen(url.trim().toJS, '_blank'.toJS, 'noopener,noreferrer'.toJS);
+}
 
 @JS('Blob')
 extension type _Blob._(JSObject _) implements JSObject {
@@ -238,6 +249,12 @@ external _Doc2 get _doc2;
 /// হচ্ছিল না (akter, 2026-12-24)। Anchor download সব
 /// browser-এই কাজ করে।
 bool downloadBytesWeb(List<int> bytes, String filename) {
+  // eo: ফাঁকা byte-এ 'সফল' download নয়; filename-এ path
+  // separator/control থাকলে browser ভুল নামে সেভ করত।
+  if (bytes.isEmpty) return false;
+  final String safeName = filename
+      .replaceAll(RegExp(r'[\\/:*?"<>|\u0000-\u001F\u007F]'), '_')
+      .trim();
   try {
     final _Blob blob = _Blob(
       <JSUint8Array>[Uint8List.fromList(bytes).toJS].toJS,
@@ -246,7 +263,7 @@ bool downloadBytesWeb(List<int> bytes, String filename) {
     final JSString url = _createObjectUrl(blob);
     final _Anchor a = _doc2.createElement('a'.toJS)
       ..href = url
-      ..download = filename.toJS;
+      ..download = (safeName.isEmpty ? 'examelia.pdf' : safeName).toJS;
     _doc2.body.appendChild(a);
     a.click();
     a.remove();

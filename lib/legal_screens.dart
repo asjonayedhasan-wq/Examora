@@ -48,7 +48,7 @@ class _LegalBodyState extends State<_LegalBody> {
     _recognizers.clear();
     final TextStyle style = TextStyle(fontSize: 14, height: 1.55, color: kInk);
     final RegExp linkRe = RegExp(
-        r'(https?://[^\s]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})');
+        r'(https?://[^\s]+|www\.[^\s]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})');
     final List<InlineSpan> spans = <InlineSpan>[];
     int last = 0;
     for (final RegExpMatch m in linkRe.allMatches(widget.text)) {
@@ -59,8 +59,11 @@ class _LegalBodyState extends State<_LegalBody> {
       // '...contact: a@b.com.'-এ '.' copy হতো, URL-এর
       // শেষে ')'/',' থাকলেও তাই।
       String link = m.group(0)!;
+      // eo: বাংলা দাঁড়ি (।) আর উদ্ধৃতি চিহ্নও link-এর
+      // অংশ নয় — copy-তে জুড়ে যেত।
       while (link.isNotEmpty &&
-          '.,;:!?)\]}>\u201d\u2019'.contains(link[link.length - 1])) {
+          '.,;:!?)\]}>\u201d\u2019\u0964\u201c\u2018"\''
+              .contains(link[link.length - 1])) {
         link = link.substring(0, link.length - 1);
       }
       if (link.isEmpty) {
@@ -70,10 +73,22 @@ class _LegalBodyState extends State<_LegalBody> {
       }
       final TapGestureRecognizer recognizer = TapGestureRecognizer()
         ..onTap = () async {
-          await Clipboard.setData(ClipboardData(text: link));
+          // eo: clipboard ব্যর্থ হলে unhandled async error
+          // নয়, বার্তায় জানানো; পরপর tap-এ SnackBar জমে না।
+          bool ok = true;
+          try {
+            await Clipboard.setData(ClipboardData(text: link));
+          } catch (_) {
+            ok = false;
+          }
           if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(tr('Copy হয়েছে: $link', 'Copied: $link'))));
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(
+                  content: Text(ok
+                      ? tr('Copy হয়েছে: $link', 'Copied: $link')
+                      : tr('Copy হয়নি — লেখাটা select করে copy করো',
+                          'Copy failed — select the text to copy it'))));
           }
         };
       _recognizers.add(recognizer);
@@ -227,13 +242,16 @@ const List<_Section> _privacySections = <_Section>[
   _Section(
     'কারা তথ্য প্রসেস করে',
     'Who processes the data',
-    'অ্যাকাউন্ট আর database রাখার জন্য Supabase ব্যবহার হয়। Google '
+    'অ্যাকাউন্ট আর database রাখার জন্য Supabase ব্যবহার হয়; '
+        'কিছু প্রশ্ন ও অনুবাদ Google Firebase (Firestore)-এও থাকে। Google '
         'sign-in বেছে নিলে Google সেই sign-in প্রসেস করে। Web সংস্করণ '
         'Firebase Hosting-এ থাকে; hosting সেবা নিরাপত্তার জন্য সাধারণ '
         'server log (যেমন IP address ও সময়) রাখতে পারে। এই সেবাগুলো '
         'শুধু অ্যাপ চালানোর জন্যই তথ্য প্রসেস করে। সব তথ্য ইন্টারনেটে '
         'encrypted (HTTPS) পথে যায়।',
-    'Supabase is used for accounts and the database. If you choose '
+    'Supabase is used for accounts and the database; some questions '
+        'and translations are also stored in Google Firebase '
+        '(Firestore). If you choose '
         'Google sign-in, Google processes that sign-in. The web version '
         'is hosted on Firebase Hosting; hosting services may keep '
         'standard server logs (such as IP address and time) for '

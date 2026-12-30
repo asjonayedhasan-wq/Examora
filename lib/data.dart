@@ -181,7 +181,355 @@ List<String> divisionsFor(int classNo) =>
     // pack/author loop-এ ক্লাসটাই বাদ পড়বে না।
     normalizeClassNo(classNo) <= 8 ? const <String>[''] : divisions;
 
-/// SSC কারিগরির নিজস্ব বিষয় (সাধারণ বিষয়ের -২ রূপ + ট্রেড)।
+/// Admission (class 13) category (eo, akter 2026-12-30):
+/// বিভাগের ভেতরে ভর্তি পরীক্ষার ধরন অনুযায়ী সাজানো —
+/// বিজ্ঞানে মেডিকেল/ইঞ্জিনিয়ারিং/ভার্সিটি ক/গুচ্ছ/কৃষি,
+/// ব্যবসায় শিক্ষায় IBA BBA/ঢাবি গ/গুচ্ছ/অন্যান্য ভার্সিটি।
+/// মানবিক যেমন ছিল তেমনই (category স্তর নেই), সাধারণ ও
+/// কারিগরিতেও নেই। Category শুধু entry/filter-এর স্তর:
+/// database-এর division/subject/board কিছুই বদলায় না,
+/// 'সব ক্যাটাগরি'-তে আগের সব বিষয়/প্রশ্নই থাকে — কোনো
+/// প্রশ্নের access ভাঙে না। [subjects] ওই পরীক্ষায় যে
+/// বিষয়গুলো আসে (তাকের filter ও ক্রমের জন্য);
+/// [matchTerms] প্রশ্নের board/institution/sourceLabel/
+/// chapter লেখায় পরীক্ষার পরিচয় মেলানোর জন্য (Admission
+/// প্রশ্নে board ফাঁকা থেকে পরিচয় chapter-এই থাকে —
+/// যেমন 'GST গুচ্ছ ভর্তি পরীক্ষা…', 'ঢাকা বিশ্ববিদ্যালয়
+/// গ-ইউনিট…')। [excludeTerms] থাকলে ওই পরিচয়ের প্রশ্ন
+/// এই category-তে ঢুকবে না (যেমন IBA প্রশ্ন ঢাবি গ-তে নয়)।
+class AdmissionCategory {
+  const AdmissionCategory({
+    required this.id,
+    required this.division,
+    required this.nameBn,
+    required this.nameEn,
+    required this.subjects,
+    required this.matchTerms,
+    this.excludeTerms = const <String>[],
+  });
+  final String id;
+  final String division;
+  final String nameBn;
+  final String nameEn;
+  final List<String> subjects;
+  final List<String> matchTerms;
+  final List<String> excludeTerms;
+}
+
+const List<AdmissionCategory> admissionCategories = <AdmissionCategory>[
+  // ---- বিজ্ঞান ----
+  AdmissionCategory(
+    id: 'medical',
+    division: 'বিজ্ঞান',
+    nameBn: 'মেডিকেল (MBBS/BDS)',
+    nameEn: 'Medical (MBBS/BDS)',
+    subjects: <String>[
+      'জীববিজ্ঞান',
+      'রসায়ন',
+      'পদার্থবিজ্ঞান',
+      'English',
+      'সাধারণ জ্ঞান',
+    ],
+    matchTerms: <String>[
+      'medical',
+      'mbbs',
+      'bds',
+      'dental',
+      'dgme',
+      'afmc',
+      'মেডিকেল',
+      'ডেন্টাল',
+    ],
+  ),
+  AdmissionCategory(
+    id: 'engineering',
+    division: 'বিজ্ঞান',
+    nameBn: 'ইঞ্জিনিয়ারিং',
+    nameEn: 'Engineering',
+    subjects: <String>[
+      'পদার্থবিজ্ঞান',
+      'রসায়ন',
+      'উচ্চতর গণিত',
+      'English',
+    ],
+    matchTerms: <String>[
+      'engineering',
+      'buet',
+      'cuet',
+      'kuet',
+      'ruet',
+      'ckruet',
+      'butex',
+      'mist',
+      'iut',
+      'duet',
+      'ইঞ্জিনিয়ারিং',
+      'বুয়েট',
+      'চুয়েট',
+      'কুয়েট',
+      'রুয়েট',
+      'বুটেক্স',
+    ],
+  ),
+  AdmissionCategory(
+    id: 'varsity_ka',
+    division: 'বিজ্ঞান',
+    nameBn: 'ভার্সিটি ক (ঢাবি ক)',
+    nameEn: 'Varsity Ka (DU Science)',
+    subjects: <String>[
+      'পদার্থবিজ্ঞান',
+      'রসায়ন',
+      'জীববিজ্ঞান',
+      'উচ্চতর গণিত',
+      'বাংলা',
+      'English',
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'ICT',
+    ],
+    matchTerms: <String>[
+      'ঢাবি ক',
+      'ঢাকা বিশ্ববিদ্যালয় ক',
+      'ঢাকা বিশ্ববিদ্যালয়',
+      'ঢাবি',
+      'du ka',
+      'dhaka university',
+    ],
+    excludeTerms: <String>['iba', 'আইবিএ', 'gst', 'গুচ্ছ'],
+  ),
+  AdmissionCategory(
+    id: 'gst_science',
+    division: 'বিজ্ঞান',
+    nameBn: 'গুচ্ছ বিজ্ঞান (GST A)',
+    nameEn: 'GST Science (A)',
+    subjects: <String>[
+      'পদার্থবিজ্ঞান',
+      'রসায়ন',
+      'জীববিজ্ঞান',
+      'উচ্চতর গণিত',
+      'বাংলা',
+      'English',
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'ICT',
+    ],
+    matchTerms: <String>['gst', 'গুচ্ছ', 'cluster'],
+    // কৃষি গুচ্ছ আলাদা category — GST-তে মিশবে না।
+    excludeTerms: <String>['কৃষি', 'agriculture'],
+  ),
+  AdmissionCategory(
+    id: 'agriculture',
+    division: 'বিজ্ঞান',
+    nameBn: 'কৃষি গুচ্ছ',
+    nameEn: 'Agriculture Cluster',
+    subjects: <String>[
+      'জীববিজ্ঞান',
+      'রসায়ন',
+      'পদার্থবিজ্ঞান',
+      'উচ্চতর গণিত',
+      'English',
+    ],
+    matchTerms: <String>[
+      'কৃষি গুচ্ছ',
+      'কৃষি বিশ্ববিদ্যালয়',
+      'agriculture',
+      'acas',
+      'bau',
+    ],
+  ),
+  AdmissionCategory(
+    id: 'varsity_science',
+    division: 'বিজ্ঞান',
+    nameBn: 'অন্যান্য ভার্সিটি বিজ্ঞান',
+    nameEn: 'Other Varsity Science',
+    subjects: <String>[
+      'পদার্থবিজ্ঞান',
+      'রসায়ন',
+      'জীববিজ্ঞান',
+      'উচ্চতর গণিত',
+      'বাংলা',
+      'English',
+      'সাধারণ জ্ঞান',
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'ICT',
+    ],
+    matchTerms: <String>[
+      'রাজশাহী বিশ্ববিদ্যালয়',
+      'চট্টগ্রাম বিশ্ববিদ্যালয়',
+      'জাহাঙ্গীরনগর বিশ্ববিদ্যালয়',
+      'খুলনা বিশ্ববিদ্যালয়',
+      'জগন্নাথ বিশ্ববিদ্যালয়',
+      'bup',
+      'ru',
+      'cu',
+      'ju',
+      'jnu',
+    ],
+    excludeTerms: <String>['gst', 'গুচ্ছ', 'iba', 'আইবিএ'],
+  ),
+  // ---- ব্যবসায় শিক্ষা ----
+  AdmissionCategory(
+    id: 'iba_bba',
+    division: 'ব্যবসায় শিক্ষা',
+    nameBn: 'IBA BBA (ঢাবি)',
+    nameEn: 'IBA BBA (DU)',
+    subjects: <String>[
+      'English',
+      'গণিত',
+      'মানসিক দক্ষতা',
+      'Analytical Skill',
+      'Problem Solving Skill',
+      'সাধারণ জ্ঞান',
+    ],
+    matchTerms: <String>[
+      'iba',
+      'আইবিএ',
+      'institute of business administration',
+    ],
+  ),
+  AdmissionCategory(
+    id: 'du_ga',
+    division: 'ব্যবসায় শিক্ষা',
+    nameBn: 'ঢাবি গ (FBS BBA)',
+    nameEn: 'DU Ga (FBS BBA)',
+    subjects: <String>[
+      'বাংলা',
+      'English',
+      'হিসাববিজ্ঞান',
+      'ব্যবসায় সংগঠন ও ব্যবস্থাপনা',
+      'ফিন্যান্স, ব্যাংকিং ও বিমা',
+      'উৎপাদন ব্যবস্থাপনা ও বিপণন',
+      'বিপণন',
+    ],
+    matchTerms: <String>[
+      'ঢাবি গ',
+      'ঢাকা বিশ্ববিদ্যালয় গ',
+      'ঢাকা বিশ্ববিদ্যালয়',
+      'ঢাবি',
+      'du ga',
+      'fbs',
+      'business studies unit',
+    ],
+    // IBA আলাদা পরীক্ষা — ঢাবি গ-তে মিশবে না।
+    excludeTerms: <String>['iba', 'আইবিএ', 'gst', 'গুচ্ছ'],
+  ),
+  AdmissionCategory(
+    id: 'gst_commerce',
+    division: 'ব্যবসায় শিক্ষা',
+    nameBn: 'গুচ্ছ ব্যবসায় (GST C)',
+    nameEn: 'GST Business (C)',
+    subjects: <String>[
+      'বাংলা',
+      'English',
+      'হিসাববিজ্ঞান',
+      'ব্যবসায় সংগঠন ও ব্যবস্থাপনা',
+      'ফিন্যান্স, ব্যাংকিং ও বিমা',
+      'উৎপাদন ব্যবস্থাপনা ও বিপণন',
+      'বিপণন',
+      'তথ্য ও যোগাযোগ প্রযুক্তি',
+      'ICT',
+    ],
+    matchTerms: <String>['gst', 'গুচ্ছ', 'cluster'],
+  ),
+  AdmissionCategory(
+    id: 'varsity_commerce',
+    division: 'ব্যবসায় শিক্ষা',
+    nameBn: 'অন্যান্য ভার্সিটি ব্যবসায়',
+    nameEn: 'Other Varsity Business',
+    subjects: <String>[
+      'বাংলা',
+      'English',
+      'হিসাববিজ্ঞান',
+      'ব্যবসায় সংগঠন ও ব্যবস্থাপনা',
+      'ফিন্যান্স, ব্যাংকিং ও বিমা',
+      'উৎপাদন ব্যবস্থাপনা ও বিপণন',
+      'বিপণন',
+      'গণিত',
+      'সাধারণ জ্ঞান',
+    ],
+    matchTerms: <String>[
+      'রাজশাহী বিশ্ববিদ্যালয়',
+      'চট্টগ্রাম বিশ্ববিদ্যালয়',
+      'জাহাঙ্গীরনগর বিশ্ববিদ্যালয়',
+      'খুলনা বিশ্ববিদ্যালয়',
+      'জগন্নাথ বিশ্ববিদ্যালয়',
+      'bup',
+      'ru',
+      'cu',
+      'ju',
+      'jnu',
+    ],
+    excludeTerms: <String>[
+      'iba',
+      'আইবিএ',
+      'gst',
+      'গুচ্ছ',
+      'ঢাকা বিশ্ববিদ্যালয়',
+      'ঢাবি',
+    ],
+  ),
+];
+
+/// বিভাগের Admission category তালিকা; মানবিক/সাধারণ/
+/// কারিগরিতে ফাঁকা (আগের মতোই, category স্তর নেই)।
+List<AdmissionCategory> admissionCategoriesFor(String division) {
+  final String d = canonicalDivision(division);
+  return admissionCategories
+      .where((AdmissionCategory c) => c.division == d)
+      .toList();
+}
+
+AdmissionCategory? admissionCategoryById(String id) {
+  for (final AdmissionCategory c in admissionCategories) {
+    if (c.id == id) return c;
+  }
+  return null;
+}
+
+/// বিষয়টা এই category-র পরীক্ষায় আসে কিনা (তাকের filter)।
+bool admissionSubjectInCategory(String subject, AdmissionCategory category) =>
+    category.subjects.contains(canonicalSubject(subject).trim());
+
+String _admissionMatchText(String raw) =>
+    ' ${raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0980-\u09ff]+'), ' ').trim()} ';
+
+bool _admissionTermHit(String paddedText, String term) {
+  final String t = _admissionMatchText(term).trim();
+  return t.isNotEmpty && paddedText.contains(' $t ');
+}
+
+/// প্রশ্নের পরিচয় (board/institution/sourceLabel/chapter)
+/// এই category-র পরীক্ষার কিনা। ফাঁকা/অজানা category =
+/// সব প্রশ্নই (access কখনো ভাঙবে না); পরিচয়হীন প্রশ্ন
+/// কোনো নির্দিষ্ট category-তে মিলবে না — সেটা 'সব
+/// ক্যাটাগরি'-তেই থাকে, হারায় না।
+bool admissionQuestionMatchesCategory(
+  String categoryId, {
+  String board = '',
+  String institution = '',
+  String sourceLabel = '',
+  String chapter = '',
+}) {
+  if (categoryId.isEmpty) return true;
+  final AdmissionCategory? category = admissionCategoryById(categoryId);
+  if (category == null) return true;
+  final String text =
+      _admissionMatchText('$board $institution $sourceLabel $chapter');
+  if (text.trim().isEmpty) return false;
+  for (final String term in category.excludeTerms) {
+    if (_admissionTermHit(text, term)) return false;
+  }
+  for (final String term in category.matchTerms) {
+    if (_admissionTermHit(text, term)) return true;
+  }
+  return false;
+}
+
+/// SSC (ভোকেশনাল) কারিগরির নিজস্ব বিষয় — BTEB প্রবিধান
+/// ২০২৫ (যাচাই 2026-12-30): দশম শ্রেণির -২ বিষয় আগে
+/// (SSC চূড়ান্ত বছর), তারপর নবম শ্রেণির -১ বিষয়, ধর্মের
+/// সব রূপ, ঐচ্ছিক বিষয়, আর ২৯টি ট্রেড। আগে মাত্র ১১টি
+/// ছিল — বাকি ট্রেড/বিষয়ের বই কারিগরি tab/filter/Auto
+/// থেকে হারাত। ট্রেড-১..৪ আলাদা নাম নয়, ট্রেডের নামেই
+/// প্রশ্ন থাকে বলে ট্রেড নামই তালিকায়।
 const List<String> karigariSubjects = <String>[
   'বাংলা-২',
   'ইংরেজি-২',
@@ -192,21 +540,226 @@ const List<String> karigariSubjects = <String>[
   'কম্পিউটার অ্যাপ্লিকেশন-২',
   'আত্মকর্মসংস্থান ও ব্যবসায় উদ্যোগ',
   'ইসলাম শিক্ষা-২',
+  'হিন্দুধর্ম শিক্ষা-২',
+  'খ্রিস্টধর্ম শিক্ষা-২',
+  'বৌদ্ধধর্ম শিক্ষা-২',
+  'উচ্চতর গণিত-২',
+  'কৃষি শিক্ষা-২',
+  'জীববিজ্ঞান-২',
+  'বেসিক ট্রেড-২',
+  'বাংলা-১',
+  'ইংরেজি-১',
+  'গণিত-১',
+  'বাংলাদেশ ও বিশ্বপরিচয়-১',
+  'পদার্থবিজ্ঞান-১',
+  'রসায়ন-১',
+  'কম্পিউটার অ্যাপ্লিকেশন-১',
+  'ইঞ্জিনিয়ারিং ড্রইং',
+  'ইসলাম শিক্ষা-১',
+  'হিন্দুধর্ম শিক্ষা-১',
+  'খ্রিস্টধর্ম শিক্ষা-১',
+  'বৌদ্ধধর্ম শিক্ষা-১',
+  'উচ্চতর গণিত-১',
+  'কৃষি শিক্ষা-১',
+  'জীববিজ্ঞান-১',
+  'বেসিক ট্রেড-১',
+  // ২৯টি ট্রেড (প্রবিধান ২০২৫)।
+  'এগ্রোবেসড ফুড',
   'জেনারেল ইলেকট্রনিক্স',
+  'বিল্ডিং মেইনটেন্যান্স',
+  'উড ওয়ার্কিং',
+  'সিভিল ড্রাফটিং উইথ ক্যাড',
+  'মেকানিক্যাল ড্রাফটিং উইথ ক্যাড',
+  'ডাইং প্রিন্টিং অ্যান্ড ফিনিশিং',
+  'ইলেকট্রিক্যাল মেইনটেন্যান্স ওয়ার্কস',
+  'ফার্ম মেশিনারি',
+  'ফিস কালচার অ্যান্ড ব্রিডিং',
+  'ফুড প্রসেসিং অ্যান্ড প্রিজারভেশন',
+  'জেনারেল মেকানিক্স',
+  'লাইভস্টক রিয়ারিং অ্যান্ড ফার্মিং',
+  'পোল্ট্রি রিয়ারিং অ্যান্ড ফার্মিং',
+  'এপারেল ম্যানুফেকচারিং বেসিকস',
+  'মেশিন অপারেশন বেসিকস',
+  'অটোমোবাইল এন্ড অটো-ইলেকট্রিক বেসিকস',
+  'সিভিল কন্সট্রাকশন এন্ড সেফটি',
+  'আইটি সাপোর্ট এন্ড আইওটি বেসিকস',
+  'পেশেন্ট কেয়ার টেকনিক',
   'জেনারেল ইলেকট্রিক্যাল ওয়ার্কস',
+  'প্লাম্বিং অ্যান্ড পাইপ ফিটিং',
+  'রেফ্রিজারেশন অ্যান্ড এয়ারকন্ডিশনিং',
+  'ফ্রুট অ্যান্ড ভেজিটেবল কাল্টিভেশন',
+  'উইভিং',
+  'ওয়েল্ডিং অ্যান্ড ফেব্রিকেশন',
+  'আর্কিটেকচারাল ড্রাফটিং উইথ অটোক্যাড',
+  'নিটিং',
+  'শ্রিম্প কালচার অ্যান্ড ব্রিডিং',
 ];
+
+/// HSC (বিএমটি/বিএম) কারিগরির নিজস্ব বিষয় — BTEB
+/// প্রবিধান ২০২২ (যাচাই 2026-12-30): দ্বাদশের -২ আগে,
+/// তারপর একাদশের -১, তারপর ৫ স্পেশালাইজেশন/ঐচ্ছিক।
+/// আগে এখানে সাধারণ HSC-র বাংলা ১ম/২য় পত্র, English
+/// 1st/2nd Paper, ICT, হিসাববিজ্ঞান ১ম/২য় পত্র ছিল —
+/// বিএমটিতে ওই নামে কোনো বিষয়ই নেই।
+const List<String> karigariHscSubjects = <String>[
+  'বাংলা-২',
+  'ইংরেজি-২',
+  'কম্পিউটার অফিস অ্যাপ্লিকেশন-২',
+  'বিজনেস ইংলিশ এন্ড কমিউনিকেশন',
+  'হিসাববিজ্ঞান নীতি ও প্রয়োগ-২',
+  'অফিস ম্যানেজমেন্ট',
+  'ব্যবসায় সংগঠন ও ব্যবস্থাপনা-২',
+  'মার্কেটিং নীতি ও প্রয়োগ-২',
+  'বাংলা-১',
+  'ইংরেজি-১',
+  'কম্পিউটার অফিস অ্যাপ্লিকেশন-১',
+  'ব্যবসায় গণিত ও পরিসংখ্যান',
+  'হিসাববিজ্ঞান নীতি ও প্রয়োগ-১',
+  'অর্থনীতি ও বাণিজ্যিক ভূগোল',
+  'ব্যবসায় সংগঠন ও ব্যবস্থাপনা-১',
+  'মার্কেটিং নীতি ও প্রয়োগ-১',
+  // স্পেশালাইজেশন (নৈর্বাচনিক) + ঐচ্ছিক রূপ।
+  'কম্পিউটারাইজড একাউন্টিং সিস্টেম-১',
+  'কম্পিউটারাইজড একাউন্টিং সিস্টেম-২',
+  'ফাইন্যান্সিয়াল প্রাকটিসেস-১',
+  'ফাইন্যান্সিয়াল প্রাকটিসেস-২',
+  'ডিজিটাল টেকনোলজি ইন বিজনেস-১',
+  'ডিজিটাল টেকনোলজি ইন বিজনেস-২',
+  'ই-বিজনেস',
+  'ই-মার্কেটিং',
+  'হিউম্যান রিসোর্স ডেভেলপমেন্ট-১',
+  'হিউম্যান রিসোর্স ডেভেলপমেন্ট-২',
+  'ফিন্যান্সিয়াল কাস্টমার সার্ভিসেস-১',
+  'ফিন্যান্সিয়াল কাস্টমার সার্ভিসেস-২',
+  'হিউম্যান রিসোর্স ম্যানেজমেন্ট-১',
+  'হিউম্যান রিসোর্স ম্যানেজমেন্ট-২',
+];
+
+/// HSC বিএমটি স্পেশালাইজেশন/ঐচ্ছিকের মূল নাম (-১/-২
+/// ছাড়া database-এ থাকলেও কারিগরি বলে চিনতে হবে)।
+const Set<String> karigariHscSpecializationBases = <String>{
+  'কম্পিউটারাইজড একাউন্টিং সিস্টেম',
+  'ফাইন্যান্সিয়াল প্রাকটিসেস',
+  'ডিজিটাল টেকনোলজি ইন বিজনেস',
+  'ই-বিজনেস',
+  'ই-মার্কেটিং',
+  'হিউম্যান রিসোর্স ডেভেলপমেন্ট',
+  'ফিন্যান্সিয়াল কাস্টমার সার্ভিসেস',
+  'হিউম্যান রিসোর্স ম্যানেজমেন্ট',
+};
+
+/// কারিগরি ইংরেজি বিষয় (ইংরেজি-১/-২, English-1/-2) —
+/// সাধারণ SSC/HSC English 1st/2nd Paper নয়, BTEB-র
+/// নিজস্ব pattern (চূড়ান্ত ৬০, ধারাবাহিক ৪০ মিলে ১০০)।
+bool isKarigariEnglishSubject(String subject) {
+  final String t = canonicalSubject(subject).trim().toLowerCase();
+  return t == 'ইংরেজি-১' ||
+      t == 'ইংরেজি-২' ||
+      t == 'ইংরেজি-1' ||
+      t == 'ইংরেজি-2' ||
+      t == 'english-1' ||
+      t == 'english-2';
+}
+
+/// কারিগরি বিষয়ের চূড়ান্ত (বোর্ড) তত্ত্বীয় পূর্ণমান।
+/// নিয়ম (SSC প্রবিধান ২০২৫ / HSC বিএমটি প্রবিধান ২০২২):
+/// তত্ত্বীয় নম্বরের ৬০% চূড়ান্ত পরীক্ষায়, ৪০% ধারাবাহিক
+/// মূল্যায়নে। তাই ১০০ তত্ত্বীয় → বোর্ড paper ৬০, ৭৫ → ৪৫,
+/// ৫০ → ৩০। শুধু ব্যবহারিক বিষয়ে তত্ত্বীয় paper নেই (০)।
+/// অজানা বিষয়ে null — বানানো পূর্ণমান নয়।
+int? karigariFinalTheoryMarks(int classNo, String subject) {
+  final int c = normalizeClassNo(classNo);
+  final String t = canonicalSubject(subject).trim();
+  if (c == 9) {
+    const Set<String> theory100 = <String>{
+      'বাংলা-১',
+      'বাংলা-২',
+      'ইংরেজি-১',
+      'ইংরেজি-২',
+      'গণিত-১',
+      'গণিত-২',
+      'ইসলাম শিক্ষা-১',
+      'ইসলাম শিক্ষা-২',
+      'হিন্দুধর্ম শিক্ষা-১',
+      'হিন্দুধর্ম শিক্ষা-২',
+      'খ্রিস্টধর্ম শিক্ষা-১',
+      'খ্রিস্টধর্ম শিক্ষা-২',
+      'বৌদ্ধধর্ম শিক্ষা-১',
+      'বৌদ্ধধর্ম শিক্ষা-২',
+    };
+    if (theory100.contains(t)) return 60;
+    const Set<String> theory75 = <String>{
+      'উচ্চতর গণিত-১',
+      'উচ্চতর গণিত-২',
+      'কৃষি শিক্ষা-১',
+      'কৃষি শিক্ষা-২',
+      'জীববিজ্ঞান-১',
+      'জীববিজ্ঞান-২',
+      'বেসিক ট্রেড-১',
+      'বেসিক ট্রেড-২',
+    };
+    if (theory75.contains(t)) return 45;
+    const Set<String> theory50 = <String>{
+      'বাংলাদেশ ও বিশ্বপরিচয়-১',
+      'বাংলাদেশ ও বিশ্বপরিচয়-২',
+      'পদার্থবিজ্ঞান-১',
+      'পদার্থবিজ্ঞান-২',
+      'রসায়ন-১',
+      'রসায়ন-২',
+      'আত্মকর্মসংস্থান ও ব্যবসায় উদ্যোগ',
+    };
+    if (theory50.contains(t)) return 30;
+    const Set<String> practicalOnly = <String>{
+      'কম্পিউটার অ্যাপ্লিকেশন-১',
+      'কম্পিউটার অ্যাপ্লিকেশন-২',
+      'ইঞ্জিনিয়ারিং ড্রইং',
+    };
+    if (practicalOnly.contains(t)) return 0;
+    // ট্রেড: তত্ত্বীয় ১০০ (চূড়ান্ত ৬০) + ব্যবহারিক ১০০।
+    if (karigariSubjects.contains(t)) return 60;
+    return null;
+  }
+  if (c == 11) {
+    const Set<String> theory50 = <String>{
+      'কম্পিউটার অফিস অ্যাপ্লিকেশন-১',
+      'কম্পিউটার অফিস অ্যাপ্লিকেশন-২',
+    };
+    if (theory50.contains(t)) return 30;
+    const Set<String> theory75 = <String>{
+      'ব্যবসায় গণিত ও পরিসংখ্যান',
+      'হিসাববিজ্ঞান নীতি ও প্রয়োগ-১',
+      'হিসাববিজ্ঞান নীতি ও প্রয়োগ-২',
+      'বিজনেস ইংলিশ এন্ড কমিউনিকেশন',
+      'অফিস ম্যানেজমেন্ট',
+    };
+    if (theory75.contains(t)) return 45;
+    if (karigariHscSubjects.contains(t) ||
+        karigariHscSpecializationBases.contains(t)) {
+      return 60;
+    }
+    return null;
+  }
+  return null;
+}
 
 bool isKarigariSubject(String subject) {
   final String t = canonicalSubject(subject).trim();
-  if (karigariSubjects.contains(t)) return true;
-  // '-2'/'-২'/' ২'/' -২' রূপ আর ট্রেড নামের case ভেদও
+  if (karigariSubjects.contains(t) ||
+      karigariHscSubjects.contains(t) ||
+      karigariHscSpecializationBases.contains(t)) {
+    return true;
+  }
+  if (isKarigariEnglishSubject(t)) return true;
+  // '-1'/'-2'/' ১'/' ২' রূপ আর ট্রেড নামের case ভেদও
   // কারিগরি — শেষের ' ২' আগে মিলত না, ওই বই কারিগরি
   // tab/filter থেকে হারাত।
   final String flat = t
+      .replaceAll('1', '১')
       .replaceAll('2', '২')
       .toLowerCase()
-      .replaceAll(RegExp(r'\s*[-–—]?\s*২$'), '-২');
-  return karigariSubjects.any((String k) => k.toLowerCase() == flat);
+      .replaceAll(RegExp(r'\s*[-–—]?\s*([১২])$'), r'-$1');
+  return karigariSubjects.any((String k) => k.toLowerCase() == flat) ||
+      karigariHscSubjects.any((String k) => k.toLowerCase() == flat);
 }
 
 /// ক্লাসের সব বিভাগের সব বিষয় একসঙ্গে (সূত্র/download/author/
@@ -1675,6 +2228,12 @@ class EnglishTopic {
     this.marks = '',
     this.chapter = '',
     this.keywords = const <String>[],
+    this.count = 1,
+    this.answerCount = 0,
+    this.passageKind = '',
+    this.wholeTable = false,
+    this.instruction = '',
+    this.marksExpression = '',
   });
   final String title;
   final String subtitle;
@@ -1685,6 +2244,16 @@ class EnglishTopic {
 
   /// Stored chapter নাম খুঁজতে keyword (taxonomy তালিকায়)।
   final List<String> keywords;
+
+  /// কারিগরি English slot-এর sub-item সংখ্যা/উত্তর সংখ্যা/
+  /// passage ধরন — সাধারণ pattern-এ default-ই থাকে,
+  /// englishPatternSlots-এর কারিগরি শাখা এগুলো পড়ে।
+  final int count;
+  final int answerCount;
+  final String passageKind;
+  final bool wholeTable;
+  final String instruction;
+  final String marksExpression;
   String get chapterFilter => chapter.isEmpty ? title : chapter;
 }
 
@@ -1836,8 +2405,334 @@ List<EnglishSection> _grammar68Sections(List<EnglishTopic> writing) =>
 /// Unit passage + unit তালিকা) আর Class 7–8 English 1st
 /// (textbook Unit অধ্যায় তালিকা) — এদের আলাদা section নেই,
 /// shelf-এর unit/chapter তালিকাই preview-র সাজ।
+
+/// কারিগরি English-এর আসল pattern (BTEB, যাচাই
+/// 2026-12-30) — সাধারণ SSC/HSC English 1st/2nd Paper-এর
+/// ১০০ নম্বর নয়: মোট ১০০ = ধারাবাহিক ৪০ + চূড়ান্ত
+/// (বোর্ড) ৬০। আগে ইংরেজি-২ সাধারণ SSC English 2nd
+/// Paper pattern (Grammar ৬০ + Composition ৪০) পেত,
+/// ইংরেজি-১ পেত সাধারণ 1st Paper pattern — দুটোই ভুল।
+/// - SSC ইংরেজি-২: BTEB ২০২৪ বোর্ড paper + প্রবিধান
+///   ২০২৫ syllabus মানবণ্টন মিলিয়ে (Part A ১৮ + B ২৪
+///   + C ১৮ = ৬০)।
+/// - HSC ইংরেজি-১/-২: BTEB syllabus (HSC Vocational/
+///   BMT, ২০২৫-২৬ থেকে কার্যকর) — Part A ২৪ + B ২০ +
+///   C ১৬ = ৬০।
+/// - SSC ইংরেজি-১: বিস্তারিত slot মানবণ্টন যাচাই হয়নি
+///   (held) — ভুল সাধারণ pattern-এর বদলে ফাঁকা, Auto
+///   Full Standard-ও আসবে না; generic count চলবে।
+List<EnglishSection> karigariEnglishSections(int classNo, String subject) {
+  final int c = normalizeClassNo(classNo);
+  final String t = canonicalSubject(subject).trim().toLowerCase();
+  final bool second = t.endsWith('-২') || t.endsWith('-2');
+  if (c == 9 && second) {
+    return const <EnglishSection>[
+      EnglishSection('Part A—Seen & Unseen Comprehension', <EnglishTopic>[
+        EnglishTopic('Seen Passage · MCQ',
+            marks: 'Q1 · 4',
+            count: 4,
+            passageKind: 'seen',
+            marksExpression: '1×4=4',
+            instruction:
+                'Choose the best answer from the four alternatives and put them in a complete sentence.',
+            keywords: <String>['seen passage mcq', 'seen mcq']),
+        EnglishTopic('Seen Passage · Answering Questions',
+            marks: 'Q2 · 5',
+            count: 5,
+            passageKind: 'seen',
+            marksExpression: '1×5=5',
+            instruction: 'Answer the following questions in brief.',
+            keywords: <String>[
+              'seen passage answering',
+              'answering questions'
+            ]),
+        EnglishTopic('Unseen Passage · Gap Filling with Clues',
+            marks: 'Q3 · 4',
+            passageKind: 'unseen',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Fill in the blanks with suitable words from the box given below.',
+            keywords: <String>['unseen', 'gap filling', 'fill in the blanks']),
+        EnglishTopic('Unseen Passage · Summary',
+            marks: 'Q4 · 5',
+            passageKind: 'unseen',
+            instruction: 'Summarize the above passage in your own words.',
+            keywords: <String>['summary', 'summarize']),
+      ]),
+      EnglishSection('Part B—Grammar', <EnglishTopic>[
+        EnglishTopic('Right Form of Verbs',
+            marks: 'Q5 · 4',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Use the right form of verbs in the following sentences (any four).',
+            keywords: <String>['right form of verb', 'right forms of verb']),
+        EnglishTopic('Changing Speech / Narration',
+            marks: 'Q6 · 4',
+            chapter: 'Narration',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction: 'Change the form of speech (any four).',
+            keywords: <String>['narration', 'speech', 'reported speech']),
+        EnglishTopic('Changing Sentences',
+            marks: 'Q7 · 4',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Transform the following sentences as directed (any four).',
+            keywords: <String>['changing sentence', 'transformation']),
+        EnglishTopic('Tag Questions',
+            marks: 'Q8 · 4',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Add appropriate tag questions to the following sentences (any four).',
+            keywords: <String>['tag question']),
+        EnglishTopic('Capitalization & Punctuation',
+            marks: 'Q9 · 4',
+            chapter: 'Punctuation',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Use correct punctuation marks and capital letters in the following passage.',
+            keywords: <String>['punctuation', 'capitalization']),
+        EnglishTopic('Connectors / Linkers',
+            marks: 'Q10 · 4',
+            chapter: 'Connectors',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Fill in the blanks using connectors given in the box below (any four).',
+            keywords: <String>['connector', 'linker']),
+      ]),
+      EnglishSection(
+          'Part C—Composition',
+          <EnglishTopic>[
+            EnglishTopic('Composition / Completing Story',
+                marks: 'Q11 · 9',
+                wholeTable: true,
+                instruction:
+                    'Write a composition on the following topic, or complete the following story.',
+                keywords: <String>['composition', 'completing story']),
+            EnglishTopic('Dialogue / Describing Graph-Chart',
+                marks: 'Q12 · 9',
+                chapter: 'Dialogue',
+                wholeTable: true,
+                instruction:
+                    'Write a dialogue on the following topic, or describe the following graph/chart.',
+                keywords: <String>['dialogue', 'graph', 'chart']),
+          ],
+          peach: true),
+    ];
+  }
+  if (c == 11 && !second) {
+    return const <EnglishSection>[
+      EnglishSection('Part A—Seen & Unseen Comprehension', <EnglishTopic>[
+        EnglishTopic('Seen Passage · MCQ',
+            marks: 'Q1 · 3',
+            count: 6,
+            passageKind: 'seen',
+            marksExpression: '0.5×6=3',
+            instruction: 'Choose the correct answer from the alternatives.',
+            keywords: <String>['seen passage mcq', 'seen mcq']),
+        EnglishTopic('Seen Passage · Short Answer Questions',
+            marks: 'Q2 · 8',
+            count: 4,
+            passageKind: 'seen',
+            marksExpression: '2×4=8',
+            instruction: 'Answer the following questions.',
+            keywords: <String>[
+              'seen passage answering',
+              'answering questions',
+              'short answer'
+            ]),
+        EnglishTopic('Seen Passage · Vocabulary Matching',
+            marks: 'Q3 · 3',
+            passageKind: 'seen',
+            wholeTable: true,
+            marksExpression: '0.5×6=3',
+            instruction:
+                'Match the words with their meanings from the passage.',
+            keywords: <String>['vocabulary', 'matching']),
+        EnglishTopic('Unseen Passage · Gap Filling with Clues',
+            marks: 'Q4 · 4',
+            passageKind: 'unseen',
+            wholeTable: true,
+            marksExpression: '0.5×8=4',
+            instruction: 'Fill in the gaps with suitable words from the box.',
+            keywords: <String>['unseen', 'gap filling', 'fill in the gaps']),
+        EnglishTopic('Unseen Passage · Summary',
+            marks: 'Q5 · 6',
+            passageKind: 'unseen',
+            instruction: 'Summarize the passage in your own words.',
+            keywords: <String>['summary', 'summarizing']),
+      ]),
+      EnglishSection('Part B—Grammar', <EnglishTopic>[
+        EnglishTopic('Synonym / Antonym',
+            marks: 'Q6 · 4',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Write the synonym or antonym of the following words as directed.',
+            keywords: <String>['synonym', 'antonym']),
+        EnglishTopic('Capitalization & Punctuation',
+            marks: 'Q7 · 4',
+            chapter: 'Punctuation',
+            wholeTable: true,
+            marksExpression: '0.5×8=4',
+            instruction:
+                'Rewrite the following text correcting the errors in capitalization and punctuation.',
+            keywords: <String>['punctuation', 'capitalization']),
+        EnglishTopic('Right Form of Verbs',
+            marks: 'Q8 · 4',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction:
+                'Fill in the gaps with the correct form of verbs as per subject and context.',
+            keywords: <String>['right form of verb', 'right forms of verb']),
+        EnglishTopic('Voice Change',
+            marks: 'Q9 · 4',
+            chapter: 'Voice',
+            wholeTable: true,
+            marksExpression: '1×4=4',
+            instruction: 'Change the voice of the following sentences.',
+            keywords: <String>['voice']),
+        EnglishTopic('Prepositions',
+            marks: 'Q10 · 4',
+            chapter: 'Preposition',
+            wholeTable: true,
+            marksExpression: '0.5×8=4',
+            instruction: 'Fill in the gaps with appropriate prepositions.',
+            keywords: <String>['preposition']),
+      ]),
+      EnglishSection(
+          'Part C—Composition',
+          <EnglishTopic>[
+            EnglishTopic('Formal Letter',
+                marks: 'Q11 · 8',
+                wholeTable: true,
+                instruction: 'Write a formal letter on the following topic.',
+                keywords: <String>['formal letter', 'application', 'letter']),
+            EnglishTopic('Paragraph',
+                marks: 'Q12 · 8',
+                wholeTable: true,
+                instruction: 'Write a paragraph on the following topic.',
+                keywords: <String>['paragraph']),
+          ],
+          peach: true),
+    ];
+  }
+  if (c == 11 && second) {
+    return const <EnglishSection>[
+      EnglishSection('Part A—Seen & Unseen Comprehension', <EnglishTopic>[
+        EnglishTopic('Seen Passage · MCQ',
+            marks: 'Q1 · 3',
+            count: 6,
+            passageKind: 'seen',
+            marksExpression: '0.5×6=3',
+            instruction: 'Choose the correct answer from the alternatives.',
+            keywords: <String>['seen passage mcq', 'seen mcq']),
+        EnglishTopic('Seen Passage · Short Answer Questions',
+            marks: 'Q2 · 6',
+            count: 3,
+            passageKind: 'seen',
+            marksExpression: '2×3=6',
+            instruction: 'Answer the following questions.',
+            keywords: <String>[
+              'seen passage answering',
+              'answering questions',
+              'short answer'
+            ]),
+        EnglishTopic('Seen Passage · Flow Chart',
+            marks: 'Q3 · 5',
+            passageKind: 'seen',
+            wholeTable: true,
+            marksExpression: '1×5=5',
+            instruction:
+                'Make a flow chart showing the information in the passage.',
+            keywords: <String>['flow chart']),
+        EnglishTopic('Unseen Passage · Gap Filling without Clues',
+            marks: 'Q4 · 4',
+            passageKind: 'unseen',
+            wholeTable: true,
+            marksExpression: '0.5×8=4',
+            instruction:
+                'Fill in the blanks with suitable words. Use only one word for each gap.',
+            keywords: <String>['unseen', 'gap filling', 'fill in the blanks']),
+        EnglishTopic('Unseen Passage · Re-arranging Sentences',
+            marks: 'Q5 · 6',
+            chapter: 'Rearranging',
+            wholeTable: true,
+            instruction:
+                'Rearrange the following sentences in a coherent order.',
+            keywords: <String>['rearrang', 're-arrang']),
+      ]),
+      EnglishSection('Part B—Grammar', <EnglishTopic>[
+        EnglishTopic('Special Uses of Words / Phrases',
+            marks: 'Q6 · 3',
+            wholeTable: true,
+            marksExpression: '0.5×6=3',
+            instruction:
+                'Complete the sentences with suitable words/phrases given in the box.',
+            keywords: <String>['special phrase', 'special use']),
+        EnglishTopic('Modifiers',
+            marks: 'Q7 · 3',
+            wholeTable: true,
+            marksExpression: '0.5×6=3',
+            instruction:
+                'Use the modifiers as directed in the following sentences.',
+            keywords: <String>['modifier']),
+        EnglishTopic('Changing Speech / Narration',
+            marks: 'Q8 · 5',
+            chapter: 'Narration',
+            wholeTable: true,
+            marksExpression: '1×5=5',
+            instruction: 'Change the following sentences into indirect speech.',
+            keywords: <String>['narration', 'speech', 'reported speech']),
+        EnglishTopic('Connectors',
+            marks: 'Q9 · 3',
+            wholeTable: true,
+            marksExpression: '0.5×6=3',
+            instruction: 'Complete the passage using suitable connectors.',
+            keywords: <String>['connector']),
+        EnglishTopic('Changing Sentences',
+            marks: 'Q10 · 6',
+            wholeTable: true,
+            marksExpression: '1×6=6',
+            instruction: 'Change the following sentences as directed.',
+            keywords: <String>['changing sentence', 'transformation']),
+      ]),
+      EnglishSection(
+          'Part C—Composition',
+          <EnglishTopic>[
+            EnglishTopic('Job Application with CV',
+                marks: 'Q11 · 8',
+                chapter: 'CV',
+                wholeTable: true,
+                instruction:
+                    'Write a job application with CV for the following post.',
+                keywords: <String>['cv', 'job application', 'application']),
+            EnglishTopic('Describing Graphs and Charts',
+                marks: 'Q12 · 8',
+                chapter: 'Graph / Chart',
+                wholeTable: true,
+                instruction: 'Describe the following graph/chart.',
+                keywords: <String>['graph', 'chart']),
+          ],
+          peach: true),
+    ];
+  }
+  return const <EnglishSection>[];
+}
+
 List<EnglishSection> englishSectionsFor(int classNo, String subject) {
   final int c = normalizeClassNo(classNo);
+  // কারিগরি English: BTEB pattern-ই, সাধারণ 1st/2nd
+  // Paper section নয় (SSC ইংরেজি-১ held — ফাঁকা)।
+  if (isKarigariEnglishSubject(subject)) {
+    return karigariEnglishSections(c, subject);
+  }
   if (isAdmissionEnglish(c, subject)) {
     return const <EnglishSection>[
       EnglishSection('Admission Grammar — MCQ', _admissionGrammarTopics),
@@ -2457,6 +3352,31 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
   final int c = normalizeClassNo(classNo);
   if (!const <int>[6, 7, 8, 9, 11].contains(c)) {
     return const <EnglishPatternSlot>[];
+  }
+  // কারিগরি English: karigariEnglishSections-এর slot-ই
+  // (মোট চূড়ান্ত ৬০) — সাধারণ SSC/HSC 1st/2nd Paper-এর
+  // ১০০ নম্বরের pattern নয়। SSC ইংরেজি-১ held (ফাঁকা)।
+  if (isKarigariEnglishSubject(subject)) {
+    return <EnglishPatternSlot>[
+      for (final EnglishSection section in karigariEnglishSections(c, subject))
+        for (final EnglishTopic topic in section.topics)
+          EnglishPatternSlot(
+            q: RegExp(r'Q(\d+)').firstMatch(topic.marks)?.group(0) ?? '',
+            label: topic.title,
+            marks: _englishTopicMarks(topic.marks),
+            count: topic.count,
+            section: section.title,
+            instruction: topic.instruction,
+            chapter: topic.chapterFilter,
+            keywords: topic.keywords,
+            passageKind: topic.passageKind,
+            passageSection:
+                RegExp(r'Q(\d+)').firstMatch(topic.marks)?.group(0) ?? '',
+            wholeTable: topic.wholeTable,
+            answerCount: topic.answerCount,
+            marksExpression: topic.marksExpression,
+          ),
+    ];
   }
   final bool first = isEnglishFirstPaperName(c, subject);
   final bool second = isEnglishSecondPaperName(c, subject);
@@ -4888,7 +5808,7 @@ List<String>? knownChapters(String subject, int classNo) {
   // গণিত, পদার্থবিজ্ঞান-২ = পদার্থবিজ্ঞান…) — আগে ফাঁকা
   // এসে অধ্যায় filter-ই হারাত।
   if (isKarigariSubject(t)) {
-    final String base = t.replaceAll(RegExp(r'[\s\-–—]*[২2]$'), '').trim();
+    final String base = t.replaceAll(RegExp(r'[\s\-–—]*[১২12]$'), '').trim();
     final List<String>? kar = lookup(base, c) ?? lookup(base, 9);
     if (kar != null) return kar;
     if (base == 'বাংলা') return banglaChapters910;
@@ -5193,18 +6113,12 @@ List<String> subjectsFor(int classNo, String division) {
     ];
   }
   if (division == 'কারিগরি') {
-    // ee: HSC কারিগরি (BM) access — সাধারণ আবশ্যিক বিষয়;
-    // ট্রেড/ব্যবসায় বিষয় database থেকে dynamic আসবে,
-    // বানানো তালিকা নয়।
-    return const <String>[
-      'বাংলা ১ম পত্র',
-      'বাংলা ২য় পত্র',
-      'English 1st Paper',
-      'English 2nd Paper',
-      'তথ্য ও যোগাযোগ প্রযুক্তি',
-      'হিসাববিজ্ঞান ১ম পত্র',
-      'হিসাববিজ্ঞান ২য় পত্র',
-    ];
+    // HSC কারিগরি (বিএমটি, প্রবিধান ২০২২ যাচাই
+    // 2026-12-30): নিজস্ব বিষয় তালিকাই — সাধারণ HSC-র
+    // বাংলা ১ম/২য় পত্র, English 1st/2nd Paper, ICT,
+    // হিসাববিজ্ঞান ১ম/২য় পত্র বিএমটিতে নেই, আগে ওগুলোই
+    // দেখাত। database-এর বাড়তি বিষয় dynamic আসবে।
+    return karigariHscSubjects;
   }
   if (division != 'ব্যবসায় শিক্ষা') {
     // ee: অজানা/ফাঁকা বিভাগে আগে ব্যবসায়ের তালিকা আসত —

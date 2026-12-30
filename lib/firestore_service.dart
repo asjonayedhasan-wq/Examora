@@ -17,6 +17,11 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+// eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
+final RegExp _eoRe1 = RegExp(r'[\x00-\x1f\x7f]');
+final RegExp _eoRe2 = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+final RegExp _eoRe3 = RegExp(r'^__.*__$');
+
 /// Firebase project id।
 const String kFirestoreProjectId = 'examelia';
 
@@ -144,15 +149,13 @@ class FirestoreService {
     final bool reserved = trimmed.isEmpty ||
         trimmed == '.' ||
         trimmed == '..' ||
-        RegExp(r'^__.*__$').hasMatch(trimmed) ||
+        _eoRe3.hasMatch(trimmed) ||
         trimmed.contains('/') ||
         trimmed.runes.any((int r) => r < 0x20 || r == 0x7f);
     final bool changed = reserved || trimmed != rawId;
-    String id = trimmed
-        .replaceAll('/', '_')
-        .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '_');
+    String id = trimmed.replaceAll('/', '_').replaceAll(_eoRe1, '_');
     if (id.isEmpty || id == '.' || id == '..') id = '_$id';
-    if (RegExp(r'^__.*__$').hasMatch(id)) id = 'x$id';
+    if (_eoRe3.hasMatch(id)) id = 'x$id';
     if (!changed && utf8.encode(id).length <= 1400) return id;
     final String hash = sha256Hex(rawId);
     // Hash-সহ 1400 byte-এর ভেতরে রাখতে সামনের অংশ কাটা
@@ -364,6 +367,16 @@ class FirestoreService {
         if (key.isEmpty) {
           throw const FormatException('Firestore field name is empty');
         }
+        // eo: reserved field নাম (__…__) server পুরো batch
+        // reject করত — ওই document-টাই invalid গোনা হবে।
+        if (_eoRe3.hasMatch(key)) {
+          throw const FormatException('Firestore field name is reserved');
+        }
+        // eo: {1: a, '1': b} stringify-তে এক হয়ে নীরবে
+        // একটা মান হারাত — invalid হিসেবে ধরা।
+        if (fields.containsKey(key)) {
+          throw const FormatException('Firestore field name collision');
+        }
         fields[key] = encodeValue(e.value, depth + 1);
       }
       return <String, dynamic>{
@@ -412,9 +425,11 @@ class FirestoreService {
     if (m.containsKey('geoPointValue')) {
       final Object? g = m['geoPointValue'];
       if (g is Map) {
+        // eo: মান না থাকলে 0,0 (আটলান্টিক মহাসাগর) বানানো
+        // নয় — null-ই থাকবে, তথ্য নেই বোঝা যাবে।
         return <String, dynamic>{
-          'latitude': (g['latitude'] as num?)?.toDouble() ?? 0.0,
-          'longitude': (g['longitude'] as num?)?.toDouble() ?? 0.0,
+          'latitude': (g['latitude'] as num?)?.toDouble(),
+          'longitude': (g['longitude'] as num?)?.toDouble(),
         };
       }
       return g;
@@ -498,10 +513,17 @@ class FirestoreService {
         _ => '',
       };
     }
+    // eo: server-এর বিশাল message/details UI-তে পুরোটা
+    // নয় — কারণ বোঝার মতো অংশই।
+    if (detail.length > 300) detail = '${detail.substring(0, 300)}…';
     final StringBuffer msg = StringBuffer(
         'Firestore error ${res.statusCode}${status.isEmpty ? '' : ' ($status)'}');
     if (detail.isNotEmpty) msg.write(': $detail');
-    if (details != null) msg.write(' [details: $details]');
+    if (details != null) {
+      final String d = '$details';
+      msg.write(
+          ' [details: ${d.length > 200 ? '${d.substring(0, 200)}…' : d}]');
+    }
     if (res.statusCode == 401 || status == 'UNAUTHENTICATED') {
       msg.write(' — API key/auth মেলেনি। kFirestoreApiKey আর '
           'Firestore Rules দেখো।');
@@ -534,7 +556,9 @@ class FirestoreService {
     Object? lastError;
     for (int attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) {
-        await Future<void>.delayed(Duration(milliseconds: 400 * attempt));
+        // eo: quota/429-এ 400ms পরপর retry আরও চাপ দেয় —
+        // বিরতি বাড়ানো (1s, 2s)।
+        await Future<void>.delayed(Duration(seconds: attempt));
       }
       try {
         final http.Response res = await send();
@@ -558,6 +582,12 @@ class FirestoreService {
               'Firestore-এ সংযোগ হয়নি — internet দেখে আবার চেষ্টা করো। ($e)',
               status: 'UNAVAILABLE');
         }
+      } catch (e) {
+        // eo: অন্য error-ও কাঁচা নয় — FirestoreException
+        // আকারে, caller-এর একই handling চলবে।
+        throw FirestoreException(
+            'Firestore request ব্যর্থ হয়েছে (${e.runtimeType})।',
+            status: 'INTERNAL');
       }
     }
     throw lastError ?? FirestoreException('Firestore request failed');
@@ -581,7 +611,7 @@ class FirestoreService {
     void Function(int done, int total)? onProgress,
   }) async {
     _requireConfigured();
-    if (collection.trim().isEmpty || collection.contains('/')) {
+    if (!_validCollection(collection)) {
       throw FirestoreException('Firestore collection নাম ঠিক নয়: $collection',
           status: 'INVALID_ARGUMENT');
     }
@@ -624,8 +654,12 @@ class FirestoreService {
         skipped++;
         continue;
       }
-      // Encoded আকারই সীমার হিসাব (নামসহ)।
-      if (utf8.encode(jsonEncode(write)).length > maxDocumentBytes) {
+      // Encoded আকারই সীমার হিসাব (নামসহ)। eo: Firestore-এর
+      // আসল document আকার encoded JSON-এর চেয়ে কিছুটা
+      // বড় (field নাম/overhead) — সীমার কাছেরটা পাঠালে
+      // পুরো chunk reject হতো, তাই নিরাপদ মার্জিন।
+      if (utf8.encode(jsonEncode(write)).length >
+          maxDocumentBytes - 64 * 1024) {
         oversized++;
         skipped++;
         continue;
@@ -664,7 +698,11 @@ class FirestoreService {
           )
           .timeout(const Duration(seconds: 120)));
       done += chunk.length;
-      onProgress?.call(done, writes.length);
+      // eo: progress callback throw করলে commit হয়ে যাওয়া
+      // import-ও ব্যর্থ দেখাত — callback-এর ভুল import নয়।
+      try {
+        onProgress?.call(done, writes.length);
+      } catch (_) {}
       start = end;
     }
     return FirestoreImportResult(
@@ -740,8 +778,20 @@ class FirestoreService {
     );
   }
 
+  // eo: reserved ('__x__')/'.'/'..' collection নামও নয় —
+  // server error-এর বদলে আগেই স্পষ্ট বার্তা।
+  static bool _validCollection(String collection) {
+    final String c = collection.trim();
+    return c.isNotEmpty &&
+        c == collection &&
+        !c.contains('/') &&
+        c != '.' &&
+        c != '..' &&
+        !_eoRe3.hasMatch(c);
+  }
+
   void _validateCollectionLimit(String collection, int limit) {
-    if (collection.trim().isEmpty || collection.contains('/')) {
+    if (!_validCollection(collection)) {
       throw FirestoreException('Firestore collection নাম ঠিক নয়: $collection',
           status: 'INVALID_ARGUMENT');
     }
@@ -872,6 +922,12 @@ class FirestoreService {
     String classField = 'classNo',
   }) async {
     _requireConfigured();
+    // eo: fieldPath-এ অদ্ভুত অক্ষর থাকলে query ভাঙত/ভুল
+    // field-এ খুঁজত — সাধারণ field নামই চলবে।
+    if (!_eoRe2.hasMatch(classField)) {
+      throw FirestoreException('Firestore class field ঠিক নয়: $classField',
+          status: 'INVALID_ARGUMENT');
+    }
     if (offset < 0 || limit <= 0 || subject.trim().isEmpty) {
       throw FirestoreException(
           'Firestore query ঠিক নয় (offset $offset, limit $limit)।',
@@ -901,7 +957,9 @@ class FirestoreService {
                   'op': 'AND',
                   'filters': <Map<String, dynamic>>[
                     fieldFilter(classField, classNo),
-                    fieldFilter('subject', subject),
+                    // eo: subject-এর দুই পাশের ফাঁকা জায়গাসহ
+                    // খুঁজলে কোনো প্রশ্নই মিলত না।
+                    fieldFilter('subject', subject.trim()),
                   ],
                 },
               },

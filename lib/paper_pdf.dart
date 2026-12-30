@@ -30,6 +30,44 @@ import 'store.dart';
 import 'web_update_stub.dart'
     if (dart.library.js_interop) 'web_update_web.dart';
 
+// eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
+final RegExp _eoRe1 =
+    RegExp(r'(?:^|\n)\s*(?:\((?:a|i)\)|a[.)])\s', caseSensitive: false);
+final RegExp _eoRe2 = RegExp(r'(?:^|\n)\s*([কখগঘ])[.)]\s*');
+final RegExp _eoRe3 = RegExp(r'(?:^|\n)\s*[কখগঘ][.)]\s');
+final RegExp _eoRe4 = RegExp(r'(\d+)\s*ঘণ্টা(?:\s*(\d+)\s*মিনিট)?');
+final RegExp _eoRe5 = RegExp(r'[.!?]["\x27)]?$');
+final RegExp _eoRe6 = RegExp(r'[0-9]');
+final RegExp _eoRe7 = RegExp(r'[0-9০-৯]+(?:\.[0-9]+)?');
+final RegExp _eoRe8 = RegExp(r'[A-Za-z]{2,10}');
+final RegExp _eoRe9 = RegExp(r'[\\/:*?"<>|\u0000-\u001F\u007F]');
+final RegExp _eoRe10 = RegExp(r'[^.!?]+[.!?]?');
+final RegExp _eoRe11 = RegExp(r'[^a-z ]');
+final RegExp _eoRe12 = RegExp(r'[০-৯]');
+final RegExp _eoRe13 = RegExp(r'\.+$');
+final RegExp _eoRe14 = RegExp(r'\[([০-৯0-9]+)\]\s*$');
+final RegExp _eoRe15 = RegExp(r'\\[a-zA-Z]+');
+final RegExp _eoRe16 = RegExp(r'\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}');
+final RegExp _eoRe17 = RegExp(r'\bpoem\b|\bpoet\b|poetry');
+final RegExp _eoRe18 = RegExp(r'\s*[✓✔☑✅]\s*$');
+final RegExp _eoRe19 = RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)+\]\s*$');
+final RegExp _eoRe20 = RegExp(r'\s*\[নম্বর[^\]]*\](?=\s*(?:\n|$))');
+final RegExp _eoRe21 = RegExp(r'\s+');
+final RegExp _eoRe22 = RegExp(r'\s+\*\s*$');
+final RegExp _eoRe23 =
+    RegExp(r'^(Q\d+)\s*·\s*(.*?)(?:\s*\[(\d+(?:\.\d+)?)\])?$');
+final RegExp _eoRe24 =
+    RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])$', caseSensitive: false);
+final RegExp _eoRe25 = RegExp(r'^(তারিখ|Date)\s*[:ঃ]\s*');
+final RegExp _eoRe26 = RegExp(r'^[0-9\u09E6-\u09EF]+');
+final RegExp _eoRe27 = RegExp(r'^[^:ঃ]*[:ঃ]\s*');
+final RegExp _eoRe28 = RegExp(r'^[✓✔☑✅]\s*');
+final RegExp _eoRe29 = RegExp(r'^\([a-nA-N]\)$');
+final RegExp _eoRe30 = RegExp(r'^\.+|\.+$');
+final RegExp _eoRe31 =
+    RegExp(r'^\s*(?:\([a-lA-L]\)|\((?:i{1,3}|iv|v)\)|[কখগঘ][.)])\s');
+final RegExp _eoMarksTrimRe = RegExp(r'\.?0+$');
+
 /// ed: ছবি-পৃষ্ঠার PDF save আলাদা isolate-এ। আগে
 /// doc.save() main thread-এ চলত — বড় সূত্র/প্রশ্নপত্র PDF-এ
 /// PNG embed+compress-এ screen জমে "Page Unresponsive"
@@ -178,27 +216,34 @@ class PaperFormat {
       final String? raw = prefs.getString('examelia_paper_format_v1');
       if (raw != null && raw.isNotEmpty) {
         final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
-        f.fontLevel = (j['fontLevel'] as num?)?.toInt() ?? 1;
-        f.lineLevel = ((j['lineLevel'] as num?)?.toInt() ?? 1).clamp(0, 3);
+        // eo: মান string আকারে থাকলে cast crash-এ পুরো
+        // format default হয়ে যেত — সংখ্যা হিসেবে পড়ো,
+        // প্রতিটা মান সীমার ভেতরেও রাখো।
+        double numOf(Object? v, double fallback) {
+          final double? d =
+              v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+          return d != null && d.isFinite ? d : fallback;
+        }
+
+        f.fontLevel = numOf(j['fontLevel'], 1).toInt().clamp(0, 2);
+        f.lineLevel = numOf(j['lineLevel'], 1).toInt().clamp(0, 3);
         f.lineSpacingCustom =
-            ((j['lineSpacingCustom'] as num?)?.toDouble() ?? 1.42)
-                .clamp(1.0, 2.5);
-        f.columns = (j['columnsV2'] == true
-                ? ((j['columns'] as num?)?.toInt() ?? 2)
-                : 2)
+            numOf(j['lineSpacingCustom'], 1.42).clamp(1.0, 2.5);
+        f.columns = (j['columnsV2'] == true ? numOf(j['columns'], 2) : 2)
+            .toInt()
             .clamp(1, 4); // পুরনো সেভ থাকলেও default ২ কলাম
         f.columnLine = j['columnLine'] != false;
-        f.pageSize = (j['pageSize'] as String?) ?? 'A4';
-        f.optionsPerRow = (j['optionsPerRow'] as num?)?.toInt() ?? 2;
-        f.marginLevel = ((j['marginLevel'] as num?)?.toInt() ?? 1).clamp(0, 3);
-        f.marginTopIn =
-            ((j['marginTopIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
-        f.marginBottomIn =
-            ((j['marginBottomIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
-        f.marginLeftIn =
-            ((j['marginLeftIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
-        f.marginRightIn =
-            ((j['marginRightIn'] as num?)?.toDouble() ?? 0.5).clamp(0.2, 2.0);
+        final String savedPage = '${j['pageSize'] ?? 'A4'}';
+        f.pageSize =
+            const <String>{'A4', 'A5', 'Letter', 'Legal'}.contains(savedPage)
+                ? savedPage
+                : 'A4';
+        f.optionsPerRow = numOf(j['optionsPerRow'], 2).toInt().clamp(1, 4);
+        f.marginLevel = numOf(j['marginLevel'], 1).toInt().clamp(0, 3);
+        f.marginTopIn = numOf(j['marginTopIn'], 0.5).clamp(0.2, 2.0);
+        f.marginBottomIn = numOf(j['marginBottomIn'], 0.5).clamp(0.2, 2.0);
+        f.marginLeftIn = numOf(j['marginLeftIn'], 0.5).clamp(0.2, 2.0);
+        f.marginRightIn = numOf(j['marginRightIn'], 0.5).clamp(0.2, 2.0);
         f.boldStem = j['boldStem'] == true;
         f.italicStem = j['italicStem'] == true;
         f.underlineStem = j['underlineStem'] == true;
@@ -296,14 +341,21 @@ Future<Map<String, List<double>>> loadPaperSpacing() async {
     final String? raw = prefs.getString(paperSpacingPrefsKey);
     if (raw == null || raw.isEmpty) return <String, List<double>>{};
     final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
-    return <String, List<double>>{
-      for (final MapEntry<String, dynamic> e in j.entries)
-        if (e.value is List && (e.value as List).length >= 2)
-          e.key: <double>[
-            ((e.value as List)[0] as num).toDouble().clamp(0, 80),
-            ((e.value as List)[1] as num).toDouble().clamp(0, 80),
-          ],
-    };
+    // eo: একটা entry-র মান সংখ্যা না হলে পুরো spacing
+    // হারাত — ওই entry-টাই শুধু বাদ।
+    double? spacingOf(Object? v) {
+      final double? d = v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+      return d != null && d.isFinite ? d.clamp(0, 80).toDouble() : null;
+    }
+
+    final Map<String, List<double>> out = <String, List<double>>{};
+    for (final MapEntry<String, dynamic> e in j.entries) {
+      if (e.value is! List || (e.value as List).length < 2) continue;
+      final double? a = spacingOf((e.value as List)[0]);
+      final double? b = spacingOf((e.value as List)[1]);
+      if (a != null && b != null) out[e.key] = <double>[a, b];
+    }
+    return out;
   } catch (_) {
     return <String, List<double>>{};
   }
@@ -311,10 +363,19 @@ Future<Map<String, List<double>>> loadPaperSpacing() async {
 
 Future<void> savePaperSpacing(Map<String, List<double>> spacing) async {
   final SharedPreferences prefs = await SharedPreferences.getInstance();
-  final Map<String, List<double>> clean = <String, List<double>>{
-    for (final MapEntry<String, List<double>> e in spacing.entries)
-      if (e.value[0] > 0 || e.value[1] > 0) e.key: e.value,
-  };
+  // eo: ছোট list-এ index crash, NaN-এ jsonEncode crash,
+  // আর অসীম entry জমে prefs বড় হতো — পরিষ্কার করে সেভ।
+  final Map<String, List<double>> clean = <String, List<double>>{};
+  for (final MapEntry<String, List<double>> e in spacing.entries) {
+    if (clean.length >= 2000) break;
+    if (e.value.length < 2) continue;
+    final double a = e.value[0];
+    final double b = e.value[1];
+    if (!a.isFinite || !b.isFinite) continue;
+    final double ca = a.clamp(0, 80).toDouble();
+    final double cb = b.clamp(0, 80).toDouble();
+    if (ca > 0 || cb > 0) clean[e.key] = <double>[ca, cb];
+  }
   await prefs.setString(paperSpacingPrefsKey, jsonEncode(clean));
 }
 
@@ -495,9 +556,9 @@ String paperCleanOption(String text, {bool showAnswer = false}) {
               r'\s*(?:[-–—]\s*|\*\s*)(?:সঠিক(?:\s*উত্তর)?|correct(?:\s*answer)?)\s*[.!]?\s*$',
               caseSensitive: false),
           '')
-      .replaceAll(RegExp(r'^[✓✔☑✅]\s*'), '')
-      .replaceAll(RegExp(r'\s*[✓✔☑✅]\s*$'), '')
-      .replaceAll(RegExp(r'\s+\*\s*$'), '')
+      .replaceAll(_eoRe28, '')
+      .replaceAll(_eoRe18, '')
+      .replaceAll(_eoRe22, '')
       .trim();
   if (_paperCleanOptionCache.length >= 512) {
     _paperCleanOptionCache.remove(_paperCleanOptionCache.keys.first);
@@ -1062,7 +1123,7 @@ double paperOptionWidth(PaperFormat f, {bool roman = false}) {
 /// ef: আগে অংশসংখ্যা ধরে default বানিয়ে ভুল নম্বর ছাপা হতো।
 (String, List<(String, String, String)>) paperCqParts(String stem) {
   final String text = formatCqStem(stem.trim());
-  final RegExp marker = RegExp(r'(?:^|\n)\s*([কখগঘ])[.)]\s*');
+  final RegExp marker = _eoRe2;
   final List<RegExpMatch> ms = marker.allMatches(text).toList();
   if (ms.length < 2 || ms.first.group(1) != 'ক') {
     return (text, const <(String, String, String)>[]);
@@ -1074,7 +1135,7 @@ double paperOptionWidth(PaperFormat f, {bool roman = false}) {
     final int end = i + 1 < ms.length ? ms[i + 1].start : text.length;
     String body = text.substring(start, end).trim();
     String marks = '';
-    final RegExpMatch? mm = RegExp(r'\[([০-৯0-9]+)\]\s*$').firstMatch(body);
+    final RegExpMatch? mm = _eoRe14.firstMatch(body);
     if (mm != null) {
       marks = mm.group(1)!;
       body = body.substring(0, mm.start).trim();
@@ -1126,6 +1187,27 @@ double paperSectionHeadingHeightFor(PaperFormat f) =>
 ({int cq, int mcq, int cqMarks, int mcqMarks, String time}) boardPaperPattern(
     int classNo, String subject) {
   final int cls = normalizeClassNo(classNo);
+  // কারিগরি (BTEB): সাধারণ CQ ১১ + MCQ ৩০ = ১০০ নয়।
+  // তত্ত্বীয় নম্বরের ৬০% চূড়ান্ত বোর্ড paper (১০০→৬০,
+  // ৭৫→৪৫, ৫০→৩০), বাকি ৪০% ধারাবাহিক মূল্যায়ন।
+  // প্রশ্ন বর্ণনামূলক/বিভাগভিত্তিক — CQ/MCQ সংখ্যা বানানো
+  // নয় বলে cq/mcq ০, cqMarks-এ চূড়ান্ত পূর্ণমান।
+  // SSC-তে ৪৫+ নম্বরের তত্ত্বীয় পরীক্ষা ৩ ঘণ্টা, কম হলে
+  // ২ ঘণ্টা (প্রবিধান ২০২৫)।
+  if ((cls == 9 || cls == 11) && isKarigariSubject(subject)) {
+    final int? finalMarks = karigariFinalTheoryMarks(cls, subject);
+    if (finalMarks != null) {
+      return (
+        cq: 0,
+        mcq: 0,
+        cqMarks: finalMarks,
+        mcqMarks: 0,
+        time: finalMarks >= 45
+            ? tr('সময়: ৩ ঘণ্টা', 'Time: 3 hours')
+            : tr('সময়: ২ ঘণ্টা', 'Time: 2 hours')
+      );
+    }
+  }
   final String s = subject.toLowerCase();
   final bool ict = s.contains('ict') ||
       subject.contains('তথ্য ও যোগাযোগ') ||
@@ -1375,16 +1457,14 @@ String _englishHeaderTime(Map<String, String> h) {
   final String raw = (h['time'] ?? '').trim();
   if (raw.isEmpty) return 'Time: 3 hours';
   String ascii(String t) => t.replaceAllMapped(
-      RegExp(r'[০-৯]'), (Match m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}');
+      _eoRe12, (Match m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}');
   final String a = ascii(raw);
-  final RegExpMatch? bn =
-      RegExp(r'(\d+)\s*ঘণ্টা(?:\s*(\d+)\s*মিনিট)?').firstMatch(a);
+  final RegExpMatch? bn = _eoRe4.firstMatch(a);
   if (bn != null) {
     final String mins = bn.group(2) == null ? '' : ' ${bn.group(2)} minutes';
     return 'Time: ${bn.group(1)} hours$mins';
   }
-  if (raw.contains('সময়'))
-    return 'Time: ${a.replaceAll(RegExp(r'^[^:ঃ]*[:ঃ]\s*'), '')}';
+  if (raw.contains('সময়')) return 'Time: ${a.replaceAll(_eoRe27, '')}';
   return a;
 }
 
@@ -1396,8 +1476,7 @@ String _englishHeaderExam(Map<String, String> h) {
 
 String _englishHeaderDate(Map<String, String> h) {
   final String raw = (h['date'] ?? '').trim();
-  final String rest =
-      raw.replaceAll(RegExp(r'^(তারিখ|Date)\s*[:ঃ]\s*'), '').trim();
+  final String rest = raw.replaceAll(_eoRe25, '').trim();
   return rest.isEmpty ? '' : 'Date: $rest';
 }
 
@@ -1525,6 +1604,10 @@ double paperHeaderHeight(Map<String, String> h,
   if (marksH > rowH) rowH = marksH;
   if (rowH == 0) rowH = line('X', 14, FontWeight.normal, width / 4);
   height += rowH;
+  // eo: structure/model লাইন (default লুকানো, চালু করলেই)।
+  if (visible('structure')) {
+    height += line(h['structure']!, 13, FontWeight.normal, width);
+  }
   if (visible('date')) {
     height += line(h['date']!, 14, FontWeight.normal, width);
   }
@@ -1621,7 +1704,7 @@ Widget paperHeaderWidget(Map<String, String> h,
         Text(
             // আসল selected marks (header defaults থেকে);
             // incomplete paper-এ ভুয়া 100 নয় (bx)।
-            'Full marks: ${RegExp(r'[0-9০-৯]+(?:\.[0-9]+)?').firstMatch(h['marks'] ?? '')?.group(0)?.replaceAllMapped(RegExp(r'[০-৯]'), (m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}') ?? (_isClass68EnglishHeader(h) && secondPaper ? '50' : '100')}',
+            'Full marks: ${_eoRe7.firstMatch(h['marks'] ?? '')?.group(0)?.replaceAllMapped(_eoRe12, (m) => '${'০১২৩৪৫৬৭৮৯'.indexOf(m.group(0)!)}') ?? (_isClass68EnglishHeader(h) && secondPaper ? '50' : '100')}',
             textAlign: TextAlign.right,
             style: black.copyWith(fontSize: 14)),
         Text('N.B. The figures in the right margin indicate full marks.',
@@ -1679,6 +1762,10 @@ Widget paperHeaderWidget(Map<String, String> h,
                   style: black.copyWith(fontSize: 14))),
         ],
       ),
+      // eo: structure/model লাইন (default লুকানো, চালু করলেই)।
+      if (visible('structure'))
+        Text(h['structure']!,
+            textAlign: TextAlign.center, style: black.copyWith(fontSize: 13)),
       if (visible('date'))
         Text(h['date']!, style: black.copyWith(fontSize: 14)),
       const Divider(color: Colors.black, thickness: 1.2, height: 15),
@@ -1733,7 +1820,7 @@ String stripCqMarks(String stem) {
   // শেষের marks bracket: ক/খ/গ/ঘ marker থাকলে অংশের শেষে
   // (পরের marker/লাইন-শেষ/stem-শেষের আগে), আর মোট
   // [১+২+৩+৪]/[নম্বর…] stem-এর শেষে।
-  final bool hasCqParts = RegExp(r'(?:^|\n)\s*[কখগঘ][.)]\s').hasMatch(stem);
+  final bool hasCqParts = _eoRe3.hasMatch(stem);
   String out = stem;
   if (hasCqParts) {
     out = out.replaceAll(
@@ -1741,9 +1828,7 @@ String stripCqMarks(String stem) {
             r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\](?=\s*(?:\n|$|[কখগঘ][.)]))'),
         '');
   }
-  out = out
-      .replaceAll(RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)+\]\s*$'), '')
-      .replaceAll(RegExp(r'\s*\[নম্বর[^\]]*\](?=\s*(?:\n|$))'), '');
+  out = out.replaceAll(_eoRe19, '').replaceAll(_eoRe20, '');
   _stripCqMarksCache[stem] = out;
   while (_stripCqMarksCache.length > 256) {
     _stripCqMarksCache.remove(_stripCqMarksCache.keys.first);
@@ -1829,20 +1914,19 @@ const Set<String> _admTagWhitelist = <String>{
 };
 
 bool _isAdmTagCode(String raw) {
-  final String code =
-      raw.replaceAll(RegExp(r'^[0-9\u09E6-\u09EF]+'), '').toUpperCase();
+  final String code = raw.replaceAll(_eoRe26, '').toUpperCase();
   return _admTagWhitelist.contains(code);
 }
 
 String _stripAdmTags(String stem) {
   String out = stem.replaceAllMapped(_admTagRe, (Match m) {
     final String inner = m.group(0)!;
-    final RegExpMatch? code = RegExp(r'[A-Za-z]{2,10}').firstMatch(inner);
+    final RegExpMatch? code = _eoRe8.firstMatch(inner);
     return code != null && _isAdmTagCode(code.group(0)!) ? '' : inner;
   });
   out = out.replaceAllMapped(_admTagTailRe, (Match m) {
     final String inner = m.group(0)!;
-    final RegExpMatch? code = RegExp(r'[A-Za-z]{2,10}').firstMatch(inner);
+    final RegExpMatch? code = _eoRe8.firstMatch(inner);
     return code != null && _isAdmTagCode(code.group(0)!) ? '' : inner;
   });
   return out;
@@ -2229,7 +2313,9 @@ List<(int, int)> paperColumnRanges(List<double> heights, int cols) {
   if (k == 1) return <(int, int)>[(0, n)];
   final List<double> prefix = List<double>.filled(n + 1, 0);
   for (int i = 0; i < n; i++) {
-    prefix[i + 1] = prefix[i] + heights[i];
+    // eo: NaN/negative height-এ DP ভেঙে যেত।
+    final double h = heights[i];
+    prefix[i + 1] = prefix[i] + (h.isFinite && h > 0 ? h : 0);
   }
   // dp[c][i] = প্রথম iটা প্রশ্ন c কলামে ভাগে সবচেয়ে উঁচু কলাম।
   final List<List<double>> dp = List<List<double>>.generate(
@@ -2301,8 +2387,7 @@ List<Question> paperNormalizeLegacyPoemStory(List<Question> questions) {
       block.stem,
       for (final Question q in linked) q.stem,
     ].join(' ').toLowerCase();
-    final bool poem = RegExp(r'\bpoem\b|\bpoet\b|poetry').hasMatch(hay) ||
-        hay.contains('sands of dee');
+    final bool poem = _eoRe17.hasMatch(hay) || hay.contains('sands of dee');
     final bool story = !poem &&
         (block.chapter.toLowerCase().contains('stor') ||
             linked.every((q) => q.stem.toLowerCase().contains('the story')));
@@ -2331,9 +2416,7 @@ List<Question> paperNormalizeLegacyPoemStory(List<Question> questions) {
       slot.marksText
     );
   }
-  final RegExpMatch? m =
-      RegExp(r'^(Q\d+)\s*·\s*(.*?)(?:\s*\[(\d+(?:\.\d+)?)\])?$')
-          .firstMatch(q.chapter.trim());
+  final RegExpMatch? m = _eoRe23.firstMatch(q.chapter.trim());
   if (m == null) return null;
   return (m.group(1)!, m.group(2)!.trim(), m.group(3) ?? '');
 }
@@ -2756,12 +2839,10 @@ List<PaperBlock> paperQuestionBlocks(
               caseSensitive: false)
           .firstMatch(stemNorm);
       if (first != null) {
-        String flat(String x) =>
-            x.toLowerCase().replaceAll(RegExp(r'[^a-z ]'), ' ');
-        final Set<String> headWords =
-            flat(headingText).split(RegExp(r'\s+')).toSet();
+        String flat(String x) => x.toLowerCase().replaceAll(_eoRe11, ' ');
+        final Set<String> headWords = flat(headingText).split(_eoRe21).toSet();
         final List<String> firstWords = flat(first.group(1)!)
-            .split(RegExp(r'\s+'))
+            .split(_eoRe21)
             .where((String w) => w.length > 2)
             .toList();
         final int common =
@@ -2787,9 +2868,7 @@ List<PaperBlock> paperQuestionBlocks(
   // following parts…') split চিনতে না পারলেও দ্বিতীয়বার
   // নয় (akter, 2026-12-27-ax)।
   if (headingText.toLowerCase().contains('rearrange the following')) {
-    final RegExpMatch? tm =
-        RegExp(r'(?:^|\n)\s*(?:\((?:a|i)\)|a[.)])\s', caseSensitive: false)
-            .firstMatch(clean);
+    final RegExpMatch? tm = _eoRe1.firstMatch(clean);
     if (tm != null && tm.start > 0) {
       mainText = clean.substring(tm.start).trim();
     }
@@ -2954,7 +3033,7 @@ List<PaperBlock> paperQuestionBlocks(
   // matrix/gap-pair-এর মাঝে নয়) — [prefix] আগের পুরো
   // লাইনগুলো, [suffix] পরের লাইনগুলো।
   int bestWordCut(String line, String prefix, String suffix) {
-    final List<String> words = line.trim().split(RegExp(r'\s+'));
+    final List<String> words = line.trim().split(_eoRe21);
     if (words.length < 2) return 0;
     final List<int> cuts = <int>[];
     int depth = 0;
@@ -2966,7 +3045,7 @@ List<PaperBlock> paperQuestionBlocks(
         if (c == ')' || c == ']' || c == '}') depth--;
         if (c == '|') inBar = !inBar;
       }
-      final bool gapCut = RegExp(r'^\([a-nA-N]\)$').hasMatch(words[w]) ||
+      final bool gapCut = _eoRe29.hasMatch(words[w]) ||
           words[w] == '—' ||
           words[w] == '–' ||
           words[w + 1] == '—' ||
@@ -2994,7 +3073,7 @@ List<PaperBlock> paperQuestionBlocks(
     // Summary/passage মাঝ-বাক্যে ভাঙা নয়: কাছাকাছি বাক্য-শেষ
     // থাকলে সেখানেই কাটা।
     for (int w = best - 1; w >= best * 3 ~/ 4 && w >= 1; w--) {
-      if (RegExp(r'[.!?]["\x27)]?$').hasMatch(words[w - 1])) {
+      if (_eoRe5.hasMatch(words[w - 1])) {
         best = w;
         break;
       }
@@ -3021,7 +3100,7 @@ List<PaperBlock> paperQuestionBlocks(
       // বাকি লাইনগুলো tail-এ হুবহু।
       final int cut = bestWordCut(lines.first, '', lines.sublist(1).join('\n'));
       if (cut == 0) return null;
-      final List<String> words = lines.first.trim().split(RegExp(r'\s+'));
+      final List<String> words = lines.first.trim().split(_eoRe21);
       return makeSplit(
           words.sublist(0, cut).join(' '),
           <String>[words.sublist(cut).join(' '), ...lines.sublist(1)]
@@ -3029,15 +3108,13 @@ List<PaperBlock> paperQuestionBlocks(
     }
     final String headLines = lines.sublist(0, bestCut).join('\n');
     final String nextLine = lines[bestCut];
-    final bool itemLine =
-        RegExp(r'^\s*(?:\([a-lA-L]\)|\((?:i{1,3}|iv|v)\)|[কখগঘ][.)])\s')
-            .hasMatch(nextLine);
+    final bool itemLine = _eoRe31.hasMatch(nextLine);
     final bool inFence = '```'.allMatches(headLines).length.isOdd;
     if (!itemLine && !inFence && !nextLine.trim().startsWith('```')) {
       final String suffix = lines.sublist(bestCut + 1).join('\n');
       final int cut = bestWordCut(nextLine, headLines, suffix);
       if (cut > 0) {
-        final List<String> words = nextLine.trim().split(RegExp(r'\s+'));
+        final List<String> words = nextLine.trim().split(_eoRe21);
         return makeSplit(
             '$headLines\n${words.sublist(0, cut).join(' ')}',
             <String>[
@@ -3050,7 +3127,7 @@ List<PaperBlock> paperQuestionBlocks(
   }
   final int cut = bestWordCut(lines.first, '', '');
   if (cut == 0) return null;
-  final List<String> words = lines.first.trim().split(RegExp(r'\s+'));
+  final List<String> words = lines.first.trim().split(_eoRe21);
   return makeSplit(
       words.sublist(0, cut).join(' '), words.sublist(cut).join(' '));
 }
@@ -3069,7 +3146,7 @@ String? paperSummaryRemainder(Question q) {
       .trim();
   if (s.isEmpty) return '';
   if (s.length > 220) return null;
-  final List<String> sentences = RegExp(r'[^.!?]+[.!?]?')
+  final List<String> sentences = _eoRe10
       .allMatches(s)
       .map((RegExpMatch m) => m.group(0)!.trim())
       .where((String e) => e.isNotEmpty)
@@ -3206,7 +3283,10 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
             heading: gHead,
             headingText:
                 boardPaper && gHead ? paperSectionHeading(gq.type) : '',
-            headingMarks: boardPaper && gHead
+            // কারিগরি: CQ/MCQ section heading-এ সাধারণ
+            // বোর্ডের ৭০/৩০ নয় (বর্ণনামূলক বিভাগভিত্তিক
+            // paper, section নম্বর যাচাই ছাড়া বসবে না)।
+            headingMarks: boardPaper && gHead && !isKarigariSubject(gq.subject)
                 ? numStr(gq.type == 'cq'
                     ? boardPaperPattern(gq.classNo, gq.subject).cqMarks
                     : boardPaperPattern(gq.classNo, gq.subject).mcqMarks)
@@ -3391,8 +3471,10 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       }
       if (boardPaper && heading && slot == null) {
         headingText = paperSectionHeading(q.type);
-        final pat = boardPaperPattern(q.classNo, q.subject);
-        headingMarks = numStr(q.type == 'cq' ? pat.cqMarks : pat.mcqMarks);
+        if (!isKarigariSubject(q.subject)) {
+          final pat = boardPaperPattern(q.classNo, q.subject);
+          headingMarks = numStr(q.type == 'cq' ? pat.cqMarks : pat.mcqMarks);
+        }
       }
       blocks.addAll(paperQuestionBlocks(q, qi, format,
           showAnswer: withAnswers,
@@ -3875,7 +3957,149 @@ double paperTotalMarks(List<Question> questionsIn,
       final int cap = slot.effectiveAnswerCount;
       if (seen < cap) total += slot.perItemMarks;
     } else {
-      total += fallback[e.type] ??
+      // eo: negative fallback-এ পূর্ণমান কমে যেত।
+      total += (fallback[e.type] ?? 0) < 0
+          ? 0
+          : fallback[e.type] ??
+              (e.type == 'cq'
+                  ? 10
+                  : e.type == 'short' || e.type == 'textbook'
+                      ? 2
+                      : 1);
+    }
+  }
+  return total;
+}
+
+/// eo: header-এর কোন লাইন set থেকে automatic, কোনটা user-এর
+/// নিজের লেখা (persist) — এক জায়গা থেকে সব surface নেয়।
+/// Automatic: structure/model, বিষয়, শ্রেণি, সময়, পূর্ণমান —
+/// প্রতি set-এ প্রশ্ন থেকে হিসাব, আগের set-এর সেভ করা মান
+/// কখনো পরের set-এ আসবে না (edit-এ বদলালে শুধু ওই paper-এর
+/// জন্যই)। Persist: প্রতিষ্ঠানের নাম, পরীক্ষার নাম (মডেল
+/// টেস্ট ইত্যাদি), তারিখ, নির্দেশনা, footer — বিষয়-ছাড়া
+/// normal লেখা user যা লিখবে পরেরবার আগেরটাই থাকবে।
+/// লাইন দেখানো/লুকানোর বাছাই সব লাইনের জন্যই persist হয়।
+const Set<String> paperHeaderAutoKeys = <String>{
+  'structure',
+  'subject',
+  'classLine',
+  'time',
+  'marks',
+};
+
+bool paperHeaderIsAuto(String key) => paperHeaderAutoKeys.contains(key);
+
+/// eo: header সংখ্যা — 12.5000000001 জাতীয় float ছাপ নয়;
+/// বাংলা UI-তে দশমিক সংখ্যাও বাংলায়।
+String _paperHeaderNum(double value) {
+  String out = value == value.roundToDouble()
+      ? numStr(value.toInt())
+      : value.toStringAsFixed(2).replaceAll(_eoMarksTrimRe, '');
+  if (!isEn) {
+    const String bn = '০১২৩৪৫৬৭৮৯';
+    out = out.split('').map((String c) {
+      final int d = c.codeUnitAt(0) - 48;
+      return d >= 0 && d <= 9 ? bn[d] : c;
+    }).join();
+  }
+  return out;
+}
+
+String _paperHeaderTimeText(int minutes) {
+  if (minutes < 60) {
+    return tr('সময়: ${numStr(minutes)} মিনিট', 'Time: $minutes minutes');
+  }
+  final int h = minutes ~/ 60;
+  final int m = minutes % 60;
+  if (m == 0) {
+    return h == 1
+        ? tr('সময়: ১ ঘণ্টা', 'Time: 1 hour')
+        : tr('সময়: ${numStr(h)} ঘণ্টা', 'Time: $h hours');
+  }
+  return tr('সময়: ${numStr(h)} ঘণ্টা ${numStr(m)} মিনিট',
+      'Time: $h hours $m minutes');
+}
+
+/// eo: সময়ও set থেকেই — পূর্ণমান/কাঠামো অনুযায়ী।
+/// বোর্ড pattern-এর পুরো set (SSC/HSC/JSC/কারিগরি, পূর্ণমান
+/// pattern-এর সমান) হলে বোর্ডের আসল সময় (ব্যবহারিক বিষয়ে
+/// ২ ঘণ্টা ৩৫, SSC ICT ২৫ মিনিট ইত্যাদি)। শুধু MCQ হলে
+/// প্রশ্নপ্রতি ১ মিনিট। English pattern-এ ১০০ নম্বরে
+/// ৩ ঘণ্টা, ৫০ নম্বরে ২ ঘণ্টা। বাকি set-এ পূর্ণমান ধরে
+/// (preset-এর সঙ্গে মিলিয়ে: ২০→৩০ মিনিট, ৫০→১ ঘণ্টা,
+/// ১০০→৩ ঘণ্টা)।
+String paperHeaderAutoTime(List<Question> questions, double marksValue) {
+  final List<Question> real =
+      questions.where((Question e) => e.type != 'passage').toList();
+  if (real.isEmpty) return _paperHeaderTimeText(180);
+  final Question q = real.first;
+  final bool sameSubject = real.every((Question e) => e.subject == q.subject);
+  final bool sameClass = real.every((Question e) => e.classNo == q.classNo);
+  if (sameSubject && sameClass) {
+    final int cls = normalizeClassNo(q.classNo);
+    if (cls == 8 || cls == 9 || cls == 11) {
+      final pat = boardPaperPattern(q.classNo, q.subject);
+      if ((marksValue - (pat.cqMarks + pat.mcqMarks)).abs() < 0.01) {
+        return pat.time;
+      }
+    }
+    if (real.any((Question e) => paperSlotFor(e) != null)) {
+      if (marksValue >= 90) return _paperHeaderTimeText(180);
+      if (marksValue >= 40) return _paperHeaderTimeText(120);
+    }
+  }
+  if (real.every((Question e) => e.type == 'mcq')) {
+    final int mins = ((real.length + 4) ~/ 5) * 5;
+    return _paperHeaderTimeText(mins < 15 ? 15 : mins);
+  }
+  if (marksValue <= 20) return _paperHeaderTimeText(30);
+  if (marksValue <= 30) return _paperHeaderTimeText(45);
+  if (marksValue <= 50) return _paperHeaderTimeText(60);
+  if (marksValue <= 60) return _paperHeaderTimeText(90);
+  if (marksValue <= 75) return _paperHeaderTimeText(120);
+  if (marksValue < 100) return _paperHeaderTimeText(150);
+  return _paperHeaderTimeText(180);
+}
+
+/// eo: set-এর কাঠামো/model — কোন ধরনের কয়টা প্রশ্ন, কত
+/// নম্বর (paperTotalMarks-এর একই হিসাব, English slot cap-সহ)।
+/// English pattern-এ section ধরে (Reading/Writing/Grammar)।
+String paperHeaderStructure(List<Question> questions) {
+  final List<Question> real = paperNormalizeLegacyPoemStory(questions)
+      .where((Question e) => e.type != 'passage')
+      .toList();
+  if (real.isEmpty) return '';
+  final bool english = real.any((Question e) => paperSlotFor(e) != null);
+  final Map<String, int> counts = <String, int>{};
+  final Map<String, double> marksBy = <String, double>{};
+  final Map<String, int> seenCount = <String, int>{};
+  final Set<String> gapStems = <String>{};
+  for (final Question e in real) {
+    final EnglishPatternSlot? slot = paperSlotFor(e);
+    if (slot != null) {
+      if (slot.label.contains('Gap') ||
+          slot.wholeTable ||
+          slot.label.contains('Rearrang')) {
+        if (!gapStems.add(e.stem.trim())) continue;
+      }
+      final int seen = seenCount[slot.countKey] ?? 0;
+      seenCount[slot.countKey] = seen + 1;
+      if (seen >= slot.effectiveAnswerCount) continue;
+      final String label = english && slot.section.isNotEmpty
+          ? slot.section
+          : paperSectionHeading(e.type);
+      counts[label] = (counts[label] ?? 0) + 1;
+      marksBy[label] = (marksBy[label] ?? 0) + slot.perItemMarks;
+    } else {
+      final String label = switch (e.type) {
+        'mcq' => tr('বহুনির্বাচনি', 'MCQ'),
+        'cq' => tr('সৃজনশীল', 'CQ'),
+        'short' || 'textbook' => tr('সংক্ষিপ্ত', 'Short'),
+        _ => tr('অন্যান্য', 'Other'),
+      };
+      counts[label] = (counts[label] ?? 0) + 1;
+      marksBy[label] = (marksBy[label] ?? 0) +
           (e.type == 'cq'
               ? 10
               : e.type == 'short' || e.type == 'textbook'
@@ -3883,29 +4107,37 @@ double paperTotalMarks(List<Question> questionsIn,
                   : 1);
     }
   }
-  return total;
+  final List<String> parts = <String>[
+    for (final MapEntry<String, int> en in counts.entries)
+      if (en.key.isNotEmpty)
+        english
+            ? '${en.key} (${_paperHeaderNum(marksBy[en.key] ?? 0)})'
+            : '${en.key} ${numStr(en.value)}${tr('টি', '')} (${_paperHeaderNum(marksBy[en.key] ?? 0)})',
+  ];
+  if (parts.isEmpty) return '';
+  return '${tr('কাঠামো', 'Structure')}: ${parts.join(' + ')}';
 }
 
-/// Header-এর বিষয়/শ্রেণি/পূর্ণমান প্রশ্ন থেকেই — ভুল default নয়।
+/// Header-এর structure/বিষয়/শ্রেণি/সময়/পূর্ণমান প্রশ্ন
+/// থেকেই — ভুল default বা আগের set-এর সেভ করা মান নয়।
 Map<String, String> paperHeaderDefaults(List<Question> questions) {
   if (questions.isEmpty) return <String, String>{};
   final Question q = questions.first;
   final bool sameSubject =
       questions.every((Question e) => e.subject == q.subject);
   final double marksValue = paperTotalMarks(questions);
-  final String marks = marksValue == marksValue.roundToDouble()
-      ? numStr(marksValue.toInt())
-      : '$marksValue';
   final bool sameClass =
       questions.every((Question e) => e.classNo == q.classNo);
   return <String, String>{
+    'structure': paperHeaderStructure(questions),
     'subject': sameSubject
-        ? '${tr('বিষয়', 'Subject')}: ${q.subject}'
+        ? '${tr('বিষয়', 'Subject')}: ${subjectLabel(q.subject)}'
         : tr('বিষয়: একাধিক বিষয়', 'Subject: Multiple subjects'),
     'classLine': sameClass
         ? '${tr('শ্রেণি', 'Class')}: ${classLabel(q.classNo)}'
         : tr('শ্রেণি: একাধিক শ্রেণি', 'Class: Multiple classes'),
-    'marks': '${tr('পূর্ণমান', 'Full marks')}: $marks',
+    'time': paperHeaderAutoTime(questions, marksValue),
+    'marks': '${tr('পূর্ণমান', 'Full marks')}: ${_paperHeaderNum(marksValue)}',
   };
 }
 
@@ -3914,6 +4146,7 @@ Future<Map<String, String>> _loadHeader(
   final Map<String, String> header = <String, String>{
     'institution': tr('প্রতিষ্ঠানের নাম', 'Institution name'),
     'exam': tr('মডেল টেস্ট', 'Model Test'),
+    'structure': '',
     'subject': tr('বিষয়: গণিত', 'Subject: Math'),
     'classLine': tr('শ্রেণি: SSC', 'Class: SSC'),
     'time': tr('সময়: ৩ ঘণ্টা', 'Time: 3 hours'),
@@ -3932,12 +4165,16 @@ Future<Map<String, String>> _loadHeader(
     final String? v = rawV is String ? rawV : null;
     final Object? rawShow = prefs.get('examelia_header_show_$k');
     final bool? show = rawShow is bool ? rawShow : null;
-    // বিষয়/শ্রেণি সবসময় এই paper-এর প্রশ্ন থেকে (পুরনো সেভ করা
-    // ভুল default যেন অন্য বিষয়ের paper-এ না ছাপে)।
-    if ((k == 'subject' || k == 'classLine' || k == 'marks') &&
-        questions.isNotEmpty) {
-      // header-এ default বসানোই আছে
-    } else if (v != null && (v.isNotEmpty || k == 'footer')) {
+    // eo: automatic লাইন (structure/বিষয়/শ্রেণি/সময়/পূর্ণমান)
+    // সবসময় এই set-এর প্রশ্ন থেকে — আগের set-এর সেভ করা মান
+    // অন্য paper-এ ছাপবে না। বাকি normal লেখা (প্রতিষ্ঠান,
+    // মডেল টেস্ট, তারিখ, নির্দেশনা, footer) persist: user যা
+    // লিখেছে পরেরবার আগেরটাই।
+    if (paperHeaderIsAuto(k) && questions.isNotEmpty) {
+      // header-এ set থেকে হিসাব করা মান বসানোই আছে
+    } else if (!paperHeaderIsAuto(k) &&
+        v != null &&
+        (v.isNotEmpty || k == 'footer')) {
       header[k] = v;
     }
     // A4 preview-তে লুকানো লাইন PDF-এও আসবে না।
@@ -3949,6 +4186,9 @@ Future<Map<String, String>> _loadHeader(
         (v == null || v.isEmpty)) {
       header[k] = '';
     }
+    // eo: structure লাইন default লুকানো — edit-এ automatic
+    // মান থাকবে, চোখের বাটনে চালু করলেই (persist) ছাপবে।
+    if (k == 'structure' && show != true) header[k] = '';
   }
   return header;
 }
@@ -3958,17 +4198,32 @@ Future<Map<String, String>> _loadHeader(
 /// করে একটাই .pdf নাম। বাংলা নাম অক্ষত থাকে।
 String sanitizePdfFilename(String filename) {
   String base = filename
-      .replaceAll(RegExp(r'[\\/:*?"<>|\u0000-\u001F\u007F]'), '_')
-      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(_eoRe9, '_')
+      .replaceAll(_eoRe21, ' ')
       .trim()
-      .replaceAll(RegExp(r'^\.+|\.+$'), '')
+      .replaceAll(_eoRe30, '')
       .trim();
   if (base.toLowerCase().endsWith('.pdf')) {
     base = base.substring(0, base.length - 4).trim();
-    base = base.replaceAll(RegExp(r'\.+$'), '').trim();
+    base = base.replaceAll(_eoRe13, '').trim();
   }
   if (base.isEmpty || base == '.' || base == '..') base = 'Examelia';
-  if (base.length > 120) base = base.substring(0, 120).trim();
+  // eo: Windows reserved নাম (CON/PRN/AUX/NUL/COM1…) ফাইল
+  // হিসেবে সেভ হয় না — আগে Examelia- যোগ।
+  if (_eoRe24.hasMatch(base)) {
+    base = 'Examelia-$base';
+  }
+  if (base.length > 120) {
+    base = base.substring(0, 120).trim();
+    // eo: কাটায় surrogate pair ভাঙলে শেষের অর্ধেক বাদ।
+    if (base.isNotEmpty) {
+      final int last = base.codeUnitAt(base.length - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        base = base.substring(0, base.length - 1).trim();
+      }
+    }
+    if (base.isEmpty) base = 'Examelia';
+  }
   return '$base.pdf';
 }
 
@@ -4022,7 +4277,11 @@ int parseOmrCount(String text, {int fallback = 30}) {
     final int i = bn.indexOf(c);
     return i >= 0 ? '$i' : c;
   }).join();
-  return (int.tryParse(ascii) ?? fallback).clamp(1, 500);
+  // eo: '30.0' লিখলেও ৩০-ই, fallback অস্বাভাবিক হলেও
+  // সীমার ভেতরে।
+  final int parsed =
+      int.tryParse(ascii) ?? double.tryParse(ascii)?.toInt() ?? fallback;
+  return parsed.clamp(1, 500);
 }
 
 /// Paper-এর আসল MCQ সংখ্যা (type-এর case যাই হোক)।
@@ -4079,7 +4338,7 @@ Future<Uint8List> buildOmrPdfBytes({
   String n(int v) => en
       ? '$v'
       : '$v'.replaceAllMapped(
-          RegExp(r'[0-9]'), (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+          _eoRe6, (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
   // eh: ৫ option-এর প্রশ্নেও bubble (ঙ/E) — আগে ৪-এ কাটত।
   final List<String> letters = en
       ? const <String>['A', 'B', 'C', 'D', 'E']
@@ -4352,7 +4611,7 @@ pw.Widget exameliaPdfWatermark({pw.Font? font}) =>
 /// চিহ্ন না আসে।
 String notePdfCleanText(String raw) {
   String s = raw.replaceAll(r'$', '').trim();
-  final RegExp frac = RegExp(r'\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}');
+  final RegExp frac = _eoRe16;
   for (int i = 0; i < 4 && frac.hasMatch(s); i++) {
     s = s.replaceAllMapped(
         frac, (Match m) => '(${m.group(1)})/(${m.group(2)})');
@@ -4372,10 +4631,10 @@ String notePdfCleanText(String raw) {
       .replaceAll(r'\neq', '≠')
       .replaceAll(r'\infty', '∞')
       .replaceAll(r'\degree', '°')
-      .replaceAll(RegExp(r'\\[a-zA-Z]+'), '')
+      .replaceAll(_eoRe15, '')
       .replaceAll('{', '')
       .replaceAll('}', '')
-      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(_eoRe21, ' ')
       .trim();
   return s;
 }
@@ -4940,6 +5199,8 @@ Widget _formulaPdfBrand(
         Image.asset('assets/logo.png',
             width: large ? 64 : 34,
             height: large ? 64 : 34,
+            // eo slow: পুরো logo decode নয়, দেখানো মাপে।
+            cacheWidth: large ? 192 : 102,
             errorBuilder: (BuildContext c, Object e, StackTrace? st) => Icon(
                 Icons.school,
                 size: large ? 56 : 30,
@@ -5045,6 +5306,7 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
                       Image.asset('assets/logo.png',
                           width: 34,
                           height: 34,
+                          cacheWidth: 102,
                           errorBuilder:
                               (BuildContext c, Object e, StackTrace? st) =>
                                   const Icon(Icons.school,
@@ -6026,8 +6288,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     String t(String bn, String eng) => en ? eng : bn;
     String n(int v) => en
         ? '$v'
-        : '$v'.replaceAllMapped(RegExp(r'[0-9]'),
-            (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+        : '$v'.replaceAllMapped(
+            _eoRe6, (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
     final List<String> letters = en
         ? const <String>['A', 'B', 'C', 'D', 'E']
         : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
