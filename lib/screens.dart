@@ -2646,8 +2646,31 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
   Map<String, int> _yearCounts = <String, int>{};
   int _seq = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    // dy: count পেছনে টাটকা আনো; বিষয় তালিকা count-এর
+    // অপেক্ষায় আটকে থাকবে না (নিচে taxonomy থেকে আসে)।
+    unawaited(AuthController.instance.ensureShelfCounts());
+  }
+
   List<String> _subjects(bool ev) {
     final Set<String> subs = <String>{};
+    // dy (akter): আগে বিষয় শুধু groupCounts/shelfServerCounts
+    // থেকে আসত — count দেরিতে এলে/না এলে SSC-তে মাত্র
+    // ৩টা, Intermediate-এ কিছুই দেখাত না, আর এই tab
+    // dataVersion শুনত না বলে পরে এলেও rebuild হতো না।
+    // এখন শ্রেণির সব বিভাগের taxonomy বিষয় সঙ্গে সঙ্গে,
+    // count-এ থাকা বাড়তি বিষয়ও যোগ হয়।
+    for (final String d in const <String>[
+      'সাধারণ',
+      'বিজ্ঞান',
+      'মানবিক',
+      'ব্যবসায় শিক্ষা',
+      'কারিগরি',
+    ]) {
+      subs.addAll(subjectsFor(_classNo, d));
+    }
     Store.instance.groupCounts
         .forEach(((String, bool, int, String) key, int n) {
       final (String sub, bool e, int c, String _) = key;
@@ -2765,159 +2788,164 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
   @override
   Widget build(BuildContext context) {
     return DottedPaper(
-      child: ValueListenableBuilder<bool>(
-        valueListenable: shelfEnglishVersion,
-        builder: (BuildContext context, bool ev, Widget? child) {
-          final counts = shelfCounts();
-          int total(bool v) => classOptions.fold(
-              0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
-          final List<String> subjects = _subjects(ev);
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1100),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-                children: <Widget>[
-                  Text(tr('বোর্ড প্রশ্ন', 'Board Questions'),
-                      style: TextStyle(
-                          color: kAmber,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900)),
-                  Text(
-                      tr('বোর্ডের পুরো প্রশ্নপত্র',
-                          'Full board question paper'),
-                      style: TextStyle(
-                          color: kInk,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          height: 1.2)),
-                  const SizedBox(height: 10),
-                  VersionMenu(
-                    englishVersion: ev,
-                    banglaCount: total(false),
-                    englishCount: total(true),
-                    onChanged: (bool v) {
-                      shelfEnglishVersion.value = v;
-                      setState(() {
-                        _subject = null;
-                        _board = null;
-                        _boardCounts = <String, int>{};
-                        _yearCounts = <String, int>{};
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  _step(
-                    tr('১. শ্রেণি বেছে নাও', '1. Choose class'),
-                    _chips<int>(
-                      items: const <int>[
-                        8,
-                        9,
-                        11
-                      ], // cu: Board শুধু JSC(8)/SSC/HSC
-                      selected: _classNo,
-                      label: classLabel,
-                      onTap: (int c) => setState(() {
-                        _classNo = c;
-                        _subject = null;
-                        _board = null;
-                        _boardCounts = <String, int>{};
-                        _yearCounts = <String, int>{};
-                      }),
+      // dy: count/data পরে এলে tab নিজে rebuild হবে।
+      child: ValueListenableBuilder<int>(
+        valueListenable: Store.instance.dataVersion,
+        builder: (BuildContext context, int _, Widget? child) =>
+            ValueListenableBuilder<bool>(
+          valueListenable: shelfEnglishVersion,
+          builder: (BuildContext context, bool ev, Widget? child) {
+            final counts = shelfCounts();
+            int total(bool v) => classOptions.fold(
+                0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
+            final List<String> subjects = _subjects(ev);
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1100),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+                  children: <Widget>[
+                    Text(tr('বোর্ড প্রশ্ন', 'Board Questions'),
+                        style: TextStyle(
+                            color: kAmber,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900)),
+                    Text(
+                        tr('বোর্ডের পুরো প্রশ্নপত্র',
+                            'Full board question paper'),
+                        style: TextStyle(
+                            color: kInk,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900,
+                            height: 1.2)),
+                    const SizedBox(height: 10),
+                    VersionMenu(
+                      englishVersion: ev,
+                      banglaCount: total(false),
+                      englishCount: total(true),
+                      onChanged: (bool v) {
+                        shelfEnglishVersion.value = v;
+                        setState(() {
+                          _subject = null;
+                          _board = null;
+                          _boardCounts = <String, int>{};
+                          _yearCounts = <String, int>{};
+                        });
+                      },
                     ),
-                  ),
-                  _step(
-                    tr('২. বিষয় বেছে নাও', '2. Choose subject'),
-                    subjects.isEmpty
-                        ? Text(
-                            tr('এই শ্রেণিতে এখনো প্রশ্ন নেই',
-                                'No questions in this class yet'),
-                            style: TextStyle(color: kMuted))
-                        : _chips<String>(
-                            items: subjects,
-                            selected: _subject,
-                            label: (String s) => s,
-                            onTap: _pickSubject,
-                          ),
-                  ),
-                  if (_subject != null)
+                    const SizedBox(height: 16),
                     _step(
-                      tr('৩. বোর্ড বেছে নাও', '3. Choose board'),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          if (_loadingBoards)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 8),
-                              child: LinearProgressIndicator(),
-                            ),
-                          _chips<String>(
-                            items: _boardCounts.isEmpty
-                                ? boards
-                                : boards
-                                    .where((String b) =>
-                                        (_boardCounts[b] ?? 0) > 0)
-                                    .toList(),
-                            selected: _board,
-                            // dw: chip-এ count নয় (115 জাতীয়)।
-                            label: (String b) => '$b ${tr('বোর্ড', 'Board')}',
-                            onTap: _pickBoard,
-                          ),
-                        ],
+                      tr('১. শ্রেণি বেছে নাও', '1. Choose class'),
+                      _chips<int>(
+                        items: const <int>[
+                          8,
+                          9,
+                          11
+                        ], // cu: Board শুধু JSC(8)/SSC/HSC
+                        selected: _classNo,
+                        label: classLabel,
+                        onTap: (int c) => setState(() {
+                          _classNo = c;
+                          _subject = null;
+                          _board = null;
+                          _boardCounts = <String, int>{};
+                          _yearCounts = <String, int>{};
+                        }),
                       ),
                     ),
-                  if (_board != null)
                     _step(
-                      tr('৪. সাল বেছে নাও', '4. Choose year'),
-                      _chips<String>(
-                        items: _yearCounts.isEmpty
-                            ? <String>[
-                                for (int y = _classNo == 8 ? 2018 : 2026;
-                                    y >= (_classNo == 8 ? 2014 : 2015);
-                                    y--)
-                                  '$y'
-                              ]
-                            : (_yearCounts.keys.toList()
-                              ..sort((String a, String b) => b.compareTo(a))),
-                        selected: _year,
-                        // dw: সালের chip-এ প্রশ্নসংখ্যা নয়।
-                        label: (String y) => numStr(int.parse(y)),
-                        onTap: (String y) => setState(() => _year = y),
-                      ),
-                    ),
-                  if (_board != null && _year != null && _subject != null)
-                    _step(
-                      tr('৫. কোন অংশ দেখবে', '5. Which part'),
-                      englishPatternSlots(_classNo, _subject!).isNotEmpty
-                          // dw: English পুরো set একসঙ্গে, MCQ/CQ ভাগ নয়।
-                          ? _chips<String>(
-                              items: <String>[
-                                tr('পুরো প্রশ্নপত্র', 'Full paper')
-                              ],
-                              selected: null,
-                              label: (String x) => x,
-                              onTap: (_) => _openPaper(_year!),
-                            )
+                      tr('২. বিষয় বেছে নাও', '2. Choose subject'),
+                      subjects.isEmpty
+                          ? Text(
+                              tr('এই শ্রেণিতে এখনো প্রশ্ন নেই',
+                                  'No questions in this class yet'),
+                              style: TextStyle(color: kMuted))
                           : _chips<String>(
-                              items: const <String>['mcq', 'cq', ''],
-                              selected: null,
-                              label: (String x) => switch (x) {
-                                'mcq' => tr('বহুনির্বাচনি (MCQ)', 'MCQ only'),
-                                'cq' => tr('সৃজনশীল (CQ)', 'CQ only'),
-                                _ => tr('পুরো প্রশ্নপত্র', 'Full paper'),
-                              },
-                              onTap: (String x) => _openPaper(_year!, x),
+                              items: subjects,
+                              selected: _subject,
+                              label: (String s) => s,
+                              onTap: _pickSubject,
                             ),
                     ),
-                  if (_error.isNotEmpty)
-                    Text(_error,
-                        style: const TextStyle(
-                            color: Colors.red, fontWeight: FontWeight.w700)),
-                ],
+                    if (_subject != null)
+                      _step(
+                        tr('৩. বোর্ড বেছে নাও', '3. Choose board'),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            if (_loadingBoards)
+                              const Padding(
+                                padding: EdgeInsets.only(bottom: 8),
+                                child: LinearProgressIndicator(),
+                              ),
+                            _chips<String>(
+                              items: _boardCounts.isEmpty
+                                  ? boards
+                                  : boards
+                                      .where((String b) =>
+                                          (_boardCounts[b] ?? 0) > 0)
+                                      .toList(),
+                              selected: _board,
+                              // dw: chip-এ count নয় (115 জাতীয়)।
+                              label: (String b) => '$b ${tr('বোর্ড', 'Board')}',
+                              onTap: _pickBoard,
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (_board != null)
+                      _step(
+                        tr('৪. সাল বেছে নাও', '4. Choose year'),
+                        _chips<String>(
+                          items: _yearCounts.isEmpty
+                              ? <String>[
+                                  for (int y = _classNo == 8 ? 2018 : 2026;
+                                      y >= (_classNo == 8 ? 2014 : 2015);
+                                      y--)
+                                    '$y'
+                                ]
+                              : (_yearCounts.keys.toList()
+                                ..sort((String a, String b) => b.compareTo(a))),
+                          selected: _year,
+                          // dw: সালের chip-এ প্রশ্নসংখ্যা নয়।
+                          label: (String y) => numStr(int.parse(y)),
+                          onTap: (String y) => setState(() => _year = y),
+                        ),
+                      ),
+                    if (_board != null && _year != null && _subject != null)
+                      _step(
+                        tr('৫. কোন অংশ দেখবে', '5. Which part'),
+                        englishPatternSlots(_classNo, _subject!).isNotEmpty
+                            // dw: English পুরো set একসঙ্গে, MCQ/CQ ভাগ নয়।
+                            ? _chips<String>(
+                                items: <String>[
+                                  tr('পুরো প্রশ্নপত্র', 'Full paper')
+                                ],
+                                selected: null,
+                                label: (String x) => x,
+                                onTap: (_) => _openPaper(_year!),
+                              )
+                            : _chips<String>(
+                                items: const <String>['mcq', 'cq', ''],
+                                selected: null,
+                                label: (String x) => switch (x) {
+                                  'mcq' => tr('বহুনির্বাচনি (MCQ)', 'MCQ only'),
+                                  'cq' => tr('সৃজনশীল (CQ)', 'CQ only'),
+                                  _ => tr('পুরো প্রশ্নপত্র', 'Full paper'),
+                                },
+                                onTap: (String x) => _openPaper(_year!, x),
+                              ),
+                      ),
+                    if (_error.isNotEmpty)
+                      Text(_error,
+                          style: const TextStyle(
+                              color: Colors.red, fontWeight: FontWeight.w700)),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
