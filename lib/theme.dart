@@ -11,7 +11,7 @@ final RegExp _eoRe2 = RegExp(r'[\s_-]+');
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-fd';
+const String kBuildMarker = 'build 2026.12.30-fg';
 
 class AppPalette {
   const AppPalette({
@@ -56,7 +56,8 @@ class AppPalette {
 
 const AppPalette kWhitePalette = AppPalette(
   // eg contrast: primary সাদায় 3.34:1 ছিল, এখন 4.68:1।
-  primary: Color(0xFF1F8271),
+  // ff M7: soft/amberSoft-এর ওপরেও >=4.5:1 (আগে 4.25)।
+  primary: Color(0xFF1A7565),
   primary2: Color(0xFF146B5A),
   appBar: Color(0xFFFFFFFF),
   // eh: সাদায় contrast বাড়াতে গাঢ় amber।
@@ -65,7 +66,7 @@ const AppPalette kWhitePalette = AppPalette(
   surface: Color(0xFFFFFFFF),
   ink: Color(0xFF1F1A14),
   muted: Color(0xFF4E6B63),
-  border: Color(0xFFC9C9C9),
+  border: Color(0xFF8A8A8A), // ff M7: bg/soft-এ >=3:1
   soft: Color(0xFFF4F4F4),
   amberSoft: Color(0xFFFFF3D6),
   notice: Color(0xFF9A6206),
@@ -83,7 +84,7 @@ const AppPalette kDarkPalette = AppPalette(
   surface: Color(0xFF102228),
   ink: Color(0xFFEAF4F1),
   muted: Color(0xFFA7C0BB),
-  border: Color(0xFF2E5563),
+  border: Color(0xFF4A7A8C), // ff M7: bg/surface-এ >=3:1
   soft: Color(0xFF142B32),
   amberSoft: Color(0xFF3B3320),
   notice: Color(0xFFFFC65C),
@@ -101,7 +102,7 @@ const AppPalette kAmoledPalette = AppPalette(
   surface: Color(0xFF102228),
   ink: Color(0xFFEAF4F1),
   muted: Color(0xFFA7C0BB),
-  border: Color(0xFF2A4A55),
+  border: Color(0xFF4A7A8C), // ff M7: bg/surface-এ >=3:1
   soft: Color(0xFF0D2027),
   amberSoft: Color(0xFF3B3320),
   notice: Color(0xFFFFC65C),
@@ -124,7 +125,7 @@ const AppPalette kOceanPalette = AppPalette(
   surface: Color(0xFF114E6B),
   ink: Color(0xFFF0F9FF),
   muted: Color(0xFFBFE3F2),
-  border: Color(0xFF3589AD),
+  border: Color(0xFF4AA3C7), // ff M7: bg/surface-এ >=3:1
   soft: Color(0xFF0E4A68),
   amberSoft: Color(0xFF3B3320),
   notice: Color(0xFFFFC65C),
@@ -173,8 +174,11 @@ AppPalette paletteFor(String themeName) {
     case 'whitemode':
     case 'light':
     case 'lightmode':
-    default:
       return kWhitePalette;
+    default:
+      // ff L2: অজানা/ভুল save মানে চুপচাপ White নয় —
+      // চলতি palette-ই থাকে, বাছাই হারায় না।
+      return currentPalette;
   }
 }
 
@@ -211,7 +215,8 @@ Color get kOnBad => modeColor(Colors.white, const Color(0xFF3A1410));
 /// (Ocean surface-এ 4.53:1), enabled থেকে স্পষ্ট আলাদা
 /// কিন্তু পড়া যায়। আগে জায়গায় জায়গায় 0.45–0.55 alpha
 /// ছিল (2.62–3.18:1)।
-Color get kDisabledText => kMuted.withValues(alpha: 0.75);
+Color get kDisabledText =>
+    kMuted.withValues(alpha: kDarkMode ? 0.75 : 0.95); // ff M7 White >=4.5:1
 
 /// ভরা danger পৃষ্ঠ (delete বাটন) — ওপরে সাদা লেখা 4.98:1।
 /// লেখা/icon হিসেবে এটা নয়, kBad (Ocean surface-এ 5.25:1);
@@ -259,7 +264,7 @@ class VersionMenu extends StatelessWidget {
             color: Colors.transparent,
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: on ? null : () => onChanged(value),
+              onTap: on ? () {} : () => onChanged(value), // ff L1 disabled নয়
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 260),
                 curve: Curves.easeOut,
@@ -365,11 +370,16 @@ class VersionMenu extends StatelessWidget {
           if (onKarigari != null) ...<Widget>[
             const SizedBox(width: 4),
             Expanded(
-              child: Material(
+              // ff L1: কারিগরি tab-এও বাংলা/English-এর মতো Semantics।
+              child: Semantics(
+                button: true,
+                selected: karigari,
+                label: _trTheme('কারিগরি', 'Vocational'),
+                child: Material(
                 color: Colors.transparent,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: karigari ? null : onKarigari,
+                  onTap: karigari ? () {} : onKarigari, // ff L1
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOut,
@@ -446,6 +456,7 @@ class VersionMenu extends StatelessWidget {
                       ],
                     ),
                   ),
+                ),
                 ),
               ),
             ),

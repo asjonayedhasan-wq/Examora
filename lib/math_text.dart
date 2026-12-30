@@ -62,6 +62,53 @@ final RegExp _eoRe52 =
     RegExp(r'columns?\s*[-–—:]?\s*[abc123]\b', caseSensitive: false);
 final RegExp _eoRe53 = RegExp(r'flow\s*chart\s+showing', caseSensitive: false);
 final RegExp _eoRe54 = RegExp(r'→|->');
+// ff M4: hot path-এর inline RegExp top-level-এ (একবার compile)।
+final RegExp _ffHeadingRe = RegExp(
+    r'^\s*(?:\d{1,2}[.)]\s*)?columns?\s*[-–—:]?\s*([abc123])\b\s*([:\-–—])?\s*(.*)$',
+    caseSensitive: false);
+final RegExp _ffItemRe = RegExp(
+    r'^\s*(\((?:[a-e]|i{1,3}|iv|v)\)|(?:[a-e]|i{1,3}|iv|v)[.)])\s*(.*)$');
+final RegExp _ffMultiHeadingRe = RegExp(
+    r'^\s*columns?\s*[-–—:]?\s*[abc123]\b(?:\s*[:\-–—])?(?:\s+columns?\s*[-–—:]?\s*[abc123]\b(?:\s*[:\-–—])?)+\s*$',
+    caseSensitive: false);
+final RegExp _ffNextQuestionRe = RegExp(
+    r'^\s*(?:\d{1,2}[.)]\s*)?(rearrange|re-arrange|put the following|write a|write an|answer the following|complete the|fill in the|read the following|match the parts|make five sentences|change the following)\b',
+    caseSensitive: false);
+final RegExp _ffFlatHeading1Re = RegExp(
+    r'\s+(columns?\s*[-–—:]?\s*[abc123]\b\s*[:\-–—]\s*(?=\())',
+    caseSensitive: false);
+final RegExp _ffFlatHeading2Re = RegExp(
+    r'\s+(columns?\s+[-–—:]?\s*[abc]\b\s+(?=\((?:a|i)\)))',
+    caseSensitive: false);
+final RegExp _ffBoxPipeRe =
+    RegExp(r"Box\s*:\s*([A-Za-z][^\n]*(?:[|/][^\n]*)+)", caseSensitive: false);
+final RegExp _ffBoxCommaRe = RegExp(
+    r"Box\s*:\s*([A-Za-z][A-Za-z'\- ]*(?:\s*,\s*[A-Za-z][A-Za-z'\- ]*){4,})\.?\s*\n?\s*(?=\(a\))",
+    caseSensitive: false);
+final RegExp _ffBoxRe = RegExp(
+    r"Box\s*:\s*([A-Za-z][A-Za-z'\- ]*(?:\s*,\s*[A-Za-z][A-Za-z'\- ]*)+)\.\s*(?:Text\s*:\s*)?",
+    caseSensitive: false);
+final RegExp _ffFlowRe = RegExp(
+    r'(?:^|\n)\s*flow\s*chart\s*:\s*([^\n]*(?:→|->)[^\n]*)',
+    caseSensitive: false);
+final List<RegExp> _ffFlowNumRe = <RegExp>[
+  for (int i = 1; i <= 8; i++) RegExp('^$i\\b'),
+];
+final RegExp _ffMarkupRe = RegExp(
+    r'\*\*([^\*\n]+)\*\*|(?<!_)__(?!_)([^_\n]+?)(?<!_)__(?!_)|(?<!\*)\*([^\*\n]+)\*(?!\*)');
+final RegExp _ffMarksTailRe = RegExp(
+    r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?\s*$',
+    caseSensitive: false);
+final RegExp _ffAnswerLabelRe = RegExp(
+    r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
+    caseSensitive: false);
+final RegExp _ffRearrangePartsRe = RegExp(
+    r'\((iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])\)|(iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])',
+    caseSensitive: false);
+final RegExp _ffFigureRe = RegExp(
+    r'\[figure:([^\]]+)\]|\[চিত্র:\s*([^\]]+)\]|\[\s*(?:চিত্র|figure)\s*\]',
+    caseSensitive: false);
+
 
 /// Renders plain question text with book / Word-equation style maths.
 ///
@@ -246,7 +293,7 @@ MatchingColumns? parseMatchingColumns(String text) {
     return hit;
   }
   final MatchingColumns? parsed = _parseMatchingColumnsUncached(text);
-  _matchingCache[cacheKey] = parsed;
+  if (cacheKey.length <= 3000) _matchingCache[cacheKey] = parsed; // ff M3
   // ea: ৩২ পেরোলেই পুরো cache clear নয় — বড় LRU (১২৮),
   // শুধু সবচেয়ে পুরনোটা বাদ।
   while (_matchingCache.length > 128) {
@@ -266,19 +313,12 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
   // এক লাইনে "Column A Column B Column C", heading-এর
   // পরেই একই লাইনে item, আর Substitution-এর
   // "Column 1: item; item; …" (semicolon ধরে item)।
-  final RegExp headingRe = RegExp(
-      r'^\s*(?:\d{1,2}[.)]\s*)?columns?\s*[-–—:]?\s*([abc123])\b\s*([:\-–—])?\s*(.*)$',
-      caseSensitive: false);
-  final RegExp itemRe = RegExp(
-      r'^\s*(\((?:[a-e]|i{1,3}|iv|v)\)|(?:[a-e]|i{1,3}|iv|v)[.)])\s*(.*)$');
-  final RegExp multiHeadingRe = RegExp(
-      r'^\s*columns?\s*[-–—:]?\s*[abc123]\b(?:\s*[:\-–—])?(?:\s+columns?\s*[-–—:]?\s*[abc123]\b(?:\s*[:\-–—])?)+\s*$',
-      caseSensitive: false);
+  final RegExp headingRe = _ffHeadingRe;
+  final RegExp itemRe = _ffItemRe;
+  final RegExp multiHeadingRe = _ffMultiHeadingRe;
   // পরের প্রশ্নের instruction টেবিলের ভেতরে ঢুকবে না
   // (item 5-এ Matching-এর ভেতরে rearranging story ছিল)।
-  final RegExp nextQuestionRe = RegExp(
-      r'^\s*(?:\d{1,2}[.)]\s*)?(rearrange|re-arrange|put the following|write a|write an|answer the following|complete the|fill in the|read the following|match the parts|make five sentences|change the following)\b',
-      caseSensitive: false);
+  final RegExp nextQuestionRe = _ffNextQuestionRe;
 
   int headingIndex(String token) {
     final String t = token.toLowerCase();
@@ -307,12 +347,10 @@ MatchingColumns? _parseMatchingColumnsUncached(String text) {
   // and C" heading নয় (colon/item নেই বলে মিলবে না)।
   final String flat = text
       .replaceAllMapped(
-          RegExp(r'\s+(columns?\s*[-–—:]?\s*[abc123]\b\s*[:\-–—]\s*(?=\())',
-              caseSensitive: false),
+          _ffFlatHeading1Re,
           (Match m) => '\n${m.group(1)}')
       .replaceAllMapped(
-          RegExp(r'\s+(columns?\s+[-–—:]?\s*[abc]\b\s+(?=\((?:a|i)\)))',
-              caseSensitive: false),
+          _ffFlatHeading2Re,
           (Match m) => '\n${m.group(1)}');
   final List<String> rawLines = <String>[];
   final RegExp flatMarkerRe = _eoRe23;
@@ -579,7 +617,7 @@ PipeTable? parsePipeTable(String text) {
     return hit;
   }
   final PipeTable? out = _parsePipeTableUncached(text);
-  _pipeTableCache[text] = out;
+  if (text.length <= 3000) _pipeTableCache[text] = out; // ff M3
   while (_pipeTableCache.length > 256) {
     _pipeTableCache.remove(_pipeTableCache.keys.first);
   }
@@ -902,7 +940,7 @@ ClozeBox? parseClozeBox(String text) {
     return hit;
   }
   final ClozeBox? parsed = _parseClozeBoxUncached(text);
-  _clozeCache[key] = parsed;
+  if (key.length <= 3000) _clozeCache[key] = parsed; // ff M3
   // ea: ৩২ পেরোলেই পুরো cache clear নয় — বড় LRU (১২৮)।
   while (_clozeCache.length > 128) {
     _clozeCache.remove(_clozeCache.keys.first);
@@ -1040,8 +1078,7 @@ ClozeBox? _parseClozeBoxUncached(String text) {
   // Box: রূপই টেবিল হতো না, raw pipe লাইন দেখাত
   // Practice/Make/paper/PDF সব জায়গায়।
   final RegExpMatch? boxPipe =
-      RegExp(r"Box\s*:\s*([A-Za-z][^\n]*(?:[|/][^\n]*)+)", caseSensitive: false)
-          .firstMatch(text);
+      _ffBoxPipeRe.firstMatch(text);
   if (boxPipe != null) {
     final List<String> words = boxPipe
         .group(1)!
@@ -1078,10 +1115,7 @@ ClozeBox? _parseClozeBoxUncached(String text) {
   // Cloze-এর কিছু board রূপ, 2026-12-27-bp): মাঝে 'Text:'
   // না থাকলেও box টেবিল হবে। Phrase-এ comma নেই বলেই
   // comma separator নিরাপদ; পরে (a) থাকা বাধ্যতামূলক।
-  final RegExpMatch? boxComma = RegExp(
-          r"Box\s*:\s*([A-Za-z][A-Za-z'\- ]*(?:\s*,\s*[A-Za-z][A-Za-z'\- ]*){4,})\.?\s*\n?\s*(?=\(a\))",
-          caseSensitive: false)
-      .firstMatch(text);
+  final RegExpMatch? boxComma = _ffBoxCommaRe.firstMatch(text);
   if (boxComma != null) {
     final List<String> words = boxComma
         .group(1)!
@@ -1095,10 +1129,7 @@ ClozeBox? _parseClozeBoxUncached(String text) {
     }
   }
   // Box: word, word, ... . Text: ... রূপ।
-  final RegExpMatch? box = RegExp(
-          r"Box\s*:\s*([A-Za-z][A-Za-z'\- ]*(?:\s*,\s*[A-Za-z][A-Za-z'\- ]*)+)\.\s*(?:Text\s*:\s*)?",
-          caseSensitive: false)
-      .firstMatch(text);
+  final RegExpMatch? box = _ffBoxRe.firstMatch(text);
   if (box != null) {
     final List<String> words = box
         .group(1)!
@@ -1180,7 +1211,7 @@ FlowChartBoxes? parseFlowChartBoxes(String text) {
     return hit;
   }
   final FlowChartBoxes? out = _parseFlowChartBoxesUncached(text);
-  _flowChartCache[text] = out;
+  if (text.length <= 3000) _flowChartCache[text] = out; // ff M3
   while (_flowChartCache.length > 128) {
     _flowChartCache.remove(_flowChartCache.keys.first);
   }
@@ -1188,10 +1219,7 @@ FlowChartBoxes? parseFlowChartBoxes(String text) {
 }
 
 FlowChartBoxes? _parseFlowChartBoxesUncached(String text) {
-  final RegExpMatch? m = RegExp(
-          r'(?:^|\n)\s*flow\s*chart\s*:\s*([^\n]*(?:→|->)[^\n]*)',
-          caseSensitive: false)
-      .firstMatch(text);
+  final RegExpMatch? m = _ffFlowRe.firstMatch(text);
   if (m == null) return null;
   final List<String> boxes = m
       .group(1)!
@@ -1203,7 +1231,7 @@ FlowChartBoxes? _parseFlowChartBoxesUncached(String text) {
   // বাক্সগুলো নম্বর দিয়ে শুরু হতে হবে (1. করা, 2, 3…) —
   // সাধারণ arrow-ওয়ালা লেখা flow chart নয়।
   for (int i = 0; i < boxes.length; i++) {
-    if (!RegExp('^${i + 1}\\b').hasMatch(boxes[i])) return null;
+    if (!_ffFlowNumRe[i].hasMatch(boxes[i])) return null;
   }
   return FlowChartBoxes(
       text.substring(0, m.start).trim(), boxes, text.substring(m.end).trim());
@@ -1795,7 +1823,7 @@ List<MarkupSegment> markupSegments(String textIn) {
     return hit;
   }
   final List<MarkupSegment> out = _markupSegmentsUncached(textIn);
-  _markupCache[textIn] = out;
+  if (textIn.length <= 3000) _markupCache[textIn] = out; // ff M3
   while (_markupCache.length > 512) {
     _markupCache.remove(_markupCache.keys.first);
   }
@@ -1809,8 +1837,7 @@ List<MarkupSegment> _markupSegmentsUncached(String textIn) {
   // Gap blank (_____ ) underline নয় (cd): __ শুধু তখনই
   // underline markup যখন লম্বা underscore run-এর অংশ নয়,
   // নইলে দুই gap-এর মাঝের পুরো লেখা underline হতো।
-  final RegExp re = RegExp(
-      r'\*\*([^*\n]+)\*\*|(?<!_)__(?!_)([^_\n]+?)(?<!_)__(?!_)|(?<!\*)\*([^*\n]+)\*(?!\*)');
+  final RegExp re = _ffMarkupRe;
   final List<MarkupSegment> out = <MarkupSegment>[];
   int last = 0;
   for (final RegExpMatch m in re.allMatches(text)) {
@@ -1898,7 +1925,7 @@ String formatCqStem(String text) {
   if (_cqStemCache.length >= 300) {
     _cqStemCache.remove(_cqStemCache.keys.first);
   }
-  _cqStemCache[text] = out;
+  if (text.length <= 3000) _cqStemCache[text] = out; // ff M3
   return out;
 }
 
@@ -2161,9 +2188,7 @@ QuestionInstruction? splitQuestionInstruction(String stem) {
         .substring(0, cut)
         .trim()
         .replaceAll(
-            RegExp(
-                r'\s*\(?\s*(?:marks?\s*:?\s*)?\d+(?:\.\d+)?\s*[x×]\s*\d+\s*(?:=\s*\d+)?\s*\)?\s*$',
-                caseSensitive: false),
+            _ffMarksTailRe,
             '')
         .replaceAll(_eoRe31, '')
         .trim();
@@ -2405,8 +2430,7 @@ bool isRearrangeOrderText(String text) {
   // আলাদা item লাগবে (আসল rearranging ৮-১০টা)।
   {
     final String bare = t.replaceFirst(
-        RegExp(r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
-            caseSensitive: false),
+        _ffAnswerLabelRe,
         '');
     if (!bare.contains('(') &&
         !bare.contains('→') &&
@@ -2425,8 +2449,7 @@ bool isRearrangeOrderText(String text) {
   }
   // 'উত্তর:' / 'Answer:' / 'সঠিক উত্তর:' label থাকলে বাদ দিয়ে দেখা।
   t = t.replaceFirst(
-      RegExp(r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
-          caseSensitive: false),
+      _ffAnswerLabelRe,
       '');
   return _rearrangeOrderRe.hasMatch(t);
 }
@@ -2434,18 +2457,13 @@ bool isRearrangeOrderText(String text) {
 String rearrangeOrderDisplay(String text) {
   String label = '';
   String t = text.trim();
-  final RegExpMatch? lm = RegExp(
-          r'^(উত্তর|সঠিক উত্তর|Answer|Correct answer)\s*[:ঃ]\s*',
-          caseSensitive: false)
-      .firstMatch(t);
+  final RegExpMatch? lm = _ffAnswerLabelRe.firstMatch(t);
   if (lm != null) {
     label = '${lm.group(1)}: ';
     t = t.substring(lm.end).trim();
   }
   if (!_rearrangeOrderRe.hasMatch(t)) return text;
-  final List<String> parts = RegExp(
-          r'\((iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])\)|(iv|vi{1,3}|v|ix|i{1,3}|x|[a-l])',
-          caseSensitive: false)
+  final List<String> parts = _ffRearrangePartsRe
       .allMatches(t)
       .map((RegExpMatch m) => (m.group(1) ?? m.group(2))!.toLowerCase())
       .toList();
@@ -2467,7 +2485,7 @@ String formatAnswerSteps(String text) {
   if (_answerStepsCache.length >= 200) {
     _answerStepsCache.remove(_answerStepsCache.keys.first);
   }
-  _answerStepsCache[text] = out;
+  if (text.length <= 3000) _answerStepsCache[text] = out; // ff M3
   return out;
 }
 
@@ -2643,6 +2661,7 @@ List<String> _answerStepLines(String line) {
 final Map<String, List<InlineSpan>> _mathSpanCache =
     <String, List<InlineSpan>>{};
 const int _mathSpanCacheMax = 1500;
+int _mathSpanCacheChars = 0; // ff M3
 
 List<InlineSpan> mathSpans(String text, TextStyle style,
     {bool? equationContext, double? mathMaxWidth}) {
@@ -2672,10 +2691,19 @@ List<InlineSpan> mathSpans(String text, TextStyle style,
     // Never throw on weird input — plain text is always acceptable.
     spans = [TextSpan(text: text, style: style)];
   }
-  if (_mathSpanCache.length >= _mathSpanCacheMax) {
-    _mathSpanCache.remove(_mathSpanCache.keys.first);
+  // ff M3: সংখ্যার পাশাপাশি মোট অক্ষর-বাজেট; লম্বা
+  // passage cache নয় (span tree memory চাপ দিত)।
+  if (text.length <= 3000) {
+    _mathSpanCache[key] = spans;
+    _mathSpanCacheChars += key.length;
+    while (_mathSpanCache.length > _mathSpanCacheMax ||
+        _mathSpanCacheChars > 400000) {
+      final String old = _mathSpanCache.keys.first;
+      _mathSpanCacheChars -= old.length;
+      _mathSpanCache.remove(old);
+      if (_mathSpanCache.isEmpty) break;
+    }
   }
-  _mathSpanCache[key] = spans;
   return spans;
 }
 
@@ -2746,7 +2774,9 @@ class _RootSignPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
         textScaler: TextScaler.noScaling,
       )..layout();
-      tp.paint(canvas, Offset(w * 0.02, h * 0.30));
+      // ff M6: index hook-এর ভাঁজে (0.58h), মাঝখানে ভাসবে না।
+      final double iy = h * 0.58 - tp.height * 0.78;
+      tp.paint(canvas, Offset(w * 0.02, iy < 0 ? 0 : iy));
       tp.dispose();
     }
   }
@@ -2757,6 +2787,35 @@ class _RootSignPainter extends CustomPainter {
       oldDelegate.thickness != thickness ||
       oldDelegate.index != index ||
       oldDelegate.indexStyle != indexStyle;
+}
+
+/// ff H5: চওড়া math widget-এর cap — caller cap দিলে সেটাই,
+/// না দিলে আসল available width (LayoutBuilder)। Paper-এর
+/// height মাপক এই widget চেনে (child/cap field থেকে)।
+class CappedMathWidget extends StatelessWidget {
+  const CappedMathWidget({super.key, required this.cap, required this.child});
+  final double? cap;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    if (cap != null) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: cap!),
+        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+      );
+    }
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double maxW = box.maxWidth.isFinite && box.maxWidth > 0
+            ? box.maxWidth
+            : double.infinity;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxW),
+          child: FittedBox(fit: BoxFit.scaleDown, child: child),
+        );
+      },
+    );
+  }
 }
 
 class _Parser {
@@ -2807,10 +2866,8 @@ class _Parser {
   /// চওড়া math widget (ভগ্নাংশ/root/lim/binomial) কলামের
   /// প্রস্থ cap-এ অনুপাতে ছোট হবে, ডানদিকে উপচে কেটে যাবে
   /// না — matrix-এর একই নিয়ম সবগুলোতে।
-  Widget _capped(Widget child) => ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: mathMaxWidth ?? double.infinity),
-        child: FittedBox(fit: BoxFit.scaleDown, child: child),
-      );
+  Widget _capped(Widget child) =>
+      CappedMathWidget(cap: mathMaxWidth, child: child);
 
   List<InlineSpan> parse() {
     final items = <_Item>[];
@@ -3075,7 +3132,8 @@ class _Parser {
     final _Item? matrix = _matrixItem(innerRaw, open, start);
     if (matrix != null) return matrix;
     final inner =
-        _Parser(innerRaw, plainStyle, equationContext: equationContext).parse();
+        _Parser(innerRaw, plainStyle,
+                equationContext: equationContext, mathMaxWidth: mathMaxWidth).parse();
     return _Item(
       TextSpan(
         style: mathStyle,
@@ -3104,7 +3162,8 @@ class _Parser {
     final _Item? matrix = _matrixItem(innerRaw, '|', start);
     if (matrix != null) return matrix;
     final inner =
-        _Parser(innerRaw, plainStyle, equationContext: equationContext).parse();
+        _Parser(innerRaw, plainStyle,
+                equationContext: equationContext, mathMaxWidth: mathMaxWidth).parse();
     return _Item(
       TextSpan(
         style: mathStyle,
@@ -3288,7 +3347,8 @@ class _Parser {
             RichText(
               text: TextSpan(
                 style: small,
-                children: _Parser(inner, small, equationContext: true).parse(),
+                children: _Parser(inner, small,
+                    equationContext: true, mathMaxWidth: mathMaxWidth).parse(),
               ),
               softWrap: false,
               textScaler: TextScaler.noScaling,
@@ -3323,7 +3383,8 @@ class _Parser {
     Widget part(String raw) => RichText(
           text: TextSpan(
               style: cell,
-              children: _Parser(raw, cell, equationContext: true).parse()),
+              children: _Parser(raw, cell,
+                    equationContext: true, mathMaxWidth: mathMaxWidth).parse()),
           softWrap: false,
           textScaler: TextScaler.noScaling,
         );
@@ -3459,7 +3520,8 @@ class _Parser {
           child: RichText(
             text: TextSpan(
               style: cellStyle,
-              children: _Parser(raw, cellStyle, equationContext: true).parse(),
+              children: _Parser(raw, cellStyle,
+                    equationContext: true, mathMaxWidth: mathMaxWidth).parse(),
             ),
             softWrap: false,
             textScaler: TextScaler.noScaling,
@@ -3529,7 +3591,9 @@ class _Parser {
     final start = i;
     final rootChar = s[i];
     var j = i + 1;
-    if (j < s.length && s[j] == ' ') j++; // tolerate "√ 5"
+    while (j < s.length && (s[j] == ' ' || s[j] == '\t')) {
+      j++; // ff M6: সব whitespace (√  5 / tab-ও)
+    }
     if (j >= s.length || !_isOperandStart(s[j], j)) return null;
     i = j;
     final radicand = _parsePrimary();
@@ -3620,7 +3684,8 @@ class _Parser {
                   text: TextSpan(
                     style: radicandStyle,
                     children: _Parser(radicandRaw, radicandStyle,
-                            equationContext: equationContext)
+                            equationContext: equationContext,
+                            mathMaxWidth: mathMaxWidth)
                         .parse(),
                   ),
                   softWrap: false,
@@ -3723,7 +3788,9 @@ class _Parser {
           text: TextSpan(
             style: scriptStyle,
             children:
-                _Parser(content, scriptStyle, equationContext: equationContext)
+                _Parser(content, scriptStyle,
+                    equationContext: equationContext,
+                    mathMaxWidth: mathMaxWidth)
                     .parse(),
           ),
           softWrap: false,
@@ -3984,7 +4051,8 @@ class _Parser {
             text: TextSpan(
               style: fractionStyle,
               children:
-                  _Parser(raw, fractionStyle, equationContext: true).parse(),
+                  _Parser(raw, fractionStyle,
+                      equationContext: true, mathMaxWidth: mathMaxWidth).parse(),
             ),
             softWrap: false,
             textScaler: TextScaler.noScaling,
@@ -4466,13 +4534,38 @@ MemoryImage? _figureDataUriImage(String spec) {
   final MemoryImage image = MemoryImage(bytes);
   // eo: ২৪টা × 2MB spec key + bytes memory চাপ দিত —
   // ছোট ছবিই cache, বড়টা প্রতি বার decode হলেও ঠিক।
-  if (spec.length <= 512 * 1024) {
+  // ff M5: বড় data-URI-ও cache (প্রতি build decode নয়),
+  // তবে মোট বাজেট ~6MB spec-অক্ষরে বাঁধা।
+  if (spec.length <= 2 * 1024 * 1024) {
     _figureDataUriCache[spec] = image;
-    while (_figureDataUriCache.length > 24) {
-      _figureDataUriCache.remove(_figureDataUriCache.keys.first);
+    int total = 0;
+    for (final String k in _figureDataUriCache.keys) {
+      total += k.length;
+    }
+    while (_figureDataUriCache.length > 24 || total > 6 * 1024 * 1024) {
+      final String old = _figureDataUriCache.keys.first;
+      total -= old.length;
+      _figureDataUriCache.remove(old);
+      if (_figureDataUriCache.isEmpty) break;
     }
   }
   return image;
+}
+
+/// ff H3: PDF precache-এর provider — render-এর
+/// Image.network/ResizeImage-এর সঙ্গে হুবহু একই key,
+/// নইলে পুরো বড় ছবি decode হয়ে resized-টা তৈরি থাকত না।
+ImageProvider? figureImageProvider(String spec) {
+  final String s = spec.trim();
+  if (s.startsWith('http://') || s.startsWith('https://')) {
+    return ResizeImage(NetworkImage(s), width: 480, height: 720);
+  }
+  if (s.startsWith('data:image')) {
+    final MemoryImage? image = _figureDataUriImage(s);
+    if (image == null) return null;
+    return ResizeImage(image, width: 480, height: 720);
+  }
+  return null;
 }
 
 /// MCQ চিত্রের অনুপাত: CQ-র 220 প্রস্থের 60% = 132।
@@ -4519,7 +4612,12 @@ class QuestionFigure extends StatelessWidget {
         // পুরো বড় ছবি decode নয় — দেখানো মাপেই সীমা,
         // scroll-এর মাঝে decode-এ frame আটকায় না।
         cacheWidth: 480,
+        cacheHeight: 720, // ff M5: লম্বা ছবি পুরো উচ্চতায় decode নয়
         fit: BoxFit.contain,
+        // ff M5: load হওয়ার আগে একই মাপের placeholder।
+        loadingBuilder: (BuildContext c, Widget child,
+                ImageChunkEvent? progress) =>
+            progress == null ? child : placeholder(),
         errorBuilder: (_, __, ___) => placeholder(),
       );
     } else if (s.startsWith('data:image')) {
@@ -4528,7 +4626,7 @@ class QuestionFigure extends StatelessWidget {
       child = image == null
           ? placeholder()
           : Image(
-              image: ResizeImage(image, width: 480),
+              image: ResizeImage(image, width: 480, height: 720), // ff M5/H3
               width: 220,
               height: 180,
               fit: BoxFit.contain,
@@ -5113,9 +5211,7 @@ class _FigurePainter extends CustomPainter {
 /// fig != null হলে সেই segment চিত্র, নইলে লেখা।
 /// [figure:...] আর [চিত্র: বর্ণনা] দুটোই অবস্থান অনুযায়ী।
 List<(String, String?)> figureTextSegments(String text) {
-  final RegExp re = RegExp(
-      r'\[figure:([^\]]+)\]|\[চিত্র:\s*([^\]]+)\]|\[\s*(?:চিত্র|figure)\s*\]',
-      caseSensitive: false);
+  final RegExp re = _ffFigureRe;
   // eo slow: দুই pass + প্রতি match-এ description parse
   // দুবার নয় — এক pass-এ match/spec জমিয়ে রাখো।
   final List<RegExpMatch> matches = re.allMatches(text).toList();

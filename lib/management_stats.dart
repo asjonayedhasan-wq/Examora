@@ -57,6 +57,8 @@ class ManagementDbStats {
     this.fileUsedBytes,
     this.questionsBytes,
     this.sampleDocs = 0,
+    this.sampleFetchedAt,
+    this.countsMismatch = false,
   });
 
   final int total;
@@ -92,6 +94,13 @@ class ManagementDbStats {
   /// Firestore আকারের নমুনায় কয়টা document দেখা হয়েছে।
   final int sampleDocs;
 
+  /// ff: নমুনার নিজের সময় — TTL এটা দিয়ে, fetchedAt দিয়ে
+  /// নয় (নইলে ঘড়ি reset হয়ে নমুনা কখনো নতুন হতো না)।
+  final DateTime? sampleFetchedAt;
+
+  /// ff: আলাদা count query-র যোগফল মোটের সঙ্গে মেলেনি।
+  final bool countsMismatch;
+
   final DateTime fetchedAt;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -109,6 +118,8 @@ class ManagementDbStats {
     'fileUsedBytes': fileUsedBytes,
     'questionsBytes': questionsBytes,
     'sampleDocs': sampleDocs,
+    'sampleFetchedAt': sampleFetchedAt?.millisecondsSinceEpoch,
+    'countsMismatch': countsMismatch,
     'fetchedAt': fetchedAt.millisecondsSinceEpoch,
   };
 
@@ -118,6 +129,14 @@ class ManagementDbStats {
       final Map<String, dynamic> j = Map<String, dynamic>.from(raw);
       int i(String k) => (j[k] as num?)?.toInt() ?? 0;
       int? ni(String k) => (j[k] as num?)?.toInt();
+      // ff: অসম্পূর্ণ cache 0 দেখাবে না — cache-ই বাদ।
+      if (j['total'] is! num ||
+          j['published'] is! num ||
+          j['draft'] is! num ||
+          j['hidden'] is! num ||
+          j['fetchedAt'] is! num) {
+        return null;
+      }
       return ManagementDbStats(
         total: i('total'),
         published: i('published'),
@@ -133,6 +152,10 @@ class ManagementDbStats {
         fileUsedBytes: j['fileUsedBytes'] as num?,
         questionsBytes: j['questionsBytes'] as num?,
         sampleDocs: i('sampleDocs'),
+        sampleFetchedAt: j['sampleFetchedAt'] is num
+            ? DateTime.fromMillisecondsSinceEpoch(i('sampleFetchedAt'))
+            : null,
+        countsMismatch: j['countsMismatch'] == true,
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(i('fetchedAt')),
       );
     } catch (_) {
@@ -196,12 +219,20 @@ class ManagementStatsService {
         jsonDecode(raw) as Map,
       );
       int i(String k) => (j[k] as num?)?.toInt() ?? 0;
+      // ff: মূল field না থাকলে অসম্পূর্ণ cache বাদ;
+      // users না থাকলে অজানা (—), 0 নয়।
+      if (j['questions'] is! num ||
+          j['published'] is! num ||
+          j['draft'] is! num ||
+          j['deleted'] is! num) {
+        return null;
+      }
       return ManagementDbStats(
         total: i('questions'),
         published: i('published'),
         draft: i('draft'),
         hidden: i('deleted'),
-        users: i('users'),
+        users: (j['users'] as num?)?.toInt(),
         usedBytes: null,
         limitBytes: supabaseDbLimitBytes,
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
@@ -220,8 +251,11 @@ class ManagementStatsService {
   Future<ManagementDbStats> fetchSupabase() async {
     final Future<Map<String, int>> countsF = AuthController.instance
         .authorCounts();
+    // ff: counts throw করলেও storage future-এর error
+    // unhandled হবে না।
     final Future<Map<String, dynamic>?> storageF = AuthController.instance
-        .authorStorageUsage();
+        .authorStorageUsage()
+        .catchError((Object _) => null);
     final Map<String, int> c = await countsF;
     final Map<String, dynamic>? st = await storageF;
     num? bytesOf(Object? v) => v is num ? v : num.tryParse('${v ?? ''}');
@@ -438,11 +472,15 @@ class ManagementStatsService {
 
   /// নমুনা: প্রথম [pageSize] document-এর গড় আকার + কয়টা দেখা
   /// হলো। ব্যর্থ হলে null (সংখ্যার হিসাব তবু চলবে)।
-  Future<(double, int)?> _fsSampleAvg(String collection, int pageSize) async {
+  Future<(double, int)?> _fsSampleAvg(String collection, int pageSize,
+      {bool descending = false}) async {
     try {
       final http.Response res = await _client
           .get(
-            _fsUri('/$collection', <String, String>{'pageSize': '$pageSize'}),
+            _fsUri('/$collection', <String, String>{
+              'pageSize': '$pageSize',
+              if (descending) 'orderBy': '__name__ desc',
+            }),
           )
           .timeout(const Duration(seconds: 15));
       final dynamic decoded = _fsDecode(res);
@@ -467,6 +505,24 @@ class ManagementStatsService {
     }
   }
 
+  /// ff: ছড়ানো নমুনা — id ক্রমের শুরু + শেষ দুই দিক
+  /// থেকে (শুধু প্রথমগুলো প্রতিনিধি নাও হতে পারে)।
+  Future<(double, int)?> _fsSampleAvgSpread(
+      String collection, int pageSize) async {
+    final int half = pageSize ~/ 2;
+    final List<(double, int)?> parts =
+        await Future.wait(<Future<(double, int)?>>[
+      _fsSampleAvg(collection, half),
+      _fsSampleAvg(collection, pageSize - half, descending: true),
+    ]);
+    if (parts[0] == null && parts[1] == null) return null;
+    if (parts[0] == null) return parts[1];
+    if (parts[1] == null) return parts[0];
+    final int n = parts[0]!.$2 + parts[1]!.$2;
+    if (n == 0) return (0.0, 0);
+    return ((parts[0]!.$1 * parts[0]!.$2 + parts[1]!.$1 * parts[1]!.$2) / n, n);
+  }
+
   /// Firestore নতুন হিসাব: ৭টা aggregation count পাশাপাশি
   /// (document আসে না) + দরকার হলে আকারের নমুনা।
   /// [forceSample] = refresh চাপলে নতুন নমুনা; নইলে ৬ ঘণ্টার
@@ -478,10 +534,10 @@ class ManagementStatsService {
       );
     }
     final ManagementDbStats? cached = await cachedFirestore();
-    final bool sampleFresh =
-        cached != null &&
+    final bool sampleFresh = cached != null &&
         cached.usedBytes != null &&
-        DateTime.now().difference(cached.fetchedAt) < _sampleTtl;
+        cached.sampleFetchedAt != null &&
+        DateTime.now().difference(cached.sampleFetchedAt!) < _sampleTtl;
     final bool needSample = forceSample || !sampleFresh;
 
     const String q = kFirestoreQuestionsCollection;
@@ -501,10 +557,10 @@ class ManagementStatsService {
       _fsCount(kFirestoreTranslationsCollection),
     ]);
     final Future<(double, int)?> qSampleF = needSample
-        ? _fsSampleAvg(q, 200)
+        ? _fsSampleAvgSpread(q, 200)
         : Future<(double, int)?>.value(null);
     final Future<(double, int)?> tSampleF = needSample
-        ? _fsSampleAvg(kFirestoreTranslationsCollection, 100)
+        ? _fsSampleAvgSpread(kFirestoreTranslationsCollection, 100)
         : Future<(double, int)?>.value(null);
 
     final List<int> r = await countsF;
@@ -514,21 +570,30 @@ class ManagementStatsService {
     final int draft = r[3] - r[5];
     // চিহ্ন-ছাড়া (সরাসরি JSON import) প্রকাশিত ধরা — আলাদা জানানো হয়।
     int unmarked = total - hidden - publishedMarked - draft;
+    final bool countsMismatch = unmarked < 0;
     if (unmarked < 0) unmarked = 0;
     final int published = publishedMarked + unmarked;
     final int translations = r[6];
 
     num? usedBytes;
     int sampleDocs = 0;
+    DateTime? sampleFetchedAt = cached?.sampleFetchedAt;
     if (needSample) {
       final (double, int)? qs = await qSampleF;
       final (double, int)? ts = await tSampleF;
-      if (qs != null) {
+      if (qs != null && (translations == 0 || ts != null)) {
         sampleDocs = qs.$2 + (ts?.$2 ?? 0);
         usedBytes = qs.$1 * total + (ts == null ? 0 : ts.$1 * translations);
         if (total == 0 && translations == 0) usedBytes = 0;
+        sampleFetchedAt = DateTime.now();
+      } else if (qs != null) {
+        // ff: translations নমুনা ব্যর্থ — আকার নীরবে 0 নয়,
+        // estimate অজানা; sample সময়ও পুরনোই (আবার চেষ্টা হবে)।
+        usedBytes = null;
+        sampleDocs = qs.$2;
       } else {
         // নমুনা আসেনি: আগের আনুমানিক থাকলে সেটাই, নইলে অজানা।
+        // sampleFetchedAt পুরনোটাই — ঘড়ি reset নয়।
         usedBytes = cached?.usedBytes;
         sampleDocs = cached?.sampleDocs ?? 0;
       }
@@ -549,6 +614,8 @@ class ManagementStatsService {
       limitBytes: firestoreLimitBytes,
       estimated: true,
       sampleDocs: sampleDocs,
+      sampleFetchedAt: sampleFetchedAt,
+      countsMismatch: countsMismatch,
       fetchedAt: DateTime.now(),
     );
     unawaited(_save(_firestoreCacheKey, stats));

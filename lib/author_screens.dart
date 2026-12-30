@@ -163,14 +163,19 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   // Generation guard: পুরনো load-এর ফল নতুনটাকে
   // overwrite করবে না (refresh পরপর চাপলে)।
   int _dashGen = 0;
+  int _dashAutoRetries = 0;
+  final Set<int> _dashExpanded = <int>{};
+  Future<void>? _statsInFlight;
 
   @override
   void initState() {
     super.initState();
+    PackMigration.loadProgress();
     _load();
   }
 
   Future<void> _load({bool forceStats = false}) async {
+    _dashAutoRetries = 0;
     _loadDashboard();
     _loadStats(forceSample: forceStats);
   }
@@ -178,7 +183,16 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   /// দুই database-এর হিসাব: cache আগে (instant), তারপর দুটোই
   /// background-এ আলাদা আলাদা refresh — একটা ধীর/error হলেও
   /// অন্যটা দেখাবে। পুরো প্রশ্ন টানা হয় না (count/RPC)।
-  Future<void> _loadStats({bool forceSample = false}) async {
+  Future<void> _loadStats({bool forceSample = false}) {
+    // ff: refresh বারবার চাপলে সমান্তরাল aggregation নয় —
+    // চলতি fetch-ই ফেরত (quota বাঁচে)।
+    return _statsInFlight ??=
+        _loadStatsInner(forceSample: forceSample).whenComplete(() {
+      _statsInFlight = null;
+    });
+  }
+
+  Future<void> _loadStatsInner({bool forceSample = false}) async {
     final int gen = ++_statsGen;
     if (_supaStats == null || _fsStats == null) {
       final List<ManagementDbStats?> cached =
@@ -198,7 +212,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         _fsStatsLoading = true;
       });
     }
-    unawaited(_statsService.fetchSupabase().then((ManagementDbStats v) {
+    final Future<void> supaJob = _statsService.fetchSupabase().then((ManagementDbStats v) {
       if (mounted && gen == _statsGen) {
         setState(() {
           _supaStats = v;
@@ -213,8 +227,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           _supaStatsLoading = false;
         });
       }
-    }));
-    unawaited(_statsService
+    });
+    final Future<void> fsJob = _statsService
         .fetchFirestore(forceSample: forceSample)
         .then((ManagementDbStats v) {
       if (mounted && gen == _statsGen) {
@@ -231,7 +245,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           _fsStatsLoading = false;
         });
       }
-    }));
+    });
+    // দুটোই শেষ না হওয়া পর্যন্ত in-flight — guard আসল।
+    await Future.wait(<Future<void>>[supaJob, fsJob]);
   }
 
   Future<void> _loadDashboard() async {
@@ -253,6 +269,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       final List<DashboardRow> rows =
           await AuthController.instance.authorDashboardRows();
       if (mounted && gen == _dashGen) {
+        _dashAutoRetries = 0;
         setState(() {
           _dash = rows;
           _dashError = null;
@@ -268,10 +285,15 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             : tr('সার্ভার এখন ধীর — একটু পরে আবার চেষ্টা করো।',
                 'Server is slow right now — try again in a moment.'));
       }
-      // নিজে থেকে একবার আবার চেষ্টা (বারবার Refresh চাপতে হবে না)।
-      Future<void>.delayed(const Duration(seconds: 20), () {
-        if (mounted && !_dashLoading) _loadDashboard();
-      });
+      // ff: নিজে থেকে সর্বোচ্চ ৩বার, backoff-সহ — অনন্ত
+      // retry-তে server-এ চাপ নয়। এরপর manual refresh।
+      if (_dashAutoRetries < 3) {
+        _dashAutoRetries++;
+        Future<void>.delayed(
+            const Duration(seconds: 20) * (1 << (_dashAutoRetries - 1)), () {
+          if (mounted && !_dashLoading) _loadDashboard();
+        });
+      }
     } finally {
       if (gen == _dashGen) {
         _dashLoading = false;
@@ -282,14 +304,17 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
   Widget _numCell(int value, {bool bold = false}) {
     return SizedBox(
-      width: 42,
-      child: Text(
+      width: 48,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
         numStr(value),
         textAlign: TextAlign.center,
         style: TextStyle(
           fontSize: 12.5,
           fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
           color: value == 0 ? kMuted : kInk,
+        ),
         ),
       ),
     );
@@ -441,15 +466,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             }
           }
         }
-        // লেখক-বইয়ের নাম জানা থাকলে textbook সারিতেই দেখাবে।
-        if (merged.bookLabel.isEmpty && merged.total > 0) {
-          if (subject == 'উচ্চতর গণিত ১ম পত্র' ||
-              subject == 'উচ্চতর গণিত ২য় পত্র') {
-            merged.bookLabel = 'অক্ষরপত্র';
-          } else if (subject == 'তথ্য ও যোগাযোগ প্রযুক্তি') {
-            merged.bookLabel = 'মাহবুবুর রহমান';
-          }
-        }
+        // ff: বইয়ের নাম অনুমান নয় — শুধু আসল row-র
+        // bookLabel থাকলেই দেখাবে (ভুল attribution নয়)।
         return merged;
       }
       final String key = '$classNo|$division|$subject|$source';
@@ -824,11 +842,13 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         'User Supabase-এই থাকে, Firestore-এ user নেই। জায়গা আনুমানিক'
                             '${st.sampleDocs > 0 ? ' (${numStr(st.sampleDocs)}টি নমুনা থেকে)' : ''}'
                             ' — আসলটা Firebase Console-এ। সীমা Spark Free 1 GiB।'
-                            '${st.unmarked > 0 ? ' চিহ্ন-ছাড়া ${numStr(st.unmarked)}টি প্রকাশিত ধরা।' : ''}',
+                            '${st.unmarked > 0 ? ' চিহ্ন-ছাড়া ${numStr(st.unmarked)}টি প্রকাশিত ধরা।' : ''}'
+                            '${st.countsMismatch ? ' ⚠ আলাদা হিসাবের যোগফল মোটের সঙ্গে মেলেনি (হিসাব চলাকালে data বদলেছে?) — refresh করে দেখো।' : ''}',
                         'Users stay in Supabase; Firestore has no users. Storage is an estimate'
                             '${st.sampleDocs > 0 ? ' (from ${numStr(st.sampleDocs)} sampled documents)' : ''}'
                             ' — the real figure is in the Firebase Console. Limit: Spark Free 1 GiB.'
-                            '${st.unmarked > 0 ? ' ${numStr(st.unmarked)} unmarked counted as published.' : ''}')
+                            '${st.unmarked > 0 ? ' ${numStr(st.unmarked)} unmarked counted as published.' : ''}'
+                            '${st.countsMismatch ? ' ⚠ Separate counts do not add up to the total (data changed while counting?) — refresh to check.' : ''}')
                     : tr(
                         'সীমা Supabase Free ধরে (database 500 MB)। ব্যবহৃত জায়গাটা আসল (RPC)।',
                         'Limit assumes Supabase Free (database 500 MB). Used space is real (RPC).'),
@@ -846,8 +866,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   padding: const EdgeInsets.only(top: 5),
                   child: Text(
                     tr(
-                        'হিসাব: ${_bnDigits(st.fetchedAt.hour.toString().padLeft(2, '0'))}:${_bnDigits(st.fetchedAt.minute.toString().padLeft(2, '0'))}',
-                        'Updated ${st.fetchedAt.hour.toString().padLeft(2, '0')}:${st.fetchedAt.minute.toString().padLeft(2, '0')}'),
+                        'হিসাব: ${numStr(st.fetchedAt.day)}/${numStr(st.fetchedAt.month)}/${numStr(st.fetchedAt.year)} ${_bnDigits(st.fetchedAt.hour.toString().padLeft(2, '0'))}:${_bnDigits(st.fetchedAt.minute.toString().padLeft(2, '0'))}',
+                        'Updated ${st.fetchedAt.day}/${st.fetchedAt.month}/${st.fetchedAt.year} ${st.fetchedAt.hour.toString().padLeft(2, '0')}:${st.fetchedAt.minute.toString().padLeft(2, '0')}'),
                     style: TextStyle(fontSize: 11.5, color: kMuted),
                   ),
                 ),
@@ -1034,6 +1054,15 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   tilePadding: EdgeInsets.zero,
                   childrenPadding: const EdgeInsets.only(bottom: 8),
                   initiallyExpanded: false,
+                  // ff: children lazy — collapsed class-এর সব
+                  // row প্রথম build-এ তৈরি নয়।
+                  onExpansionChanged: (bool open) => setState(() {
+                    if (open) {
+                      _dashExpanded.add(classNo);
+                    } else {
+                      _dashExpanded.remove(classNo);
+                    }
+                  }),
                   title: Text(classLabel(classNo),
                       style: const TextStyle(fontWeight: FontWeight.w900)),
                   subtitle: Text(
@@ -1046,7 +1075,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                     }(),
                     style: TextStyle(fontSize: 11.5, color: kMuted),
                   ),
-                  children: <Widget>[
+                  children: !_dashExpanded.contains(classNo)
+                      ? const <Widget>[]
+                      : <Widget>[
                     Row(
                       children: <Widget>[
                         Expanded(
@@ -1124,12 +1155,146 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     );
   }
 
+
+  /// fe: pack migration অগ্রগতি — মোট/গেছে/বাকি/আজ, status,
+  /// শেষ run, error কারণ। Live update (ValueNotifier)।
+  Widget _packMigrationProgressCard() {
+    return ValueListenableBuilder<PackMigrationProgress?>(
+      valueListenable: PackMigration.progress,
+      builder: (BuildContext context, PackMigrationProgress? v, Widget? _) {
+        final bool running = PackMigration.isRunning || v?.status == 'running';
+        final String status = running
+            ? 'running'
+            : (v?.status ?? 'never');
+        final (String label, Color color, IconData icon) = switch (status) {
+          'running' => (tr('চলছে…', 'Running…'), kAmber, Icons.sync),
+          'done' => (tr('শেষ ✓ সব গেছে', 'Done ✓ all migrated'), kGood,
+              Icons.cloud_done_outlined),
+          'error' => (tr('থেমেছে — error', 'Stopped — error'), kBad,
+              Icons.error_outline),
+          'remaining' => (tr('বাকি আছে, আবার চলবে', 'Remaining, will resume'),
+              kAmber, Icons.schedule),
+          _ => (tr('এখনো শুরু হয়নি', 'Not started yet'), kMuted,
+              Icons.cloud_upload_outlined),
+        };
+        Widget cell(String title, String value) => Expanded(
+              child: Column(
+                children: <Widget>[
+                  Text(value,
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 2),
+                  Text(title,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11, color: kMuted)),
+                ],
+              ),
+            );
+        String lastRun = tr('শেষ run: এখনো হয়নি', 'Last run: never');
+        final DateTime? at = v?.lastRunAt;
+        if (at != null) {
+          final Duration d = DateTime.now().difference(at);
+          final String rel = d.inMinutes < 1
+              ? tr('এইমাত্র', 'just now')
+              : d.inMinutes < 60
+                  ? tr('${numStr(d.inMinutes)} মিনিট আগে',
+                      '${d.inMinutes} min ago')
+                  : d.inHours < 24
+                      ? tr('${numStr(d.inHours)} ঘণ্টা আগে',
+                          '${d.inHours} hours ago')
+                      : tr('${numStr(d.inDays)} দিন আগে',
+                          '${d.inDays} days ago');
+          lastRun = tr(
+              'শেষ run: $rel (${numStr(at.day)}/${numStr(at.month)}/${numStr(at.year)})',
+              'Last run: $rel (${at.day}/${at.month}/${at.year})');
+        }
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Icon(icon, color: color, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          tr('Pack migration — Supabase file storage → Firestore',
+                              'Pack migration — Supabase file storage → Firestore'),
+                          style: const TextStyle(
+                              fontSize: 14.5, fontWeight: FontWeight.w900)),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(label,
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w900,
+                              color: color)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: (v == null || v.totalFiles == 0)
+                        ? (running ? null : 0)
+                        : v.fraction,
+                    minHeight: 10,
+                    color: color,
+                    backgroundColor: kSoft,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    cell(tr('মোট pack', 'Total packs'),
+                        v == null || v.totalFiles == 0
+                            ? '—'
+                            : numStr(v.totalFiles)),
+                    cell(tr('গেছে', 'Migrated'),
+                        numStr(v?.doneFiles ?? 0)),
+                    cell(tr('বাকি', 'Remaining'),
+                        v == null || v.totalFiles == 0
+                            ? '—'
+                            : numStr(v.remainingFiles)),
+                    cell(tr('আজ গেছে', 'Today'),
+                        numStr(v?.todayFiles ?? 0)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(lastRun,
+                    style: TextStyle(fontSize: 12, color: kMuted)),
+                if (v != null && v.message.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(v.message,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          color: status == 'error' ? kBad : kAmber)),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   /// Firestore tab: প্রশ্ন import JSON + translation। File storage
   /// এখানে নেই — ওটা শুধু Supabase tab-এ।
   List<Widget> _firestoreTabChildren(
     int cols,
     bool wide,
-    Widget Function(IconData, String, String, Color, Future<void> Function())
+    Widget Function(IconData, String, String, Color, Future<void> Function(),
+            {bool reloadAfter})
         action,
     Future<void> Function(Widget) push,
   ) {
@@ -1157,6 +1322,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           ),
         ),
       ),
+      const SizedBox(height: 12),
+      _packMigrationProgressCard(),
       const SizedBox(height: 12),
       GridView.count(
         crossAxisCount: cols,
@@ -1235,7 +1402,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
               ScaffoldMessenger.of(context)
                   .showSnackBar(SnackBar(content: Text(msg)));
             }
-          }),
+          }, reloadAfter: false),
         ],
       ),
       const SizedBox(height: 12),
@@ -1263,13 +1430,16 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     // সব কাজ সামনে: প্রথমেই action grid, scroll করে নিচে যেতে হয় না।
     // Web/বড় পর্দায় একাধিক column, মোবাইলে ২ column।
     Widget action(IconData icon, String title, String sub, Color color,
-        Future<void> Function() go) {
+        Future<void> Function() go,
+        {bool reloadAfter = true}) {
       return Card(
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: () async {
             await go();
-            if (mounted) _load();
+            // ff: শুধু data বদলানো action-এর পর reload;
+            // connection test-এ পুরো stats আবার নয়।
+            if (mounted && reloadAfter) _load();
           },
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -1292,6 +1462,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 const SizedBox(height: 9),
                 Text(title,
                     textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontSize: 15.5, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 3),
@@ -1501,9 +1673,10 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     }
     if (!mounted) return;
     setState(() => _loading = false);
-    await _loadRows(reset: true);
+    if (!await _loadRows(reset: true)) return;
     while (mounted && _rows.length < keepRows && _more) {
-      await _loadRows();
+      // ff: ব্যর্থ page-এ loop থামবে — অসীম retry নয়।
+      if (!await _loadRows()) break;
     }
   }
 
@@ -1619,7 +1792,7 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
 
   int _rowsGen = 0;
 
-  Future<void> _loadRows({bool reset = false}) async {
+  Future<bool> _loadRows({bool reset = false}) async {
     // eb: generation token — filter দ্রুত বদলালে পুরনো
     // request-এর ফল নতুন তালিকায় মিশে যেত।
     final int gen = ++_rowsGen;
@@ -1642,18 +1815,25 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
         offset: _rows.length,
         limit: 100,
       );
-      if (gen != _rowsGen) return;
+      if (gen != _rowsGen) return false;
       _rows.addAll(page);
       _more = page.length >= 100;
     } catch (e) {
+      // ff: ব্যর্থ হলে _more বন্ধ — caller loop অসীম নয়।
+      if (gen == _rowsGen) _more = false;
       if (gen == _rowsGen && mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
+      if (gen == _rowsGen && mounted) {
+        setState(() => _rowsLoading = false);
+      }
+      return false;
     }
     if (gen == _rowsGen && mounted) {
       setState(() => _rowsLoading = false);
     }
+    return gen == _rowsGen;
   }
 
   final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
@@ -1679,9 +1859,11 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
       title: tr('লুকানো প্রশ্ন download করবে?', 'Download hidden questions?'),
       body: tr(
           'এই filter-এর ${numStr(_total)}টি লুকানো প্রশ্ন JSON '
-              'হিসেবে download হবে।',
+              'হিসেবে download হবে।${_subject.isEmpty ? ' বিষয় না বাছায় বাংলা+English দুই version-ই যাবে।' : ''}'
+              '${_total > 2000 ? ' অনেক বড় ফাইল হতে পারে — পুরনো ফোনে সময় লাগতে পারে।' : ''}',
           '${numStr(_total)} hidden questions in this filter '
-              'will be downloaded as JSON.'),
+              'will be downloaded as JSON.${_subject.isEmpty ? ' No subject picked, so both Bangla+English versions are included.' : ''}'
+              '${_total > 2000 ? ' This may be a large file and take time on an old phone.' : ''}'),
       yesLabel: tr('হ্যাঁ, download করো', 'Yes, download'),
     );
     if (!ok || !mounted) return;
@@ -1858,8 +2040,8 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
             Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি',
-                    'Hidden in this filter: ${numStr(_total)}'),
+                tr('Filter-এ মোট লুকানো: ${numStr(_total)}টি${_subject.isEmpty ? ' (বিষয় না বাছলে বাংলা+English দুই version মিলিয়ে)' : ''}',
+                    'Hidden in this filter: ${numStr(_total)}${_subject.isEmpty ? ' (both Bangla+English versions until a subject is picked)' : ''}'),
                 style: const TextStyle(fontWeight: FontWeight.w900),
               ),
             ),
@@ -2060,12 +2242,19 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
     if (mounted) setState(() => _loading = true);
     // Facets না এলেও (SQL চালানো হয়নি) filter চলবে —
     // তখন জানা তালিকা থেকে option, সংখ্যা ছাড়া।
-    _facets = await AuthController.instance.authorAllFacets();
+    try {
+      _facets = await AuthController.instance.authorAllFacets();
+    } catch (_) {
+      // ff: facets ব্যর্থ হলেও static options-এ filter চলবে,
+      // চিরকাল spinner নয়।
+      _facets = <Map<String, dynamic>>[];
+    }
     if (!mounted) return;
     setState(() => _loading = false);
-    await _loadRows(reset: true);
+    if (!await _loadRows(reset: true)) return;
     while (mounted && _rows.length < keepRows && _more) {
-      await _loadRows();
+      // ff: ব্যর্থ page-এ loop থামবে — অসীম retry নয়।
+      if (!await _loadRows()) break;
     }
   }
 
@@ -2249,7 +2438,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
 
   int _rowsGen = 0;
 
-  Future<void> _loadRows({bool reset = false}) async {
+  Future<bool> _loadRows({bool reset = false}) async {
     // eb: generation token (hidden screen-এর একই নিয়ম)।
     final int gen = ++_rowsGen;
     if (reset) {
@@ -2272,18 +2461,25 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
         offset: _rows.length,
         limit: 100,
       );
-      if (gen != _rowsGen) return;
+      if (gen != _rowsGen) return false;
       _rows.addAll(page);
       _more = page.length >= 100;
     } catch (e) {
+      // ff: ব্যর্থ হলে _more বন্ধ — caller loop অসীম নয়।
+      if (gen == _rowsGen) _more = false;
       if (gen == _rowsGen && mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
+      if (gen == _rowsGen && mounted) {
+        setState(() => _rowsLoading = false);
+      }
+      return false;
     }
     if (gen == _rowsGen && mounted) {
       setState(() => _rowsLoading = false);
     }
+    return gen == _rowsGen;
   }
 
   final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
@@ -2472,8 +2668,8 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  tr('Filter-এ মোট প্রশ্ন: ${numStr(_total)}টি',
-                      'Questions in this filter: ${numStr(_total)}'),
+                  tr('Filter-এ মোট প্রশ্ন: ${numStr(_total)}টি${_subject.isEmpty ? ' (বিষয় না বাছলে বাংলা+English দুই version মিলিয়ে)' : ''}',
+                      'Questions in this filter: ${numStr(_total)}${_subject.isEmpty ? ' (both Bangla+English versions until a subject is picked)' : ''}'),
                   style: const TextStyle(fontWeight: FontWeight.w900),
                 ),
               ),
@@ -2731,6 +2927,9 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
       padding: const EdgeInsets.only(bottom: 10),
       child: TextField(
         controller: c,
+        // ff: save চলাকালে edit নয় — snapshot-এর পরের
+        // edit নীরবে হারাবে না।
+        enabled: !_busy,
         minLines: multi ? lines : 1,
         maxLines: multi ? null : 1,
         keyboardType: keyboard ?? (multi ? TextInputType.multiline : null),
@@ -2906,7 +3105,7 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                 title: Text(tr('অনিশ্চিত প্রশ্ন — file storage-এ আছে',
                     'Uncertain question — in file storage')),
                 subtitle: Text(
-                    '${((widget.uncertainRow!['_uncertain'] as Map?)?['reason'] ?? '').toString()}'
+                    '${(widget.uncertainRow!['_uncertain'] is Map ? ((widget.uncertainRow!['_uncertain'] as Map)['reason'] ?? '') : '').toString()}'
                     '${tr('\nPublish বন্ধ রেখে সেভ = Draft (file-এই থাকবে)। Publish চালু করে সেভ = main bank-এ যাবে, file থেকে সরবে।', '\nSave with Publish off = Draft (stays in file). Save with Publish on = moves to main bank, removed from file.')}'),
               ),
             ),
@@ -2915,7 +3114,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
             subtitle: Text(tr('বন্ধ থাকলে খসড়া হিসেবে লুকানো থাকবে',
                 'If off, it stays hidden as a draft')),
             value: _published,
-            onChanged: (bool v) => setState(() => _published = v),
+            onChanged:
+                _busy ? null : (bool v) => setState(() => _published = v),
           ),
           const SizedBox(height: 8),
           ElevatedButton(
@@ -2927,6 +3127,23 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                           content: Text(tr('বিষয় আর প্রশ্ন লিখতেই হবে',
                               'Subject and question are required'))));
+                      return;
+                    }
+                    // ff: chapter ফাঁকা হলে প্রশ্ন chapter
+                    // filter-এ কখনো আসবে না।
+                    if (_chapter.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr('অধ্যায়ের নাম লিখতেই হবে',
+                              'Chapter is required'))));
+                      return;
+                    }
+                    // ff: board আছে year নেই (বা উল্টো) নয়।
+                    if ((_board.text.trim().isEmpty) !=
+                        (_year.text.trim().isEmpty)) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(tr(
+                              'বোর্ড আর সাল — দুটোই দাও, নয়তো দুটোই খালি রাখো',
+                              'Give both board and year, or leave both empty'))));
                       return;
                     }
                     // Type/source যাচাই: অজানা মান (পুরনো
@@ -2971,6 +3188,23 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                           content: Text(tr('MCQ-তে কমপক্ষে ২টা অপশন লাগবে',
                               'An MCQ needs at least 2 options'))));
                       return;
+                    }
+                    // ff: MCQ উত্তর কোনো option-এর সঙ্গে না
+                    // মিললে সতর্ক (উত্তর letter/index হলে বাদ)।
+                    if (_type == 'mcq' &&
+                        _answer.text.trim().isNotEmpty &&
+                        !parsedOptions.contains(_answer.text.trim()) &&
+                        !RegExp(r'^[A-Da-dক-ঘ১-৪1-4][.)]?$')
+                            .hasMatch(_answer.text.trim())) {
+                      final bool proceedAns = await _confirmAuthorAction(
+                        context,
+                        title: tr('উত্তর মিলছে না', 'Answer does not match'),
+                        body: tr(
+                            'লেখা উত্তরটা কোনো option-এর সঙ্গে হুবহু মিলছে না। এভাবেই save করবে?',
+                            'The written answer does not exactly match any option. Save anyway?'),
+                        yesLabel: tr('হ্যাঁ, save করো', 'Yes, save'),
+                      );
+                      if (!proceedAns || !mounted) return;
                     }
                     // Options warn: ৪টা না হলে বা duplicate
                     // থাকলে সতর্ক করে, তবু চাইলে save হবে।
@@ -3504,6 +3738,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         failedHere.length +
         uncertainFailed +
         skipped;
+    int unstoredHere = 0;
     if (failedHere.isNotEmpty) {
       _failedTotal += failedHere.length;
       final int room = 5000 - _failedQuestions.length;
@@ -3511,8 +3746,10 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         _failedQuestions.addAll(failedHere.take(room));
       }
       // ef: cap-এর বাইরেরগুলো unstored হিসেবে থাকবে।
+      // ff: এই ফাইলেরটাই আলাদা গোনা (cumulative repeat নয়)।
       if (failedHere.length > room) {
-        _failedUnstored += failedHere.length - (room > 0 ? room : 0);
+        unstoredHere = failedHere.length - (room > 0 ? room : 0);
+        _failedUnstored += unstoredHere;
       }
     }
     final String sizeText = _fmtSize(size);
@@ -3551,10 +3788,10 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
           '; ${numStr(uncertainFailed)} uncertain failed — reason: '
               '${importErrorDetail(uncertainError ?? '')}'));
     }
-    if (_failedUnstored > 0) {
+    if (unstoredHere > 0) {
       line.write(tr(
-          '; ${numStr(_failedUnstored)}টি failed store করা যায়নি (5000 সীমা) — মূল ফাইল আবার import করতে হবে',
-          '; ${numStr(_failedUnstored)} failed could not be stored (5000 limit) — re-import the original file for those'));
+          '; ${numStr(unstoredHere)}টি failed store করা যায়নি (5000 সীমা) — মূল ফাইল আবার import করতে হবে',
+          '; ${numStr(unstoredHere)} failed could not be stored (5000 limit) — re-import the original file for those'));
     }
     if (duplicateCount > 0) {
       line.write(tr('; ${numStr(duplicateCount)}টি duplicate id (শেষটা থাকে)',
@@ -3592,9 +3829,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         allowedExtensions: <String>['json'],
       );
       if (files.isEmpty) return;
-      _failedQuestions = <Question>[];
-      _failedTotal = 0;
-      _failedUnstored = 0;
+      // ff: আগের failed/retry তালিকা আগেই মোছা নয় —
+      // ভুল ফাইল বাছলেও retry সুযোগ থাকবে; নতুন failed
+      // ওটার সঙ্গে যোগ হবে (paste পথের একই নিয়ম)।
       final List<int> sizes = <int>[];
       int totalBytes = 0;
       for (final PlatformFile file in files) {
@@ -3680,22 +3917,33 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       for (int start = 0; start < retry.length; start += 50) {
         final int end = start + 50 > retry.length ? retry.length : start + 50;
         final int base = processed;
-        final (int up, List<Question> fail, Object? err) =
-            await AuthController.instance.authorBulkImportBatch(
-          retry.sublist(start, end),
-          mergeLocal: false,
-          onProgress: (int inBatch) {
-            _setProgress(
-              label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
-              done: base + inBatch,
-              total: retry.length,
-            );
-          },
-        );
-        uploaded += up;
-        _failedQuestions.addAll(fail);
-        _failedTotal += fail.length;
-        if (err != null) lastError = err;
+        try {
+          final (int up, List<Question> fail, Object? err) =
+              await AuthController.instance.authorBulkImportBatch(
+            retry.sublist(start, end),
+            mergeLocal: false,
+            onProgress: (int inBatch) {
+              _setProgress(
+                label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
+                done: base + inBatch,
+                total: retry.length,
+              );
+            },
+          );
+          uploaded += up;
+          _failedQuestions.addAll(fail);
+          _failedTotal += fail.length;
+          if (err != null) lastError = err;
+        } catch (e) {
+          // ff: throw হলে চলতি + বাকি সব batch failed
+          // তালিকায় ফেরত — প্রশ্ন হারাবে না।
+          lastError = e;
+          final List<Question> rest = retry.sublist(start);
+          _failedQuestions.addAll(rest);
+          _failedTotal += rest.length;
+          processed = retry.length;
+          break;
+        }
         processed = base + (end - start);
         _setProgress(
           label: tr('বাদ যাওয়াগুলো আবার উঠছে…', 'Retrying failed…'),
@@ -3906,9 +4154,20 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
 class _JsonQuestionScanner {
   String _pending = '';
   int _state = 0; // 0 = array খুঁজছি, 1 = array-র ভিতরে, 2 = শেষ
+  bool _wrapped = false; // {"questions":[...]} রূপ কিনা
   int objectCount = 0;
   int skippedCount = 0;
   final List<String> _ready = <String>[];
+  // ff: incremental scan state — অসম্পূর্ণ element প্রতি
+  // chunk-এ শুরু থেকে আবার scan নয় (O(n²) নয়)।
+  int _scanPos = 0;
+  int _depth = 0;
+  bool _inString = false;
+  bool _escape = false;
+  bool _inElement = false;
+  // একটা element-এর ঊর্ধ্বসীমা: এর বড় হলে স্পষ্ট error,
+  // সীমাহীন memory নয়।
+  static const int _maxElementChars = 16 * 1024 * 1024;
 
   List<String> takeReady() {
     if (_ready.isEmpty) return const <String>[];
@@ -3918,9 +4177,32 @@ class _JsonQuestionScanner {
   }
 
   void feed(String chunk) {
-    if (_state == 2 || chunk.isEmpty) return;
+    if (chunk.isEmpty) return;
+    if (_state == 2) {
+      _checkTrailing(chunk);
+      return;
+    }
     _pending += chunk;
     _scan();
+    if (_state == 1 && _pending.length > _maxElementChars) {
+      throw FormatException(tr(
+          'একটা প্রশ্নের আকার অস্বাভাবিক বড় (16 MB-এর বেশি) — ফাইলটা ভাঙা মনে হচ্ছে',
+          'One question is unusually large (over 16 MB) — the file looks broken'));
+    }
+  }
+
+  void _checkTrailing(String chunk) {
+    // ff: array শেষের পরের garbage যাচাই। Bare array-র পর
+    // শুধু ফাঁকা জায়গা; wrapper-এ closing } (আর তার আগে
+    // অন্য field) চলতে পারে বলে সেখানে শুধু দ্বিতীয়
+    // top-level array আটকানো হয় না — wrapper-এর বাকি
+    // অংশ JSON হিসেবে বৈধ হতে পারে।
+    if (_wrapped) return;
+    if (chunk.trim().isNotEmpty) {
+      throw FormatException(tr(
+          'JSON array শেষের পর বাড়তি লেখা আছে — ফাইলটা ঠিক প্রশ্নের JSON তো?',
+          'Extra text after the JSON array ends — is this the right questions JSON?'));
+    }
   }
 
   void finish() {
@@ -3949,7 +4231,6 @@ class _JsonQuestionScanner {
   void _scan() {
     if (_state == 0) {
       String s = _pending;
-      // BOM + শুরুর ফাঁকা জায়গা বাদ।
       s = s.replaceFirst(_eoRe6, '');
       if (s.isEmpty) {
         _pending = '';
@@ -3959,23 +4240,52 @@ class _JsonQuestionScanner {
         _pending = s.substring(1);
         _state = 1;
       } else if (s.startsWith('{')) {
-        final int key = s.indexOf('"questions"');
-        if (key < 0) {
-          if (s.length > 1024 * 1024) {
-            throw FormatException(tr(
-                'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
-                'No JSON array found (is this a questions JSON file?)'));
+        // ff: metadata 1MB-এর বেশি হলেও বৈধ ফাইল চলবে —
+        // "questions" key খুঁজে তার পরের ':'+'[' যাচাই;
+        // পাওয়া অংশ ফেলে দিয়ে memory সীমিত রাখা হয়।
+        int searchFrom = 0;
+        while (true) {
+          final int key = s.indexOf('"questions"', searchFrom);
+          if (key < 0) {
+            // আংশিক key chunk-এর সীমানায় থাকতে পারে —
+            // শেষ 32 অক্ষর রেখে বাকি ফেলো।
+            _pending = s.length > 32 ? s.substring(s.length - 32) : s;
+            // ফেলে দেওয়া অংশে '{' হারালে পরের chunk '{'
+            // দিয়ে শুরু নাও হতে পারে — state 0-তেই থাকি,
+            // তবে শুরু যাচাই আবার নয়: pending-এর আগে
+            // marker রেখে বোঝানো হয় wrapper চলছে।
+            if (!_pending.startsWith('{')) _pending = '{$_pending';
+            return;
           }
-          _pending = s; // আরও লেখা আসুক
-          return;
+          int i = key + '"questions"'.length;
+          while (i < s.length && ' \t\r\n'.contains(s[i])) {
+            i++;
+          }
+          if (i >= s.length) {
+            _pending = '{${s.substring(key)}';
+            return;
+          }
+          if (s[i] != ':') {
+            searchFrom = key + 1;
+            continue;
+          }
+          i++;
+          while (i < s.length && ' \t\r\n'.contains(s[i])) {
+            i++;
+          }
+          if (i >= s.length) {
+            _pending = '{${s.substring(key)}';
+            return;
+          }
+          if (s[i] != '[') {
+            searchFrom = key + 1;
+            continue;
+          }
+          _pending = s.substring(i + 1);
+          _wrapped = true;
+          _state = 1;
+          break;
         }
-        final int bracket = s.indexOf('[', key);
-        if (bracket < 0) {
-          _pending = s;
-          return;
-        }
-        _pending = s.substring(bracket + 1);
-        _state = 1;
       } else {
         throw FormatException(tr(
             'JSON array পাওয়া যায়নি (ফাইলটা প্রশ্নের JSON তো?)',
@@ -3983,63 +4293,91 @@ class _JsonQuestionScanner {
       }
     }
     if (_state != 1) return;
-    final String s = _pending;
-    int i = 0;
-    while (i < s.length) {
-      final int c = s.codeUnitAt(i);
-      if (c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0x2C) {
-        i++; // ফাঁকা জায়গা / comma
-        continue;
+    while (true) {
+      if (!_inElement) {
+        int i = 0;
+        while (i < _pending.length) {
+          final int c = _pending.codeUnitAt(i);
+          if (c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0x2C) {
+            i++;
+            continue;
+          }
+          break;
+        }
+        if (i >= _pending.length) {
+          _pending = '';
+          return;
+        }
+        if (_pending.codeUnitAt(i) == 0x5D) {
+          // ']' — array শেষ; বাকি trailing যাচাই।
+          final String rest = _pending.substring(i + 1);
+          _state = 2;
+          _pending = '';
+          _checkTrailing(rest);
+          return;
+        }
+        _pending = _pending.substring(i);
+        _inElement = true;
+        _scanPos = 0;
+        _depth = 0;
+        _inString = false;
+        _escape = false;
       }
-      if (c == 0x5D) {
-        // ']' — array শেষ
-        _state = 2;
-        _pending = '';
-        return;
-      }
-      final int end = _elementEnd(s, i);
-      if (end < 0) break; // অসম্পূর্ণ element, আরও লেখা আসুক
-      if (c == 0x7B) {
-        // '{' — প্রশ্নের object
+      final int end = _scanElement();
+      if (end < 0) return; // অসম্পূর্ণ — state মনে আছে
+      if (_pending.codeUnitAt(0) == 0x7B) {
         objectCount++;
-        _ready.add(s.substring(i, end + 1));
+        _ready.add(_pending.substring(0, end + 1));
       } else {
         skippedCount++;
       }
-      i = end + 1;
+      _pending = _pending.substring(end + 1);
+      _inElement = false;
     }
-    _pending = i >= s.length ? '' : s.substring(i);
   }
 
-  /// s[start] থেকে শুরু element-এর শেষ index; অসম্পূর্ণ হলে -1।
-  int _elementEnd(String s, int start) {
-    int depth = 0;
-    bool inString = false;
-    bool escape = false;
-    for (int i = start; i < s.length; i++) {
+  /// _pending[0] থেকে element scan, আগের _scanPos/state
+  /// থেকে এগিয়ে। শেষ index, অসম্পূর্ণ হলে -1।
+  int _scanElement() {
+    final String s = _pending;
+    for (int i = _scanPos; i < s.length; i++) {
       final int c = s.codeUnitAt(i);
-      if (inString) {
-        if (escape) {
-          escape = false;
+      if (_inString) {
+        if (_escape) {
+          _escape = false;
         } else if (c == 0x5C) {
-          escape = true;
+          _escape = true;
         } else if (c == 0x22) {
-          inString = false;
+          _inString = false;
+          // শুধু string element হলে এখানেই শেষ।
+          if (_depth == 0 && s.codeUnitAt(0) == 0x22) {
+            _scanPos = i + 1;
+            return i;
+          }
         }
         continue;
       }
       if (c == 0x22) {
-        inString = true;
+        _inString = true;
       } else if (c == 0x7B || c == 0x5B) {
-        depth++;
+        _depth++;
       } else if (c == 0x7D || c == 0x5D) {
-        if (depth == 0) return i - 1; // array-র ']' এর আগে শেষ
-        depth--;
-        if (depth == 0) return i;
-      } else if (c == 0x2C && depth == 0) {
+        if (_depth == 0) {
+          _scanPos = i;
+          return i - 1;
+        }
+        _depth--;
+        if (_depth == 0) {
+          _scanPos = i + 1;
+          return i;
+        }
+      } else if (c == 0x2C && _depth == 0) {
+        _scanPos = i;
         return i - 1;
       }
+      _scanPos = i + 1;
     }
+    _scanPos = s.length;
     return -1;
   }
 }
@@ -4072,6 +4410,10 @@ class _AuthorFileStorageUploadScreenState
 
   Future<void> _uploadText(String name, String text) async {
     try {
+      if (text.length > 32 * 1024 * 1024) {
+        throw StateError(tr('লেখা 32 MB-এর বড় — ভাগ করে দাও',
+            'Text is over 32 MB — split it first'));
+      }
       final dynamic decoded = await compute(
           _decodeImportJson, text.replaceFirst('\uFEFF', '').trim());
       final List<String> lines =
@@ -4150,6 +4492,18 @@ class _AuthorFileStorageUploadScreenState
                   0,
                   tr('${file.name}: ✗ শুধু .json ফাইল দাও',
                       '${file.name}: ✗ Only .json files are allowed')));
+            }
+            continue;
+          }
+          // ff: আকারের সীমা — পুরো ফাইল memory-তে ওঠে বলে
+          // অস্বাভাবিক বড় ফাইলে app মরবে না, স্পষ্ট বার্তা।
+          final int fileSize = file.lengthSync() ?? await file.length() ?? 0;
+          if (fileSize > 32 * 1024 * 1024) {
+            if (mounted) {
+              setState(() => _results.insert(
+                  0,
+                  tr('${file.name}: ✗ ফাইল 32 MB-এর বড় — ভাগ করে দাও',
+                      '${file.name}: ✗ File is over 32 MB — split it first')));
             }
             continue;
           }
@@ -4313,6 +4667,7 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
   // toggle একসঙ্গে চলবে না।
   final Set<String> _toggling = <String>{};
   final Set<String> _premiumToggling = <String>{};
+  int _loadGen = 0;
 
   @override
   void initState() {
@@ -4321,20 +4676,25 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
   }
 
   Future<void> _load() async {
+    final int gen = ++_loadGen;
     if (mounted) setState(() => _loading = true);
     try {
-      _users = await AuthController.instance.authorUsers();
+      final List<Map<String, dynamic>> rows =
+          await AuthController.instance.authorUsers();
+      if (gen != _loadGen) return;
+      _users = rows;
     } catch (e) {
-      if (mounted) {
+      if (gen == _loadGen && mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
     }
-    if (mounted) setState(() => _loading = false);
+    if (gen == _loadGen && mounted) setState(() => _loading = false);
   }
 
   bool get _premiumReady =>
-      _users.isEmpty || _users.first['premium_ready'] != false;
+      _users.isNotEmpty &&
+      _users.every((Map<String, dynamic> u) => u['premium_ready'] != false);
 
   List<Map<String, dynamic>> get _visible {
     final String q = _query.trim().toLowerCase();
@@ -4366,6 +4726,13 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
     });
     try {
       await AuthController.instance.authorSetPremium(uid, feature, premium);
+      for (final Map<String, dynamic> cur in _users) {
+        if (cur['id'].toString() == uid) {
+          cur[key] = premium;
+          cur['is_premium'] =
+              cur['premium_formula'] == true || cur['premium_grammar'] == true;
+        }
+      }
       if (mounted) {
         final String who = (u['name'] ?? '').toString().isEmpty
             ? '${u['email']}'
@@ -4382,6 +4749,13 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                     '$featureLabel Premium removed for $who — free limits apply again'))));
       }
     } catch (e) {
+      for (final Map<String, dynamic> cur in _users) {
+        if (cur['id'].toString() == uid) {
+          cur[key] = old;
+          cur['is_premium'] =
+              cur['premium_formula'] == true || cur['premium_grammar'] == true;
+        }
+      }
       if (mounted) {
         setState(() {
           u[key] = old;
@@ -4458,7 +4832,7 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                       ],
                     ),
                   ),
-                  if (!_premiumReady)
+                  if (_users.isNotEmpty && !_premiumReady)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
                       child: Card(
@@ -4713,7 +5087,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool afterSave = false}) async {
     try {
       final List<Map<String, dynamic>> rows =
           await AuthController.instance.authorNotices();
@@ -4728,9 +5102,13 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = tr(
-              'নোটিশের SQL এখনো Run হয়নি বা ইন্টারনেট নেই। SQL Run করে আবার আসো।',
-              'Notice SQL not run yet, or no internet. Run the SQL and come back.');
+          _error = afterSave
+              ? tr(
+                  'নোটিশ সেভ হয়েছে, কিন্তু তালিকা refresh হয়নি — আবার দিও না (duplicate হবে), refresh চাপো।',
+                  'Notice saved, but the list did not refresh — do not add it again (duplicate); tap refresh.')
+              : tr(
+                  'নোটিশের SQL এখনো Run হয়নি বা ইন্টারনেট নেই। SQL Run করে আবার আসো।',
+                  'Notice SQL not run yet, or no internet. Run the SQL and come back.');
         });
       }
     }
@@ -4765,7 +5143,12 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
   }
 
   Future<void> _save() async {
-    if (_body.text.trim().isEmpty || _busy) return;
+    if (_busy) return;
+    if (_body.text.trim().isEmpty) {
+      setState(() => _error =
+          tr('নোটিশের লেখা দাও।', 'Write the notice text first.'));
+      return;
+    }
     if (!_end.isAfter(_start)) {
       setState(() => _error = tr('শেষের সময় শুরুর পরে হতে হবে।',
           'End time must be after start time.'));
@@ -4793,7 +5176,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
         _start = DateTime.now();
         _end = _start.add(const Duration(days: 3));
       }
-      await _load();
+      await _load(afterSave: true);
     } catch (e) {
       if (mounted) {
         setState(() => _error = tr('সেভ হয়নি — SQL Run হয়েছে কিনা দেখো।',
@@ -4937,8 +5320,17 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                     leading: Icon(Icons.campaign_rounded, color: kNotice),
                     title: Text('${r['body'] ?? ''}',
                         style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text(
-                        '${_fmt(DateTime.tryParse('${r['starts_at']}')?.toLocal() ?? DateTime.now())} → ${_fmt(DateTime.tryParse('${r['ends_at']}')?.toLocal() ?? DateTime.now())}'),
+                    subtitle: Text(() {
+                      final DateTime? st =
+                          DateTime.tryParse('${r['starts_at']}')?.toLocal();
+                      final DateTime? en =
+                          DateTime.tryParse('${r['ends_at']}')?.toLocal();
+                      if (st == null || en == null) {
+                        return tr('তারিখ পড়া যায়নি — edit করা যাবে না',
+                            'Date could not be read — cannot edit');
+                      }
+                      return '${_fmt(st)} → ${_fmt(en)}';
+                    }()),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
@@ -4946,18 +5338,26 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                           icon: const Icon(Icons.edit_outlined),
                           onPressed: _busy
                               ? null
-                              : () => setState(() {
+                              : () {
+                                  final DateTime? st = DateTime.tryParse(
+                                          '${r['starts_at']}')
+                                      ?.toLocal();
+                                  final DateTime? en =
+                                      DateTime.tryParse('${r['ends_at']}')
+                                          ?.toLocal();
+                                  if (st == null || en == null) {
+                                    setState(() => _error = tr(
+                                        'এই নোটিশের তারিখ পড়া যায়নি — edit আটকানো হলো, আসল তারিখ বদলাবে না।',
+                                        'This notice date could not be read — editing blocked so the real date is not overwritten.'));
+                                    return;
+                                  }
+                                  setState(() {
                                     _editId = '${r['id']}';
                                     _body.text = '${r['body'] ?? ''}';
-                                    _start =
-                                        DateTime.tryParse('${r['starts_at']}')
-                                                ?.toLocal() ??
-                                            DateTime.now();
-                                    _end = DateTime.tryParse('${r['ends_at']}')
-                                            ?.toLocal() ??
-                                        DateTime.now()
-                                            .add(const Duration(days: 7));
-                                  }),
+                                    _start = st;
+                                    _end = en;
+                                  });
+                                },
                         ),
                         IconButton(
                           icon: _deletingId == '${r['id']}'
@@ -5062,6 +5462,10 @@ class _AuthorFirestoreImportScreenState
 
   Future<String> _importText(String label, String text) async {
     try {
+      if (text.length > 32 * 1024 * 1024) {
+        throw FormatException(tr('লেখা 32 MB-এর বড় — ভাগ করে দাও',
+            'Text is over 32 MB — split it first'));
+      }
       final String clean = text.replaceFirst('\uFEFF', '').trim();
       // বড় JSON main thread আটকাবে না — আগের import-এর মতোই।
       final dynamic decoded = await compute(_decodeImportJson, clean);
@@ -5150,6 +5554,17 @@ class _AuthorFirestoreImportScreenState
                   0,
                   tr('${file.name}: ✗ শুধু .json ফাইল দাও',
                       '${file.name}: ✗ Only .json files are allowed')));
+            }
+            continue;
+          }
+          // ff: আকারের সীমা (পুরো ফাইল memory-তে ওঠে)।
+          final int fileSize = file.lengthSync() ?? await file.length() ?? 0;
+          if (fileSize > 32 * 1024 * 1024) {
+            if (mounted) {
+              setState(() => _results.insert(
+                  0,
+                  tr('${file.name}: ✗ ফাইল 32 MB-এর বড় — ভাগ করে দাও',
+                      '${file.name}: ✗ File is over 32 MB — split it first')));
             }
             continue;
           }
@@ -5458,6 +5873,8 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
   int _done = 0;
   int _skipped = 0;
   int _failed = 0;
+  int _duplicates = 0;
+  int _stateAtRisk = 0;
   String _status = '';
   final List<String> _results = <String>[];
   final FirestoreService _firestore = FirestoreService();
@@ -5492,13 +5909,15 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
                   'একই id আগে থাকলে সেটা বদলে যাবে (upsert), '
                   'duplicate হবে না। মাঝপথে থামানোও যাবে — হয়ে '
                   'যাওয়া অংশ copy হয়েই থাকবে, আবার চালালে বাকিটা '
-                  'হবে (একই id বদলে যায়)।',
+                  'হবে (একই id বদলে যায়)।'
+                  '${_toFirestore ? '' : '\n\n⚠ Firestore-এ খসড়া/লুকানো থাকা প্রশ্নের অবস্থা Supabase-এ হুবহু নাও থাকতে পারে — move-এর পর লুকানো/খসড়া তালিকা দেখে নিও।'}',
               '$_directionLabel\n'
                   '${classLabel(_classNo!)} · ${subjectLabel(_effectiveSubject)}\n\n'
                   'Only this class/subject is copied, in batches of 200. '
                   'Nothing is deleted from the source. Existing ids are '
                   'replaced (upsert), no duplicates. You can stop midway '
-                  'and run again later.'),
+                  'and run again later.'
+                  '${_toFirestore ? '' : '\n\n⚠ Draft/hidden state in Firestore may not be preserved exactly in Supabase — check the hidden/draft list after the move.'}'),
           style: const TextStyle(height: 1.45),
         ),
         actions: <Widget>[
@@ -5538,6 +5957,8 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
       _done = 0;
       _skipped = 0;
       _failed = 0;
+      _duplicates = 0;
+      _stateAtRisk = 0;
       _status = tr('শুরু হচ্ছে…', 'Starting…');
     });
     String? error;
@@ -5570,6 +5991,8 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
           '${zeroWarn ? tr(' ⚠ একটাও পাওয়া যায়নি — class/subject-এর নাম হুবহু মিলেছে কিনা দেখো', ' ⚠ Nothing found — check the class/subject name matches exactly') : ''}'
           '${_skipped > 0 ? tr('; ${numStr(_skipped)}টি বাদ (id/stem নেই)', '; ${numStr(_skipped)} skipped (missing id/stem)') : ''}'
           '${_failed > 0 ? tr('; ${numStr(_failed)}টি ওঠেনি', '; ${numStr(_failed)} failed') : ''}'
+          '${_duplicates > 0 ? tr('; ${numStr(_duplicates)}টি duplicate id (শেষটা থাকে/আবার copy নয়)', '; ${numStr(_duplicates)} duplicate id(s) (last kept / not copied twice)') : ''}'
+          '${_stateAtRisk > 0 ? tr('; ⚠ ${numStr(_stateAtRisk)}টি খসড়া/লুকানো ছিল — Supabase-এ অবস্থা দেখে নিও', '; ⚠ ${_stateAtRisk} were draft/hidden — check their state in Supabase') : ''}'
           '${error == null ? '' : ' — $error'}'
           '${error == null && !_cancel && _failed == 0 && _done > 0 ? ' ✓' : ''}');
     });
@@ -5585,6 +6008,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
 
   Future<void> _moveSupabaseToFirestore() async {
     int offset = 0;
+    final Set<String> seenIds = <String>{};
     while (!_cancel) {
       final List<Map<String, dynamic>> rows =
           await AuthController.instance.authorQuestionsFiltered(
@@ -5601,6 +6025,11 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
           _skipped++;
           continue;
         }
+        // ff: offset সরে একই row আবার এলে দুবার copy নয়।
+        if (!seenIds.add(q.id)) {
+          _duplicates++;
+          continue;
+        }
         docs.add(<String, dynamic>{
           ...q.toJson(),
           // Publish/লুকানো অবস্থাটাও সঙ্গে যাবে, যাতে Firestore-এ
@@ -5613,6 +6042,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
         final FirestoreImportResult r = await _firestore.importQuestions(docs);
         _done += r.written;
         _skipped += r.skipped;
+        _duplicates += r.duplicateIds;
       }
       offset += rows.length;
       _showProgress(tr(
@@ -5631,6 +6061,7 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
     // দ্বিতীয় রূপটা একবার দেখা হয়।
     String classField = 'classNo';
     bool triedAltField = false;
+    final Set<String> seenIds = <String>{};
     while (!_cancel) {
       List<Map<String, dynamic>> docs = await _firestore.queryQuestionsPage(
         classNo: _classNo!,
@@ -5661,7 +6092,12 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
         final Question q = Question.fromJson(raw);
         if (q.id.isEmpty || q.stem.isEmpty) {
           _skipped++;
+        } else if (!seenIds.add(q.id)) {
+          _duplicates++;
         } else {
+          if (raw['is_deleted'] == true || raw['is_published'] == false) {
+            _stateAtRisk++;
+          }
           questions.add(q);
         }
       }

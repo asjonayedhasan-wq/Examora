@@ -19,17 +19,45 @@ const List<String> divisions = <String>[
 /// কারিগরি বিভাগের canonical নাম।
 const String kKarigariDivision = 'কারিগরি';
 
+// ff #27/#28: hot function-এ প্রতি call-এ RegExp compile
+// নয় — static, আর canonical/normalize ফল ছোট cache-এ
+// (index rebuild/filter loop-এ খরচ গুণ হতো)।
+final RegExp _ffZwRe = RegExp(r'[\u200b-\u200d\ufeff]');
+final RegExp _ffSpaceHyphenRe = RegExp(r'[\s\-_]+');
+final RegExp _ffCanonicalKeySepRe = RegExp(r'[\s\-/]+');
+final RegExp _ffUnderscoreRunRe = RegExp(r'_+');
+final RegExp _ffUnderscoreEdgeRe = RegExp(r'^_|_$');
+final RegExp _ffKarigariSuffixRe = RegExp(r'\s*[-–—]?\s*([১২])$');
+final RegExp _ffGoddoPoddoRe =
+    RegExp(r'^(?:সাহিত্য\s*)?\(?\s*(গদ্য|পদ্য|সহপাঠ)\s*\)?\s*[:\-–—]?\s*(.+)$');
+final RegExp _ffAuthorSplitRe = RegExp(r'\s+[—–-]\s+');
+final RegExp _ffDigitEndRe = RegExp(r'[0-9]$');
+final RegExp _ffFlatRe = RegExp(r'[^a-z0-9]+');
+final RegExp _ffEvLabelRe = RegExp(r'(^|[^a-z])ev([^a-z]|$)');
+final Map<String, String> _ffCanonicalDivisionCache = <String, String>{};
+final Map<String, String> _ffCanonicalSourceCache = <String, String>{};
+final Map<String, bool> _ffKarigariSubjectCache = <String, bool>{};
+final Map<String, String> _ffNormalizeChapterCache = <String, String>{};
+
+String _ffCached(Map<String, String> cache, String key, String value) {
+  if (cache.length > 512) cache.clear();
+  cache[key] = value;
+  return value;
+}
+
 /// Database/import-এ বিভাগ নানা রূপে আসে ('কারিগরি বোর্ড',
 /// 'Technical', 'Vocational', 'BM', 'Science'…) — exact match-এ
 /// ওই প্রশ্ন/বই সব filter থেকে হারিয়ে যেত। সব রূপ এক
 /// canonical নামে মিলবে (boardVariants-এর একই নিয়ম)।
 String canonicalDivision(String division) {
+  final String? hit = _ffCanonicalDivisionCache[division];
+  if (hit != null) return hit;
   // Case/space/hyphen/zw-char ভেদে একই বিভাগ আলাদা হয়ে
   // filter থেকে হারাবে না — আগে normalize, তারপর alias।
   final String d = division
       .trim()
-      .replaceAll(RegExp(r'[\u200b-\u200d\ufeff]'), '')
-      .replaceAll(RegExp(r'[\s\-_]+'), ' ')
+      .replaceAll(_ffZwRe, '')
+      .replaceAll(_ffSpaceHyphenRe, ' ')
       .trim();
   if (d.isEmpty) return '';
   const Map<String, String> alias = <String, String>{
@@ -79,7 +107,8 @@ String canonicalDivision(String division) {
     'ev': 'English Version',
     'ইংরেজি ভার্সন': 'English Version',
   };
-  return alias[d] ?? alias[d.toLowerCase()] ?? d;
+  return _ffCached(_ffCanonicalDivisionCache, division,
+      alias[d] ?? alias[d.toLowerCase()] ?? d);
 }
 
 bool isKarigariDivision(String division) =>
@@ -92,12 +121,14 @@ bool isKarigariDivision(String division) =>
 String _canonicalKey(String raw) => raw
     .trim()
     .toLowerCase()
-    .replaceAll(RegExp(r'[\u200b-\u200d\ufeff]'), '')
-    .replaceAll(RegExp(r'[\s\-/]+'), '_')
-    .replaceAll(RegExp(r'_+'), '_')
-    .replaceAll(RegExp(r'^_|_$'), '');
+    .replaceAll(_ffZwRe, '')
+    .replaceAll(_ffCanonicalKeySepRe, '_')
+    .replaceAll(_ffUnderscoreRunRe, '_')
+    .replaceAll(_ffUnderscoreEdgeRe, '');
 
 String canonicalSource(String source) {
+  final String? hit = _ffCanonicalSourceCache[source];
+  if (hit != null) return hit;
   final String t = source.trim();
   if (t.isEmpty) return 'general';
   const Map<String, String> alias = <String, String>{
@@ -140,7 +171,8 @@ String canonicalSource(String source) {
     'ev': 'english_version',
   };
   final String key = _canonicalKey(t);
-  return alias[key] ?? key;
+  return _ffCached(
+      _ffCanonicalSourceCache, source, alias[key] ?? key);
 }
 
 /// eh: type-এর canonical রূপ ('MCQ'/'SQ'/'creative' জাতীয়
@@ -523,6 +555,74 @@ bool admissionQuestionMatchesCategory(
   return false;
 }
 
+
+/// fg (akter, 2026-12-30): Admission-এ chapter তালিকায়
+/// আসল অধ্যায় আর বিশ্ববিদ্যালয়/সালের প্রশ্নপত্র (chapter
+/// field-এই 'ঢাকা বিশ্ববিদ্যালয় ক ইউনিট ভর্তি পরীক্ষা
+/// ২০১৭-১৮', 'GST গুচ্ছ ভর্তি পরীক্ষা…' জাতীয় নাম) মিশে
+/// ছিল। এই একটাই root check দিয়ে দুই ভাগ: অধ্যায়ভিত্তিক
+/// বনাম বিশ্ববিদ্যালয়/সালভিত্তিক। কোনো প্রশ্ন বাদ নয় —
+/// মিল না হলে অধ্যায়ের ভাগেই থাকে।
+const List<String> _admissionUniversityTerms = <String>[
+  'ভর্তি পরীক্ষা',
+  'বিশ্ববিদ্যালয়',
+  'ইউনিট',
+  'গুচ্ছ',
+  'মেডিকেল',
+  'ডেন্টাল',
+  'বুয়েট',
+  'চুয়েট',
+  'কুয়েট',
+  'রুয়েট',
+  'বুটেক্স',
+  'gst',
+  'mbbs',
+  'bds',
+  'buet',
+  'cuet',
+  'kuet',
+  'ruet',
+  'butex',
+  'iut',
+  'admission test',
+];
+
+bool isAdmissionUniversityChapter(String chapter) {
+  final String c = chapter.toLowerCase();
+  for (final String t in _admissionUniversityTerms) {
+    if (c.contains(t)) return true;
+  }
+  return false;
+}
+
+/// বিশ্ববিদ্যালয়/সাল chapter থেকে সাল (২০১৭-১৮ / 2017-18
+/// দুই রূপই); না থাকলে 0।
+int admissionChapterYear(String chapter) {
+  const Map<String, String> bn = <String, String>{
+    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+  };
+  final String ascii = chapter.split('').map((String e) => bn[e] ?? e).join();
+  final RegExpMatch? m = RegExp(r'(19|20)\d\d').firstMatch(ascii);
+  return m == null ? 0 : int.parse(m.group(0)!);
+}
+
+/// Group শিরোনাম: সাল/সেট/ভর্তি পরীক্ষা অংশ বাদ দিয়ে
+/// বিশ্ববিদ্যালয়+ইউনিটের নামটাই ('ঢাকা বিশ্ববিদ্যালয়
+/// ‘ক’ ইউনিট')। ফাঁকা হলে পুরো নামটাই।
+String admissionUniversityGroup(String chapter) {
+  String g = chapter
+      .replaceAll(RegExp(r'[০-৯0-9]{4}\s*[-–—/]\s*[০-৯0-9]{2,4}'), '')
+      .replaceAll(RegExp(r'\(সেট[^)]*\)'), '')
+      .replaceAll(RegExp(r'সেট\s*[-:]?\s*[০-৯0-9a-zA-Z]+'), '')
+      .replaceAll('ভর্তি পরীক্ষা', '')
+      .replaceAll(RegExp(r'[:;]\s*$'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  g = g.replaceAll(RegExp(r'[\s:;,\-–—]+$'), '').trim();
+  return g.isEmpty ? chapter.trim() : g;
+}
+
 /// SSC (ভোকেশনাল) কারিগরির নিজস্ব বিষয় — BTEB প্রবিধান
 /// ২০২৫ (যাচাই 2026-12-30): দশম শ্রেণির -২ বিষয় আগে
 /// (SSC চূড়ান্ত বছর), তারপর নবম শ্রেণির -১ বিষয়, ধর্মের
@@ -742,7 +842,23 @@ int? karigariFinalTheoryMarks(int classNo, String subject) {
   return null;
 }
 
+final Set<String> _ffKarigariLower = <String>{
+  for (final String k in karigariSubjects) k.toLowerCase(),
+  for (final String k in karigariHscSubjects) k.toLowerCase(),
+};
+
 bool isKarigariSubject(String subject) {
+  final bool? hit = _ffKarigariSubjectCache[subject];
+  if (hit != null) return hit;
+  final bool out = _isKarigariSubjectUncached(subject);
+  if (_ffKarigariSubjectCache.length > 512) {
+    _ffKarigariSubjectCache.clear();
+  }
+  _ffKarigariSubjectCache[subject] = out;
+  return out;
+}
+
+bool _isKarigariSubjectUncached(String subject) {
   final String t = canonicalSubject(subject).trim();
   if (karigariSubjects.contains(t) ||
       karigariHscSubjects.contains(t) ||
@@ -757,9 +873,8 @@ bool isKarigariSubject(String subject) {
       .replaceAll('1', '১')
       .replaceAll('2', '২')
       .toLowerCase()
-      .replaceAll(RegExp(r'\s*[-–—]?\s*([১২])$'), r'-$1');
-  return karigariSubjects.any((String k) => k.toLowerCase() == flat) ||
-      karigariHscSubjects.any((String k) => k.toLowerCase() == flat);
+      .replaceAll(_ffKarigariSuffixRe, r'-$1');
+  return _ffKarigariLower.contains(flat);
 }
 
 /// ক্লাসের সব বিভাগের সব বিষয় একসঙ্গে (সূত্র/download/author/
@@ -994,21 +1109,25 @@ String canonicalSubject(String subject) {
 /// (Class 3 বাংলা বাংলা সংখ্যা, Class 4 English সংখ্যা —
 /// akter, 2026-12-25)। মিল/duplicate দুটোতেই এটা চলবে।
 String normalizeChapterDigits(String name) {
-  const Map<String, String> bn = <String, String>{
-    '০': '0',
-    '১': '1',
-    '২': '2',
-    '৩': '3',
-    '৪': '4',
-    '৫': '5',
-    '৬': '6',
-    '৭': '7',
-    '৮': '8',
-    '৯': '9',
+  final String? hit = _ffNormalizeChapterCache[name];
+  if (hit != null) return hit;
+  const Map<int, int> bn = <int, int>{
+    0x09E6: 0x30, // ০
+    0x09E7: 0x31,
+    0x09E8: 0x32,
+    0x09E9: 0x33,
+    0x09EA: 0x34,
+    0x09EB: 0x35,
+    0x09EC: 0x36,
+    0x09ED: 0x37,
+    0x09EE: 0x38,
+    0x09EF: 0x39, // ৯
   };
-  String t = name.trim();
-  bn.forEach((String k, String v) => t = t.replaceAll(k, v));
-  return t;
+  final String t = name.trim();
+  // ff #27: ১০টা replaceAll-এর বদলে এক pass।
+  final String out = String.fromCharCodes(
+      t.codeUnits.map((int u) => bn[u] ?? u));
+  return _ffCached(_ffNormalizeChapterCache, name, out);
 }
 
 bool chapterMatches(String stored, String filter) {
@@ -1020,13 +1139,11 @@ bool chapterMatches(String stored, String filter) {
   // vs filter 'গদ্য: সুভা' / 'সুভা' / 'গদ্য সুভা' মিলবে,
   // কিন্তু গদ্য আর পদ্য একে অন্যের সঙ্গে মিলবে না।
   (String, String)? goddoPoddo(String x) {
-    final RegExpMatch? m = RegExp(
-            r'^(?:সাহিত্য\s*)?\(?\s*(গদ্য|পদ্য|সহপাঠ)\s*\)?\s*[:\-–—]?\s*(.+)$')
-        .firstMatch(x.trim());
+    final RegExpMatch? m = _ffGoddoPoddoRe.firstMatch(x.trim());
     if (m == null) return null;
     String title = m.group(2)!.trim();
     // লেখকের নাম অংশ (' — রবীন্দ্রনাথ ঠাকুর') title নয়।
-    title = title.split(RegExp(r'\s+[—–-]\s+')).first.trim();
+    title = title.split(_ffAuthorSplitRe).first.trim();
     return title.isEmpty ? null : (m.group(1)!, title);
   }
 
@@ -1034,9 +1151,9 @@ bool chapterMatches(String stored, String filter) {
   final (String, String)? gb = goddoPoddo(b);
   if (ga != null || gb != null) {
     final String titleA =
-        ga?.$2 ?? a.split(RegExp(r'\s+[—–-]\s+')).first.trim();
+        ga?.$2 ?? a.split(_ffAuthorSplitRe).first.trim();
     final String titleB =
-        gb?.$2 ?? b.split(RegExp(r'\s+[—–-]\s+')).first.trim();
+        gb?.$2 ?? b.split(_ffAuthorSplitRe).first.trim();
     final bool kindOk = ga == null || gb == null || ga.$1 == gb.$1;
     if (kindOk &&
         (titleA == titleB ||
@@ -1059,7 +1176,7 @@ bool chapterMatches(String stored, String filter) {
     // eh: plain topic-এর পরের '(...)' আলাদা অধ্যায়
     // ('পরিমিতি' ≠ 'পরিমিতি (ঘনবস্তু)'); নম্বরওয়ালা
     // অধ্যায়ের subtitle ('Chapter 1 (Intro)') আগের মতোই।
-    if (next == '(' && !RegExp(r'[0-9]$').hasMatch(shorter.trim())) {
+    if (next == '(' && !_ffDigitEndRe.hasMatch(shorter.trim())) {
       return false;
     }
     return true;
@@ -1092,7 +1209,7 @@ bool chapterMatches(String stored, String filter) {
   // 'Fill in the Blanks with Clues' — prefix নয়, মাঝখানে।
   // শুধু লম্বা English phrase-এ contains, ছোট নামে নয়।
   String flat(String x) =>
-      x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+      x.toLowerCase().replaceAll(_ffFlatRe, ' ').trim();
   final String fa = flat(a), fb = flat(b);
   // ef: stored নাম শুধু বাংলা হলে flat ফাঁকা — fb.contains('')
   // সবসময় true হয়ে অপ্রাসঙ্গিক অধ্যায় match হতো।
@@ -1334,9 +1451,26 @@ int compareChapterNames(String a, String b) {
 /// Live/সূত্র/dashboard) এটাই ব্যবহার হবে।
 List<String> sortChapterNames(Iterable<String> names) {
   final List<String> list = names.toList();
+  // ff #28: প্রতি তুলনায় parse/regex নয় — key একবার।
+  final List<List<int>?> keys =
+      list.map(chapterNumberKey).toList(growable: false);
   final List<int> order = List<int>.generate(list.length, (int i) => i);
   order.sort((int x, int y) {
-    final int c = compareChapterNames(list[x], list[y]);
+    final List<int>? na = keys[x];
+    final List<int>? nb = keys[y];
+    int c = 0;
+    if (na != null && nb != null) {
+      final int len = na.length > nb.length ? na.length : nb.length;
+      for (int i = 0; i < len && c == 0; i++) {
+        final int va = i < na.length ? na[i] : 0;
+        final int vb = i < nb.length ? nb[i] : 0;
+        c = va.compareTo(vb);
+      }
+    } else if (na != null) {
+      c = -1;
+    } else if (nb != null) {
+      c = 1;
+    }
     return c != 0 ? c : x.compareTo(y);
   });
   return <String>[for (final int i in order) list[i]];
@@ -1794,7 +1928,7 @@ bool questionIsEnglishVersion(
   final String label = sourceLabel.toLowerCase();
   if (label.contains('english version') ||
       label.contains('english medium') ||
-      RegExp(r'(^|[^a-z])ev([^a-z]|$)').hasMatch(label)) {
+      _ffEvLabelRe.hasMatch(label)) {
     return true;
   }
   return canonicalDivision(division) == 'English Version';
@@ -2726,7 +2860,23 @@ List<EnglishSection> karigariEnglishSections(int classNo, String subject) {
   return const <EnglishSection>[];
 }
 
+final Map<String, List<EnglishSection>> _ffSectionsCache =
+    <String, List<EnglishSection>>{};
+
 List<EnglishSection> englishSectionsFor(int classNo, String subject) {
+  // ff #28: section list প্রতি call-এ নতুন করে বানানো নয়।
+  final String cacheKey = '${normalizeClassNo(classNo)}|$subject';
+  final List<EnglishSection>? hit = _ffSectionsCache[cacheKey];
+  if (hit != null) return hit;
+  final List<EnglishSection> out =
+      _englishSectionsForUncached(classNo, subject);
+  if (_ffSectionsCache.length > 128) _ffSectionsCache.clear();
+  _ffSectionsCache[cacheKey] = out;
+  return out;
+}
+
+List<EnglishSection> _englishSectionsForUncached(
+    int classNo, String subject) {
   final int c = normalizeClassNo(classNo);
   // কারিগরি English: BTEB pattern-ই, সাধারণ 1st/2nd
   // Paper section নয় (SSC ইংরেজি-১ held — ফাঁকা)।
@@ -3348,7 +3498,22 @@ int _englishSlotCount(String label, String chapter) {
 }
 
 /// Class 6–HSC English 1st/2nd-এর পুরো pattern, sample order-এ।
+final Map<String, List<EnglishPatternSlot>> _ffSlotsCache =
+    <String, List<EnglishPatternSlot>>{};
+
 List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
+  final String cacheKey = '${normalizeClassNo(classNo)}|$subject';
+  final List<EnglishPatternSlot>? hit = _ffSlotsCache[cacheKey];
+  if (hit != null) return hit;
+  final List<EnglishPatternSlot> out =
+      _englishPatternSlotsUncached(classNo, subject);
+  if (_ffSlotsCache.length > 128) _ffSlotsCache.clear();
+  _ffSlotsCache[cacheKey] = out;
+  return out;
+}
+
+List<EnglishPatternSlot> _englishPatternSlotsUncached(
+    int classNo, String subject) {
   final int c = normalizeClassNo(classNo);
   if (!const <int>[6, 7, 8, 9, 11].contains(c)) {
     return const <EnglishPatternSlot>[];

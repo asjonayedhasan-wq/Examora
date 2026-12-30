@@ -44,6 +44,10 @@ class ExameliaNotifications extends ChangeNotifier {
   bool _initialized = false;
   int _askDismissedUntilMs = 0;
   DateTime? _lastAlertAt;
+  // ff: sound বন্ধ/throttle-এ আটকানো alert pending থাকে —
+  // seen চিহ্ন আগেই বসে হারিয়ে যাবে না।
+  List<Map<dynamic, dynamic>> _pendingFresh = <Map<dynamic, dynamic>>[];
+  Timer? _pendingTimer;
 
   bool get askCardDismissed =>
       DateTime.now().millisecondsSinceEpoch < _askDismissedUntilMs;
@@ -74,9 +78,14 @@ class ExameliaNotifications extends ChangeNotifier {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_kSound, value);
     } catch (_) {}
-    // চালু করলে সঙ্গে সঙ্গে শুনিয়ে দেওয়া — কেমন শব্দ বুঝবে,
-    // web-এ AudioContext-ও এই tap-এ unlock হয়।
-    if (value) unawaited(previewSound());
+    if (value && _pendingFresh.isNotEmpty) {
+      // ff: বন্ধ থাকা অবস্থায় আসা notification এখন alert।
+      unawaited(_flushPending());
+    } else if (value) {
+      // চালু করলে সঙ্গে সঙ্গে শুনিয়ে দেওয়া — কেমন শব্দ বুঝবে,
+      // web-এ AudioContext-ও এই tap-এ unlock হয়।
+      unawaited(previewSound());
+    }
   }
 
   Future<void> dismissAskCard() async {
@@ -146,7 +155,9 @@ class ExameliaNotifications extends ChangeNotifier {
   /// থাকলে শুধু নিজের class-এরটা দেখাবে; Customize বন্ধ
   /// থাকলে সব দেখাবে (app-এ তখন সব class-ই দেখা যায়)।
   bool isVisible(Map<dynamic, dynamic> raw) {
-    final int target = (raw['target_class'] as num?)?.toInt() ?? 0;
+    final Object? rawTarget = raw['target_class'];
+    final int target =
+        rawTarget is num ? rawTarget.toInt() : int.tryParse('$rawTarget') ?? 0;
     if (target <= 0) return true;
     final Store store = Store.instance;
     if (!store.customizeEnabled || store.customizeClass <= 0) return true;
@@ -216,42 +227,97 @@ class ExameliaNotifications extends ChangeNotifier {
   /// আগেই দেখা notification-এ কখনো শব্দ নয়।
   Future<void> handleFetched(List<dynamic> items) async {
     await load();
-    final List<Map<dynamic, dynamic>> rows =
-        items.whereType<Map<dynamic, dynamic>>().where(isVisible).toList();
-    final List<Map<dynamic, dynamic>> fresh = rows
-        .where((Map<dynamic, dynamic> r) =>
-            r['read_at'] == null && !_seen.contains('${r['id'] ?? ''}'))
-        .toList();
-    bool changed = false;
-    for (final Map<dynamic, dynamic> r in rows) {
-      final String id = '${r['id'] ?? ''}';
-      if (id.isNotEmpty && _seen.add(id)) changed = true;
+    try {
+      final List<Map<dynamic, dynamic>> rows =
+          items.whereType<Map<dynamic, dynamic>>().where(isVisible).toList();
+      final List<Map<dynamic, dynamic>> fresh = rows
+          .where((Map<dynamic, dynamic> r) =>
+              r['read_at'] == null && !_seen.contains('${r['id'] ?? ''}'))
+          .toList();
+      final bool firstTime = !_initialized;
+      bool changed = false;
+      if (firstTime) {
+        // প্রথমবারের পুরনো unread-এ শব্দ নয় — সব seen।
+        _initialized = true;
+        for (final Map<dynamic, dynamic> r in rows) {
+          final String id = '${r['id'] ?? ''}';
+          if (id.isNotEmpty && _seen.add(id)) changed = true;
+        }
+        changed = true;
+      } else {
+        // ff: seen শুধু read হওয়া row-তে; fresh unread
+        // alert না পাওয়া পর্যন্ত seen নয় (sound বন্ধ/
+        // throttle-এ হারাবে না)।
+        for (final Map<dynamic, dynamic> r in rows) {
+          if (r['read_at'] == null) continue;
+          final String id = '${r['id'] ?? ''}';
+          if (id.isNotEmpty && _seen.add(id)) changed = true;
+        }
+      }
+      // ff: cap কাটার সময় চলতি unread id কাটা নয় —
+      // 150+ unread-এ বারবার শব্দ হবে না।
+      if (_seen.length > 150) {
+        final Set<String> unreadIds = <String>{
+          for (final Map<dynamic, dynamic> r in rows)
+            if (r['read_at'] == null) '${r['id'] ?? ''}',
+        };
+        int excess = _seen.length - 150;
+        final List<String> removable = _seen
+            .where((String id) => !unreadIds.contains(id))
+            .take(excess)
+            .toList();
+        if (removable.isNotEmpty) {
+          _seen.removeAll(removable);
+          changed = true;
+        }
+      }
+      if (changed) await _saveSeen();
+      // pending-এর মধ্যে read হয়ে গেলে আর alert নয়।
+      final Set<String> readIds = <String>{
+        for (final Map<dynamic, dynamic> r in rows)
+          if (r['read_at'] != null) '${r['id'] ?? ''}',
+      };
+      _pendingFresh = _pendingFresh
+          .where((Map<dynamic, dynamic> r) =>
+              !readIds.contains('${r['id'] ?? ''}'))
+          .toList();
+      if (firstTime || fresh.isEmpty) return;
+      _pendingFresh = fresh;
+      await _flushPending();
+    } catch (_) {
+      // ff: একটা ভাঙা row-তে পুরো alert পথ ভাঙবে না।
     }
-    if (_seen.length > 150) {
-      _seen.removeAll(_seen.take(_seen.length - 150).toList());
-      changed = true;
-    }
-    final bool firstTime = !_initialized;
-    if (firstTime) {
-      _initialized = true;
-      changed = true;
-    }
-    if (changed) {
-      try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setStringList(_kSeen, _seen.toList());
-        await prefs.setBool(_kInit, true);
-      } catch (_) {}
-    }
-    // প্রথমবারের পুরনো unread-এ শব্দ নয় (badge-ই যথেষ্ট);
-    // এরপরের সত্যিকারের নতুনটাতেই শব্দ।
-    if (firstTime || fresh.isEmpty || !soundEnabled) return;
+  }
+
+  Future<void> _saveSeen() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_kSeen, _seen.toList());
+      await prefs.setBool(_kInit, true);
+    } catch (_) {}
+  }
+
+  Future<void> _flushPending() async {
+    if (_pendingFresh.isEmpty || !soundEnabled) return;
     final DateTime now = DateTime.now();
     if (_lastAlertAt != null &&
         now.difference(_lastAlertAt!) < const Duration(seconds: 15)) {
+      // ff: throttle-এ pending রেখে সময় হলেই alert।
+      _pendingTimer?.cancel();
+      _pendingTimer = Timer(
+          const Duration(seconds: 15) - now.difference(_lastAlertAt!), () {
+        unawaited(_flushPending());
+      });
       return;
     }
+    final List<Map<dynamic, dynamic>> fresh = _pendingFresh;
+    _pendingFresh = <Map<dynamic, dynamic>>[];
     _lastAlertAt = now;
+    for (final Map<dynamic, dynamic> r in fresh) {
+      final String id = '${r['id'] ?? ''}';
+      if (id.isNotEmpty) _seen.add(id);
+    }
+    await _saveSeen();
     final (String head, String body) = _headBody(fresh.first);
     await _alert(head, body, fresh.length);
   }
@@ -315,13 +381,30 @@ class NotificationPermissionCard extends StatefulWidget {
 }
 
 class _NotificationPermissionCardState
-    extends State<NotificationPermissionCard> {
+    extends State<NotificationPermissionCard>
+    with WidgetsBindingObserver {
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ExameliaNotifications.instance.load();
+    // ff: Settings থেকে চালু করে ফিরলেও card হালনাগাদ।
+    ExameliaNotifications.instance.refreshPermission();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ExameliaNotifications.instance.refreshPermission();
+    }
   }
 
   @override

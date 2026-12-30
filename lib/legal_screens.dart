@@ -11,6 +11,9 @@ import 'auth_service.dart';
 import 'i18n.dart';
 import 'theme.dart';
 
+final RegExp _ffLegalLinkRe = RegExp(
+    r'(https?://[^\s]+|www\.[^\s]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})');
+
 class _Section {
   const _Section(this.headingBn, this.headingEn, this.bodyBn, this.bodyEn);
   final String headingBn;
@@ -31,36 +34,35 @@ class _LegalBody extends StatefulWidget {
 
 class _LegalBodyState extends State<_LegalBody> {
   final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+  List<InlineSpan> _spans = const <InlineSpan>[];
 
   @override
-  void dispose() {
-    for (final TapGestureRecognizer r in _recognizers) {
-      r.dispose();
-    }
-    super.dispose();
+  void initState() {
+    super.initState();
+    _buildSpans();
   }
 
   @override
-  Widget build(BuildContext context) {
+  void didUpdateWidget(_LegalBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // ff M17: recognizer build-এর ভেতরে dispose/তৈরি নয় —
+    // লেখা বদলালেই নতুন করে, পুরনো span tree-তে থাকা
+    // অবস্থায় tap হারাবে না।
+    if (oldWidget.text != widget.text) _buildSpans();
+  }
+
+  void _buildSpans() {
     for (final TapGestureRecognizer r in _recognizers) {
       r.dispose();
     }
     _recognizers.clear();
-    final TextStyle style = TextStyle(fontSize: 14, height: 1.55, color: kInk);
-    final RegExp linkRe = RegExp(
-        r'(https?://[^\s]+|www\.[^\s]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})');
     final List<InlineSpan> spans = <InlineSpan>[];
     int last = 0;
-    for (final RegExpMatch m in linkRe.allMatches(widget.text)) {
+    for (final RegExpMatch m in _ffLegalLinkRe.allMatches(widget.text)) {
       if (m.start > last) {
         spans.add(TextSpan(text: widget.text.substring(last, m.start)));
       }
-      // বাক্যের শেষের যতিচিহ্ন link-এর অংশ নয়:
-      // '...contact: a@b.com.'-এ '.' copy হতো, URL-এর
-      // শেষে ')'/',' থাকলেও তাই।
       String link = m.group(0)!;
-      // eo: বাংলা দাঁড়ি (।) আর উদ্ধৃতি চিহ্নও link-এর
-      // অংশ নয় — copy-তে জুড়ে যেত।
       while (link.isNotEmpty &&
           '.,;:!?)\]}>\u201d\u2019\u0964\u201c\u2018"\''
               .contains(link[link.length - 1])) {
@@ -71,22 +73,21 @@ class _LegalBodyState extends State<_LegalBody> {
         last = m.end;
         continue;
       }
+      final String copyText = link;
       final TapGestureRecognizer recognizer = TapGestureRecognizer()
         ..onTap = () async {
-          // eo: clipboard ব্যর্থ হলে unhandled async error
-          // নয়, বার্তায় জানানো; পরপর tap-এ SnackBar জমে না।
           bool ok = true;
           try {
-            await Clipboard.setData(ClipboardData(text: link));
+            await Clipboard.setData(ClipboardData(text: copyText));
           } catch (_) {
             ok = false;
           }
-          if (context.mounted) {
+          if (mounted) {
             ScaffoldMessenger.of(context)
               ..hideCurrentSnackBar()
               ..showSnackBar(SnackBar(
                   content: Text(ok
-                      ? tr('Copy হয়েছে: $link', 'Copied: $link')
+                      ? tr('Copy হয়েছে: $copyText', 'Copied: $copyText')
                       : tr('Copy হয়নি — লেখাটা select করে copy করো',
                           'Copy failed — select the text to copy it'))));
           }
@@ -101,17 +102,27 @@ class _LegalBodyState extends State<_LegalBody> {
           decorationColor: kPrimary,
         ),
       ));
-      // যতিচিহ্নটা পরের সাধারণ লেখা হিসেবেই থাকবে।
       last = m.start + link.length;
     }
     if (last < widget.text.length) {
       spans.add(TextSpan(text: widget.text.substring(last)));
     }
-    // Selectable: policy-র লেখা select/copy করা যাবে
-    // (আগে খালি RichText বলে select হতো না);
-    // SelectionArea-য় link tap-ও আগের মতোই কাজ করে।
+    _spans = spans;
+  }
+
+  @override
+  void dispose() {
+    for (final TapGestureRecognizer r in _recognizers) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle style = TextStyle(fontSize: 14, height: 1.55, color: kInk);
     return SelectionArea(
-      child: RichText(text: TextSpan(style: style, children: spans)),
+      child: RichText(text: TextSpan(style: style, children: _spans)),
     );
   }
 }
@@ -551,6 +562,17 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
       ),
     );
     if (yes != true || !mounted) return;
+    // ff M17: dialog খোলা অবস্থায় identity বদলালে password
+    // মুছে যেতে পারে — delete শুরুর মুহূর্তে আবার যাচাই,
+    // খালি password-এ 'Password ভুল' চেষ্টা নয়।
+    final bool hasPasswordNow = auth.hasPasswordIdentity;
+    if (hasPasswordNow != hasPassword ||
+        (hasPasswordNow && _password.text.isEmpty) ||
+        (!hasPasswordNow && _password.text.trim() != 'DELETE')) {
+      _msg(tr('আবার নিশ্চিত করে চেষ্টা করো',
+          'Please confirm again and retry'));
+      return;
+    }
     setState(() => _busy = true);
     try {
       await auth.deleteAccount(
@@ -576,7 +598,13 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         ),
       );
       if (mounted) {
-        Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
+        // ff M17: এই screen-ই প্রথম route হলে popUntil কিছু
+        // করে না — তখন root-এর auth overlay-ই সামনে আসবে
+        // (delete-এর পর phase signedOut), আটকে থাকা নয়।
+        final NavigatorState nav = Navigator.of(context);
+        if (nav.canPop()) {
+          nav.popUntil((Route<dynamic> r) => r.isFirst);
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -645,6 +673,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
               const SizedBox(height: 16),
               TextField(
                 controller: _password,
+                // ff M17: busy/confirm চলাকালে field বন্ধ।
+                enabled: !_busy && !_confirming,
                 obscureText: hasPassword,
                 decoration: InputDecoration(
                   labelText: hasPassword

@@ -92,8 +92,12 @@ String? banglaSamplePaper(int classNo, String subject) {
   // জায়গায় এই নাম চেনা) — আগে শুধু 'বাংলা' দিয়ে শুরু
   // হলেই card আসত, English নামে আসত না। 'Bangla
   // Meaning/Version'-এ আসবে না।
-  final bool isBangla = s.startsWith('বাংলা') ||
-      RegExp(r'^bangla\s+(1st|2nd|first|second)\b').hasMatch(lower);
+  // ff: 'বাংলা ব্যাকরণ ২য় পত্র' জাতীয় আলাদা বিষয়ে নয় —
+  // শুধু বাংলা ১ম/২য় (পত্র) রূপে।
+  final bool isBangla =
+      RegExp(r'^বাংলা\s*(১ম|২য়)\s*(পত্র)?\s*$').hasMatch(s) ||
+          RegExp(r'^bangla\s+(1st|2nd|first|second)(\s+paper)?\s*$')
+              .hasMatch(lower);
   if (!isBangla) return null;
   if (s.contains('১ম') || lower.contains('1st') || lower.contains('first')) {
     return '1st';
@@ -483,14 +487,18 @@ List<SampleMarkRow> englishSampleMarks(int classNo, String paper) {
     ];
   }
   // Admission: sample-এ marks লেখা নেই — বানানো নয়।
-  return const <SampleMarkRow>[
-    (
-      q: '1',
-      item: 'English MCQ · Vocabulary, Grammar, Literature',
-      section: 'Admission',
-      marks: 0
-    ),
-  ];
+  // ff: অজানা combination-এ Admission row নয়, খালি।
+  if (paper == 'admission' && c == 13) {
+    return const <SampleMarkRow>[
+      (
+        q: '1',
+        item: 'English MCQ · Vocabulary, Grammar, Literature',
+        section: 'Admission',
+        marks: 0
+      ),
+    ];
+  }
+  return const <SampleMarkRow>[];
 }
 
 /// HSC বাংলা মানবণ্টন (যাচাই করা: একাধিক প্রকাশিত
@@ -910,7 +918,7 @@ List<SampleBlock> _parseSampleBlocksUncached(String raw) {
           }
           cells.add(next.replaceAll('**', ''));
           i++;
-          if (cells.length >= 30) break;
+          if (cells.length >= 90) break;
         }
         if (cells.length >= heads.length) {
           final List<List<String>> rows = <List<String>>[heads];
@@ -937,7 +945,7 @@ List<SampleBlock> _parseSampleBlocksUncached(String raw) {
         .hasMatch(line)) {
       final List<String> chunk = <String>[line];
       int j = i;
-      while (j < lines.length && chunk.length < 22) {
+      while (j < lines.length && chunk.length < 66) {
         final String next = lines[j].trim();
         if (next.isNotEmpty &&
             chunk.length > 3 &&
@@ -949,19 +957,24 @@ List<SampleBlock> _parseSampleBlocksUncached(String raw) {
         j++;
       }
       final matching = parseMatchingColumns(chunk.join('\n'));
-      if (matching != null) {
+      if (matching != null && matching.columns.isNotEmpty) {
         if (matching.intro.isNotEmpty) addText(matching.intro);
+        // ff: ragged/3-এর বেশি column-এ crash নয় — pad।
+        int maxRows = 0;
+        for (final List<String> col in matching.columns) {
+          if (col.length > maxRows) maxRows = col.length;
+        }
         out.add(SampleBlock('', bold: true, rows: <List<String>>[
           <String>[
             for (int c = 0; c < matching.columns.length; c++)
               c < matching.headers.length
                   ? matching.headers[c]
-                  : 'Column ${'ABC'[c]}'
+                  : 'Column ${c + 1}'
           ],
-          for (int r = 0; r < matching.columns.first.length; r++)
+          for (int r = 0; r < maxRows; r++)
             <String>[
               for (int c = 0; c < matching.columns.length; c++)
-                matching.columns[c][r]
+                r < matching.columns[c].length ? matching.columns[c][r] : ''
             ],
         ]));
         i = j;
@@ -1084,7 +1097,7 @@ List<SampleBlock> _parseSampleBlocksUncached(String raw) {
       out.add(SampleBlock(ins, marks: insMarks, bold: true));
       final List<String> chunk = <String>[];
       int j = i;
-      while (j < lines.length && chunk.length < 40) {
+      while (j < lines.length && chunk.length < 120) {
         final String next = lines[j].trim().replaceAll('**', '');
         if (next.isEmpty) {
           j++;
@@ -1513,8 +1526,8 @@ class EnglishSampleScreen extends StatefulWidget {
 }
 
 class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
-  static final Map<String, (String, String)> _cache =
-      <String, (String, String)>{};
+  static final Map<String, (String, String, DateTime)> _cache =
+      <String, (String, String, DateTime)>{};
   bool _loading = true;
   String _sampleText = '';
   String _sampleTitle = '';
@@ -1534,8 +1547,11 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
     try {
       final String path =
           samplePackPath(widget.kind, widget.classNo, widget.paper);
-      final (String, String)? hit = _cache[path];
-      if (hit != null) {
+      final (String, String, DateTime)? hit = _cache[path];
+      // ff: ছোট TTL — server-এ pack বদলালে restart ছাড়াই
+      // নতুনটা আসবে।
+      if (hit != null &&
+          DateTime.now().difference(hit.$3) < const Duration(minutes: 30)) {
         _sampleTitle = hit.$1;
         _sampleText = hit.$2;
         if (mounted) setState(() => _loading = false);
@@ -1557,7 +1573,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
           // ed: sample pack-ও session জুড়ে জমত; সর্বশেষ
           // ৪টাই memory-তে, বাকি আবার download হবে।
           _cache.remove(path);
-          _cache[path] = (_sampleTitle, _sampleText);
+          _cache[path] = (_sampleTitle, _sampleText, DateTime.now());
           while (_cache.length > 4) {
             _cache.remove(_cache.keys.first);
           }

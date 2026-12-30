@@ -30,6 +30,12 @@ class SpeedMeter {
   static final SpeedMeter instance = SpeedMeter._();
 
   String _screen = 'Home';
+  // ff M12: screen বদলের মুহূর্ত — তার আগের frame পুরনো
+  // screen-এর নামেই যাবে (timestamp মিলিয়ে)।
+  DateTime _screenSince = DateTime.now();
+  final List<(DateTime, String)> _screenHistory = <(DateTime, String)>[];
+  // ff L6: build error-এর ধরন/সময় (লেখা/secret নয়)।
+  final List<String> _errorLog = <String>[];
   bool _started = false;
   final DateTime _since = DateTime.now();
   final Map<String, _Agg> _byScreen = <String, _Agg>{};
@@ -42,16 +48,40 @@ class SpeedMeter {
 
   /// বর্তমান screen-এর নাম; একই নাম বারবার এলে কিছু হয় না।
   void mark(String screen) {
-    if (screen.isNotEmpty) _screen = screen;
+    if (screen.isEmpty || screen == _screen) return;
+    _screenHistory.add((_screenSince, _screen));
+    if (_screenHistory.length > 32) _screenHistory.removeAt(0);
+    _screen = screen;
+    _screenSince = DateTime.now();
+  }
+
+  void recordError(String kind) {
+    _errorLog.add('${DateTime.now().toIso8601String()} $kind');
+    if (_errorLog.length > 20) _errorLog.removeAt(0);
+  }
+
+  String _screenAt(DateTime at) {
+    if (!at.isBefore(_screenSince)) return _screen;
+    for (int i = _screenHistory.length - 1; i >= 0; i--) {
+      if (!at.isBefore(_screenHistory[i].$1)) return _screenHistory[i].$2;
+    }
+    return _screenHistory.isEmpty ? _screen : _screenHistory.first.$2;
   }
 
   void _onTimings(List<ui.FrameTiming> timings) {
-    // Cap: একবারে বেশি এলে শেষ 120টাই হিসাব — meter
-    // নিজে ভারী হবে না।
-    final List<ui.FrameTiming> list =
-        timings.length > 120 ? timings.sublist(timings.length - 120) : timings;
-    final _Agg agg = _byScreen.putIfAbsent(_screen, () => _Agg());
-    for (final ui.FrameTiming t in list) {
+    // ff M12: batch ফেলা নয় (worst jank হারাত) — শুধু
+    // যোগফল রাখা হয় বলে পুরো batch-ই সস্তা। Frame-এর
+    // নিজের timestamp অনুযায়ী screen-এ জমা হয়।
+    for (final ui.FrameTiming t in timings) {
+      DateTime frameAt = DateTime.fromMicrosecondsSinceEpoch(
+          t.timestampInMicroseconds(ui.FramePhase.buildStart));
+      // Timestamp epoch অস্বাভাবিক হলে এখনকার screen-ই।
+      final DateTime now = DateTime.now();
+      if (frameAt.year < 2020 || frameAt.isAfter(now.add(const Duration(days: 1)))) {
+        frameAt = now;
+      }
+      final _Agg agg =
+          _byScreen.putIfAbsent(_screenAt(frameAt), () => _Agg());
       // eo: totalSpan-এ vsync অপেক্ষা (idle) থাকে — 60Hz-এ
       // মসৃণ frame-ও ~16.7ms দেখিয়ে সব screen-ই janky
       // মনে হতো। আসল কাজ = build + raster।
@@ -89,19 +119,24 @@ class SpeedMeter {
       int failedKeys = 0;
       // ey: সবচেয়ে বড় ৩ key — কোন copy prefs ভারী করছে
       // report-এই দেখা যাবে (মান নয়, শুধু নাম+আকার)।
+      // ff M13/L7: বড় List-এর প্রতি element যোগ নয়
+      // (report নিজেই jank দিত), আর key-র নাম report-এ
+      // নয় (user id থাকতে পারে) — শুধু আকার/ধরন।
       final List<(String, int)> sizes = <(String, int)>[];
       final Set<String> keys = prefs.getKeys();
       for (final String k in keys) {
         int n = 8;
+        String kind = 'value';
         try {
           final Object? v = prefs.get(k);
           if (v is String) {
             n = v.length;
+            kind = 'string';
           } else if (v is List) {
-            n = 0;
-            for (final Object? e in v) {
-              n += e is String ? e.length : 8;
-            }
+            // element সংখ্যা × গড় ধরে আনুমানিক — পুরো
+            // list ঘাঁটা নয়।
+            n = v.length * 64;
+            kind = 'list(${v.length})';
           }
         } catch (_) {
           failedKeys++;
@@ -109,9 +144,9 @@ class SpeedMeter {
         bytes += n + k.length;
         if (n > biggest) {
           biggest = n;
-          biggestKey = k;
+          biggestKey = kind;
         }
-        if (n > 32 * 1024) sizes.add((k, n));
+        if (n > 32 * 1024) sizes.add((kind, n));
       }
       sizes.sort(((String, int) a, (String, int) b) => b.$2.compareTo(a.$2));
       // eo: String.length অক্ষর-সংখ্যা, byte নয় (বাংলা
@@ -121,7 +156,7 @@ class SpeedMeter {
           '${failedKeys > 0 ? ', unreadable keys: $failedKeys' : ''}');
       for (final (String k, int n) in sizes.take(3)) {
         b.writeln(
-            'prefs large key: $k ${(n / 1024).toStringAsFixed(0)} K chars');
+            'prefs large entry ($k): ${(n / 1024).toStringAsFixed(0)} K chars (approx)');
       }
     } catch (e) {
       // ey: শুধু type নয়, আসল code/message-ও (মান/secret
@@ -146,9 +181,15 @@ class SpeedMeter {
           await listPackFileNames().timeout(const Duration(seconds: 5));
       // eo: প্রতি file পরপর await নয় (শত শত pack-এ report
       // ঝুলত), timeout-সহ parallel।
-      final List<int> lengths =
-          await Future.wait<int>(packs.map((String n) => packFileLength(n)))
-              .timeout(const Duration(seconds: 5));
+      // ff M13: unbounded Future.wait নয় — ৮টা করে।
+      final List<int> lengths = <int>[];
+      for (int i = 0; i < packs.length; i += 8) {
+        lengths.addAll(await Future.wait<int>(packs
+                .skip(i)
+                .take(8)
+                .map((String n) => packFileLength(n)))
+            .timeout(const Duration(seconds: 5)));
+      }
       int packBytes = 0;
       for (final int len in lengths) {
         packBytes += len;
@@ -157,6 +198,9 @@ class SpeedMeter {
           'pack files: ${packs.length}, ${(packBytes / 1048576).toStringAsFixed(1)} MB');
     } catch (e) {
       b.writeln('pack files: read failed (${e.runtimeType})');
+    }
+    if (_errorLog.isNotEmpty) {
+      b.writeln('build errors (kind/time only): ${_errorLog.join('; ')}');
     }
     b.writeln('');
     b.writeln('risk probe (not visited screens included):');
@@ -182,7 +226,7 @@ class SpeedMeter {
     }
     const List<String> knownScreens = <String>[
       'Home',
-      'Bookshelf',
+      'Bookshelf', // Home থেকে বইয়ের তাক (tab নয়)
       'Board',
       'Make',
       'Saved',
@@ -220,7 +264,9 @@ class SpeedMeter {
       // en: কারণ অনুমান মাপ থেকেই — raster বেশি = paint/
       // shadow/image/math; build বেশি = rebuild/scan;
       // worst বিশাল = network/decode/prefs block।
-      final String cause = avg <= 16.7 && a.worstMs <= 100
+      final String cause = avg <= 16.7 &&
+              a.worstMs <= 100 &&
+              a.over16 <= a.frames * 0.25
           ? 'ok'
           : rasterAvg > buildAvg * 1.5 && rasterAvg > 8
               ? 'raster/paint heavy (shadow/image/math figure)'

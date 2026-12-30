@@ -320,7 +320,11 @@ Map<int, Map<String, dynamic>> _cleanPeriodicOverrides(
   final Map<int, Map<String, dynamic>> clean = <int, Map<String, dynamic>>{};
   loaded.forEach((int z, Map<String, dynamic> o) {
     if (z < 1 || z > _elements.length) return;
-    final Map<String, dynamic> m = <String, dynamic>{...o};
+    // ff: শুধু জানা key — অজানা key থাকলেই 'edited' নয়।
+    final Map<String, dynamic> m = <String, dynamic>{
+      for (final String k in <String>['mass', 'en', 'bn', 'group', 'period'])
+        if (o.containsKey(k)) k: o[k],
+    };
     final double? mass = _overrideNum(m['mass']);
     // eo: বিশাল ভর (1e308) cell/PDF overflow করত — আসল
     // মৌলের ভর ১০০০-এর ভেতরেই।
@@ -398,6 +402,8 @@ Map<int, Map<String, dynamic>> _cleanPeriodicOverrides(
       }
     }
   }
+  // ff: collision-এ সব field গেলে খালি map বাদ।
+  clean.removeWhere((int z, Map<String, dynamic> m) => m.isEmpty);
   return clean;
 }
 
@@ -760,6 +766,7 @@ class PeriodicTableScreen extends StatefulWidget {
 
 class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   String _q = '';
+  final TextEditingController _searchCtl = TextEditingController();
   Timer? _searchTimer;
   AnimationController? _centreAnim;
   // eg audit: একই centre controller দুবার dispose নয় —
@@ -818,7 +825,9 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
       final Map<int, Map<String, dynamic>> clean =
           _cleanPeriodicOverrides(loaded);
       setState(() {
-        _overrides = clean;
+        // ff: load দেরিতে ফিরলে সদ্য করা স্থানীয় edit
+        // হারাবে না — স্থানীয়টাই জিতবে।
+        _overrides = <int, Map<String, dynamic>>{...clean, ..._overrides};
       });
     } catch (_) {
       // Built-in data-ই যথেষ্ট; override পরে আবার আসবে।
@@ -828,7 +837,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   /// Override বসানো মৌল (না থাকলে built-in-ই)।
   _El _eff(_El e) => _applyPeriodicOverride(e, _overrides);
 
-  bool _isEdited(_El e) => _overrides.containsKey(e.z);
+  bool _isEdited(_El e) => _overrides[e.z]?.isNotEmpty ?? false;
 
   Future<void> _editElement(_El raw) async {
     final _El e = _eff(raw);
@@ -1028,6 +1037,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     // পরেও listener disposed _viewCtl-এ লিখত (crash)।
     _disposeCentreAnim(_centreAnim);
     _centreAnim = null;
+    _searchCtl.dispose();
     _legendScroll.dispose();
     _viewCtl.dispose();
     _webVScroll.dispose();
@@ -1496,12 +1506,20 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     // পুরো সারণী fit: ১৮ column × ৯ row screen-এর ভেতরে।
     // Landscape-এ search/legend লুকিয়ে থাকে বলে জায়গা বেশি।
     final Size size = MediaQuery.sizeOf(context);
+    // ff: আসল orientation-ও ধরা — ফোন নিজে ঘোরালেও
+    // search/legend লুকাবে, chrome হিসাব ঠিক থাকবে।
+    // (বড় পর্দা/tablet landscape-এ search থাকবে — শুধু
+    // ছোট উচ্চতার ফোন landscape-এ লুকাবে।)
+    final bool landscape = _landscape ||
+        (MediaQuery.orientationOf(context) == Orientation.landscape &&
+            size.height < 500);
     // Legend এক লাইনেই (akter, ২০২৬-১২-২৫ override):
     // Wrap-এ জায়গা খেয়ে সারণী ছোট হতো — এখন এক row,
     // পাশে drag/wheel/swipe করে সব category পৌঁছানো যায়,
     // সারণীর জায়গা একটুও কমে না।
-    const double legendH = 43;
-    final double chromeH = _landscape ? 56 : 56 + 66 + legendH + 46;
+    final double legendH =
+        (43 * MediaQuery.textScalerOf(context).scale(1)).clamp(43.0, 80.0);
+    final double chromeH = landscape ? 56 : 56 + 66 + legendH + 46;
     final double fitCell = ((size.width - 24) / 18)
         .clamp(12.0, 96.0)
         .clamp(12.0, ((size.height - chromeH - 24) / 9).clamp(12.0, 96.0));
@@ -1608,45 +1626,68 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                       )
                     : const SizedBox.shrink(),
           ),
-          IconButton(
-              tooltip: tr('ছোট করো', 'Zoom out'),
-              icon: const Icon(Icons.remove_circle_outline),
-              onPressed: () => setState(() {
-                    // eh zoom-out to fit: আগে fit-এ পৌঁছালে
-                    // manual null হয়ে আবার 1.3×fit বড় হতো,
-                    // পুরো সারণী fit-এ ফেরাই যেত না। এখন
-                    // fitCell-এই থামে আর pan/zoom reset।
-                    final double next = _cell - 8;
-                    if (next <= fitCell) {
-                      _cellManual = fitCell;
-                      _viewCtl.value = Matrix4.identity();
-                      if (_webHScroll.hasClients) _webHScroll.jumpTo(0);
-                      if (_webVScroll.hasClients) _webVScroll.jumpTo(0);
-                    } else {
-                      _cellManual = next;
-                    }
-                  })),
-          IconButton(
-              tooltip: tr('বড় করো', 'Zoom in'),
-              icon: const Icon(Icons.add_circle_outline),
-              onPressed: () => setState(
-                  () => _cellManual = (_cell + 8).clamp(fitCell, 96.0))),
-          IconButton(
-              tooltip: _landscape
-                  ? tr('Portrait করো', 'Back to portrait')
-                  : tr('Landscape করো', 'Rotate to landscape'),
-              icon: Icon(_landscape
-                  ? Icons.stay_current_portrait_outlined
-                  : Icons.screen_rotation_outlined),
-              onPressed: _toggleRotate),
+          // ff: সরু ফোনে title চেপে যাবে না — zoom/rotate
+          // overflow menu-তে।
+          PopupMenuButton<String>(
+            tooltip: tr('আরো', 'More'),
+            onSelected: (String v) {
+              if (v == 'zoomOut') {
+                setState(() {
+                  final double next = _cell - 8;
+                  if (next <= fitCell) {
+                    _cellManual = fitCell;
+                    _viewCtl.value = Matrix4.identity();
+                    if (_webHScroll.hasClients) _webHScroll.jumpTo(0);
+                    if (_webVScroll.hasClients) _webVScroll.jumpTo(0);
+                  } else {
+                    _cellManual = next;
+                  }
+                });
+              } else if (v == 'zoomIn') {
+                setState(
+                    () => _cellManual = (_cell + 8).clamp(fitCell, 96.0));
+              } else if (v == 'rotate') {
+                _toggleRotate();
+              }
+            },
+            itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'zoomOut',
+                child: ListTile(
+                  leading: const Icon(Icons.remove_circle_outline),
+                  title: Text(tr('ছোট করো', 'Zoom out')),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'zoomIn',
+                child: ListTile(
+                  leading: const Icon(Icons.add_circle_outline),
+                  title: Text(tr('বড় করো', 'Zoom in')),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'rotate',
+                child: ListTile(
+                  leading: Icon(_landscape
+                      ? Icons.stay_current_portrait_outlined
+                      : Icons.screen_rotation_outlined),
+                  title: Text(_landscape
+                      ? tr('Portrait করো', 'Back to portrait')
+                      : tr('Landscape করো', 'Rotate to landscape')),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       body: Column(
         children: <Widget>[
-          if (!_landscape)
+          if (!landscape)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
               child: TextField(
+                // ff: controller — rotate করে ফিরলেও লেখা থাকে।
+                controller: _searchCtl,
                 onChanged: (String v) {
                   _searchTimer?.cancel();
                   _searchTimer = Timer(const Duration(milliseconds: 180), () {
@@ -1663,7 +1704,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 ),
               ),
             ),
-          if (!_landscape)
+          if (!landscape)
             // Legend/category box: ওপরে English নাম, নিচে বাংলা
             // নাম একই box-এ; tap করলে ওই category highlight,
             // আবার tap করলে সব ফিরে আসে (আগের মতোই)।
@@ -1672,7 +1713,9 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
             // যায়; deselect শুধু selected category-তে আবার
             // tap করলেই — বাইরে tap-এ নয়।
             SizedBox(
-              height: 60,
+              // ff: বড় textScaler-এ legend overflow নয়।
+              height: (60 * MediaQuery.textScalerOf(context).scale(1))
+                  .clamp(60.0, 110.0),
               child: Listener(
                 onPointerSignal: (PointerSignalEvent e) {
                   if (e is PointerScrollEvent && _legendScroll.hasClients) {
@@ -1758,7 +1801,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 ),
               ),
             ),
-          if (!_landscape)
+          if (!landscape)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
               child: Row(children: <Widget>[
@@ -1776,8 +1819,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               ]),
             ),
           Expanded(
-            flex: _tab == 1 && !_landscape ? 1 : 0,
-            child: _tab == 1 && !_landscape
+            flex: _tab == 1 && !landscape ? 1 : 0,
+            child: _tab == 1 && !landscape
                 ? Builder(builder: (BuildContext ctx) {
                     // Perf: filter একবারই (আগে প্রতি item-এ
                     // পুরো তালিকা আবার scan হতো)।
@@ -1829,7 +1872,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                   })
                 : const SizedBox.shrink(),
           ),
-          if (_tab == 0 || _landscape)
+          if (_tab == 0 || landscape)
             Expanded(
               // Mobile: pinch zoom + pan (akter, ২০২৬-১২-২৫)।
               // Web: mouse wheel = up/down scroll, zoom নয় —

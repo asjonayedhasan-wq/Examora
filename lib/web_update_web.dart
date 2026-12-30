@@ -42,6 +42,7 @@ external _Location get _location;
 extension type _Location(JSObject _) implements JSObject {
   external String get origin;
   external String get pathname;
+  external String get search;
   external String get hash;
   external void replace(JSString url);
   external void reload();
@@ -82,7 +83,7 @@ void watchWebUpdate(int build, void Function() onUpdate) {
     (_pendingUpdateCallback ?? onUpdate)();
   }
 
-  Future<void> check() async {
+  Future<void> check({bool swUpdate = true}) async {
     // eo: একসঙ্গে একটাই check (poll+visibility মিলে
     // pending fetch জমত), fetch/SW-তে timeout-ও।
     if (shown || _checkInFlight) return;
@@ -111,8 +112,12 @@ void watchWebUpdate(int build, void Function() onUpdate) {
             .timeout(const Duration(seconds: 5), onTimeout: () => null);
         if (reg == null) return;
         if (reg.waiting != null) show();
-        await reg.update().toDart.timeout(const Duration(seconds: 10));
-        if (reg.waiting != null) show();
+        // ff M14: প্রতি ২ মিনিটের poll-এ SW update check
+        // নয় (অকারণ network) — শুধু visibility/manual-এ।
+        if (swUpdate) {
+          await reg.update().toDart.timeout(const Duration(seconds: 10));
+          if (reg.waiting != null) show();
+        }
       } catch (_) {}
     } finally {
       _checkInFlight = false;
@@ -124,7 +129,8 @@ void watchWebUpdate(int build, void Function() onUpdate) {
   unawaited(check());
   _pollTimer?.cancel();
   _pollTimer =
-      Timer.periodic(const Duration(minutes: 2), (_) => unawaited(check()));
+      Timer.periodic(const Duration(minutes: 2),
+          (_) => unawaited(check(swUpdate: false)));
   if (!_visibilityListenerAdded) {
     _visibilityListenerAdded = true;
     try {
@@ -176,27 +182,44 @@ Future<int> checkWebUpdateNow(int build) async {
 /// সব cache মুছে version query দিয়ে reload। সাধারণ reload-এ
 /// পুরনো cache থেকে যাওয়ার সমস্যা এতে থাকে না।
 Future<void> forceWebUpdate() async {
+  // ff M14: প্রতিটি ধাপে timeout, শেষে যেভাবেই হোক reload
+  // (আগে একটা ধাপ আটকালে Update বাটন চুপচাপ ঝুলত)।
   try {
-    final JSArray<_SWRegistration> regs =
-        await _swContainer!.getRegistrations().toDart;
+    final JSArray<_SWRegistration> regs = await _swContainer!
+        .getRegistrations()
+        .toDart
+        .timeout(const Duration(seconds: 5));
     for (final _SWRegistration r in regs.toDart) {
       try {
-        await r.unregister().toDart;
+        await r.unregister().toDart.timeout(const Duration(seconds: 5));
       } catch (_) {}
     }
   } catch (_) {}
   try {
-    final JSArray<JSString> keys = await _caches!.keys().toDart;
+    final JSArray<JSString> keys =
+        await _caches!.keys().toDart.timeout(const Duration(seconds: 5));
     for (final JSString k in keys.toDart) {
       try {
-        await _caches!.delete(k).toDart;
+        await _caches!.delete(k).toDart.timeout(const Duration(seconds: 5));
       } catch (_) {}
     }
   } catch (_) {}
   final int t = DateTime.now().millisecondsSinceEpoch;
-  // eo: hash (deep-link অবস্থা) update reload-এ হারাবে না।
+  // ff M14: আগের query (deep-link parameter) হারাবে না —
+  // v/t শুধু যোগ/বদল হয়, বাকি query থাকে। Hash-ও থাকে।
+  String query = _location.search;
+  query = query.startsWith('?') ? query.substring(1) : query;
+  final List<String> keep = <String>[
+    for (final String part in query.split('&'))
+      if (part.isNotEmpty &&
+          !part.startsWith('v=') &&
+          !part.startsWith('t='))
+        part,
+  ];
+  keep.add('v=$_latestBuild');
+  keep.add('t=$t');
   _location.replace(
-      '${_location.origin}${_location.pathname}?v=$_latestBuild&t=$t${_location.hash}'
+      '${_location.origin}${_location.pathname}?${keep.join('&')}${_location.hash}'
           .toJS);
 }
 

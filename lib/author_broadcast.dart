@@ -5,6 +5,8 @@
 // is_author() যাচাই করে — সাধারণ user ডাকলেও পাঠাতে পারবে না।
 // SQL: examelia-author-notification-sound-run-once.sql
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -93,19 +95,27 @@ class _AuthorBroadcastScreenState extends State<AuthorBroadcastScreen> {
         'p_body': body,
         'p_target_class': _targetClass,
       }).timeout(const Duration(seconds: 30));
-      final int sent = (r is Map ? (r['sent'] as num?)?.toInt() : null) ?? 0;
+      final Object? rawSent = r is Map ? r['sent'] : null;
+      final int sent =
+          rawSent is num ? rawSent.toInt() : int.tryParse('$rawSent') ?? 0;
       if (!mounted) return;
       setState(() {
+        // ff: sent = তৈরি হওয়া notification-এর সংখ্যা,
+        // পৌঁছানোর প্রমাণ নয় — ভাষা সৎ।
         _done = tr(
-            'পাঠানো হয়েছে ✓ ${numStr(sent)} জন user-এর Notification-এ গেছে। যাদের app খোলা আছে তারা শব্দসহ এখনই পাবে; বাকিরা app খুললেই দেখবে।',
-            'Sent ✓ Delivered to ${sent} users. Those with the app open get it now with sound; others will see it when they open the app.');
+            'পাঠানো হয়েছে ✓ ${numStr(sent)} জন user-এর জন্য notification তৈরি হয়েছে। যাদের app খোলা আছে তারা শব্দসহ এখনই পাবে; বাকিরা app খুললেই দেখবে।',
+            'Sent ✓ Notifications created for ${sent} users. Those with the app open get it now with sound; others will see it when they open the app.');
         _title.clear();
         _body.clear();
       });
     } catch (e) {
       if (!mounted) return;
       final String msg = e.toString();
-      setState(() => _error = msg.contains('too_fast')
+      setState(() => _error = e is TimeoutException
+          ? tr(
+              'উত্তর আসতে দেরি হয়েছে — পাঠানো হয়ে থাকতে পারে। আবার পাঠানোর আগে নিজের Notification দেখে নিশ্চিত হও (নইলে duplicate যাবে)।',
+              'The reply timed out — it may already have been sent. Check your own Notifications before sending again (otherwise duplicates).')
+          : msg.contains('too_fast')
           ? tr(
               'একটু আগে একটা পাঠানো হয়েছে — ১ মিনিট পরে আবার পাঠাও (ভুল করে দুবার যাওয়া রোধে)।',
               'One was just sent — wait a minute before sending again (prevents accidental duplicates).')

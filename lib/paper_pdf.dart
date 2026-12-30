@@ -67,6 +67,8 @@ final RegExp _eoRe30 = RegExp(r'^\.+|\.+$');
 final RegExp _eoRe31 =
     RegExp(r'^\s*(?:\([a-lA-L]\)|\((?:i{1,3}|iv|v)\)|[কখগঘ][.)])\s');
 final RegExp _eoMarksTrimRe = RegExp(r'\.?0+$');
+final RegExp _ffRiskyBanglaRe =
+    RegExp('[\u09BE-\u09CC\u09CD\u0981-\u0983\u09BC\u09D7]');
 
 /// ed: ছবি-পৃষ্ঠার PDF save আলাদা isolate-এ। আগে
 /// doc.save() main thread-এ চলত — বড় সূত্র/প্রশ্নপত্র PDF-এ
@@ -83,7 +85,13 @@ Future<Uint8List> _saveImagePdfIsolate(Map<String, dynamic> args) async {
   final double width = (args['width'] as num).toDouble();
   final double height = (args['height'] as num).toDouble();
   final pw.Document doc = pw.Document(title: '${args['title'] ?? ''}');
+  int _pi = 0;
   for (final Uint8List png in pages) {
+    // ff H4: web/main thread-এ chunk-এ yield — একটানা
+    // sync কাজে Page Unresponsive কমবে।
+    if (++_pi % 3 == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
     doc.addPage(pw.Page(
       pageFormat: PdfPageFormat(width, height),
       margin: pw.EdgeInsets.zero,
@@ -709,6 +717,16 @@ Size _widgetSize(Widget w, TextStyle style) {
   if (w is Center) {
     return w.child == null ? Size.zero : _widgetSize(w.child!, style);
   }
+  if (w is CappedMathWidget) {
+    // ff H5: cap থাকলে অনুপাতে ছোট, না থাকলে natural মাপ
+    // (render-এ available width cap হবে, মাপ বেশি থাকা নিরাপদ)।
+    final Size c = _widgetSize(w.child, style);
+    final double? cap = w.cap;
+    if (cap != null && cap.isFinite && c.width > cap && c.width > 0) {
+      return Size(cap, c.height * cap / c.width);
+    }
+    return c;
+  }
   if (w is ConstrainedBox) {
     final Size c = w.child == null ? Size.zero : _widgetSize(w.child!, style);
     final double maxW = w.constraints.maxWidth;
@@ -793,9 +811,10 @@ PlaceholderDimensions _placeholderFor(WidgetSpan span, TextStyle style) {
 /// TextPainter দিয়ে মাপা, আন্দাজে অক্ষর গুনে নয়। আগের অক্ষর-গোনা
 /// cost-এ এক পৃষ্ঠায় মাত্র ৬-৭টা MCQ ধরত, অর্ধেক পেজ ফাঁকা
 /// রেখেই পরের পেজে চলে যেত (akter, ২০২৬-১২-২১)।
-double paperTextHeight(String text, TextStyle style, double width) {
+double paperTextHeight(String text, TextStyle style, double width,
+    {bool? equationContext}) {
   if (text.trim().isEmpty || width <= 0) return 0;
-  final String key = '${width.round()}|${style.fontSize}|${style.height}|'
+  final String key = '${width.round()}|$equationContext|${style.fontSize}|${style.height}|'
       '${style.fontWeight?.value}|${style.fontStyle}|${style.decoration}|'
       '${style.decorationColor?.toARGB32()}|${style.fontFamily}|'
       '${style.fontFamilyFallback?.join(',')}|${style.letterSpacing}|'
@@ -991,6 +1010,7 @@ double paperTextHeight(String text, TextStyle style, double width) {
             decorationColor: style.color,
             decorationStyle: TextDecorationStyle.solid,
           ),
+          equationContext: equationContext,
           mathMaxWidth: width,
         ),
     ];
@@ -4345,6 +4365,65 @@ Future<Uint8List> buildOmrPdfBytes({
       : const <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
   pw.TextStyle st(double size, {bool b = false}) => pw.TextStyle(
       font: b ? fontBold : font, fontSize: size, color: PdfColors.black);
+  // ff H2: pdf package-এর vector text-এ বাংলা ি-কার/
+  // যুক্তাক্ষর ভাঙে (file-এর শুরুতেই লেখা) — ঝুঁকির বাংলা
+  // লেখা Flutter দিয়ে render করে ছবি বসানো হয়, বাকি
+  // (সংখ্যা/একক অক্ষর/English) vector-ই থাকে, layout একই।
+  final Map<String, pw.Widget> _omrTextImages = <String, pw.Widget>{};
+  bool _riskyBangla(String v) => _ffRiskyBanglaRe.hasMatch(v);
+  pw.Widget txt(String v, double size, {bool b = false}) {
+    final pw.Widget? img = _omrTextImages['$size|$b|$v'];
+    if (img != null) return img;
+    return pw.Text(v, style: st(size, b: b));
+  }
+
+  pw.Widget txtCenter(String v, double size, {bool b = false}) {
+    final pw.Widget? img = _omrTextImages['$size|$b|$v'];
+    if (img != null) return pw.Center(child: img);
+    return pw.Text(v, textAlign: pw.TextAlign.center, style: st(size, b: b));
+  }
+
+  Future<void> prerenderOmrText(String v, double size,
+      {bool b = false, double maxW = 470}) async {
+    if (v.isEmpty || !_riskyBangla(v)) return;
+    final String key = '$size|$b|$v';
+    if (_omrTextImages.containsKey(key)) return;
+    try {
+      const double scale = 3;
+      final TextPainter tp = TextPainter(
+        text: TextSpan(
+            text: v,
+            style: TextStyle(
+                fontSize: size,
+                height: 1.25,
+                color: Colors.black,
+                fontWeight: b ? FontWeight.w700 : FontWeight.w400,
+                fontFamily: 'HindSiliguri')),
+        textDirection: TextDirection.ltr,
+        textScaler: TextScaler.noScaling,
+      )..layout(maxWidth: 1200);
+      final ui.PictureRecorder recorder = ui.PictureRecorder();
+      final Canvas canvas = Canvas(recorder);
+      canvas.scale(scale);
+      tp.paint(canvas, Offset.zero);
+      final ui.Image image = await recorder
+          .endRecording()
+          .toImage((tp.width * scale).ceil(), (tp.height * scale).ceil());
+      final ByteData? data =
+          await image.toByteData(format: ui.ImageByteFormat.png);
+      final double w = tp.width;
+      final double h = tp.height;
+      tp.dispose();
+      image.dispose();
+      if (data == null) return;
+      final double scaleDown = w > maxW && w > 0 ? maxW / w : 1;
+      _omrTextImages[key] = pw.Image(pw.MemoryImage(data.buffer.asUint8List()),
+          width: w * scaleDown, height: h * scaleDown, fit: pw.BoxFit.contain);
+    } catch (_) {
+      // ছবি না হলে vector fallback-ই চলবে, OMR আটকাবে না।
+    }
+  }
+
   pw.Widget bubble(String label, double size) => pw.Container(
         width: size,
         height: size,
@@ -4358,7 +4437,7 @@ Future<Uint8List> buildOmrPdfBytes({
   pw.Widget digitGrid(String title, int digits) => pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: <pw.Widget>[
-          pw.Text(title, style: st(10, b: true)),
+          txt(title, 10, b: true),
           pw.SizedBox(height: 4),
           pw.Row(children: <pw.Widget>[
             for (int i = 0; i < digits; i++)
@@ -4394,12 +4473,12 @@ Future<Uint8List> buildOmrPdfBytes({
         child: pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: <pw.Widget>[
-            pw.Text(label, style: st(9.5, b: true)),
+            txt(label, 9.5, b: true),
             pw.SizedBox(
                 height: 15,
                 child: pw.Align(
                     alignment: pw.Alignment.bottomLeft,
-                    child: pw.Text(value, style: st(10)))),
+                    child: txt(value, 10))),
             pw.Container(height: 1.1, color: PdfColors.black),
           ],
         ),
@@ -4432,15 +4511,15 @@ Future<Uint8List> buildOmrPdfBytes({
         child: pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: <pw.Widget>[
-            pw.Text(
+            txtCenter(
                 options.institution.isEmpty ? 'Examelia' : options.institution,
-                textAlign: pw.TextAlign.center,
-                style: st(24, b: true)),
-            pw.Text(
+                24,
+                b: true),
+            txtCenter(
                 t('বহুনির্বাচনি অভীক্ষা উত্তরপত্র',
                     'Multiple Choice Answer Sheet (OMR)'),
-                textAlign: pw.TextAlign.center,
-                style: st(14, b: true)),
+                14,
+                b: true),
             pw.SizedBox(height: 7),
             pw.Container(height: 1.1, color: PdfColors.black),
             pw.SizedBox(height: 7),
@@ -4460,7 +4539,7 @@ Future<Uint8List> buildOmrPdfBytes({
                   digitGrid(t('রেজিস্ট্রেশন নম্বর', 'Registration No.'), 10),
                   digitGrid(t('বিষয় কোড', 'Subject Code'), 3),
                   pw.Column(children: <pw.Widget>[
-                    pw.Text(t('সেট কোড', 'Set Code'), style: st(10, b: true)),
+                    txt(t('সেট কোড', 'Set Code'), 10, b: true),
                     pw.SizedBox(height: 4),
                     pw.SizedBox(
                         width: 46,
@@ -4472,8 +4551,7 @@ Future<Uint8List> buildOmrPdfBytes({
                                 decoration: pw.BoxDecoration(
                                     border: pw.Border.all(
                                         color: PdfColors.black, width: 0.9)),
-                                child: pw.Text(options.setLabel,
-                                    style: st(10, b: true))))),
+                                child: txt(options.setLabel, 10, b: true)))),
                     pw.SizedBox(height: 7),
                     for (final String l in letters
                         .take(optionCounts.any((int c) => c >= 5) ? 5 : 4))
@@ -4487,13 +4565,13 @@ Future<Uint8List> buildOmrPdfBytes({
             pw.SizedBox(height: 6),
             pw.Container(height: 1.1, color: PdfColors.black),
             pw.SizedBox(height: 6),
-            pw.Text(
+            txt(
                 t('নির্দেশনা: কালো বলপয়েন্ট কলম দিয়ে সঠিক উত্তরের বৃত্তটি সম্পূর্ণ ভরাট করো।',
                     'Instruction: Fill the correct bubble completely with a black ballpoint pen.'),
-                style: st(9.5)),
+                9.5),
             pw.SizedBox(height: 6),
             pw.Row(children: <pw.Widget>[
-              pw.Text(t('উদাহরণ:', 'Example:'), style: st(9.5, b: true)),
+              txt(t('উদাহরণ:', 'Example:'), 9.5, b: true),
               pw.SizedBox(width: 10),
               pw.Container(
                   width: 16,
@@ -4501,9 +4579,9 @@ Future<Uint8List> buildOmrPdfBytes({
                   decoration: const pw.BoxDecoration(
                       color: PdfColors.black, shape: pw.BoxShape.circle)),
               pw.SizedBox(width: 6),
-              pw.Text(t('সঠিক', 'Correct'), style: st(9.5)),
+              txt(t('সঠিক', 'Correct'), 9.5),
               pw.SizedBox(width: 30),
-              pw.Text(t('ভুল:', 'Wrong:'), style: st(9.5, b: true)),
+              txt(t('ভুল:', 'Wrong:'), 9.5, b: true),
               pw.SizedBox(width: 8),
               bubble('X', 16),
               pw.SizedBox(width: 10),
@@ -4553,14 +4631,14 @@ Future<Uint8List> buildOmrPdfBytes({
             pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: <pw.Widget>[
-                  pw.Text(
+                  txt(
                       t('পরীক্ষার্থীর স্বাক্ষর: ________________',
                           "Candidate's signature: ________________"),
-                      style: st(9)),
-                  pw.Text(
+                      9),
+                  txt(
                       t('পরিদর্শকের স্বাক্ষর: ________________',
                           "Invigilator's signature: ________________"),
-                      style: st(9)),
+                      9),
                 ]),
           ],
         ),
@@ -4568,6 +4646,48 @@ Future<Uint8List> buildOmrPdfBytes({
     ]);
   }
 
+  // ff H2: ঝুঁকির বাংলা লেখাগুলো আগে render।
+  await prerenderOmrText(
+      options.institution.isEmpty ? 'Examelia' : options.institution, 24,
+      b: true);
+  await prerenderOmrText(
+      t('বহুনির্বাচনি অভীক্ষা উত্তরপত্র', 'Multiple Choice Answer Sheet (OMR)'),
+      14,
+      b: true);
+  for (final String v in <String>[
+    t('পরীক্ষার নাম', 'Exam name'),
+    t('বিষয়', 'Subject'),
+    t('তারিখ', 'Date'),
+  ]) {
+    await prerenderOmrText(v, 9.5, b: true);
+  }
+  await prerenderOmrText(options.examName, 10, maxW: 205);
+  await prerenderOmrText(options.subject, 10, maxW: 130);
+  await prerenderOmrText(options.date, 10, maxW: 88);
+  for (final String v in <String>[
+    t('রোল নম্বর', 'Roll No.'),
+    t('রেজিস্ট্রেশন নম্বর', 'Registration No.'),
+    t('বিষয় কোড', 'Subject Code'),
+    t('সেট কোড', 'Set Code'),
+  ]) {
+    await prerenderOmrText(v, 10, b: true);
+  }
+  await prerenderOmrText(options.setLabel, 10, b: true);
+  await prerenderOmrText(
+      t('নির্দেশনা: কালো বলপয়েন্ট কলম দিয়ে সঠিক উত্তরের বৃত্তটি সম্পূর্ণ ভরাট করো।',
+          'Instruction: Fill the correct bubble completely with a black ballpoint pen.'),
+      9.5);
+  await prerenderOmrText(t('উদাহরণ:', 'Example:'), 9.5, b: true);
+  await prerenderOmrText(t('সঠিক', 'Correct'), 9.5);
+  await prerenderOmrText(t('ভুল:', 'Wrong:'), 9.5, b: true);
+  await prerenderOmrText(
+      t('পরীক্ষার্থীর স্বাক্ষর: ________________',
+          "Candidate's signature: ________________"),
+      9);
+  await prerenderOmrText(
+      t('পরিদর্শকের স্বাক্ষর: ________________',
+          "Invigilator's signature: ________________"),
+      9);
   final pw.Document doc = pw.Document(title: 'OMR');
   final List<int> all = numbers.isEmpty ? const <int>[1] : numbers;
   // ৩০/৪০/৫০ সব এক পৃষ্ঠায় (akter); ৫০-এর বেশি এলে
@@ -4667,8 +4787,11 @@ double _noteTextHeight(String text, TextStyle style, double width) {
 
 /// MathText লাইনের height আসল প্রস্থে (ভগ্নাংশ/rootসহ) —
 /// paper-এর একই মাপক (paperTextHeight)।
-double _noteMathHeight(String text, TextStyle style, double width) =>
-    paperTextHeight(text, style, width);
+double _noteMathHeight(String text, TextStyle style, double width,
+        {bool formula = false}) =>
+    // ff M10: render formula:true হলে মাপেও equationContext।
+    paperTextHeight(text, style, width,
+        equationContext: formula ? true : null);
 
 /// FittedBox(scaleDown)-এ বসা সূত্র লাইন: natural প্রস্থ
 /// জায়গার চেয়ে বড় হলে অনুপাতে ছোট হয় — height-ও সেই
@@ -4970,7 +5093,8 @@ List<NotePdfItem> formulaNoteItems(
                     fontWeight: FontWeight.w600,
                     color: Color(0xFF26332E),
                     fontFamily: 'HindSiliguri'),
-                218);
+                218,
+                formula: true);
       }
       // dn (akter): পরিচয় ডানদিকে আলাদা কলামে divider
       // টেনে, সূত্র বাম/মাঝের জায়গায় সবচেয়ে বড়; পরিচয়
@@ -5048,6 +5172,7 @@ List<NotePdfItem> formulaNoteItems(
                             children: <Widget>[
                               if (title.isNotEmpty) ...<Widget>[
                                 MathText(title,
+                                    exactStyle: true,
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
                                         fontSize: 16,
@@ -5061,6 +5186,7 @@ List<NotePdfItem> formulaNoteItems(
                                   fit: BoxFit.scaleDown,
                                   child: MathText(line,
                                       formula: true,
+                                      exactStyle: true,
                                       textAlign: TextAlign.center,
                                       style: const TextStyle(
                                           fontSize: 31,
@@ -5073,6 +5199,7 @@ List<NotePdfItem> formulaNoteItems(
                                 Padding(
                                     padding: const EdgeInsets.only(top: 4),
                                     child: MathText(note,
+                                        exactStyle: true,
                                         textAlign: TextAlign.center,
                                         style: const TextStyle(
                                             fontSize: 15,
@@ -5111,6 +5238,7 @@ List<NotePdfItem> formulaNoteItems(
                                     child: MathText(
                                         '${sym['symbol'] ?? ''} = ${sym['meaning']}',
                                         formula: true,
+                                        exactStyle: true,
                                         textAlign: TextAlign.left,
                                         style: const TextStyle(
                                             fontSize: 17.5,
@@ -5237,11 +5365,30 @@ class _NotePdfScreen extends StatefulWidget {
 
 class _NotePdfScreenState extends State<_NotePdfScreen> {
   final GlobalKey _pageKey = GlobalKey();
-  late final List<List<NotePdfItem>> _pages = paginateNoteItems(widget.items,
+  late List<List<NotePdfItem>> _pages = _paginate();
+  List<List<NotePdfItem>> _paginate() => paginateNoteItems(widget.items,
       firstUsable: widget.formulaBranding ? 740 : 940,
       usable: widget.formulaBranding ? 972 : 940);
   int _page = 0;
   bool _working = false;
+  bool _cancelled = false;
+
+  @override
+  void didUpdateWidget(_NotePdfScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // ff M9: নতুন items এলে পুরনো পৃষ্ঠা নয়।
+    if (!identical(oldWidget.items, widget.items) ||
+        oldWidget.formulaBranding != widget.formulaBranding) {
+      _pages = _paginate();
+      _page = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelled = true; // ff M9: back চাপলে capture/save থামবে
+    super.dispose();
+  }
   bool _downloadNotified = false;
   String? _error;
 
@@ -5341,7 +5488,7 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
     try {
       final List<Uint8List> pagePngs = <Uint8List>[];
       for (int pi = 0; pi < _pages.length; pi++) {
-        if (!mounted) return;
+        if (!mounted || _cancelled) return;
         setState(() => _page = pi);
         await WidgetsBinding.instance.endOfFrame;
         final RenderRepaintBoundary boundary = _pageKey.currentContext!
@@ -5384,7 +5531,8 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
         height: PdfPageFormat.a4.height,
         timeout: const Duration(seconds: 120),
       );
-      if (!mounted) return;
+      pagePngs.clear(); // ff H4: PNG আর ধরে রাখা নয়
+      if (!mounted || _cancelled) return;
       await savePdfBytes(context, bytes: bytes, filename: widget.filename);
       // আসল download সফল — তবেই quota record (ea)। একই
       // preview থেকে বারবার download-এ একবারই।
@@ -5560,10 +5708,11 @@ Future<void> savePdfBytes(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
         icon: const Icon(Icons.download_done, size: 36),
-        title: Text(tr('Download হয়ে গেছে ✓', 'Downloaded ✓')),
+        // ff M11: browser block করলে মিথ্যা সফল বার্তা নয়।
+        title: Text(tr('Download শুরু হয়েছে', 'Download started')),
         content: Text(
-          tr('ফাইলটা browser-এর Downloads-এ সেভ হয়েছে:\n$filename',
-              'Saved to your browser Downloads:\n$filename'),
+          tr('ফাইলটা Downloads-এ না এলে নিচের বাটনে আবার চাপো:\n$filename',
+              'If the file does not appear in Downloads, tap below again:\n$filename'),
           style: const TextStyle(height: 1.45),
         ),
         actions: <Widget>[
@@ -5631,6 +5780,16 @@ Future<void> savePdfBytes(
     try {
       shared = await Printing.sharePdf(bytes: bytes, filename: uniqueName)
           .timeout(const Duration(seconds: 20));
+    } on TimeoutException catch (e) {
+      // ff M11: share sheet হয়তো এখনো খোলা — দ্বিতীয়
+      // dialog (print) খোলা নয়, অপেক্ষার বার্তা।
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'Share-এ দেরি হচ্ছে — একটু অপেক্ষা করো, না হলে আবার চেষ্টা করো।',
+                'Sharing is taking long — wait a bit, then retry.'))));
+      }
+      throw PdfSaveStageException('SHARE', e);
     } catch (_) {
       try {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: uniqueName)
@@ -5876,7 +6035,7 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
 
   /// A4 পৃষ্ঠা অনুযায়ী ভাগ (preview-র মতোই, একটু কম ধারণক্ষমতা
   /// যাতে পৃষ্ঠা উপচে না পড়ে)।
-  late final List<List<Question>> _omrPages = _computeOmrPages();
+  late List<List<Question>> _omrPages = _computeOmrPages();
   // Tap-spacing preview-র মতোই PDF-তে — একবার load হয়।
   Map<String, List<double>> _spacing = const <String, List<double>>{};
   List<List<List<PaperBlock>>>? _flowPagesCache;
@@ -5945,6 +6104,26 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       _flowPagesCache = null;
       if (mounted) await _capturePaperPdf();
     });
+  }
+
+  @override
+  void didUpdateWidget(_PaperPdfScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // ff M9: questions/format বদলালে পুরনো pagination নয়।
+    if (!identical(oldWidget.questions, widget.questions) ||
+        !identical(oldWidget.format, widget.format) ||
+        oldWidget.includeAnswers != widget.includeAnswers ||
+        oldWidget.answerKeyOnly != widget.answerKeyOnly ||
+        oldWidget.boardPaper != widget.boardPaper) {
+      _flowPagesCache = null;
+      _omrPages = _computeOmrPages();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelled = true; // ff M9
+    super.dispose();
   }
 
   /// OMR-এর নম্বরগুলো: dialog-এ সংখ্যা দেওয়া থাকলে ১..সংখ্যা,
@@ -6100,17 +6279,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         }
         final List<Future<void>> precaches = <Future<void>>[];
         for (final String spec in figSpecs) {
-          ImageProvider? provider;
-          if (spec.startsWith('http://') || spec.startsWith('https://')) {
-            provider = NetworkImage(spec);
-          } else if (spec.startsWith('data:image')) {
-            try {
-              final Uint8List? bytes = Uri.parse(spec).data?.contentAsBytes();
-              if (bytes != null && bytes.isNotEmpty) {
-                provider = MemoryImage(bytes);
-              }
-            } catch (_) {}
-          }
+          // ff H3: render-এর হুবহু একই ResizeImage provider।
+          final ImageProvider? provider = figureImageProvider(spec);
           if (provider != null && mounted) {
             precaches.add(precacheImage(provider, context)
                 .timeout(const Duration(seconds: 6))
@@ -6176,6 +6346,8 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         width: widget.format.pdfFormat.width,
         height: widget.format.pdfFormat.height,
       );
+      pagePngs.clear(); // ff H4
+      if (!mounted || _cancelled) return;
       final String filename = _fileName(widget.title, widget.answerKeyOnly);
       if (widget.printMode) {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)
@@ -6222,6 +6394,17 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         try {
           shared = await Printing.sharePdf(bytes: bytes, filename: filename)
               .timeout(const Duration(seconds: 30));
+        } on TimeoutException {
+          // ff M11: দ্বিতীয় dialog নয়।
+          if (mounted) {
+            setState(() {
+              _working = false;
+              _error = tr(
+                  'Share-এ দেরি হচ্ছে — একটু অপেক্ষা করে আবার চেষ্টা করো।',
+                  'Sharing is taking long — wait a bit and retry.');
+            });
+          }
+          return;
         } catch (_) {
           await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)
               .timeout(const Duration(seconds: 30));

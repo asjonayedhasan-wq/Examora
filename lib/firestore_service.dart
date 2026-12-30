@@ -13,6 +13,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -105,6 +106,14 @@ class FirestoreService {
 
   final http.Client _client;
 
+  /// ff #1: Firebase Auth ID token (author login-এর পর caller
+  /// বসাবে/refresh করবে)। থাকলে প্রতি request-এ Authorization
+  /// header যায়, যাতে Rules শুধু author UID-কে write দিতে
+  /// পারে। Token না থাকলে আগের আচরণই (public rules ছাড়া
+  /// write চলবে না) — login এখানে ছোঁয়া হয়নি, token বসানো
+  /// আর Rules author-only করা caller/Console-এর কাজ।
+  static String? authToken;
+
   static bool get isConfigured => kFirestoreApiKey.trim().isNotEmpty;
 
   /// API key না থাকলে দেখানোর স্পষ্ট বার্তা (বাংলা, English)।
@@ -129,6 +138,8 @@ class FirestoreService {
 
   Map<String, String> get _headers => <String, String>{
         'Content-Type': 'application/json',
+        if (authToken != null && authToken!.trim().isNotEmpty)
+          'Authorization': 'Bearer ${authToken!.trim()}',
       };
 
   Uri _uri(String path, [Map<String, String>? query]) {
@@ -315,6 +326,7 @@ class FirestoreService {
   /// সরাসরি array রাখা যায় না — map দিয়ে মুড়ে পাঠানো হয়,
   /// decode-এ আবার array হয়ে ফেরে (তথ্য হারায় না)।
   static const String _nestedArrayKey = '__firestore_array__';
+  static const String _nestedArrayMarkerKey = '__firestore_array_marker__';
 
   /// JSON মান → Firestore REST Value।
   /// অতিরিক্ত গভীর nesting (Firestore সীমা ২০) বা ফাঁকা
@@ -351,6 +363,11 @@ class FirestoreService {
                   'mapValue': <String, dynamic>{
                     'fields': <String, dynamic>{
                       _nestedArrayKey: encodeValue(e, depth + 1),
+                      // ff #21: বাড়তি marker — আসল data-তে শুধু
+                      // sentinel field থাকলে আর array বলে ভুল
+                      // হবে না (নতুন লেখায়)। পুরনো marker-ছাড়া
+                      // মোড়ক decode-এ এখনো চেনা হয় (নিচে)।
+                      _nestedArrayMarkerKey: encodeValue(true, depth + 1),
                     },
                   },
                 }
@@ -383,7 +400,10 @@ class FirestoreService {
         'mapValue': <String, dynamic>{'fields': fields},
       };
     }
-    return <String, dynamic>{'stringValue': '$v'};
+    // ff #21: অজানা type নীরবে string হয়ে type তথ্য
+    // হারাত — invalid হিসেবে ধরা হবে (import-এ গোনা হয়)।
+    throw FormatException(
+        'Firestore value type সমর্থিত নয়: ${v.runtimeType}');
   }
 
   /// Firestore REST Value → JSON মান। bytes/reference/geo
@@ -391,7 +411,12 @@ class FirestoreService {
   /// (bytes: Uint8List, reference: path লেখা, geo:
   /// {latitude, longitude})। অজানা type-ও null নয়,
   /// কাঁচা map-টাই ফেরে যাতে তথ্য না হারায়।
-  static Object? decodeValue(Object? v) {
+  static Object? decodeValue(Object? v, [int depth = 0]) {
+    // ff #21: encode-এর মতো decode-এও গভীরতা সীমা —
+    // গভীর nested server data-তে stack overflow নয়।
+    if (depth > 64) {
+      throw const FormatException('Firestore value nested too deeply');
+    }
     if (v is! Map) return v;
     final Map<dynamic, dynamic> m = v;
     if (m.containsKey('nullValue')) return null;
@@ -437,7 +462,11 @@ class FirestoreService {
     if (m.containsKey('arrayValue')) {
       final Object? arr = m['arrayValue'];
       final Object? values = arr is Map ? arr['values'] : null;
-      if (values is List) return values.map(decodeValue).toList();
+      if (values is List) {
+        return values
+            .map((Object? e) => decodeValue(e, depth + 1))
+            .toList();
+      }
       return <Object?>[];
     }
     if (m.containsKey('mapValue')) {
@@ -445,18 +474,26 @@ class FirestoreService {
       final Object? fields = mv is Map ? mv['fields'] : null;
       if (fields is Map) {
         // Nested-array sentinel মোড়ক খুলে আসল array।
-        if (fields.length == 1 && fields.containsKey(_nestedArrayKey)) {
-          return decodeValue(fields[_nestedArrayKey]);
+        // ff #21: নতুন লেখায় marker-সহ; পুরনো marker-ছাড়া
+        // এক-field মোড়কও চেনা হয় (আগের data ভাঙবে না)।
+        if (fields.containsKey(_nestedArrayKey) &&
+            (fields.length == 1 ||
+                (fields.length == 2 &&
+                    decodeValue(fields[_nestedArrayMarkerKey],
+                            depth + 1) ==
+                        true))) {
+          return decodeValue(fields[_nestedArrayKey], depth + 1);
         }
         return <String, dynamic>{
           for (final MapEntry<dynamic, dynamic> e in fields.entries)
-            '${e.key}': decodeValue(e.value),
+            '${e.key}': decodeValue(e.value, depth + 1),
         };
       }
       return <String, dynamic>{};
     }
     return Map<String, dynamic>.from(m.map((dynamic k, dynamic val) =>
-        MapEntry<String, dynamic>('$k', val is Map ? decodeValue(val) : val)));
+        MapEntry<String, dynamic>(
+            '$k', val is Map ? decodeValue(val, depth + 1) : val)));
   }
 
   static Map<String, dynamic> _decodeDocument(Map<dynamic, dynamic> doc) {
@@ -551,21 +588,39 @@ class FirestoreService {
   /// সর্বোচ্চ ৩ বার চেষ্টা, বাড়তে থাকা বিরতিতে। Commit
   /// upsert বলে retry-তে duplicate হয় না; স্থায়ী error
   /// (403/404/400) সঙ্গে সঙ্গে ফেরে, ঘোরানো নয়।
+  static final Random _retryRandom = Random();
+
   Future<http.Response> _sendWithRetry(
       Future<http.Response> Function() send) async {
     Object? lastError;
+    // ff #20: exponential backoff + jitter; 429/quota-তে
+    // আরও লম্বা বিরতি, server Retry-After দিলে সেটাই
+    // (সর্বোচ্চ ৬০s)। আগে 1s/2s-এ quota-র ওপরেই চাপ পড়ত।
+    Duration nextDelay = Duration.zero;
     for (int attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) {
-        // eo: quota/429-এ 400ms পরপর retry আরও চাপ দেয় —
-        // বিরতি বাড়ানো (1s, 2s)।
-        await Future<void>.delayed(Duration(seconds: attempt));
+        await Future<void>.delayed(nextDelay);
       }
+      nextDelay = Duration(
+          seconds: 1 << attempt,
+          milliseconds: _retryRandom.nextInt(500));
       try {
         final http.Response res = await send();
         if (res.statusCode >= 200 && res.statusCode < 300) return res;
         final FirestoreException err = _errorFrom(res);
         if (!err.retryable || attempt == 2) throw err;
         lastError = err;
+        final int retryAfter =
+            int.tryParse(res.headers['retry-after'] ?? '') ?? 0;
+        if (retryAfter > 0) {
+          nextDelay =
+              Duration(seconds: retryAfter > 60 ? 60 : retryAfter);
+        } else if (res.statusCode == 429 ||
+            err.status == 'RESOURCE_EXHAUSTED') {
+          nextDelay = Duration(
+              seconds: 5 * (attempt + 1),
+              milliseconds: _retryRandom.nextInt(1000));
+        }
       } on FirestoreException {
         rethrow;
       } on TimeoutException catch (e) {
@@ -617,6 +672,9 @@ class FirestoreService {
     }
     final Map<String, Map<String, dynamic>> byDocId =
         <String, Map<String, dynamic>>{};
+    // ff #15: encoded আকার একবারই হিসাব — আগে size মাপা,
+    // chunk ভাগ, পাঠানো মিলিয়ে তিনবার encode হতো।
+    final Map<String, int> sizeByDocId = <String, int>{};
     int skipped = 0;
     int duplicates = 0;
     int oversized = 0;
@@ -658,16 +716,20 @@ class FirestoreService {
       // আসল document আকার encoded JSON-এর চেয়ে কিছুটা
       // বড় (field নাম/overhead) — সীমার কাছেরটা পাঠালে
       // পুরো chunk reject হতো, তাই নিরাপদ মার্জিন।
-      if (utf8.encode(jsonEncode(write)).length >
-          maxDocumentBytes - 64 * 1024) {
+      final int encodedSize = utf8.encode(jsonEncode(write)).length;
+      if (encodedSize > maxDocumentBytes - 64 * 1024) {
         oversized++;
         skipped++;
         continue;
       }
       if (byDocId.containsKey(docId)) duplicates++;
       byDocId[docId] = write; // শেষটা থাকে, write একবারই।
+      sizeByDocId[docId] = encodedSize;
     }
-    final List<Map<String, dynamic>> writes = byDocId.values.toList();
+    final List<MapEntry<String, Map<String, dynamic>>> writeEntries =
+        byDocId.entries.toList();
+    final List<Map<String, dynamic>> writes =
+        writeEntries.map((MapEntry<String, Map<String, dynamic>> e) => e.value).toList();
     if (writes.isEmpty) {
       return FirestoreImportResult(
           written: 0,
@@ -684,7 +746,7 @@ class FirestoreService {
       int end = start;
       int bytes = 0;
       while (end < writes.length && end - start < 200) {
-        final int size = utf8.encode(jsonEncode(writes[end])).length;
+        final int size = sizeByDocId[writeEntries[end].key] ?? 0;
         if (end > start && bytes + size > 7 * 1024 * 1024) break;
         bytes += size;
         end++;
@@ -711,6 +773,51 @@ class FirestoreService {
         duplicateIds: duplicates,
         oversized: oversized,
         invalid: invalid);
+  }
+
+  /// ff #2: document মোছা (batch commit delete) — pack
+  /// ছোট হলে পুরনো বাড়তি chunk সরাতে। ফেরত: মোছা সংখ্যা।
+  /// onProgress প্রতি commit-এ (quota হিসাবে partial-সহ)।
+  Future<int> deleteDocuments({
+    required String collection,
+    required List<String> docIds,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    _requireConfigured();
+    if (!_validCollection(collection)) {
+      throw FirestoreException('Firestore collection নাম ঠিক নয়: $collection',
+          status: 'INVALID_ARGUMENT');
+    }
+    final List<String> want = docIds
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    int done = 0;
+    for (int i = 0; i < want.length; i += 200) {
+      final List<String> chunk =
+          want.sublist(i, i + 200 > want.length ? want.length : i + 200);
+      await _sendWithRetry(() => _client
+          .post(
+            _uri(':commit'),
+            headers: _headers,
+            body: jsonEncode(<String, dynamic>{
+              'writes': <Map<String, dynamic>>[
+                for (final String id in chunk)
+                  <String, dynamic>{
+                    'delete': 'projects/$kFirestoreProjectId/databases/'
+                        '$kFirestoreDatabaseId/documents/$collection/$id',
+                  },
+              ],
+            }),
+          )
+          .timeout(const Duration(seconds: 120)));
+      done += chunk.length;
+      try {
+        onProgress?.call(done, want.length);
+      } catch (_) {}
+    }
+    return done;
   }
 
   /// প্রশ্ন import → questions_new collection। id field-ই document id;
@@ -801,6 +908,11 @@ class FirestoreService {
     }
   }
 
+  /// ff #19: একবারে memory-তে তোলার ঊর্ধ্বসীমা — caller
+  /// বিশাল limit দিলেও page/মোট cap-এর মধ্যে থাকবে।
+  static const int maxFetchLimit = 10000;
+  static const int maxPageSize = 1000;
+
   /// এক page document + আরও আছে কিনা ([FirestorePage.hasMore])।
   /// Server-এর উত্তর যাচাই হয়: ভাঙা JSON/ভুল আকার এলে
   /// চুপচাপ ফাঁকা নয়, স্পষ্ট error — নাহলে 'কোনো data
@@ -812,6 +924,7 @@ class FirestoreService {
   }) async {
     _requireConfigured();
     _validateCollectionLimit(collection, limit);
+    if (limit > maxPageSize) limit = maxPageSize;
     final http.Response res = await _sendWithRetry(() => _client
         .get(
           _uri('/$collection', <String, String>{
@@ -870,6 +983,7 @@ class FirestoreService {
     int limit = 1000,
   }) async {
     _validateCollectionLimit(collection, limit);
+    if (limit > maxFetchLimit) limit = maxFetchLimit;
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
     String? pageToken;
     final Set<String> seenTokens = <String>{};
@@ -897,9 +1011,15 @@ class FirestoreService {
   Future<Map<String, dynamic>?> getDocument(
       String collection, String docId) async {
     _requireConfigured();
+    if (!_validCollection(collection) || docId.trim().isEmpty) {
+      throw FirestoreException('Firestore document ঠিক নয়: $collection/$docId',
+          status: 'INVALID_ARGUMENT');
+    }
     final http.Response res;
     try {
-      res = await _sendWithRetry(() => _client
+      // ff #20: read path-এ retry নয় (pack read N+1-কে
+      // ভারী করত); caller fallback/probe সামলাবে।
+      res = await _sendOnce(() => _client
           .get(_uri('/$collection/${Uri.encodeComponent(docId)}'),
               headers: _headers)
           .timeout(const Duration(seconds: 30)));
@@ -907,7 +1027,15 @@ class FirestoreService {
       if (e.statusCode == 404) return null;
       rethrow;
     }
-    final Object? decoded = jsonDecode(res.body);
+    // ff #21: ভাঙা body-তে FormatException নয়,
+    // FirestoreException — caller-এর একই handling চলবে।
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } on FormatException {
+      throw FirestoreException('Firestore উত্তর পড়া যায়নি (ভাঙা JSON)।',
+          statusCode: res.statusCode, status: 'INTERNAL');
+    }
     if (decoded is! Map) return null;
     return _decodeDocument(decoded);
   }
@@ -948,6 +1076,7 @@ class FirestoreService {
       throw FirestoreException('Firestore class field ঠিক নয়: $classField',
           status: 'INVALID_ARGUMENT');
     }
+    if (limit > maxPageSize) limit = maxPageSize;
     if (offset < 0 || limit <= 0 || subject.trim().isEmpty) {
       throw FirestoreException(
           'Firestore query ঠিক নয় (offset $offset, limit $limit)।',
@@ -1149,20 +1278,72 @@ class FirestoreService {
     if (classNos.isEmpty || subjects.isEmpty || limit <= 0) {
       return (const <Map<String, dynamic>>[], false);
     }
-    final List<Object> classValues = <Object>[
-      for (final int c in classNos) ...<Object>[c, '$c'],
-    ];
+    if (limit > maxFetchLimit) limit = maxFetchLimit;
+    final List<Object> classValues = <Object>[];
+    for (final int c in classNos.toSet()) {
+      classValues.add(c);
+      classValues.add('$c');
+    }
+    final List<String> wantSubjects = <String>{
+      for (final String sub in subjects)
+        if (sub.trim().isNotEmpty) sub.trim(),
+    }.toList();
     final Map<String, Map<String, dynamic>> byDoc =
         <String, Map<String, dynamic>>{};
     bool truncated = false;
+    // ff #5: offset pagination বাদ — __name__ cursor
+    // (startAt, before:false)। Offset-এ বাদ যাওয়া
+    // document-ও read গোনা হতো, data বদলালে প্রশ্ন
+    // বাদ/দুবার আসত। Subject IN করা হয়নি: class field-এ
+    // ইতিমধ্যে IN আছে, Firestore query-তে দ্বিতীয় IN
+    // চলবে না — তাই subject ধরে আলাদা query-ই থাকে।
     for (final String classField in const <String>['classNo', 'class_no']) {
-      for (final String subject in subjects) {
-        final String sub = subject.trim();
-        if (sub.isEmpty) continue;
-        int offset = 0;
+      for (final String sub in wantSubjects) {
+        String? cursorDocId;
+        String? lastSeenDocId;
         while (true) {
           if (byDoc.length >= limit) {
-            truncated = true;
+            // ff #5: ঠিক limit-এ পৌঁছালেই "কাটা পড়েছে"
+            // নয় — আরও একটা আছে কিনা probe করে তবেই।
+            if (!truncated && lastSeenDocId != null) {
+              final List<Map<String, dynamic>> probe =
+                  await _runQueryDocs(<String, dynamic>{
+                'from': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'collectionId': kFirestoreQuestionsCollection,
+                  },
+                ],
+                'where': <String, dynamic>{
+                  'compositeFilter': <String, dynamic>{
+                    'op': 'AND',
+                    'filters': <Map<String, dynamic>>[
+                      _inFilter(classField, classValues),
+                      _eqFilter('subject', sub),
+                    ],
+                  },
+                },
+                'orderBy': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'field': <String, dynamic>{'fieldPath': '__name__'},
+                    'direction': 'ASCENDING',
+                  },
+                ],
+                'startAt': <String, dynamic>{
+                  'values': <Map<String, dynamic>>[
+                    <String, dynamic>{
+                      'referenceValue':
+                          'projects/$kFirestoreProjectId/databases/'
+                              '$kFirestoreDatabaseId/documents/'
+                              '$kFirestoreQuestionsCollection/$lastSeenDocId',
+                    },
+                  ],
+                  'before': false,
+                },
+                'limit': 5,
+              });
+              truncated = probe.any((Map<String, dynamic> d) =>
+                  !byDoc.containsKey('${d['_docId'] ?? d['id'] ?? ''}'));
+            }
             break;
           }
           final int pageSize =
@@ -1189,15 +1370,32 @@ class FirestoreService {
                 'direction': 'ASCENDING',
               },
             ],
-            'offset': offset,
+            if (cursorDocId != null)
+              'startAt': <String, dynamic>{
+                'values': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'referenceValue':
+                        'projects/$kFirestoreProjectId/databases/'
+                            '$kFirestoreDatabaseId/documents/'
+                            '$kFirestoreQuestionsCollection/$cursorDocId',
+                  },
+                ],
+                'before': false,
+              },
             'limit': pageSize,
           });
+          String? lastDocId;
           for (final Map<String, dynamic> d in docs) {
             final String key = '${d['_docId'] ?? d['id'] ?? ''}';
-            if (key.isNotEmpty) byDoc[key] = d;
+            if (key.isNotEmpty) {
+              byDoc[key] = d;
+              lastDocId = key;
+            }
           }
-          offset += docs.length;
-          if (docs.length < pageSize) break;
+          if (docs.length < pageSize || lastDocId == null) break;
+          if (lastDocId == cursorDocId) break; // cursor আটকে গেলে loop নয়
+          cursorDocId = lastDocId;
+          lastSeenDocId = lastDocId;
         }
         if (truncated) break;
       }
@@ -1206,14 +1404,26 @@ class FirestoreService {
     return (byDoc.values.toList(), truncated);
   }
 
-  /// id ধরে প্রশ্ন আনা (:batchGet, ২০০ করে) — saved set/Live-এর
-  /// Firestore প্রশ্নের জন্য। Document id import-এর সময়
-  /// [documentIdFor] দিয়ে বসেছিল, এখানেও একই নিয়ম।
-  Future<List<Map<String, dynamic>>> fetchQuestionsByIds(
-      List<String> ids) async {
+  /// ff #4: যেকোনো collection-এর document id ধরে আনা
+  /// (:batchGet, ২০০ করে) — pack chunk-এর sequential
+  /// N+1 read-এর বদলে এক round-trip। [rawDocIds] true
+  /// হলে id হুবহু document id (pack chunk), নাহলে
+  /// [documentIdFor] নিয়মে বদলানো হয় (প্রশ্ন id)।
+  /// ফেরত: docId -> document (না থাকলে entry নেই)।
+  Future<Map<String, Map<String, dynamic>>> batchGetDocuments({
+    required String collection,
+    required List<String> docIds,
+    bool rawDocIds = false,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
     _requireConfigured();
-    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
-    final List<String> want = ids
+    if (!_validCollection(collection)) {
+      throw FirestoreException('Firestore collection নাম ঠিক নয়: $collection',
+          status: 'INVALID_ARGUMENT');
+    }
+    final Map<String, Map<String, dynamic>> out =
+        <String, Map<String, dynamic>>{};
+    final List<String> want = docIds
         .map((String e) => e.trim())
         .where((String e) => e.isNotEmpty)
         .toSet()
@@ -1230,11 +1440,11 @@ class FirestoreService {
                 for (final String id in chunk)
                   'projects/$kFirestoreProjectId/databases/'
                       '$kFirestoreDatabaseId/documents/'
-                      '$kFirestoreQuestionsCollection/${documentIdFor(id)}',
+                      '$collection/${rawDocIds ? id : documentIdFor(id)}',
               ],
             }),
           )
-          .timeout(const Duration(seconds: 8)));
+          .timeout(timeout));
       final dynamic decoded;
       try {
         decoded = jsonDecode(res.body);
@@ -1257,11 +1467,28 @@ class FirestoreService {
               res.statusCode == 200 ? 400 : res.statusCode));
         }
         final Object? found = row['found'];
-        if (found is Map) out.add(_decodeDocument(found));
+        if (found is Map) {
+          final Map<String, dynamic> doc = _decodeDocument(found);
+          final String docId = '${doc['_docId'] ?? ''}';
+          if (docId.isNotEmpty) out[docId] = doc;
+        }
         // 'missing' row: ওই id Firestore-এ নেই — স্বাভাবিক।
       }
     }
     return out;
+  }
+
+  /// id ধরে প্রশ্ন আনা (:batchGet, ২০০ করে) — saved set/Live-এর
+  /// Firestore প্রশ্নের জন্য। Document id import-এর সময়
+  /// [documentIdFor] দিয়ে বসেছিল, এখানেও একই নিয়ম।
+  Future<List<Map<String, dynamic>>> fetchQuestionsByIds(
+      List<String> ids) async {
+    final Map<String, Map<String, dynamic>> byDocId =
+        await batchGetDocuments(
+            collection: kFirestoreQuestionsCollection,
+            docIds: ids,
+            timeout: const Duration(seconds: 8));
+    return byDocId.values.toList();
   }
 
   /// এক class-scope + subject-এর Firestore প্রশ্ন সংখ্যা
@@ -1269,6 +1496,11 @@ class FirestoreService {
   /// দুই field-এর count যোগ হয়; একই document-এ দুটো field-ই
   /// থাকলে দ্বিগুণ হতে পারে বলে caller এটা শুধু Supabase-এ
   /// বইটাই না থাকলে (নতুন বই দেখাতে) ব্যবহার করে।
+  // ff #22: count-এর ছোট TTL cache — Home/shelf বারবার
+  // একই aggregation চালিয়ে read quota পোড়াত।
+  static final Map<String, (int, DateTime)> _countCache =
+      <String, (int, DateTime)>{};
+
   Future<int> countQuestionsScope({
     required List<int> classNos,
     required String subject,
@@ -1276,6 +1508,12 @@ class FirestoreService {
     _requireConfigured();
     final String sub = subject.trim();
     if (classNos.isEmpty || sub.isEmpty) return 0;
+    final String cacheKey = '${(classNos.toSet().toList()..sort()).join(',')}|$sub';
+    final (int, DateTime)? hit = _countCache[cacheKey];
+    if (hit != null &&
+        DateTime.now().difference(hit.$2) < const Duration(minutes: 2)) {
+      return hit.$1;
+    }
     final List<Object> classValues = <Object>[
       for (final int c in classNos) ...<Object>[c, '$c'],
     ];
@@ -1344,6 +1582,8 @@ class FirestoreService {
         }
       }
     }
+    if (_countCache.length > 256) _countCache.clear();
+    _countCache[cacheKey] = (total, DateTime.now());
     return total;
   }
 }
