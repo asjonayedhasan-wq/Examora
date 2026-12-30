@@ -319,6 +319,13 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               return Stack(
                 children: <Widget>[
                   if (_shellMounted) Shell(key: ValueKey<int>(auth.shellEpoch)),
+                  if (showShell && auth.pendingCustomizeGate)
+                    Positioned.fill(
+                      child: CustomizeScreen(
+                        gate: true,
+                        onDone: auth.dismissCustomizeGate,
+                      ),
+                    ),
                   if (!showShell)
                     Positioned.fill(
                       child: switch (auth.phase) {
@@ -580,20 +587,21 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (ageMs < 0 || ageMs > const Duration(hours: 2).inMilliseconds) {
         return;
       }
-      final int tab = (m['tab'] as num?)?.toInt() ?? 0;
+      int tab = (m['tab'] as num?)?.toInt() ?? 0;
       if (tab < 0 || tab > 5 || !mounted) return;
+      if (tab == 1) tab = 0; // eh: Bookshelf tab নেই — Home
       setState(() {
         _tab = tab;
         _visitedTabs
           ..add(tab)
           ..addAll(((m['visited'] as List<dynamic>?) ?? <dynamic>[])
               .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 5));
+              .where((int i) => i >= 0 && i <= 5 && i != 1));
         _tabHistory
           ..clear()
           ..addAll(((m['history'] as List<dynamic>?) ?? <dynamic>[])
               .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 5));
+              .where((int i) => i >= 0 && i <= 5 && i != 1));
       });
       if (exameliaTab.value != tab) {
         _syncingTab = true;
@@ -652,6 +660,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   void _selectTab(int i, {bool record = true}) {
+    if (i == 1) i = 0; // eh: Bookshelf tab সরানো
     if (i == _tab) return;
     if (record && (_tabHistory.isEmpty || _tabHistory.last != _tab)) {
       _tabHistory.add(_tab);
@@ -865,7 +874,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    for (int i = 0; i < labels.length; i++)
+                    for (final int i in const <int>[0, 2, 3, 4, 5])
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Material(
@@ -949,7 +958,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   ),
                   child: Row(
                     children: <Widget>[
-                      for (int i = 0; i < 6; i++)
+                      for (final int i in const <int>[0, 2, 3, 4, 5])
                         Expanded(
                           child: InkWell(
                             onTap: () => _selectTab(i),

@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-eg';
+const String kBuildMarker = 'build 2026.12.30-eh';
 
 class AppPalette {
   const AppPalette({
@@ -207,24 +207,26 @@ class VersionMenu extends StatelessWidget {
                       ]
                     : const <BoxShadow>[],
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              // eh: পুরো নাম (কাটা নয়) — নাম ওপরে, সংখ্যা নিচে।
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Flexible(
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
                     child: Text(
                       label,
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: on ? 17 : 15.5,
+                        fontSize: on ? 16.5 : 15,
                         fontWeight: FontWeight.w900,
                         color: on ? Colors.white : kInk,
                       ),
                     ),
                   ),
                   if (count != null) ...<Widget>[
-                    const SizedBox(width: 7),
+                    const SizedBox(height: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 2),
@@ -281,8 +283,9 @@ class VersionMenu extends StatelessWidget {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOut,
+                    margin: const EdgeInsets.only(top: 0),
                     padding:
-                        const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+                        const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
                     decoration: BoxDecoration(
                       gradient: karigari
                           ? const LinearGradient(colors: <Color>[
@@ -308,24 +311,25 @@ class VersionMenu extends StatelessWidget {
                             ]
                           : const <BoxShadow>[],
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        Flexible(
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
                           child: Text(
                             _trTheme('কারিগরি', 'Vocational'),
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            softWrap: false,
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              fontSize: karigari ? 17 : 15.5,
+                              fontSize: karigari ? 16.5 : 15,
                               fontWeight: FontWeight.w900,
                               color: karigari ? Colors.white : kInk,
                             ),
                           ),
                         ),
                         if (karigariCount != null) ...<Widget>[
-                          const SizedBox(width: 7),
+                          const SizedBox(height: 4),
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 2),

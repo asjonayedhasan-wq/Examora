@@ -866,6 +866,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   // signup details-এ 0=username, 1=নতুন password, 2=আবার password।
   int _uiStep = 0;
   bool _forward = true;
+  bool _authorOtp = false; // eh: author Gmail code ধাপ
   String? _hint;
   int _shake = 0;
   final TextEditingController _username = TextEditingController();
@@ -896,6 +897,11 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     AuthController.instance.addListener(_onAuthChanged);
     // Logout-এর পর থেকে যাওয়া account থাকলে login screen-এ
     // tap করে ঢোকার card দেখাবে।
+    if (AuthController.instance.authorOtpHold) {
+      _authorOtp = true;
+      _step = 1;
+      _email.text = AuthController.instance.authorOtpEmail;
+    }
     AuthController.instance.loadSavedAccount().then((_) {
       if (mounted) setState(() {});
     });
@@ -925,7 +931,10 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _success = true);
     } catch (e) {
       if (!mounted) return;
-      if (e.toString().contains('no-saved-password')) {
+      if (e.toString().contains('author_otp_required')) {
+        _email.text = account.email;
+        _enterAuthorOtp();
+      } else if (e.toString().contains('no-saved-password')) {
         setState(() {
           _isSignup = false;
           _step = 0;
@@ -1031,6 +1040,24 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     _msg(text);
   }
 
+  void _enterAuthorOtp() {
+    if (!mounted) return;
+    setState(() {
+      _authorOtp = true;
+      _isSignup = false;
+      _step = 1;
+      _uiStep = 0;
+      _forward = true;
+      _code.clear();
+      if (_email.text.trim().isEmpty) {
+        _email.text = AuthController.instance.authorOtpEmail;
+      }
+    });
+    _msg(tr('Gmail-এ verification code পাঠানো হয়েছে — code দিলেই ঢুকবে',
+        'A verification code was sent to your Gmail'));
+    _codeFocus.requestFocus();
+  }
+
   Future<void> _submit() async {
     final AuthController auth = AuthController.instance;
     final String email = _email.text.trim();
@@ -1067,7 +1094,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       }
     } catch (e) {
       if (!mounted) return;
-      if (!_isSignup && e.toString().toLowerCase().contains('not confirmed')) {
+      if (e.toString().contains('author_otp_required')) {
+        _enterAuthorOtp();
+      } else if (e.toString().contains('author_device_blocked')) {
+        _fail(tr('এই device থেকে এই account-এ ঢোকা বন্ধ করা আছে',
+            'This device is blocked for this account'));
+      } else if (!_isSignup && e.toString().toLowerCase().contains('not confirmed')) {
         _fail(tr('এই email-এর sign up শেষ হয়নি। আবার sign up করো।',
             'Sign up was not completed for this email. Please sign up again.'));
       } else {
@@ -1088,6 +1120,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       _hint = null;
     });
     try {
+      if (_authorOtp) {
+        await AuthController.instance
+            .verifyAuthorCode(normalizeAuthCode(_code.text));
+        if (mounted) setState(() => _success = true);
+        return;
+      }
       final bool isNew = await AuthController.instance
           .verifySignupCode(normalizeAuthEmail(_email.text), normalizeAuthCode(_code.text));
       if (!mounted) return;
@@ -1186,7 +1224,11 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       await AuthController.instance.signInWithGoogle();
       if (mounted) setState(() => _success = true);
     } catch (e) {
-      if (mounted) _showError(context, e);
+      if (e.toString().contains('author_otp_required')) {
+        _enterAuthorOtp();
+      } else if (mounted) {
+        _showError(context, e);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1517,8 +1559,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                     : () async {
                         setState(() => _busy = true);
                         try {
-                          await AuthController.instance
-                              .resendSignupCode(normalizeAuthEmail(_email.text));
+                          if (_authorOtp) {
+                            await AuthController.instance.resendAuthorCode();
+                          } else {
+                            await AuthController.instance
+                                .resendSignupCode(normalizeAuthEmail(_email.text));
+                          }
                           _msg(tr('নতুন code পাঠানো হয়েছে',
                               'A new code has been sent'));
                         } catch (e) {

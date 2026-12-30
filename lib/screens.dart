@@ -2581,7 +2581,10 @@ Widget classShelfRow({
 /// Home card থেকেও আসা যায়, Settings থেকেও; বন্ধ করা,
 /// class/group বদলানো সব এখানেই।
 class CustomizeScreen extends StatefulWidget {
-  const CustomizeScreen({super.key});
+  const CustomizeScreen({super.key, this.gate = false, this.onDone});
+  // eh gate: login/signup-এর পর ঢোকার আগমুহূর্তে।
+  final bool gate;
+  final VoidCallback? onDone;
   @override
   State<CustomizeScreen> createState() => _CustomizeScreenState();
 }
@@ -2625,14 +2628,19 @@ class _CustomizeScreenState extends State<CustomizeScreen> {
                 'Done — now you will only see your class/group books')
             : tr('Customize বন্ধ — সব class-এর বই দেখবে',
                 'Customize off — all classes will show'))));
-    Navigator.of(context).pop();
+    if (widget.gate) {
+      widget.onDone?.call();
+    } else {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: exameliaBackButton(context),
+        leading: widget.gate ? null : exameliaBackButton(context),
+        automaticallyImplyLeading: !widget.gate,
         title: Text(tr('নিজের মতো সাজাও', 'Customize')),
       ),
       body: ListView(
@@ -2690,11 +2698,27 @@ class _CustomizeScreenState extends State<CustomizeScreen> {
               ],
             ),
           ],
+          const SizedBox(height: 16),
+          Text(
+            tr('Settings থেকে যেকোনো সময় এটা বন্ধও করা যাবে, class/group বদলানোও যাবে।',
+                'You can turn this off or change class/group anytime from Settings.'),
+            style: TextStyle(color: kMuted, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 24),
           ElevatedButton(
             onPressed: _saving ? null : _save,
             child: Text(tr('সেভ করো', 'Save')),
           ),
+          if (widget.gate)
+            TextButton(
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      await Store.instance.dismissCustomizeCard();
+                      widget.onDone?.call();
+                    },
+              child: Text(tr('পরে করব', 'Skip for now')),
+            ),
           if (Store.instance.customizeEnabled)
             TextButton(
               onPressed: _saving
@@ -2712,7 +2736,12 @@ class _CustomizeScreenState extends State<CustomizeScreen> {
                         if (mounted) setState(() => _saving = false);
                         return;
                       }
-                      if (mounted) Navigator.of(context).pop();
+                      if (!mounted) return;
+                      if (widget.gate) {
+                        widget.onDone?.call();
+                      } else {
+                        Navigator.of(context).pop();
+                      }
                     },
               child: Text(tr('Customize বন্ধ করো', 'Turn off customize')),
             ),
@@ -4981,7 +5010,7 @@ class ShelfHome extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(20),
-            onTap: () => exameliaTab.value = 1,
+            onTap: () => openBookshelf(context, ShelfMode.browse), // eh tab নেই
             child: Ink(
               decoration: BoxDecoration(
                 color: kDarkMode
@@ -5857,7 +5886,8 @@ class _HomeTabState extends State<HomeTab> {
               const SizedBox(width: 8),
               // বিষয় → প্র্যাকটিস ট্যাব (ক্লাস/বিষয় বেছে পড়া)
               stat(Icons.menu_book_outlined, showSubjects,
-                  tr('বিষয়', 'Subjects'), kAmber, () => exameliaTab.value = 1),
+                  tr('বিষয়', 'Subjects'), kAmber,
+                  () => openBookshelf(context, ShelfMode.browse)),
               const SizedBox(width: 8),
               // আমার সেট → সেভ করা ট্যাব
               stat(
@@ -5869,7 +5899,8 @@ class _HomeTabState extends State<HomeTab> {
               const SizedBox(width: 8),
               // অধ্যায় → প্র্যাকটিস ট্যাব (বিষয়ের ভেতরে অধ্যায়ের তালিকা)
               stat(Icons.bookmark_outline, showChapters,
-                  tr('অধ্যায়', 'Chapters'), kSky, () => exameliaTab.value = 1),
+                  tr('অধ্যায়', 'Chapters'), kSky,
+                  () => openBookshelf(context, ShelfMode.browse)),
             ],
           ),
           // বড় 3D কার্ড: প্র্যাকটিস / প্রশ্ন বানানো / সূত্র
@@ -7014,7 +7045,12 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
                         label: const Text('Self'))),
                 const SizedBox(width: 8),
                 Expanded(
-                    child: ElevatedButton.icon(
+                    child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF8A5A00),
+                          side: const BorderSide(
+                              color: Color(0xFFF5A400), width: 2),
+                        ),
                         onPressed: () =>
                             Navigator.of(context).push(MaterialPageRoute<void>(
                                 builder: (_) => AutoQuestionScreen(
@@ -7023,7 +7059,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
                                       presetSubject: subject,
                                     ))),
                         icon: const Icon(Icons.auto_awesome, size: 18),
-                        label: const Text('Auto'))),
+                        label: Text(tr('Auto বানাও', 'Make Auto')))),
               ]),
               const SizedBox(height: 6),
               Text(
@@ -10274,10 +10310,15 @@ class _QuestionScreenState extends State<QuestionScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   child: ElevatedButton.icon(
+                    // eh: ভরা amber = select করা মনে হতো। এখন
+                    // outline + 'বানাও' — চাপ দিতে হবে বোঝা যায়।
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFF5A400),
-                      foregroundColor: const Color(0xFF1F1A14),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      backgroundColor: kSurface,
+                      foregroundColor: const Color(0xFF8A5A00),
+                      elevation: 0,
+                      side: const BorderSide(
+                          color: Color(0xFFF5A400), width: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
                     onPressed: () =>
                         Navigator.of(context).push(MaterialPageRoute<void>(
@@ -10287,8 +10328,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                   presetSubject: _subject,
                                 ))),
                     icon: const Icon(Icons.auto_awesome, size: 18),
-                    label: const Text('Auto',
-                        style: TextStyle(fontWeight: FontWeight.w900)),
+                    label: Text(tr('Auto বানাও', 'Make Auto'),
+                        style: const TextStyle(fontWeight: FontWeight.w900)),
                   ),
                 ),
               // পরিচালনা শুধু প্রশ্ন বানানোতে (edit যেখানে হয়)।
@@ -18525,7 +18566,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           actions: <Widget>[fontSizeTopButton()]),
       // eg: set name + Save নিচে sticky bar — scroll যেখানেই
       // থাক, নাম/Save সবসময় চোখের সামনে।
-      bottomNavigationBar: (_generated.isEmpty || widget.pickForExam)
+      // eh: set name সবসময় দেখা যাবে (generate-এর আগেও) —
+      // আগে _generated খালি থাকলে bar-ই আসত না, user পেত না।
+      bottomNavigationBar: widget.pickForExam
           ? null
           : SafeArea(
               top: false,
@@ -18586,7 +18629,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                     ),
                     const SizedBox(width: 10),
                     ElevatedButton.icon(
-                      onPressed: _savingSet ? null : _saveSet,
+                      onPressed: (_savingSet || _generated.isEmpty) ? null : _saveSet,
                       icon: const Icon(Icons.save),
                       label: Text(tr('সেভ', 'Save')),
                     ),
@@ -21155,6 +21198,32 @@ class _NotificationScreenState extends State<NotificationScreen> {
     }
   }
 
+  Future<void> _blockDevice(Map<dynamic, dynamic> raw, bool block) async {
+    final String id = '${raw['id'] ?? ''}';
+    if (_deciding.contains(id)) return;
+    setState(() => _deciding.add(id));
+    try {
+      await _liveRpc('author_block_device',
+          <String, dynamic>{'p_notification_id': id, 'p_block': block});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(block
+                ? tr('এই device block করা হয়েছে — এই device দিয়ে author account-এ আর ঢোকা যাবে না',
+                    'Device blocked for the author account')
+                : tr('Block তুলে দেওয়া হয়েছে', 'Block removed'))));
+      }
+      await _load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                tr('হয়নি — আবার চেষ্টা করো', 'Failed — please try again'))));
+      }
+    } finally {
+      if (mounted) setState(() => _deciding.remove(id));
+    }
+  }
+
   (IconData, Color, String, String) _describe(Map<dynamic, dynamic> raw) {
     final String kind = '${raw['kind'] ?? ''}';
     final String name = '${raw['student_name'] ?? ''}'.trim();
@@ -21173,6 +21242,15 @@ class _NotificationScreenState extends State<NotificationScreen> {
           kPrimary,
           tr('$name পরীক্ষা শুরু করেছে', '$name started the exam'),
           '$title · Code: ${raw['exam_code'] ?? ''}'
+        );
+      case 'author_login_attempt':
+        return (
+          Icons.security,
+          const Color(0xFFD32F2F),
+          tr('তোমার author account-এ login চেষ্টা হয়েছে',
+              'Someone tried to log in to your author account'),
+          tr('Password ঠিক ছিল, Gmail code বাকি। তুমি না হলে নিচ থেকে এই device block করো।',
+              'Password was correct; Gmail code pending. Block this device if it was not you.')
         );
       case 'formula_download_request':
         return (
@@ -21345,6 +21423,30 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                                   shape: BoxShape.circle),
                                             ),
                                         ]),
+                                    if (raw['kind'] ==
+                                        'author_login_attempt') ...[
+                                      const SizedBox(height: 12),
+                                      Row(children: <Widget>[
+                                        Expanded(
+                                          child: FilledButton.icon(
+                                            style: FilledButton.styleFrom(
+                                                backgroundColor:
+                                                    const Color(0xFFD32F2F)),
+                                            onPressed: _deciding
+                                                    .contains('${raw['id']}')
+                                                ? null
+                                                : () => _blockDevice(
+                                                    raw, status != 'blocked'),
+                                            icon: const Icon(Icons.block,
+                                                size: 17),
+                                            label: Text(status == 'blocked'
+                                                ? tr('Block তোলো', 'Unblock')
+                                                : tr('এই device block করো',
+                                                    'Block this device')),
+                                          ),
+                                        ),
+                                      ]),
+                                    ],
                                     if (isRequest && status == 'pending') ...[
                                       const SizedBox(height: 12),
                                       Row(children: <Widget>[

@@ -1629,8 +1629,7 @@ class Store extends ChangeNotifier {
     }
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
-      final String? raw = prefs.getString(_settingsKey);
+      final String? raw = prefs.getString(_settingsKey); // eh: reload নয়
       if (raw != null && raw.isNotEmpty) {
         final Map<String, dynamic> j = jsonDecode(raw) as Map<String, dynamic>;
         themeName = (j['theme'] ?? themeName).toString();
@@ -1717,6 +1716,12 @@ class Store extends ChangeNotifier {
   /// Home হিসাবও secure ফাইলে — count-up-এর cached total
   /// kill-এর পরেও থাকবে, ০ থেকে শুরু নয়।
   Future<void> saveHomeCounts(Map<String, int> counts) async {
+    // eh: একই counts বারবার লেখা নয় (startup churn)।
+    if (cachedHomeCounts.length == counts.length &&
+        counts.entries.every(
+            (MapEntry<String, int> e) => cachedHomeCounts[e.key] == e.value)) {
+      return;
+    }
     cachedHomeCounts = Map<String, int>.of(counts);
     try {
       await _settingsSecure.write(
@@ -2210,6 +2215,7 @@ class Store extends ChangeNotifier {
   }
 
   Timer? _cachePersistTimer;
+  bool _remoteCacheDirty = false; // eh: বদল না হলে 1.6MB আবার লেখা নয়
 
   /// Cache সেভ ব্যর্থ হলে true — UI সতর্কতা দেখাতে পারে।
   final ValueNotifier<bool> cacheSaveFailed = ValueNotifier<bool>(false);
@@ -2245,10 +2251,12 @@ class Store extends ChangeNotifier {
     // Load শেষ হওয়ার আগে pause হলে ফাঁকা তালিকা দিয়ে ভালো
     // cache overwrite করা যাবে না।
     if (!cacheLoaded) return false;
+    if (!_remoteCacheDirty) return true;
     return _persistRemoteCache();
   }
 
   void _scheduleCachePersist() {
+    _remoteCacheDirty = true;
     _cachePersistTimer?.cancel();
     _cachePersistTimer = Timer(const Duration(seconds: 5), () {
       unawaited(_persistRemoteCache());
@@ -2332,6 +2340,7 @@ class Store extends ChangeNotifier {
         ok = await prefs.setString(_remoteCacheKey, encoded);
       }
       cacheSaveFailed.value = !ok;
+      if (ok && gen == _cachePersistGen) _remoteCacheDirty = false;
       return ok;
     } catch (_) {
       // Cache ব্যর্থ হলে (web quota) নীরবে নয় — flag দিয়ে জানানো হয়।
@@ -3688,12 +3697,16 @@ class Store extends ChangeNotifier {
     customizeClass = classNo;
     customizeDivision = division;
     if (cardDismissed != null) customizeCardDismissed = cardDismissed;
+    // eh: Bookshelf/Home dataVersion শোনে — customize on/off
+    // সাথে সাথে apply হতে এই bump লাগবেই (আগে restart লাগত)।
+    dataVersion.value++;
     notifyListeners();
     await _saveSettings();
   }
 
   Future<void> dismissCustomizeCard() async {
     customizeCardDismissed = true;
+    dataVersion.value++;
     notifyListeners();
     await _saveSettings();
   }

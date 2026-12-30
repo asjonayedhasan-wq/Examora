@@ -7,6 +7,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
@@ -841,6 +842,173 @@ class AuthController extends ChangeNotifier {
   bool signupHold = false;
   String? _recoveryVerifiedEmail;
 
+  /// eh author security: author login-এ password-এর পরেও
+  /// Gmail code লাগবে। Hold থাকলে session থাকলেও Home নয়;
+  /// app বন্ধ করে খুললেও hold থাকে (bypass নয়)।
+  String? _authorOtpUid;
+  String authorOtpEmail = '';
+  bool get authorOtpHold => _authorOtpUid != null;
+  static const String _authorOtpKey = 'examelia_author_otp_uid_v1';
+  static const String _authorOtpEmailKey = 'examelia_author_otp_email_v1';
+
+  /// eh: login/signup-এর পর app-এ ঢোকার আগমুহূর্তে
+  /// customize screen (একবার, save/skip পর্যন্ত)।
+  bool pendingCustomizeGate = false;
+  void dismissCustomizeGate() {
+    pendingCustomizeGate = false;
+    notifyListeners();
+  }
+
+  Future<void> _rememberAuthorOtp(String? uid, [String email = '']) async {
+    _authorOtpUid = uid;
+    authorOtpEmail = uid == null ? '' : email;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (uid == null) {
+        await prefs.remove(_authorOtpKey);
+        await prefs.remove(_authorOtpEmailKey);
+      } else {
+        await prefs.setString(_authorOtpKey, uid);
+        await prefs.setString(_authorOtpEmailKey, email);
+      }
+    } catch (_) {}
+    try {
+      final SharedPreferencesAsync a = SharedPreferencesAsync();
+      if (uid == null) {
+        await a.remove(_authorOtpKey);
+        await a.remove(_authorOtpEmailKey);
+      } else {
+        await a.setString(_authorOtpKey, uid);
+        await a.setString(_authorOtpEmailKey, email);
+      }
+    } catch (_) {}
+  }
+
+  /// এই install-এর পরিচয় (block-এর জন্য)। Reinstall-এ বদলায় —
+  /// সৎ সীমা report-এ আছে।
+  Future<String> deviceInstallId() async {
+    const String key = 'examelia_install_id_v1';
+    try {
+      final String? old = await _secureStorage.read(key: key);
+      if (old != null && old.isNotEmpty) return old;
+    } catch (_) {}
+    final Random r = Random.secure();
+    final String id = List<int>.generate(16, (_) => r.nextInt(256))
+        .map((int b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    try {
+      await _secureStorage.write(key: key, value: id);
+    } catch (_) {}
+    return id;
+  }
+
+  /// Block করা device author Gmail দিয়ে ঢুকতে পারবে না।
+  /// SQL না চললে/network fail হলে fail-open (author আটকাবে না)।
+  Future<bool> _authorDeviceBlocked(String email) async {
+    try {
+      final dynamic r = await _db.rpc<dynamic>(
+        'author_device_blocked_for',
+        params: <String, dynamic>{
+          'p_email': normalizeAuthEmail(email),
+          'p_device_id': await deviceInstallId(),
+        },
+      ).timeout(const Duration(seconds: 4));
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Author login চেষ্টা হলে author-এর notification-এ যাবে।
+  Future<void> _reportAuthorAttempt(String email) async {
+    try {
+      await _db.rpc<dynamic>(
+        'report_author_login_attempt',
+        params: <String, dynamic>{
+          'p_email': normalizeAuthEmail(email),
+          'p_device_id': await deviceInstallId(),
+        },
+      ).timeout(const Duration(seconds: 5));
+    } catch (_) {}
+  }
+
+  Future<bool> _isAuthorNow() async {
+    try {
+      final dynamic r = await _db
+          .rpc<dynamic>('is_author')
+          .timeout(const Duration(seconds: 8));
+      if (r == true) return true;
+    } catch (_) {}
+    try {
+      final String uid = user?.id ?? '';
+      if (uid.isEmpty) return false;
+      final Map<String, dynamic>? row = await _db
+          .from('authors')
+          .select('user_id')
+          .eq('user_id', uid)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 8));
+      return row != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Password/Google ঠিক হওয়ার পর author হলে Gmail code
+  /// ছাড়া ঢুকতে দেবে না। Author না হলে কিছুই বদলায় না।
+  Future<void> _authorGateAfterLogin(String email) async {
+    if (!await _isAuthorNow()) return;
+    final String uid = user?.id ?? '';
+    await _rememberAuthorOtp(uid, normalizeAuthEmail(email));
+    phase = AuthPhase.signedOut;
+    notifyListeners();
+    unawaited(_reportAuthorAttempt(email));
+    await _db.auth
+        .signInWithOtp(
+          email: normalizeAuthEmail(email),
+          shouldCreateUser: false,
+        )
+        .timeout(const Duration(seconds: 25));
+    throw const AuthException('author_otp_required');
+  }
+
+  Future<void> resendAuthorCode() async {
+    await init();
+    await _db.auth
+        .signInWithOtp(
+          email: normalizeAuthEmail(authorOtpEmail),
+          shouldCreateUser: false,
+        )
+        .timeout(const Duration(seconds: 25));
+  }
+
+  Future<void> verifyAuthorCode(String code) async {
+    await init();
+    final AuthResponse r = await _db.auth
+        .verifyOTP(
+          email: normalizeAuthEmail(authorOtpEmail),
+          token: normalizeAuthCode(code),
+          type: OtpType.email,
+        )
+        .timeout(const Duration(seconds: 25));
+    await _rememberAuthorOtp(null);
+    _userSignedOut = false;
+    await _persistSessionNow(r.session ?? _db.auth.currentSession);
+    await _onSession(r.session ?? _db.auth.currentSession);
+  }
+
+  Future<void> cancelAuthorOtp() async {
+    await _rememberAuthorOtp(null);
+    _userSignedOut = true;
+    await _clearStoredSession();
+    await _rememberSignedIn(false);
+    try {
+      await _db.auth.signOut();
+    } catch (_) {}
+    phase = AuthPhase.signedOut;
+    notifyListeners();
+  }
+
   /// Google দিয়ে নতুন account এসে username+password setup বাকি
   /// থাকলে এই uid মনে থাকে: app বন্ধ করে আবার খুললেও Home নয়,
   /// setup screen-ই আসবে (akter, ২০২৬-১২-২২)।
@@ -887,7 +1055,7 @@ class AuthController extends ChangeNotifier {
   /// প্রমাণ এলেও notify করে UI বদলাতে হবে — আগের code phase
   /// বদলালেও notify করত না, তাই loading screen আটকে থাকত।
   void _applyLocalEvidence() {
-    if (signupHold || _userSignedOut) return;
+    if (signupHold || authorOtpHold || _userSignedOut) return;
     if (setupPending && phase == AuthPhase.loading) {
       phase = AuthPhase.needsProfileSetup;
       notifyListeners();
@@ -917,6 +1085,10 @@ class AuthController extends ChangeNotifier {
             cachedSignedIn || (prefs.getBool(_cachedSignedInKey) ?? false);
         _cachedUid ??= prefs.getString(_cachedUidKey);
         _setupPendingUid ??= prefs.getString(_setupPendingKey);
+        _authorOtpUid ??= prefs.getString(_authorOtpKey);
+        if (authorOtpEmail.isEmpty) {
+          authorOtpEmail = prefs.getString(_authorOtpEmailKey) ?? '';
+        }
         final String? s1 = prefs.getString(kPersistSessionKey);
         final String? s2 = prefs.getString(_sessionBackupKey);
         _hasStoredSession = _hasStoredSession ||
@@ -934,6 +1106,11 @@ class AuthController extends ChangeNotifier {
         cachedSignedIn = cachedSignedIn || (flag ?? false);
         _cachedUid ??= await asyncPrefs.getString(_cachedUidKey);
         _setupPendingUid ??= await asyncPrefs.getString(_setupPendingKey);
+        _authorOtpUid ??= await asyncPrefs.getString(_authorOtpKey);
+        if (authorOtpEmail.isEmpty) {
+          authorOtpEmail =
+              await asyncPrefs.getString(_authorOtpEmailKey) ?? '';
+        }
         final String? s1 = await asyncPrefs.getString(kPersistSessionKey);
         final String? s2 = await asyncPrefs.getString(_sessionBackupKey);
         _hasStoredSession = _hasStoredSession ||
@@ -945,7 +1122,7 @@ class AuthController extends ChangeNotifier {
 
     await Future.wait<void>(<Future<void>>[fromLegacy(), fromAsync()]);
     localAuthChecked = true;
-    if (!signupHold && !_userSignedOut && phase == AuthPhase.loading) {
+    if (!signupHold && !authorOtpHold && !_userSignedOut && phase == AuthPhase.loading) {
       if (setupPending) {
         phase = AuthPhase.needsProfileSetup;
         notifyListeners();
@@ -1228,6 +1405,11 @@ class AuthController extends ChangeNotifier {
         if (!_userSignedOut && !localAuthChecked) {
           await loadCachedSignedInFast();
         }
+        if (authorOtpHold) {
+          phase = AuthPhase.signedOut;
+          notifyListeners();
+          return;
+        }
         if (!_userSignedOut && (cachedSignedIn || _hasStoredSession)) {
           phase =
               setupPending ? AuthPhase.needsProfileSetup : AuthPhase.signedIn;
@@ -1246,6 +1428,12 @@ class AuthController extends ChangeNotifier {
       if (!signupHold) _userSignedOut = false;
       if (signupHold) {
         // Signup-এর মাঝখানে: code মিললেও username+password বাকি।
+        phase = AuthPhase.signedOut;
+        notifyListeners();
+        return;
+      }
+      if (authorOtpHold && _authorOtpUid == u.id) {
+        // eh: Gmail code বাকি — session থাকলেও Home নয়।
         phase = AuthPhase.signedOut;
         notifyListeners();
         return;
@@ -1286,6 +1474,10 @@ class AuthController extends ChangeNotifier {
         _authorUid = u.id;
       }
       await _loadCachedRole(u.id);
+      if (!Store.instance.customizeEnabled &&
+          !Store.instance.customizeCardDismissed) {
+        pendingCustomizeGate = true;
+      }
       phase = AuthPhase.signedIn;
       notifyListeners();
       unawaited(_afterLogin());
@@ -1383,8 +1575,7 @@ class AuthController extends ChangeNotifier {
     bool? cached;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
-      cached = prefs.getBool(_roleCacheKey(uid));
+      cached = prefs.getBool(_roleCacheKey(uid)); // eh: reload নয় (3.7MB আবার পড়া)
     } catch (_) {}
     if (cached == null) {
       try {
@@ -1675,6 +1866,9 @@ class AuthController extends ChangeNotifier {
     await init();
     signupHold = false;
     _userSignedOut = false;
+    if (await _authorDeviceBlocked(email)) {
+      throw const AuthException('author_device_blocked');
+    }
     final AuthResponse r = await _db.auth
         .signInWithPassword(
           email: normalizeAuthEmail(email),
@@ -1682,6 +1876,8 @@ class AuthController extends ChangeNotifier {
         )
         .timeout(const Duration(seconds: 25));
     await _persistSessionNow(r.session ?? _db.auth.currentSession);
+    // eh: author হলে Gmail code ছাড়া ঢুকবে না (throw করে)।
+    await _authorGateAfterLogin(email);
     await _onSession(r.session ?? _db.auth.currentSession);
     // eg: save করা পুরনো password থাকলে প্রমাণিত নতুনটাই বসবে।
     final SavedAccount? prevSaved = savedAccount;
@@ -1750,6 +1946,7 @@ class AuthController extends ChangeNotifier {
       accessToken: auth.accessToken,
     );
     await _persistSessionNow(r.session ?? _db.auth.currentSession);
+    await _authorGateAfterLogin(user?.email ?? acc.email);
     await _onSession(r.session ?? _db.auth.currentSession);
     await _rememberAccountIdentity((user?.email ?? acc.email).trim(),
         google: true);
@@ -2011,6 +2208,10 @@ class AuthController extends ChangeNotifier {
         _rememberSignedIn(true, uid: u.id),
       ]).timeout(const Duration(seconds: 3));
     } catch (_) {}
+    if (!Store.instance.customizeEnabled &&
+        !Store.instance.customizeCardDismissed) {
+      pendingCustomizeGate = true;
+    }
     phase = AuthPhase.signedIn;
     notifyListeners();
     unawaited(() async {
