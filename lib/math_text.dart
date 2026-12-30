@@ -470,7 +470,25 @@ bool _isPipeSeparator(List<String> cells) =>
     cells.isNotEmpty &&
     cells.every((String c) => RegExp(r'^:?-+:?$').hasMatch(c));
 
+// eb: parse ফল LRU cache-এ — scroll/rebuild-এ একই লেখা
+// বারবার parse হতো। Null-ও cache (containsKey)।
+final Map<String, PipeTable?> _pipeTableCache = <String, PipeTable?>{};
+
 PipeTable? parsePipeTable(String text) {
+  if (_pipeTableCache.containsKey(text)) {
+    final PipeTable? hit = _pipeTableCache.remove(text);
+    _pipeTableCache[text] = hit;
+    return hit;
+  }
+  final PipeTable? out = _parsePipeTableUncached(text);
+  _pipeTableCache[text] = out;
+  while (_pipeTableCache.length > 256) {
+    _pipeTableCache.remove(_pipeTableCache.keys.first);
+  }
+  return out;
+}
+
+PipeTable? _parsePipeTableUncached(String text) {
   if (!text.contains('|')) return null;
   // Database রূপ (HSC Flow Chart / Information Transfer):
   // "instruction. Who | Event | When; row | ... | ...; ..."
@@ -1041,7 +1059,24 @@ class FlowChartBoxes {
   final String after;
 }
 
+final Map<String, FlowChartBoxes?> _flowChartCache =
+    <String, FlowChartBoxes?>{};
+
 FlowChartBoxes? parseFlowChartBoxes(String text) {
+  if (_flowChartCache.containsKey(text)) {
+    final FlowChartBoxes? hit = _flowChartCache.remove(text);
+    _flowChartCache[text] = hit;
+    return hit;
+  }
+  final FlowChartBoxes? out = _parseFlowChartBoxesUncached(text);
+  _flowChartCache[text] = out;
+  while (_flowChartCache.length > 128) {
+    _flowChartCache.remove(_flowChartCache.keys.first);
+  }
+  return out;
+}
+
+FlowChartBoxes? _parseFlowChartBoxesUncached(String text) {
   final RegExpMatch? m = RegExp(
           r'(?:^|\n)\s*flow\s*chart\s*:\s*([^\n]*(?:→|->)[^\n]*)',
           caseSensitive: false)
@@ -1568,7 +1603,24 @@ String plainQuestionText(String text) => <String>[
       for (final MarkupSegment seg in markupSegments(text)) seg.text
     ].join();
 
+final Map<String, List<MarkupSegment>> _markupCache =
+    <String, List<MarkupSegment>>{};
+
 List<MarkupSegment> markupSegments(String textIn) {
+  final List<MarkupSegment>? hit = _markupCache.remove(textIn);
+  if (hit != null) {
+    _markupCache[textIn] = hit;
+    return hit;
+  }
+  final List<MarkupSegment> out = _markupSegmentsUncached(textIn);
+  _markupCache[textIn] = out;
+  while (_markupCache.length > 512) {
+    _markupCache.remove(_markupCache.keys.first);
+  }
+  return out;
+}
+
+List<MarkupSegment> _markupSegmentsUncached(String textIn) {
   // Combining low-line (U+0332/U+0333) extraction-এর দাগ —
   // কোনো পথেই (code fence-সহ) দেখাবে না।
   final String text = textIn.replaceAll(RegExp(r'[\u0332\u0333]'), '');

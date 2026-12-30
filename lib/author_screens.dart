@@ -1079,7 +1079,12 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
     return out;
   }
 
+  int _rowsGen = 0;
+
   Future<void> _loadRows({bool reset = false}) async {
+    // eb: generation token — filter দ্রুত বদলালে পুরনো
+    // request-এর ফল নতুন তালিকায় মিশে যেত।
+    final int gen = ++_rowsGen;
     if (reset) {
       _rows.clear();
       _more = true;
@@ -1099,18 +1104,27 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
         offset: _rows.length,
         limit: 100,
       );
+      if (gen != _rowsGen) return;
       _rows.addAll(page);
       _more = page.length >= 100;
     } catch (e) {
-      if (mounted) {
+      if (gen == _rowsGen && mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
     }
-    if (mounted) setState(() => _rowsLoading = false);
+    if (gen == _rowsGen && mounted) {
+      setState(() => _rowsLoading = false);
+    }
   }
 
   final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _filterTick.dispose();
+    super.dispose();
+  }
 
   void _changed(void Function() apply) {
     setState(apply);
@@ -1470,6 +1484,7 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   @override
   void dispose() {
     _search.dispose();
+    _filterTick.dispose();
     super.dispose();
   }
 
@@ -1625,7 +1640,11 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
         .toList();
   }
 
+  int _rowsGen = 0;
+
   Future<void> _loadRows({bool reset = false}) async {
+    // eb: generation token (hidden screen-এর একই নিয়ম)।
+    final int gen = ++_rowsGen;
     if (reset) {
       _rows.clear();
       _more = true;
@@ -1646,15 +1665,18 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
         offset: _rows.length,
         limit: 100,
       );
+      if (gen != _rowsGen) return;
       _rows.addAll(page);
       _more = page.length >= 100;
     } catch (e) {
-      if (mounted) {
+      if (gen == _rowsGen && mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
       }
     }
-    if (mounted) setState(() => _rowsLoading = false);
+    if (gen == _rowsGen && mounted) {
+      setState(() => _rowsLoading = false);
+    }
   }
 
   final ValueNotifier<int> _filterTick = ValueNotifier<int>(0);
@@ -3489,11 +3511,18 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
       '${d.day}/${d.month}/${d.year}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
   Future<DateTime?> _pick(DateTime initial) async {
+    // eb: initialDate range-এর বাইরে হলে (পুরনো নোটিশ
+    // edit) showDatePicker assert/crash করত — clamp।
+    final DateTime first =
+        DateTime.now().subtract(const Duration(days: 365));
+    final DateTime last = DateTime.now().add(const Duration(days: 3650));
+    final DateTime clamped =
+        initial.isBefore(first) ? first : initial.isAfter(last) ? last : initial;
     final DateTime? date = await showDatePicker(
       context: context,
-      initialDate: initial,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now().add(const Duration(days: 3650)),
+      initialDate: clamped,
+      firstDate: first,
+      lastDate: last,
     );
     if (date == null || !mounted) return null;
     final TimeOfDay? time = await showTimePicker(
@@ -3656,7 +3685,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                     title: Text('${r['body'] ?? ''}',
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text(
-                        '${_fmt(DateTime.parse('${r['starts_at']}').toLocal())} → ${_fmt(DateTime.parse('${r['ends_at']}').toLocal())}'),
+                        '${_fmt(DateTime.tryParse('${r['starts_at']}')?.toLocal() ?? DateTime.now())} → ${_fmt(DateTime.tryParse('${r['ends_at']}')?.toLocal() ?? DateTime.now())}'),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
@@ -3665,9 +3694,12 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                           onPressed: () => setState(() {
                             _editId = '${r['id']}';
                             _body.text = '${r['body'] ?? ''}';
-                            _start =
-                                DateTime.parse('${r['starts_at']}').toLocal();
-                            _end = DateTime.parse('${r['ends_at']}').toLocal();
+                            _start = DateTime.tryParse('${r['starts_at']}')
+                                    ?.toLocal() ??
+                                DateTime.now();
+                            _end = DateTime.tryParse('${r['ends_at']}')
+                                    ?.toLocal() ??
+                                DateTime.now().add(const Duration(days: 7));
                           }),
                         ),
                         IconButton(
@@ -3691,9 +3723,19 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                               ),
                             );
                             if (yes == true) {
-                              await AuthController.instance
-                                  .authorDeleteNotice('${r['id']}');
-                              await _load();
+                              // eb: delete fail হলে crash নয়,
+                              // বার্তা দেখাবে।
+                              try {
+                                await AuthController.instance
+                                    .authorDeleteNotice('${r['id']}');
+                                await _load();
+                              } catch (_) {
+                                if (mounted) {
+                                  setState(() => _error = tr(
+                                      'নোটিশ মোছা হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো।',
+                                      'Could not delete the notice — check internet and try again.'));
+                                }
+                              }
                             }
                           },
                         ),

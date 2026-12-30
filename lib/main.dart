@@ -582,12 +582,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           ..add(tab)
           ..addAll(((m['visited'] as List<dynamic>?) ?? <dynamic>[])
               .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 4));
+              .where((int i) => i >= 0 && i <= 5));
         _tabHistory
           ..clear()
           ..addAll(((m['history'] as List<dynamic>?) ?? <dynamic>[])
               .map((dynamic e) => (e as num).toInt())
-              .where((int i) => i >= 0 && i <= 4));
+              .where((int i) => i >= 0 && i <= 5));
       });
       if (exameliaTab.value != tab) {
         _syncingTab = true;
@@ -688,6 +688,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           final SharedPreferences prefs = await SharedPreferences.getInstance();
           await prefs.remove(_navKey);
           await prefs.remove('examelia_nav_stack_v1');
+          // eb: আসল stack file-এ থাকে — শুধু prefs key
+          // মুছলে পরের খোলায় formula screen restore হতো।
+          await clearExameliaNavStack();
         } catch (_) {}
       }());
       SystemNavigator.pop();
@@ -1232,6 +1235,12 @@ Future<void> _downloadUpdate(
   if (!ctx.mounted) return;
   int pct = -1;
   String failed = '';
+  // eb: cancel পথ + ৩ মিনিট timeout — আগে progress loop
+  // চিরকাল চলত, dialog বন্ধের কোনো পথ ছিল না (native
+  // download আটকে গেলে app-ই আটকে থাকত)।
+  bool cancelled = false;
+  final DateTime deadline =
+      DateTime.now().add(const Duration(minutes: 3));
   StateSetter? setDlg;
   unawaited(showDialog<void>(
     context: ctx,
@@ -1240,7 +1249,7 @@ Future<void> _downloadUpdate(
       builder: (BuildContext c, StateSetter setSt) {
         setDlg = setSt;
         return PopScope(
-          canPop: failed.isNotEmpty,
+          canPop: failed.isNotEmpty || cancelled,
           child: AlertDialog(
             title: Text(tr('আপডেট download হচ্ছে', 'Downloading update')),
             content: Column(
@@ -1262,6 +1271,14 @@ Future<void> _downloadUpdate(
                 TextButton(
                   onPressed: () => Navigator.pop(c),
                   child: Text(tr('বন্ধ করো', 'Close')),
+                )
+              else
+                TextButton(
+                  onPressed: () {
+                    cancelled = true;
+                    Navigator.pop(c);
+                  },
+                  child: Text(tr('বাতিল করো', 'Cancel')),
                 ),
             ],
           ),
@@ -1275,12 +1292,23 @@ Future<void> _downloadUpdate(
       <String, String>{'url': url},
     );
   } catch (_) {
+    if (cancelled) return;
     failed = tr('Download শুরু হয়নি (UDL0)', 'Download did not start (UDL0)');
     setDlg?.call(() {});
     return;
   }
   while (true) {
+    if (cancelled) return;
+    if (DateTime.now().isAfter(deadline)) {
+      failed = tr(
+        'Download-এ অনেক সময় লাগছে (৩ মিনিট)। ইন্টারনেট দেখে আবার "এখনই আপডেট করো" চাপো।',
+        'Download is taking too long (3 minutes). Check internet and tap "Update now" again.',
+      );
+      setDlg?.call(() {});
+      return;
+    }
     await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (cancelled) return;
     try {
       final Map<String, Object?>? r = await _updateChannel
           .invokeMapMethod<String, Object?>('updateProgress');
@@ -1288,6 +1316,7 @@ Future<void> _downloadUpdate(
       pct = (r['pct'] as num?)?.toInt() ?? pct;
       final String st = '${r['state']}';
       if (st == 'installing' || st == 'done') break;
+      if (cancelled) return;
       if (st == 'error') {
         failed = tr(
           'Download/install হয়নি (${r['code']})। আবার "এখনই আপডেট করো" চাপো।',
@@ -1298,6 +1327,7 @@ Future<void> _downloadUpdate(
       }
       setDlg?.call(() {});
     } catch (_) {
+      if (cancelled) return;
       failed = tr('Download হয়নি (UDL1)', 'Download failed (UDL1)');
       setDlg?.call(() {});
       return;
@@ -1305,5 +1335,7 @@ Future<void> _downloadUpdate(
   }
   // Installer খুলেছে; progress dialog বন্ধ, required popup থাকে
   // (install শেষে নতুন app খুললে build মিলে popup আর আসবে না)।
-  if (ctx.mounted) Navigator.of(ctx, rootNavigator: true).pop();
+  if (!cancelled && ctx.mounted) {
+    Navigator.of(ctx, rootNavigator: true).pop();
+  }
 }

@@ -423,6 +423,11 @@ class DownloadEngine extends ChangeNotifier {
       <String, Completer<DownloadJob>>{};
 
   bool _loaded = false;
+  // eb: চলমান load-এর shared Future — আগে _loaded আগেই
+  // true হয়ে যেত, দ্বিতীয় caller খালি queue দেখে নতুন
+  // job বসিয়ে দিত, তারপর load শেষে পুরনো job-ও যোগ
+  // হয়ে duplicate/হারানো job হতো।
+  Future<void>? _loadJob;
   bool _running = false;
   Timer? _probeTimer;
   int _probeStep = 0;
@@ -438,9 +443,15 @@ class DownloadEngine extends ChangeNotifier {
 
   /// Startup: queue file পড়ে, মাঝপথে থামা job নিজে resume।
   /// একবারই চলে; বারবার ডাকলে একই কাজ।
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
+  Future<void> ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loadJob ??= _loadQueue().whenComplete(() {
+      _loaded = true;
+      _loadJob = null;
+    });
+  }
+
+  Future<void> _loadQueue() async {
     try {
       final String? raw = await _persistence.read();
       if (raw != null && raw.isNotEmpty) {
@@ -472,8 +483,30 @@ class DownloadEngine extends ChangeNotifier {
       // অক্ষত, queue খালি থেকে শুরু — crash নয়।
       jobs.clear();
     }
+    _pruneFinishedJobs();
     notifyListeners();
     _kick();
+  }
+
+  /// eb: শেষ হওয়া (done/cancelled) job queue file-এ
+  /// চিরকাল জমত — file বড়, load ধীর। সাম্প্রতিক ১০টা
+  /// রেখে বাকি বাদ (download করা data-তে হাত নয়)।
+  void _pruneFinishedJobs() {
+    final List<DownloadJob> finished = jobs
+        .where((DownloadJob j) =>
+            j.state == DownloadJobState.done ||
+            j.state == DownloadJobState.cancelled)
+        .toList()
+      ..sort((DownloadJob a, DownloadJob b) =>
+          b.createdAt.compareTo(a.createdAt));
+    if (finished.length <= 10) return;
+    final Set<String> drop =
+        finished.skip(10).map((DownloadJob j) => j.id).toSet();
+    jobs.removeWhere((DownloadJob j) => drop.contains(j.id));
+    for (final String id in drop) {
+      _pauseRequested.remove(id);
+      _cancelRequested.remove(id);
+    }
   }
 
   /// Job queue-তে বসাও (একই id থাকলে সেটাই ফেরত —
@@ -725,6 +758,7 @@ class DownloadEngine extends ChangeNotifier {
         job.highWaterPercent = 100;
       }
     }
+    _pruneFinishedJobs();
     await _persistNow();
     notifyListeners();
     // waitingNetwork-এ waiter শেষ নয়: probe resume-এর পর

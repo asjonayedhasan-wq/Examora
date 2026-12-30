@@ -1344,12 +1344,37 @@ class Store extends ChangeNotifier {
     // Subject unit version-ও সরুক (নাহলে update plan ভুল হবে)।
     final String prefix = '${normalizeClassNo(classNo)}|';
     _packVersions.removeWhere((String k, String v) => k.startsWith(prefix));
+    // eb: পুরো-বিষয় pack + marker-ও মুছবে — আগে শুধু
+    // অধ্যায় মুছত, subject pack file/marker থেকে গিয়ে
+    // "download করা" দেখাত আর জায়গাও খেত।
+    final List<String> subjectKeys = _downloadedSubjects
+        .where((String k) => k.startsWith(prefix))
+        .toList();
+    for (final String k in subjectKeys) {
+      _downloadedSubjects.remove(k);
+      _completeSubjects.remove(k);
+      if (packFilesSupported) {
+        await deletePackFile(_subjectPackFileName(k));
+        await deletePackFile('${_subjectPackFileName(k)}.part');
+      }
+    }
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setString(
           _chapterDownloadKey, jsonEncode(_downloadedChapters.toList()));
       await prefs.setString(
           _chapterPackIndexKey, jsonEncode(_chapterPackCounts));
+      await prefs.setString(
+          _packIndexKey, jsonEncode(_downloadedSubjects.toList()));
+      await prefs.setString(
+          _packCompleteKey, jsonEncode(_completeSubjects.toList()));
+      for (final String k in subjectKeys) {
+        await prefs.remove(_packCacheKey(k));
+      }
+      // অধ্যায় pack-এর prefs copy-ও (web/chunk fallback)।
+      for (final String k in keys) {
+        await prefs.remove(_chapterPackPrefsKey(k));
+      }
     } catch (_) {}
     await _writePackIndexFile();
     notifyListeners();
@@ -1781,6 +1806,7 @@ class Store extends ChangeNotifier {
   /// নিজের যোগ করা প্রশ্ন (ফোনে সেভ থাকে) আর Supabase থেকে আসা
   /// প্রকাশিত প্রশ্ন (cache থাকে, offline-এও দেখা যায়)।
   List<Question> _localQuestions = <Question>[];
+  bool _localRawCorrupt = false;
   List<Question> _remoteQuestions = <Question>[];
   Set<String> _tombstoneIds = <String>{};
 
@@ -2488,13 +2514,31 @@ class Store extends ChangeNotifier {
     }
     final String? qRaw = prefs.getString(_questionsKey);
     if (qRaw != null && qRaw.isNotEmpty) {
+      // eb: entry ধরে parse — একটা ভাঙা entry-র জন্য সব
+      // local প্রশ্ন বাদ যেত, তারপর খালি তালিকা prefs-এ
+      // overwrite হয়ে আসল copy চিরতরে হারাত। এখন ভালো
+      // entry থাকে; পুরো JSON-ই ভাঙা হলে _localRawCorrupt
+      // flag-এ overwrite বন্ধ (নতুন প্রশ্ন যোগ হলে তবেই
+      // লেখা যাবে, সেটের নিয়মের মতোই)।
       try {
-        final List<dynamic> list = jsonDecode(qRaw) as List<dynamic>;
-        _localQuestions = list
-            .map((dynamic e) => Question.fromJson(e as Map<String, dynamic>))
-            .toList();
+        final dynamic decoded = jsonDecode(qRaw);
+        if (decoded is List) {
+          final List<Question> parsed = <Question>[];
+          for (final dynamic e in decoded) {
+            try {
+              if (e is Map) {
+                parsed.add(
+                    Question.fromJson(Map<String, dynamic>.from(e)));
+              }
+            } catch (_) {}
+          }
+          _localQuestions = parsed;
+        } else {
+          _localRawCorrupt = true;
+        }
       } catch (_) {
         _localQuestions = <Question>[];
+        _localRawCorrupt = true;
       }
     }
     String? remoteRaw =
@@ -2666,6 +2710,9 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _saveQuestions() async {
+    // eb: disk-এর local JSON parse হয়নি আর memory খালি —
+    // খালি তালিকা লিখে আসল copy মোছা যাবে না।
+    if (_localRawCorrupt && _localQuestions.isEmpty) return;
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _questionsKey,
@@ -2926,9 +2973,17 @@ class Store extends ChangeNotifier {
       }
       final int? correct = correctOptionIndex(q);
       const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
+      // eb: ৬+ option-এ letters-এর বাইরে index গিয়ে
+      // RangeError হতো — অক্ষর না থাকলে উত্তরের লেখাটাই
+      // (সঠিক option-এর text) answer হিসেবে থাকবে।
+      final int newAt = correct == null ? -1 : order.indexOf(correct);
       result.add(q.copyWith(
         options: order.map((int i) => q.options[i]).toList(),
-        answer: correct == null ? q.answer : letters[order.indexOf(correct)],
+        answer: correct == null
+            ? q.answer
+            : newAt >= 0 && newAt < letters.length
+                ? letters[newAt]
+                : q.options[correct],
       ));
     }
     return result;
@@ -3438,9 +3493,13 @@ class Store extends ChangeNotifier {
     final List<String>? hit = _subjectsCache[cacheKey];
     if (hit != null) return List<String>.of(hit);
     final List<String> result = List<String>.of(subjectsFor(classNo, division));
+    // eb: কারিগরিতে সাধারণ/EV বিষয় যোগ নয় — কারিগরির
+    // নিজের তালিকাই (বাংলা-২, গণিত-২…) থাকবে, সাধারণ
+    // SSC বই ঢুকে তাক/filter নোংরা করত।
+    final bool karigari = division == 'কারিগরি';
     // সাধারণ বিষয় (বাংলা/English/ICT/গণিত) যেকোনো বিভাগ থেকেই
     // দেখা যাবে — fresh phone-এ বিজ্ঞান বাছলেও যেন হারিয়ে না যায়।
-    if (classNo > 8 && division != 'সাধারণ') {
+    if (classNo > 8 && division != 'সাধারণ' && !karigari) {
       for (final String s in subjectsFor(classNo, 'সাধারণ')) {
         if (!result.contains(s)) result.add(s);
       }
@@ -3458,6 +3517,7 @@ class Store extends ChangeNotifier {
       // 'সাধারণ'-এ visible হলেই সব বিভাগে যোগ হতো, তাই
       // বিজ্ঞানে মানবিক/ব্যবসায়ের, মানবিকে বিজ্ঞানের
       // বিষয়ও দেখাত (akter, ২০২৬-১২-২৪)।
+      if (karigari && !divs.contains('কারিগরি')) return;
       if (classNo > 8 &&
           !divs.any((String d) =>
               subjectVisibleInDivision(classNo, subject, d, division))) {
@@ -3466,7 +3526,7 @@ class Store extends ChangeNotifier {
       result.add(subject);
     });
     List<String> out = result;
-    if (classNo != 13) {
+    if (classNo != 13 && !karigari) {
       final List<String> withEv = <String>[];
       for (final String sub in result) {
         withEv.add(sub);
@@ -3669,7 +3729,9 @@ class Store extends ChangeNotifier {
     return out;
   }
 
-  Future<QuestionSet> duplicateSet(QuestionSet set) async {
+  /// eb: ফেরত disk-এ সেভ হলো কিনা — আগে UI সবসময়
+  /// "কপি সেভ হয়েছে" বলত, সেভ fail হলেও।
+  Future<bool> duplicateSet(QuestionSet set) async {
     final QuestionSet copy = QuestionSet(
       id: newId(),
       name: language == 'en' ? '${set.name} (copy)' : '${set.name} (কপি)',
@@ -3678,23 +3740,41 @@ class Store extends ChangeNotifier {
       optionOrder: set.optionOrder.map((String k, List<int> v) =>
           MapEntry<String, List<int>>(k, List<int>.of(v))),
     );
-    await addSet(copy);
-    return copy;
+    return addSet(copy);
   }
 }
 
 /// MCQ-এর সঠিক অপশনের index, উত্তর জানা থাকলে। না জানলে null।
 /// বইয়ের উত্তর অপশনের লেখার সঙ্গে মিললে বা ক/খ/গ/ঘ দিয়ে শুরু হলে ধরা হয়।
+// eb: ফল cache — একই প্রশ্নে বারবার (card build, উত্তর
+// মালা, OMR) regex+scan চলত। Key-তে answer+options, তাই
+// উত্তর বদলালে পুরনো ফল আসবে না। Null-ও cache।
+final Map<String, int?> _correctOptionCache = <String, int?>{};
+final RegExp _answerPrefixRe = RegExp(
+    r'^(answer|ans|উত্তর|সঠিক উত্তর)\s*[:：\-–]?\s*',
+    caseSensitive: false);
+final RegExp _whitespaceRe = RegExp(r'\s+');
+
 int? correctOptionIndex(Question q) {
   if (q.options.isEmpty || q.answer.trim().isEmpty) return null;
+  final String cacheKey = '${q.id}\u0000${q.answer}\u0000${q.options.join('\u0001')}';
+  if (_correctOptionCache.containsKey(cacheKey)) {
+    final int? hit = _correctOptionCache.remove(cacheKey);
+    _correctOptionCache[cacheKey] = hit;
+    return hit;
+  }
+  final int? out = _correctOptionIndexUncached(q);
+  _correctOptionCache[cacheKey] = out;
+  while (_correctOptionCache.length > 1024) {
+    _correctOptionCache.remove(_correctOptionCache.keys.first);
+  }
+  return out;
+}
+
+int? _correctOptionIndexUncached(Question q) {
   // 'Answer: খ', 'উত্তর: b', 'Ans-গ' জাতীয় prefix বাদ দিয়ে পড়ো।
   String ans = q.answer.trim();
-  ans = ans
-      .replaceFirst(
-          RegExp(r'^(answer|ans|উত্তর|সঠিক উত্তর)\s*[:：\-–]?\s*',
-              caseSensitive: false),
-          '')
-      .trim();
+  ans = ans.replaceFirst(_answerPrefixRe, '').trim();
   const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
   // উত্তরের শুরুতে অপশনের অক্ষর: 'গ', 'গ.', 'গ)', 'গ;' (পূর্ণ সমাধানেও এমনই থাকে)।
   for (int i = 0; i < letters.length && i < q.options.length; i++) {
@@ -3718,7 +3798,7 @@ int? correctOptionIndex(Question q) {
       return i;
     }
   }
-  String norm(String s) => s.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+  String norm(String s) => s.replaceAll(_whitespaceRe, '').toLowerCase();
   final String na = norm(ans);
   for (int i = 0; i < q.options.length; i++) {
     if (norm(q.options[i]) == na) return i;

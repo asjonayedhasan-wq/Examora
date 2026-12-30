@@ -2206,9 +2206,15 @@ class AuthController extends ChangeNotifier {
     _pushFailures = 0;
     shellEpoch++;
     // Logout-এর পর আগের tab অবস্থা restore হবে না।
+    // eb: formula nav stack file-ও মুছবে — নাহলে পরের
+    // account-এ আগের জনের সূত্র screen restore হতো।
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.remove('examelia_shell_nav_v1');
+      await prefs.remove('examelia_nav_stack_v1');
+      if (packFilesSupported) {
+        await deletePackFile('examelia_nav_stack_v1.json');
+      }
     } catch (_) {}
     try {
       await _clearStoredSession();
@@ -3078,6 +3084,19 @@ class AuthController extends ChangeNotifier {
   // cache, 6 ঘণ্টা; ব্যর্থ হলে error দেখাবে, চুপচাপ 0 নয়।
   bool _shelfCountsJob = false;
   int _shelfCountsAt = 0;
+  // eb: fail হলে negative TTL — আগে fail-এর পর প্রতিবার
+  // Home/shelf খুললেই RPC (30s×2) + ~160 head-count আবার
+  // চলত (retry loop)। এখন fail-এর পর ১৫ মিনিট, পরপর
+  // fail হলে ৩০ মিনিট অপেক্ষা; force (manual refresh)
+  // সবসময় চলবে।
+  int _shelfCountsRetryAt = 0;
+  int _shelfCountsFailStreak = 0;
+
+  void _shelfCountsFailed(int now) {
+    _shelfCountsFailStreak++;
+    final int waitMin = _shelfCountsFailStreak >= 2 ? 30 : 15;
+    _shelfCountsRetryAt = now + waitMin * 60 * 1000;
+  }
   static const String _shelfCountsCacheKey = 'examelia_shelf_counts_v1';
 
   Future<void> ensureShelfCounts({bool force = false}) async {
@@ -3088,6 +3107,7 @@ class AuthController extends ChangeNotifier {
         now - _shelfCountsAt < 6 * 60 * 60 * 1000) {
       return;
     }
+    if (!force && now < _shelfCountsRetryAt) return;
     _shelfCountsJob = true;
     try {
       // আগের সেভ করা হিসাব আগে: তাক সঙ্গে সঙ্গে আসল সংখ্যা
@@ -3117,6 +3137,7 @@ class AuthController extends ChangeNotifier {
         } catch (_) {}
       }
       if (!await _ensurePackSession()) {
+        _shelfCountsFailed(now);
         if (Store.instance.shelfServerCounts.isEmpty) {
           Store.instance.setShelfCountsError('session');
         }
@@ -3158,16 +3179,31 @@ class AuthController extends ChangeNotifier {
       } catch (_) {
         counts = <(int, String, bool), int>{};
       }
+      bool partial = false;
       if (counts.isEmpty) {
-        counts = await _shelfCountsByHeadCount();
+        final (Map<(int, String, bool), int> head, bool complete) =
+            await _shelfCountsByHeadCount();
+        counts = head;
+        partial = !complete;
       }
       if (counts.isEmpty) {
+        _shelfCountsFailed(now);
         if (Store.instance.shelfServerCounts.isEmpty) {
           Store.instance.setShelfCountsError('empty');
         }
         return;
       }
+      if (partial) {
+        // eb: আংশিক head-count (কিছু বিষয় fail) দেখানো যাবে,
+        // কিন্তু cache/prefs/6-ঘণ্টা TTL-এ বসবে না — নাহলে
+        // কম হিসাবটাই আসল বলে থেকে যেত। ১৫ মিনিট পর আবার।
+        _shelfCountsFailed(now);
+        Store.instance.setShelfServerCounts(counts);
+        return;
+      }
       _shelfCountsAt = now;
+      _shelfCountsFailStreak = 0;
+      _shelfCountsRetryAt = 0;
       Store.instance.setShelfServerCounts(counts);
       unawaited(() async {
         try {
@@ -3182,6 +3218,7 @@ class AuthController extends ChangeNotifier {
         } catch (_) {}
       }());
     } catch (_) {
+      _shelfCountsFailed(now);
       if (Store.instance.shelfServerCounts.isEmpty) {
         Store.instance.setShelfCountsError('network');
       }
@@ -3195,7 +3232,10 @@ class AuthController extends ChangeNotifier {
   /// Version বিষয়ের নামেই চেনা যায়; source_label-এ EV
   /// লেখা বাংলা-নামের প্রশ্ন এই পথে বাংলা হিসাবেই থাকে
   /// (RPC চালালে সেটাও আলাদা হবে)।
-  Future<Map<(int, String, bool), int>> _shelfCountsByHeadCount() async {
+  /// ফেরত: (হিসাব, সব বিষয় সফল কিনা)। একটা বিষয় fail
+  /// হলেও complete=false — আংশিক হিসাব cache হবে না (eb)।
+  Future<(Map<(int, String, bool), int>, bool)>
+      _shelfCountsByHeadCount() async {
     final List<(int, String)> jobs = <(int, String)>[];
     for (final int c in classOptions) {
       final Set<String> subs = <String>{};
@@ -3214,10 +3254,11 @@ class AuthController extends ChangeNotifier {
     }
     final Map<(int, String, bool), int> out =
         <(int, String, bool), int>{};
+    bool complete = true;
     for (int i = 0; i < jobs.length; i += 6) {
       final List<(int, String)> batch =
           jobs.sublist(i, i + 6 > jobs.length ? jobs.length : i + 6);
-      final List<int> ns = await Future.wait(batch.map(
+      final List<int?> ns = await Future.wait(batch.map(
           ((int, String) j) async {
         try {
           final List<int> classNos = visibleClassNos(j.$1)
@@ -3231,32 +3272,46 @@ class AuthController extends ChangeNotifier {
               .eq('subject', j.$2);
           return await q.timeout(const Duration(seconds: 20)) as int;
         } catch (_) {
-          return 0;
+          return null;
         }
       }));
       for (int j = 0; j < batch.length; j++) {
-        if (ns[j] <= 0) continue;
+        final int? n = ns[j];
+        if (n == null) {
+          complete = false;
+          continue;
+        }
+        if (n <= 0) continue;
         final (int c, String sub) = batch[j];
         final (int, String, bool) k =
             (c, canonicalSubject(sub), isEnglishVersionSubject(sub));
-        out[k] = (out[k] ?? 0) + ns[j];
+        out[k] = (out[k] ?? 0) + n;
       }
     }
-    return out;
+    return (out, complete);
   }
 
   // ds (akter): Board তালিকা এক query-তে — আগে 12 board +
   // 12 সাল = 24টা count probe, SSC Islam-এ ১.৫ মিনিট আটকে
   // fail হতো। RPC না থাকলে (SQL বাকি) খালি map: screen
   // তখন count ছাড়াই board/সাল সঙ্গে সঙ্গে দেখায়, আটকায় না।
-  static final Map<String, Map<(String, String), int>> _boardCountsCache =
-      <String, Map<(String, String), int>>{};
+  // eb: cache-এ ১০ মিনিট TTL (আগে app চলা পর্যন্ত চিরকাল
+  // বাসি হিসাব), আর key-তে division — কারিগরি আর সাধারণের
+  // একই নামের বিষয়ের হিসাব মিশবে না।
+  static final Map<String, (Map<(String, String), int>, int)>
+      _boardCountsCache =
+      <String, (Map<(String, String), int>, int)>{};
 
   Future<Map<(String, String), int>> fetchBoardCounts(
-      int classNo, String subject) async {
-    final String key = '${normalizeClassNo(classNo)}|$subject';
-    final Map<(String, String), int>? hit = _boardCountsCache[key];
-    if (hit != null) return hit;
+      int classNo, String subject,
+      {String division = ''}) async {
+    final String key = '${normalizeClassNo(classNo)}|$division|$subject';
+    final (Map<(String, String), int>, int)? hit = _boardCountsCache[key];
+    if (hit != null &&
+        DateTime.now().millisecondsSinceEpoch - hit.$2 <
+            10 * 60 * 1000) {
+      return hit.$1;
+    }
     try {
       if (!await _ensurePackSession()) return const {};
       final dynamic res = await _db.rpc<dynamic>('examelia_board_counts',
@@ -3275,7 +3330,10 @@ class AuthController extends ChangeNotifier {
           out[(b, y)] = (out[(b, y)] ?? 0) + n;
         }
       }
-      if (out.isNotEmpty) _boardCountsCache[key] = out;
+      if (out.isNotEmpty) {
+        _boardCountsCache[key] =
+            (out, DateTime.now().millisecondsSinceEpoch);
+      }
       return out;
     } catch (_) {
       return const {};

@@ -1793,7 +1793,24 @@ final ValueNotifier<bool> shelfKarigari = ValueNotifier<bool>(false);
 
 /// কারিগরি বই/প্রশ্ন হিসাব: local groupCounts-এ division
 /// ধরে; server হিসাব না থাকলে bundled floor (97 প্রশ্ন)।
+int _karigariMemoKey = -1;
+({int books, int questions})? _karigariMemo;
+
 ({int books, int questions}) karigariCounts() {
+  // eb: প্রতি build-এ groupCounts scan নয় — data বদলালেই
+  // আবার হিসাব (shelfCounts-এর একই নিয়ম)।
+  final int key = Object.hash(Store.instance.dataVersion.value,
+      Store.instance.shelfServerCounts.length);
+  if (_karigariMemo != null && key == _karigariMemoKey) {
+    return _karigariMemo!;
+  }
+  final ({int books, int questions}) out = _karigariCountsCompute();
+  _karigariMemoKey = key;
+  _karigariMemo = out;
+  return out;
+}
+
+({int books, int questions}) _karigariCountsCompute() {
   final Set<String> subs = <String>{};
   int qs = 0;
   Store.instance.groupCounts.forEach(((String, bool, int, String) key, int n) {
@@ -1928,7 +1945,26 @@ int _shelfCountsMemoKey = -1;
 
 /// তাকের spine রঙ = ওই class-এর আসল বইয়ের cover-এর
 /// প্রধান রঙ (cover থাকলে); না থাকলে পুরনো palette।
+final Map<String, List<Color>> _spineColorsMemo = <String, List<Color>>{};
+int _spineColorsMemoKey = -1;
+
 List<Color> shelfSpineColors(int classNo, bool englishVersion) {
+  // eb: প্রতি build-এ দুই map scan + cover lookup নয়।
+  final int dataKey = Object.hash(Store.instance.dataVersion.value,
+      Store.instance.shelfServerCounts.length);
+  if (dataKey != _spineColorsMemoKey) {
+    _spineColorsMemoKey = dataKey;
+    _spineColorsMemo.clear();
+  }
+  final String memoKey = '$classNo|$englishVersion';
+  final List<Color>? hit = _spineColorsMemo[memoKey];
+  if (hit != null) return hit;
+  final List<Color> out = _shelfSpineColorsCompute(classNo, englishVersion);
+  _spineColorsMemo[memoKey] = out;
+  return out;
+}
+
+List<Color> _shelfSpineColorsCompute(int classNo, bool englishVersion) {
   final Set<String> subs = <String>{};
   Store.instance.groupCounts.forEach(((String, bool, int, String) key, int n) {
     final (String sub, bool ev, int c, String _) = key;
@@ -3020,7 +3056,8 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
       _error = '';
     });
     final Map<(String, String), int> counts = await AuthController.instance
-        .fetchBoardCounts(shelfKarigari.value ? 9 : _classNo, subject);
+        .fetchBoardCounts(shelfKarigari.value ? 9 : _classNo, subject,
+            division: shelfKarigari.value ? 'কারিগরি' : '');
     if (!mounted || seq != _seq) return;
     setState(() {
       _counts = counts;
@@ -6839,7 +6876,9 @@ class _ChapterSheetScreenState extends State<ChapterSheetScreen> {
                         downloadedMessage: tr('এই অধ্যায়ে এখনো প্রশ্ন নেই',
                             'No questions in this chapter yet'))
                     : ListView.builder(
-                        cacheExtent: 0,
+                        // eb: সামনের কার্ড আগেই তৈরি — scroll-এ
+                        // হঠাৎ build-এর ধাক্কা নয়।
+                        cacheExtent: 300,
                         padding: const EdgeInsets.all(16),
                         itemCount: qs.length +
                             (practiceInstructionFor(widget.chapter, qs)
@@ -7482,6 +7521,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
   int _chapterServerTotal = 0;
   int _localChapterCount = -1;
   String _localChapterCountSig = '';
+  // eb: _displayQuestions cache — build-এ বারবার ডাক পড়ে
+  // (list, count, select-all), প্রতি বার writingOk scan +
+  // sublist হতো। Sig বদলালেই আবার হিসাব।
+  List<Question>? _displayCache;
+  String _displayCacheSig = '';
 
   bool get _marksFilterActive =>
       _reaction.isNotEmpty || _priority.isNotEmpty || _minRating > 0;
@@ -7511,6 +7555,19 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// সফল না হওয়া পর্যন্ত) আর offline cache-এ local pack
   /// থেকে পেজ ধরে — সব filter-ই local engine-এ চলে।
   List<Question> get _displayQuestions {
+    final bool local = _localFilterActive || _localDisplay;
+    final String sig =
+        '$_filterSig|$_page|$_revealCount|$local|${identityHashCode(_pageQuestions)}|${local ? identityHashCode(_filtered) : 0}|${Store.instance.dataVersion.value}';
+    if (_displayCache != null && sig == _displayCacheSig) {
+      return _displayCache!;
+    }
+    final List<Question> out = _computeDisplayQuestions();
+    _displayCache = out;
+    _displayCacheSig = sig;
+    return out;
+  }
+
+  List<Question> _computeDisplayQuestions() {
     // Writing swap: ভুল type-এর প্রশ্ন এই chapter-এ নয়।
     // cu: RegExp প্রতি প্রশ্নে compile নয় — একবারই।
     final bool writingChapter = _writingChapterRe.hasMatch(_chapter);
@@ -7986,9 +8043,16 @@ class _QuestionScreenState extends State<QuestionScreen> {
         _total = 0;
         _page = clampQuestionPage(page, localTotal);
         _localDisplay = localTotal > 0;
-        _pageError = localTotal > 0
+        // eb: search চালু থাকলে server fail চুপচাপ নয় —
+        // local ফল দেখালেও জানাতে হবে পুরো search হয়নি,
+        // নাহলে "প্রশ্ন নেই" ভেবে ভুল সিদ্ধান্ত হতো।
+        _pageError = localTotal > 0 && _search.trim().isEmpty
             ? ''
-            : e is PackDownloadException && e.kind == 'session'
+            : localTotal > 0
+                ? tr(
+                    'সার্ভারে search হয়নি — download/cache করা প্রশ্ন থেকে দেখাচ্ছে। ইন্টারনেট দেখে আবার চেষ্টা করো।',
+                    'Server search failed — showing downloaded/cached questions only. Check internet and try again.')
+                : e is PackDownloadException && e.kind == 'session'
                 ? tr(
                     'লগইন session-এর সমস্যায় প্রশ্ন load হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করো; আবার চেষ্টা করলেই session নিজে ঠিক হয়ে যাবে।',
                     'Questions did not load because of a login session problem. Check internet and retry; retrying refreshes the session automatically.')
@@ -8396,6 +8460,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   void dispose() {
     _searchTimer?.cancel();
     _revealTimer?.cancel();
+    _prefetchTimer?.cancel();
     _searchCtl.dispose();
     _listScroll.removeListener(_onListScroll);
     _listScroll.dispose();
@@ -9462,7 +9527,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                 headerInstruction.isNotEmpty;
                             return ListView.builder(
                               controller: _listScroll,
-                              cacheExtent: 0,
+                              cacheExtent: 300,
                               physics: const AlwaysScrollableScrollPhysics(),
                               padding:
                                   const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -11588,7 +11653,14 @@ class _SortScreenState extends State<SortScreen> {
     final List<String> opts = order.map((int i) => q.options[i]).toList();
     final int newCorrect = order.indexOf(correct);
     const List<String> letters = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
-    return q.copyWith(options: opts, answer: letters[newCorrect]);
+    // eb: ৬+ option-এ letters-এর বাইরে গিয়ে RangeError
+    // হতো, _makingSets আটকে থাকত — অক্ষর না থাকলে সঠিক
+    // option-এর লেখাটাই answer।
+    return q.copyWith(
+        options: opts,
+        answer: newCorrect >= 0 && newCorrect < letters.length
+            ? letters[newCorrect]
+            : q.options[correct]);
   }
 
   bool _makingSets = false;
@@ -11631,10 +11703,11 @@ class _SortScreenState extends State<SortScreen> {
     );
     if (ok != true || !mounted) return;
     _makingSets = true;
+    final List<(String, List<Question>)> made = <(String, List<Question>)>[];
+    try {
     final List<String> labels = isEn
         ? const <String>['A', 'B', 'C', 'D']
         : const <String>['ক', 'খ', 'গ', 'ঘ'];
-    final List<(String, List<Question>)> made = <(String, List<Question>)>[];
     for (int i = 0; i < count; i++) {
       final Random rnd =
           Random(DateTime.now().microsecondsSinceEpoch + i * 7919);
@@ -11657,7 +11730,10 @@ class _SortScreenState extends State<SortScreen> {
                 'One set could not be saved — please try again'))));
       }
     }
-    _makingSets = false;
+    } finally {
+      // eb: মাঝপথে error হলেও flag আটকে থাকবে না।
+      _makingSets = false;
+    }
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -12378,10 +12454,13 @@ class _SavedTabState extends State<SavedTab> {
                                 optionOrder: other.optionOrder,
                               );
                               if (!context.mounted) return;
-                              final int total = Store.instance.sets
-                                  .firstWhere((QuestionSet e) => e.id == set.id)
-                                  .questionIds
-                                  .length;
+                              // eb: মাঝপথে সেট মুছে গেলে
+                              // firstWhere crash করত।
+                              final int total =
+                                  Store.instance.setById(set.id)
+                                          ?.questionIds
+                                          .length ??
+                                      set.questionIds.length;
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                     content: Text(!ok
@@ -12404,17 +12483,22 @@ class _SavedTabState extends State<SavedTab> {
                             onPressed: () async {
                               if (_duplicateBusy) return;
                               _duplicateBusy = true;
+                              bool savedOk = false;
                               try {
-                                await Store.instance.duplicateSet(set);
+                                savedOk =
+                                    await Store.instance.duplicateSet(set);
                               } finally {
                                 _duplicateBusy = false;
                               }
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text(tr(
-                                          '“${set.name}” এর কপি সেভ হয়েছে',
-                                          'Copy of “${set.name}” saved'))),
+                                      content: Text(savedOk
+                                          ? tr('“${set.name}” এর কপি সেভ হয়েছে',
+                                              'Copy of “${set.name}” saved')
+                                          : tr(
+                                              'কপি সেভ হয়নি — আবার চেষ্টা করো',
+                                              'Copy could not be saved — please try again'))),
                                 );
                               }
                             },
@@ -13061,7 +13145,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                     ),
                   )
                 : ListView.builder(
-                    cacheExtent: 0,
+                    cacheExtent: 300,
                     padding: const EdgeInsets.all(16),
                     itemCount: _flatItems.length,
                     itemBuilder: (BuildContext context, int i) {
@@ -13497,6 +13581,11 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
   void dispose() {
     _spacingSaveTimer?.cancel();
     _fmtSaveTimer?.cancel();
+    _numericTimer?.cancel();
+    for (final TextEditingController c in _headerCtrls.values) {
+      c.dispose();
+    }
+    _headerCtrls.clear();
     // শেষ বদলটা যেন হারিয়ে না যায়।
     savePaperSpacing(_spacing);
     // Load শেষ হওয়ার আগেই screen বন্ধ হলে default (boardTag=true)
@@ -18141,6 +18230,23 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
   Future<void> _openResume() async {
     final Map<String, dynamic>? session = _resume;
     if (session == null) return;
+    // eb: ভাঙা session (cast/parse error) resume চাপলেই
+    // crash করত আর বারবার একই — এখন মুছে পরিষ্কার শুরু।
+    try {
+      await _openResumeInner(session);
+    } catch (_) {
+      await clearSelfTestSession();
+      if (mounted) {
+        setState(() => _resume = null);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'আগের পরীক্ষার save নষ্ট ছিল — মুছে ফেলা হয়েছে, নতুন করে শুরু করো',
+                'The saved test was corrupted — cleared, please start again'))));
+      }
+    }
+  }
+
+  Future<void> _openResumeInner(Map<String, dynamic> session) async {
     final List<Question> qs =
         ((session['questions'] as List<dynamic>?) ?? <dynamic>[])
             .whereType<Map<dynamic, dynamic>>()
@@ -18160,10 +18266,14 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         minutes: (session['minutes'] as num?)?.toInt() ?? qs.length,
         negative: (session['negative'] as num?)?.toDouble() ?? 0,
         endAtMs: (session['endAtMs'] as num?)?.toInt(),
-        restoredAnswers: ((session['answers'] as Map<dynamic, dynamic>?) ??
-                <dynamic, dynamic>{})
-            .map((dynamic k, dynamic v) =>
-                MapEntry<String, int>(k.toString(), (v as num).toInt())),
+        restoredAnswers: <String, int>{
+          for (final MapEntry<dynamic, dynamic> e
+              in ((session['answers'] as Map<dynamic, dynamic>?) ??
+                      <dynamic, dynamic>{})
+                  .entries)
+            if (e.value is num)
+              e.key.toString(): (e.value as num).toInt(),
+        },
         restoredWritten: ((session['written'] as Map<dynamic, dynamic>?) ??
                 <dynamic, dynamic>{})
             .map((dynamic k, dynamic v) =>
@@ -19243,7 +19353,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                   padding: const EdgeInsets.all(16),
                   // সামনের কার্ড আগেই তৈরি থাকে — scroll-এর
                   // মাঝে হঠাৎ নতুন কার্ড বানাতে গিয়ে আটকায় না।
-                  cacheExtent: 0,
+                  cacheExtent: 300,
                   itemCount: _flatItems.length,
                   itemBuilder: (BuildContext context, int i) {
                     final (
@@ -21799,9 +21909,10 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                     // প্রথম কার্ড pill-এর নিচে ঢাকা পড়বে না,
                     // scroll করলে pill ওপরেই ভেসে থাকবে।
                     padding: const EdgeInsets.fromLTRB(16, 54, 16, 16),
-                    // কম cacheExtent: tap-এর সময় পর্দার বাইরের
-                    // অনেক MathText card build-এর চাপ নয়।
-                    cacheExtent: 0,
+                    // eb: cacheExtent 300 — সামনের কার্ড আগেই
+                    // তৈরি, scroll ধাক্কা নয়; এর বেশি নয়
+                    // (tap-এর সময় build চাপ)।
+                    cacheExtent: 300,
                     itemCount: _flatItems.length,
                     itemBuilder: (BuildContext context, int index) {
                       final (
@@ -22167,6 +22278,15 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
   final Map<int, TextEditingController> _markInputs =
       <int, TextEditingController>{};
 
+  @override
+  void dispose() {
+    for (final TextEditingController c in _markInputs.values) {
+      c.dispose();
+    }
+    _markInputs.clear();
+    super.dispose();
+  }
+
   Future<void> _teacherMark(int i, String type) async {
     final double? value = double.tryParse(_markInputs[i]?.text.trim() ?? '');
     final double maxMark = type == 'cq' ? 10 : 1;
@@ -22241,7 +22361,8 @@ class _LiveExamResultViewState extends State<LiveExamResultView> {
     final Map<int, Map<String, dynamic>> correct = <int, Map<String, dynamic>>{
       for (final dynamic raw
           in (widget.data['correct'] as List<dynamic>?) ?? <dynamic>[])
-        if (raw is Map)
+        // eb: 'i' না থাকলে/সংখ্যা না হলে cast crash হতো।
+        if (raw is Map && raw['i'] is num)
           (raw['i'] as num).toInt(): Map<String, dynamic>.from(raw),
     };
     final Map<String, dynamic> studentAnswers = Map<String, dynamic>.from(
@@ -25838,7 +25959,7 @@ class _PassageReadingScreenState extends State<PassageReadingScreen> {
             }
             return ListView.builder(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
-              cacheExtent: 0,
+              cacheExtent: 300,
               itemCount: items.length,
               itemBuilder: (BuildContext context, int i) {
                 final Object item = items[i];
@@ -26538,6 +26659,19 @@ class ExameliaNavObserver extends NavigatorObserver {
     if (newRoute != null) _stack.add(newRoute);
     _save();
   }
+}
+
+/// eb: exit/logout-এ formula nav stack পুরোপুরি মোছা
+/// (file + prefs key দুটোই) — নাহলে পরের খোলা/account-এ
+/// আগের সূত্র screen restore হতো।
+Future<void> clearExameliaNavStack() async {
+  try {
+    if (packFilesSupported) {
+      await deletePackFile('examelia_nav_stack_v1.json');
+    }
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove('examelia_nav_stack_v1');
+  } catch (_) {}
 }
 
 bool _navRestoredOnce = false;
@@ -28022,9 +28156,9 @@ class _FormulaPackScreenState extends State<FormulaPackScreen> {
                           shortcutMode: shortcutMode),
                       child: ListView.builder(
                         physics: const AlwaysScrollableScrollPhysics(),
-                        // dp measured: formula entry raster 41.5ms —
-                        // default 250px offscreen card আগেই নয়।
-                        cacheExtent: 0,
+                        // eb: cacheExtent 300 — সূত্র card
+                        // সামনে আগেই তৈরি, scroll-এ ধাক্কা নয়।
+                        cacheExtent: 300,
                         padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
                         itemCount: rowCount + 1,
                         itemBuilder: (BuildContext context, int rawI) {

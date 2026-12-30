@@ -2296,6 +2296,37 @@ List<EnglishPatternSlot> englishPatternSlots(int classNo, String subject) {
 /// tag হলেও stem-এর স্পষ্ট নির্দেশই আসল type — Completing
 /// Story-তে Paragraph, Paragraph-এ Story ইত্যাদি থাকবে না।
 /// শুধু স্পষ্ট stem-এ retag, অস্পষ্টে chapter হুবহু।
+// eb: pattern মেলানোর RegExp একবারই compile (static) —
+ // আগে প্রতি প্রশ্নে প্রতি build-এ আবার compile হতো।
+final RegExp _writingChapterRe = RegExp(
+    r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report');
+final RegExp _storyStemRe = RegExp(
+    r'complet\w* (the |a )?(following )?story|story[^\n]{0,40}complet|give (the story )?a suitable ending|write (a suitable|the) ending');
+final RegExp _paragraphStemRe = RegExp(
+    r'write a paragraph|paragraph (on|about)\b|answering[^\n]*write a paragraph|^\s*(?:\d+\s*[.)]\s*)?paragraph\b');
+final RegExp _dialogueStemRe = RegExp(r'write a dialogue|dialogue between');
+final RegExp _letterStemRe = RegExp(
+    r'write an application|write a (formal |complaint )?letter|application to the|letter to the');
+final RegExp _emailStemRe = RegExp(r'write an? e-?mail|send an? e-?mail');
+final RegExp _compositionStemRe =
+    RegExp(r'write a composition|composition on');
+final RegExp _graphStemRe = RegExp(r'graph|chart|diagram');
+final RegExp _graphVerbRe = RegExp(r'describ|interpret|analys');
+final RegExp _summaryStemRe =
+    RegExp(r'write (a |the )?summary|summarise|summarize');
+final RegExp _gapLetterRe = RegExp(r'\(([a-j])\)');
+final RegExp _narrationIndirectRe = RegExp(
+    r'\b(he|she|they|the teacher|the student) (told|asked|said to|replied that)\b',
+    caseSensitive: false);
+final RegExp _blankGapRe = RegExp(r'_{2,}|\(\s*[a-j]\s*\)\s*[—–-]');
+final RegExp _themePoemRe =
+    RegExp(r'theme of (the|this) poem', caseSensitive: false);
+final RegExp _stdChapterRe =
+    RegExp(r'^(q\d+)\s*·\s*(.*?)(?:\s*\[[\d.]+\])?$');
+final RegExp _nonAlnumSpaceRe = RegExp(r'[^a-z0-9]+');
+final RegExp _nonAlnumRe = RegExp(r'[^a-z0-9]');
+final RegExp _chapterQNumRe = RegExp(r'q\.?\s*(\d+)', caseSensitive: false);
+
 String englishWritingChapterForStem(String chapter, String stem) {
   final String low = stem.trim().toLowerCase();
   final String ch = chapter.toLowerCase();
@@ -2303,40 +2334,31 @@ String englishWritingChapterForStem(String chapter, String stem) {
   // graph/describe শব্দ থাকলেই Q10 Graph হয়ে যেত।
   bool writingChapter() =>
       !ch.contains('flow chart') &&
-      RegExp(r'paragraph|completing story|dialogue|e-?mail|graph|chart|summary|composition|letter|application|report')
-          .hasMatch(ch);
+      _writingChapterRe.hasMatch(ch);
   if (!writingChapter()) return chapter;
   String? want;
   // Story আগে (2026-12-27-ba): 'Complete the following
   // story' আগের regex-এ মিলত না ('following' মাঝে), আর
   // story stem-এর শেষে leak হওয়া Paragraph লাইন থাকলে
   // পুরো প্রশ্ন Paragraph হয়ে যেত।
-  if (RegExp(
-          r'complet\w* (the |a )?(following )?story|story[^\n]{0,40}complet|give (the story )?a suitable ending|write (a suitable|the) ending')
-      .hasMatch(low)) {
+  if (_storyStemRe.hasMatch(low)) {
     want = 'Completing Story';
-  } else if (RegExp(
-          r'write a paragraph|paragraph (on|about)\b|answering[^\n]*write a paragraph|^\s*(?:\d+\s*[.)]\s*)?paragraph\b')
-      .hasMatch(low)) {
+  } else if (_paragraphStemRe.hasMatch(low)) {
     want = 'Paragraph';
-  } else if (RegExp(r'write a dialogue|dialogue between').hasMatch(low)) {
+  } else if (_dialogueStemRe.hasMatch(low)) {
     want = 'Dialogue';
-  } else if (RegExp(
-          r'write an application|write a (formal |complaint )?letter|application to the|letter to the')
-      .hasMatch(low)) {
+  } else if (_letterStemRe.hasMatch(low)) {
     want = 'Formal Letter';
-  } else if (RegExp(r'write an? e-?mail|send an? e-?mail').hasMatch(low)) {
+  } else if (_emailStemRe.hasMatch(low)) {
     // SSC 2nd Q11-এ e-mail-ও Formal Letter slot (bm);
     // অন্য pattern-এ E-mail chapter আলাদা থাকবে slot
     // মিলিয়ে — chapter Formal Letter হলে এখানেই রাখা।
     want = ch.contains('formal letter') ? 'Formal Letter' : 'E-mail';
-  } else if (RegExp(r'write a composition|composition on').hasMatch(low)) {
+  } else if (_compositionStemRe.hasMatch(low)) {
     want = 'Composition';
-  } else if (RegExp(r'graph|chart|diagram').hasMatch(low) &&
-      RegExp(r'describ|interpret|analys').hasMatch(low)) {
+  } else if (_graphStemRe.hasMatch(low) && _graphVerbRe.hasMatch(low)) {
     want = 'Graph/Chart';
-  } else if (RegExp(r'write (a |the )?summary|summarise|summarize')
-      .hasMatch(low)) {
+  } else if (_summaryStemRe.hasMatch(low)) {
     want = 'Summary';
   }
   if (want == null) return chapter;
@@ -2344,7 +2366,35 @@ String englishWritingChapterForStem(String chapter, String stem) {
   return want;
 }
 
+// eb: slot মেলানো LRU cache-এ (সর্বোচ্চ ৫১২) — Practice/
+ // প্রশ্ন বানানো/PDF-তে একই প্রশ্ন বারবার মেলানো হতো
+ // (regex + slot scan প্রতি build-এ)। Null ফলও cache হয়
+ // (containsKey দিয়ে), নাহলে slot-হীন প্রশ্নই বারবার scan।
+final Map<String, EnglishPatternSlot?> _englishSlotCache =
+    <String, EnglishPatternSlot?>{};
+
 EnglishPatternSlot? englishPatternSlotFor({
+  required int classNo,
+  required String subject,
+  required String chapter,
+  String stem = '',
+}) {
+  final String key = '$classNo\u0000$subject\u0000$chapter\u0000$stem';
+  if (_englishSlotCache.containsKey(key)) {
+    final EnglishPatternSlot? hit = _englishSlotCache.remove(key);
+    _englishSlotCache[key] = hit;
+    return hit;
+  }
+  final EnglishPatternSlot? out = _englishPatternSlotForUncached(
+      classNo: classNo, subject: subject, chapter: chapter, stem: stem);
+  _englishSlotCache[key] = out;
+  while (_englishSlotCache.length > 512) {
+    _englishSlotCache.remove(_englishSlotCache.keys.first);
+  }
+  return out;
+}
+
+EnglishPatternSlot? _englishPatternSlotForUncached({
   required int classNo,
   required String subject,
   required String chapter,
@@ -2359,7 +2409,7 @@ EnglishPatternSlot? englishPatternSlotFor({
   // SQL hide-এর আগেও standard slot পাবে না।
   // SSC Eng2 Q6/Q7 board 2026: 1×5, gap (a)-(e) — ৯/১০-gap
   // পুরনো item (আগের SQL শুধু (j) ধরত, ৯-gap পালাত)।
-  final int gapCount = RegExp(r'\(([a-j])\)')
+  final int gapCount = _gapLetterRe
       .allMatches(stem)
       .map((m) => m.group(1))
       .toSet()
@@ -2381,9 +2431,7 @@ EnglishPatternSlot? englishPatternSlotFor({
   // HSC Eng2 Q7 Narration: প্রশ্নই indirect হলে ভুল data।
   if (normalizeClassNo(classNo) == 11 &&
       (chLow.contains('narrative') || chLow.contains('narration')) &&
-      RegExp(r'\b(he|she|they|the teacher|the student) (told|asked|said to|replied that)\b',
-              caseSensitive: false)
-          .hasMatch(stem) &&
+      _narrationIndirectRe.hasMatch(stem) &&
       !stem.contains('"') &&
       !stem.contains('“')) {
     return null;
@@ -2391,8 +2439,7 @@ EnglishPatternSlot? englishPatternSlotFor({
   // Shape guards (bw live audit): chapter নাম মিললেও ভুল
   // আকারের item slot পাবে না — SSC2 Q1 9-word/10-gap,
   // Q5 7-tag, HSC2 Q5 5-sentence, Q10 gap-এ blank নেই।
-  final int blankCount =
-      RegExp(r'_{2,}|\(\s*[a-j]\s*\)\s*[—–-]').allMatches(stem).length;
+  final int blankCount = _blankGapRe.allMatches(stem).length;
   if (normalizeClassNo(classNo) == 9 &&
       chLow.contains('cloze') &&
       gapCount > 0 &&
@@ -2418,8 +2465,7 @@ EnglishPatternSlot? englishPatternSlotFor({
   if (normalizeClassNo(classNo) == 11 &&
       (chLow.contains('theme') ||
           chLow.contains('appreciating') ||
-          RegExp(r'theme of (the|this) poem', caseSensitive: false)
-              .hasMatch(stem))) {
+          _themePoemRe.hasMatch(stem))) {
     for (final EnglishPatternSlot s in slots) {
       if (s.q == 'Q11') return s;
     }
@@ -2441,11 +2487,10 @@ EnglishPatternSlot? englishPatternSlotFor({
   }
   final String ch = chapter.trim().toLowerCase();
   // Standard chapter: 'Q7 · Paragraph [10]' — q + label মিল।
-  final RegExpMatch? std =
-      RegExp(r'^(q\d+)\s*·\s*(.*?)(?:\s*\[[\d.]+\])?$').firstMatch(ch);
+  final RegExpMatch? std = _stdChapterRe.firstMatch(ch);
   if (std != null) {
     String flat(String x) =>
-        x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+        x.toLowerCase().replaceAll(_nonAlnumSpaceRe, ' ').trim();
     for (final EnglishPatternSlot s in slots) {
       if (s.q.toLowerCase() == std.group(1) &&
           (flat(s.label) == flat(std.group(2)!) ||
@@ -2472,7 +2517,7 @@ EnglishPatternSlot? englishPatternSlotFor({
       if (s.q.toLowerCase() == std.group(1)) return s;
     }
   }
-  String norm(String x) => x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  String norm(String x) => x.toLowerCase().replaceAll(_nonAlnumRe, '');
   final String chNorm = norm(chapter);
   EnglishPatternSlot? best;
   int bestLen = 0;
@@ -2503,8 +2548,7 @@ EnglishPatternSlot? englishPatternSlotFor({
   }
   if (best != null) return best;
   // Chapter-এ Q নম্বর থাকলে ('Poems (Q.8)') ওই slot।
-  final RegExpMatch? qm =
-      RegExp(r'q\.?\s*(\d+)', caseSensitive: false).firstMatch(chapter);
+  final RegExpMatch? qm = _chapterQNumRe.firstMatch(chapter);
   if (qm != null) {
     for (final EnglishPatternSlot s in slots) {
       if (s.q == 'Q${qm.group(1)}') return s;
