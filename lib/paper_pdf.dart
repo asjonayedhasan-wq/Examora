@@ -935,9 +935,8 @@ double paperOptionWidth(PaperFormat f) {
 }
 
 /// CQ stem ভাগ: উদ্দীপক + ক/খ/গ/ঘ অংশ, প্রতিটার নম্বরসহ।
-/// বোর্ড প্রশ্নে নম্বর ডানদিকে থাকে (ক ২, খ ৪, গ ৪); stem-এ
-/// [২] আকারে থাকলে সেটাই, না থাকলে অংশসংখ্যা অনুযায়ী standard:
-/// ৩ অংশে ২+৪+৪, ৪ অংশে ১+২+৩+৪।
+/// stem-এ [২] আকারে থাকলে সেটাই ডানদিকে; না থাকলে ফাঁকা —
+/// ef: আগে অংশসংখ্যা ধরে default বানিয়ে ভুল নম্বর ছাপা হতো।
 (String, List<(String, String, String)>) paperCqParts(String stem) {
   final String text = formatCqStem(stem.trim());
   final RegExp marker = RegExp(r'(?:^|\n)\s*([কখগঘ])[.)]\s*');
@@ -946,14 +945,12 @@ double paperOptionWidth(PaperFormat f) {
     return (text, const <(String, String, String)>[]);
   }
   final String stimulus = text.substring(0, ms.first.start).trim();
-  final List<String> defaults =
-      ms.length >= 4 ? <String>['১', '২', '৩', '৪'] : <String>['২', '৪', '৪'];
   final List<(String, String, String)> parts = <(String, String, String)>[];
   for (int i = 0; i < ms.length; i++) {
     final int start = ms[i].end;
     final int end = i + 1 < ms.length ? ms[i + 1].start : text.length;
     String body = text.substring(start, end).trim();
-    String marks = i < defaults.length ? defaults[i] : '';
+    String marks = '';
     final RegExpMatch? mm = RegExp(r'\[([০-৯0-9]+)\]\s*$').firstMatch(body);
     if (mm != null) {
       marks = mm.group(1)!;
@@ -1172,39 +1169,124 @@ bool _isSscOnlySecondHeader(Map<String, String> h) =>
 bool isSscEnglishBoardHeader(Map<String, String> h) =>
     isSscEnglishFirstHeader(h) || isSscEnglishSecondHeader(h);
 
+double _headerTextHeight(String text, TextStyle style, double width) {
+  if (text.isEmpty || width <= 0) return 0;
+  final TextPainter tp = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: TextScaler.noScaling,
+  )..layout(maxWidth: width);
+  final double h = tp.height;
+  tp.dispose();
+  return h;
+}
+
+/// Header-এর আসল উচ্চতা — লেখা মেপে (ef: আগে fixed estimate,
+/// লম্বা institution/instructions-এ overflow/clip হতো)।
+/// [width] পৃষ্ঠার content প্রস্থ; না দিলে A4 default ধরা হয়।
 double paperHeaderHeight(Map<String, String> h,
     {Map<String, bool>? show,
     String setLabel = '',
-    bool answerKeyOnly = false}) {
+    bool answerKeyOnly = false,
+    double width = 698}) {
   bool visible(String k) =>
       (show == null || show[k] != false) && (h[k] ?? '').isNotEmpty;
+  const TextStyle black = TextStyle(
+    color: Colors.black,
+    fontWeight: paperNormalWeight,
+    fontFamily: 'LiberationSerif',
+    fontFamilyFallback: <String>['SolaimanLipi', 'HindSiliguri'],
+  );
+  double line(String text, double size, FontWeight w, double atWidth,
+          {double letterSpacing = 0, bool italic = false}) =>
+      _headerTextHeight(
+          text,
+          black.copyWith(
+              fontSize: size,
+              fontWeight: w,
+              letterSpacing: letterSpacing,
+              fontStyle: italic ? FontStyle.italic : FontStyle.normal),
+          atWidth);
   if (isSscEnglishBoardHeader(h)) {
-    return (visible('institution') ? 34 : 0) +
-        (_isSscOnlySecondHeader(h) ? 22 : 0) + // syllabus line
-        (setLabel.isNotEmpty ? 20 : 0) +
-        30 + // ENGLISH
-        24 + // FIRST PAPER
-        28 + // Time + Subject Code
-        24 + // Full marks
-        22 + // N.B.
-        15 + // divider
-        8;
+    final bool secondPaper = isSscEnglishSecondHeader(h);
+    double height = 0;
+    if (visible('institution')) {
+      final String inst = (h['institution'] == 'প্রতিষ্ঠানের নাম' ||
+              h['institution'] == 'Institution name')
+          ? '[Institution Name]'
+          : h['institution']!;
+      height += line(inst, 20, FontWeight.w800, width);
+    }
+    if (setLabel.isNotEmpty) {
+      height += line(setLabel, 14, FontWeight.w800, width);
+    }
+    height += line('ENGLISH', 22, FontWeight.w800, width, letterSpacing: 2);
+    height += line(
+        answerKeyOnly
+            ? '${secondPaper ? 'SECOND' : 'FIRST'} PAPER · Answer key'
+            : '${secondPaper ? 'SECOND' : 'FIRST'} PAPER',
+        16,
+        FontWeight.w700,
+        width,
+        letterSpacing: 1);
+    if (_isSscOnlySecondHeader(h)) {
+      height += line('[According to the Syllabus of 2026]', 13,
+          FontWeight.normal, width,
+          italic: true);
+    }
+    height += 4;
+    // Time সারি: code box থাকলে উচ্চতা box-এর (24)।
+    final double timeH = line('Time: 3 hours', 14, FontWeight.normal,
+        _isClass68EnglishHeader(h) ? width : width - 180);
+    height += timeH > 24 ? timeH : 24;
+    height += line('Full marks: 100', 14, FontWeight.normal, width);
+    height += line('N.B. The figures in the right margin indicate full marks.',
+        13, FontWeight.normal, width,
+        italic: true);
+    height += 15 + 8; // divider + ফাঁক
+    return height;
   }
   double height = 8; // divider-এর পরের ফাঁক
-  if (visible('institution')) height += 34;
-  if (setLabel.isNotEmpty) height += 20;
-  if (visible('exam')) height += 30;
-  height += 6;
-  // সময় (বাম) · বিষয়/শ্রেণি (মাঝ) · পূর্ণমান (ডান) — এক সারি।
-  if (visible('time') ||
-      visible('subject') ||
-      visible('classLine') ||
-      visible('marks')) {
-    height += 24;
+  if (visible('institution')) {
+    height += line(h['institution']!, 20, FontWeight.w800, width);
   }
-  if (visible('date')) height += 24;
+  if (setLabel.isNotEmpty) {
+    height += line(setLabel, 14, FontWeight.w800, width);
+  }
+  if (visible('exam')) {
+    height += 2 +
+        line(
+            answerKeyOnly
+                ? '${h['exam']} · ${tr('উত্তরমালা', 'Answer key')}'
+                : h['exam']!,
+            16,
+            FontWeight.w700,
+            width);
+  }
+  height += 6;
+  // সময় (বাম, flex 1) · বিষয়/শ্রেণি (মাঝ, flex 2) · পূর্ণমান
+  // (ডান, flex 1) — সারির উচ্চতা সবচেয়ে লম্বাটার।
+  final String subjectClass = <String>[
+    if (visible('subject')) h['subject']!,
+    if (visible('classLine')) h['classLine']!,
+  ].join('  ·  ');
+  double rowH = line(visible('time') ? h['time']! : '', 14,
+      FontWeight.normal, width / 4);
+  final double midH =
+      line(subjectClass, 14, FontWeight.w700, width / 2);
+  if (midH > rowH) rowH = midH;
+  final double marksH = line(visible('marks') ? h['marks']! : '', 14,
+      FontWeight.normal, width / 4);
+  if (marksH > rowH) rowH = marksH;
+  if (rowH == 0) rowH = line('X', 14, FontWeight.normal, width / 4);
+  height += rowH;
+  if (visible('date')) {
+    height += line(h['date']!, 14, FontWeight.normal, width);
+  }
   height += 15; // divider
-  if (visible('instructions') && !answerKeyOnly) height += 44;
+  if (visible('instructions') && !answerKeyOnly) {
+    height += line('[${h['instructions']!}]', 13, FontWeight.normal, width) + 6;
+  }
   return height;
 }
 
@@ -1384,8 +1466,23 @@ String stripCqMarks(String stem) {
     _stripCqMarksCache[stem] = hit;
     return hit;
   }
-  final String out =
-      stem.replaceAll(_cqMarksRe, '').replaceAll(_cqMarksWordRe, '');
+  // ef: যেকোনো [2] নয় (A=[2] গণিত হারাত) — শুধু CQ অংশের
+  // শেষের marks bracket: ক/খ/গ/ঘ marker থাকলে অংশের শেষে
+  // (পরের marker/লাইন-শেষ/stem-শেষের আগে), আর মোট
+  // [১+২+৩+৪]/[নম্বর…] stem-এর শেষে।
+  final bool hasCqParts =
+      RegExp(r'(?:^|\n)\s*[কখগঘ][.)]\s').hasMatch(stem);
+  String out = stem;
+  if (hasCqParts) {
+    out = out.replaceAll(
+        RegExp(
+            r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\](?=\s*(?:\n|$|[কখগঘ][.)]))'),
+        '');
+  }
+  out = out
+      .replaceAll(
+          RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)+\]\s*$'), '')
+      .replaceAll(RegExp(r'\s*\[নম্বর[^\]]*\](?=\s*(?:\n|$))'), '');
   _stripCqMarksCache[stem] = out;
   while (_stripCqMarksCache.length > 256) {
     _stripCqMarksCache.remove(_stripCqMarksCache.keys.first);
@@ -1456,8 +1553,12 @@ String cleanPaperStem(String stem, {int classNo = 0}) {
           caseSensitive: false),
       '');
   // Source main number (12./13./Q4.) নয় — serial selection order-এ।
+  // ef: Bengali stem-এও serial কাটবে (আগে শুধু A-Z/| lookahead
+  // বলে duplicate serial থাকত)।
   s = s.replaceFirst(
-      RegExp(r'^\s*(?:Q\.?\s*)?[0-9\u09E6-\u09EF]{1,2}[.)]\s+(?=[A-Z|])'), '');
+      RegExp(
+          r'^\s*(?:Q\.?\s*)?[0-9\u09E6-\u09EF]{1,2}[.)]\s+(?=[A-Z|\u0980-\u09FF(])'),
+      '');
   return s.trim();
 }
 
@@ -2042,6 +2143,7 @@ class PaperBlock {
     this.serialLabel = '',
     this.boardTag = '',
     this.hideBoardTag = false,
+    this.scale = 1,
   });
   final int qIndex;
   final int serial;
@@ -2073,6 +2175,9 @@ class PaperBlock {
   // main block-এ টেবিলের পাশে আবার নয়, টেবিল পুরো
   // প্রস্থ পাবে (akter, 2026-12-27-aw)।
   final bool hideBoardTag;
+  // ef: column-এর চেয়ে বড় unsplittable block (টেবিল) কেটে
+  // না গিয়ে অনুপাতে ছোট হয়ে পুরোটা এক column-এই থাকবে।
+  final double scale;
 
   PaperBlock copyWith(
           {String? text,
@@ -2081,7 +2186,8 @@ class PaperBlock {
           bool? showMarks,
           double? spaceBefore,
           double? spaceAfter,
-          String? serialLabel}) =>
+          String? serialLabel,
+          double? scale}) =>
       PaperBlock(
         qIndex: qIndex,
         serial: serial,
@@ -2101,6 +2207,7 @@ class PaperBlock {
         serialLabel: serialLabel ?? this.serialLabel,
         boardTag: boardTag,
         hideBoardTag: hideBoardTag,
+        scale: scale ?? this.scale,
       );
 }
 
@@ -2205,7 +2312,7 @@ double _paperBlockHeight(PaperBlock b, PaperFormat f,
       }
   }
   if (b.lastOfQuestion) h += 10;
-  return h * 1.03 + b.spaceBefore + b.spaceAfter;
+  return h * 1.03 * b.scale + b.spaceBefore + b.spaceAfter;
 }
 
 List<PaperBlock> paperQuestionBlocks(
@@ -2920,8 +3027,11 @@ List<List<List<PaperBlock>>> paperFlowPaginate(
       final (PaperBlock, PaperBlock)? split = paperSplitBlock(b, limit, format,
           showAnswer: withAnswers, answerOnly: answerOnly);
       if (split == null) {
-        column.add(b);
-        used += h;
+        // ef: এক column-এর চেয়েও বড় unsplittable block আগে
+        // overflow হয়ে কেটে যেত — এখন scale-down করে পুরোটা
+        // এই column-এই (পরের প্রশ্ন পরের column থেকে)।
+        column.add(b.copyWith(scale: (limit / h).clamp(0.05, 1.0)));
+        used = limit;
         nextColumn();
       } else {
         column.add(split.$1);
@@ -3180,10 +3290,32 @@ Widget paperBlockWidget(PaperBlock b, PaperFormat f,
         );
       }),
   };
+  Widget shown = inner;
+  if (b.scale < 1) {
+    final double colW = paperColumnInnerWidth(f);
+    final double naturalH = _paperBlockHeight(b.copyWith(scale: 1), f,
+        answerOnly: answerOnly);
+    shown = SizedBox(
+      width: colW,
+      height: naturalH * b.scale,
+      child: OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: colW,
+        maxWidth: colW,
+        minHeight: 0,
+        maxHeight: double.infinity,
+        child: Transform.scale(
+          scale: b.scale,
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: colW, child: inner),
+        ),
+      ),
+    );
+  }
   return Padding(
     padding: EdgeInsets.only(
         top: b.spaceBefore, bottom: (b.lastOfQuestion ? 10 : 0) + b.spaceAfter),
-    child: inner,
+    child: shown,
   );
 }
 
@@ -3242,7 +3374,11 @@ double paperTotalMarks(List<Question> questionsIn,
     if (e.type == 'passage') continue;
     final EnglishPatternSlot? slot = paperSlotFor(e);
     if (slot != null) {
-      if (slot.label.contains('Gap')) {
+      // ef: Gap-এর মতো Matching/Rearranging duplicate-ও একবারই
+      // — আগে পূর্ণমান দ্বিগুণ হতো (paperFlowPaginate-এর dedupe-ই)।
+      if (slot.label.contains('Gap') ||
+          slot.wholeTable ||
+          slot.label.contains('Rearrang')) {
         final String key = e.stem.trim();
         if (!gapStems.add(key)) continue;
       }
@@ -3318,8 +3454,12 @@ Future<Map<String, String>> _loadHeader(
     }
     // A4 preview-তে লুকানো লাইন PDF-এও আসবে না।
     if (show == false) header[k] = '';
-    if (show == null && (k == 'date' || k == 'instructions')) {
-      header[k] = ''; // preview-র default-এর মতোই
+    // ef: show-pref না থাকলেও saved date/instructions মোছা নয় —
+    // শুধু saved-ই না থাকলে preview default-এর মতো ফাঁকা।
+    if (show == null &&
+        (k == 'date' || k == 'instructions') &&
+        (v == null || v.isEmpty)) {
+      header[k] = '';
     }
   }
   return header;
@@ -3410,6 +3550,9 @@ class OmrOptions {
 Future<Uint8List> buildOmrPdfBytes({
   required OmrOptions options,
   required List<int> numbers,
+  // ef: preview-র মতোই প্রতি প্রশ্নের option সংখ্যা (2-4) —
+  // আগে PDF-তে সবসময় 4 bubble, preview-র সঙ্গে মিলত না।
+  List<int> optionCounts = const <int>[],
 }) async {
   // Font load আটকে গেলে চিরকাল spinner নয় — timeout-এ
   // OMR-PDF-TimeoutException error দেখাবে, retry করা যাবে।
@@ -3492,7 +3635,8 @@ Future<Uint8List> buildOmrPdfBytes({
           ],
         ),
       );
-  pw.Widget questionRow(int number, double bubbleSize, double vPad) =>
+  pw.Widget questionRow(int number, double bubbleSize, double vPad,
+          {int opts = 4}) =>
       pw.Padding(
         padding: pw.EdgeInsets.symmetric(vertical: vPad),
         child: pw.Row(children: <pw.Widget>[
@@ -3500,13 +3644,13 @@ Future<Uint8List> buildOmrPdfBytes({
               width: 30,
               child: pw.Text('${n(number)}.',
                   style: st(bubbleSize * 0.73, b: true))),
-          for (final String l in letters) ...<pw.Widget>[
-            bubble(l, bubbleSize),
+          for (int j = 0; j < opts.clamp(2, 4); j++) ...<pw.Widget>[
+            bubble(letters[j], bubbleSize),
             pw.SizedBox(width: 30),
           ],
         ]),
       );
-  pw.Widget page(List<int> pageNumbers) {
+  pw.Widget page(List<int> pageNumbers, int startIndex) {
     final int half = (pageNumbers.length / 2).ceil();
     final (double omrBubble, double omrVPad) =
         omrPdfRowMetrics(pageNumbers.length);
@@ -3619,14 +3763,20 @@ Future<Uint8List> buildOmrPdfBytes({
                     pw.Expanded(
                         child: pw.Column(children: <pw.Widget>[
                       for (int i = 0; i < half; i++)
-                        questionRow(pageNumbers[i], omrBubble, omrVPad),
+                        questionRow(pageNumbers[i], omrBubble, omrVPad,
+                            opts: startIndex + i < optionCounts.length
+                                ? optionCounts[startIndex + i]
+                                : 4),
                     ])),
                     pw.Container(width: 0.8, color: PdfColors.grey700),
                     pw.SizedBox(width: 18),
                     pw.Expanded(
                         child: pw.Column(children: <pw.Widget>[
                       for (int i = half; i < pageNumbers.length; i++)
-                        questionRow(pageNumbers[i], omrBubble, omrVPad),
+                        questionRow(pageNumbers[i], omrBubble, omrVPad,
+                            opts: startIndex + i < optionCounts.length
+                                ? optionCounts[startIndex + i]
+                                : 4),
                     ])),
                   ]),
             ),
@@ -3658,7 +3808,7 @@ Future<Uint8List> buildOmrPdfBytes({
     doc.addPage(pw.Page(
       pageFormat: PdfPageFormat.a4,
       margin: const pw.EdgeInsets.all(28),
-      build: (pw.Context context) => page(chunk),
+      build: (pw.Context context) => page(chunk, i),
     ));
   }
   return doc.save().timeout(const Duration(seconds: 20));
@@ -3722,8 +3872,10 @@ class NotePdfItem {
 }
 
 double _noteTextHeight(String text, double charsPerLine, double lineHeight) {
-  final int lines = (text.length / charsPerLine).ceil().clamp(1, 12);
-  return lines * lineHeight;
+  // ef: 12 লাইনে clamp নয় — লম্বা note-এর height কম ধরে
+  // পৃষ্ঠা ছোট/অপাঠ্য হয়ে যেত। আসল লাইন সংখ্যাই।
+  final int lines = (text.length / charsPerLine).ceil();
+  return (lines < 1 ? 1 : lines) * lineHeight;
 }
 
 const TextStyle _noteBody = TextStyle(
@@ -4430,6 +4582,28 @@ class PdfSaveStageException implements Exception {
   String toString() => 'PdfSaveStageException($stage, $cause)';
 }
 
+/// Native Downloads save — ef: 8s timeout-এ fallback share
+/// শুরু হলে native পরে শেষ হয়ে duplicate ফাইল হতো। এখন
+/// আসল future-টাই আরও অপেক্ষা করে; তবু শেষ না হলে
+/// PdfSaveStageException('SAVE', Timeout) — caller share
+/// fallback-এ যাবে না, Downloads যাচাই করতে বলবে।
+Future<String?> _nativeSavePdf(Uint8List bytes, String filename) async {
+  final Future<String?> future = const MethodChannel('examelia/downloads')
+      .invokeMethod<String>('savePdf', <String, dynamic>{
+    'bytes': bytes,
+    'filename': filename,
+  });
+  try {
+    return await future.timeout(const Duration(seconds: 15));
+  } on TimeoutException {
+    try {
+      return await future.timeout(const Duration(seconds: 15));
+    } on TimeoutException catch (e) {
+      throw PdfSaveStageException('SAVE', e);
+    }
+  }
+}
+
 /// তৈরি PDF download/save করে সব জায়গায় একইভাবে, শেষে
 /// নিশ্চিত বার্তা দেখায় — web-এ চুপচাপ pop হয়ে গেলে
 /// download হয়েছে কিনা বোঝা যেত না। সব fallback fail হলে
@@ -4518,11 +4692,17 @@ Future<void> savePdfBytes(
       '-${now.millisecond.toString().padLeft(3, '0')}.pdf';
   String? savedPath;
   try {
-    savedPath = await const MethodChannel('examelia/downloads')
-        .invokeMethod<String>('savePdf', <String, dynamic>{
-      'bytes': bytes,
-      'filename': uniqueName,
-    }).timeout(const Duration(seconds: 8));
+    savedPath = await _nativeSavePdf(bytes, uniqueName);
+  } on PdfSaveStageException {
+    // ef: native save এখনো চলতে পারে — duplicate share নয়,
+    // আসল ফল যাচাইয়ের বার্তা।
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'Save-এ দেরি হচ্ছে — Downloads/Examelia folder-এ ফাইল এসেছে কিনা দেখো, তারপর দরকার হলে আবার চেষ্টা করো।',
+              'Saving is taking long — check the Downloads/Examelia folder before retrying.'))));
+    }
+    rethrow;
   } catch (_) {
     savedPath = null;
   }
@@ -4530,16 +4710,27 @@ Future<void> savePdfBytes(
   if (savedPath == null || savedPath.isEmpty) {
     // Downloads/Examelia-তে save হয়নি — share, সেটাও না হলে
     // print; দুটোই fail হলে OMR-SHARE code-সহ throw।
+    // ef: share cancel করলে print/download dialog নয়।
+    bool shared = false;
     try {
-      await Printing.sharePdf(bytes: bytes, filename: uniqueName)
+      shared = await Printing.sharePdf(bytes: bytes, filename: uniqueName)
           .timeout(const Duration(seconds: 20));
     } catch (_) {
       try {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: uniqueName)
             .timeout(const Duration(seconds: 30));
+        shared = true;
       } catch (e) {
         throw PdfSaveStageException('SHARE', e);
       }
+    }
+    if (!shared) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('Share বাতিল হয়েছে — ফাইল সেভ হয়নি।',
+                'Share cancelled — the file was not saved.'))));
+      }
+      throw PdfSaveStageException('SHARE', StateError('share-cancelled'));
     }
     return;
   }
@@ -4745,7 +4936,11 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
         withAnswers: widget.includeAnswers || widget.answerKeyOnly,
         answerOnly: widget.answerKeyOnly,
         headerHeight: paperHeaderHeight(widget.header,
-            setLabel: widget.setLabel, answerKeyOnly: widget.answerKeyOnly),
+            setLabel: widget.setLabel,
+            answerKeyOnly: widget.answerKeyOnly,
+            width: widget.format.previewWidth -
+                widget.format.marginLeftPx -
+                widget.format.marginRightPx),
         hasFooter: (widget.header['footer'] ?? '').isNotEmpty,
         boardPaper: widget.boardPaper,
         spacing: _spacing);
@@ -4846,6 +5041,13 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       final Uint8List bytes = await buildOmrPdfBytes(
         options: widget.omrOptions ?? const OmrOptions(),
         numbers: _omrNumbers(),
+        optionCounts: widget.omrOptions?.count != null
+            ? const <int>[]
+            : <int>[
+                for (final Question q in widget.questions)
+                  if (q.type.trim().toLowerCase() == 'mcq')
+                    q.options.length.clamp(2, 4),
+              ],
       ).timeout(const Duration(seconds: 25));
       if (!mounted) return;
       if (widget.printMode) {
@@ -5017,14 +5219,18 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       // MediaStore দিয়ে; পুরনো ফোনে app-এর Examelia folder-এ)।
       String? savedPath;
       try {
-        // Timeout ছাড়া native save আটকে গেলে (permission/MediaStore)
-        // mobile-এ spinner চিরকাল ঘুরত, OMR/PDF তৈরি হতো না —
-        // web-এ এই পথ নেই বলেই web-এ হতো (akter, ২০২৬-১২-২৪)।
-        savedPath = await const MethodChannel('examelia/downloads')
-            .invokeMethod<String>('savePdf', <String, dynamic>{
-          'bytes': bytes,
-          'filename': filename,
-        }).timeout(const Duration(seconds: 8));
+        // ef: আসল native ফল পর্যন্ত অপেক্ষা — timeout-এ
+        // fallback share হয়ে duplicate ফাইল নয়।
+        savedPath = await _nativeSavePdf(bytes, filename);
+      } on PdfSaveStageException {
+        if (!mounted) return;
+        setState(() {
+          _working = false;
+          _error = tr(
+              'Save-এ দেরি হচ্ছে — Downloads/Examelia folder-এ ফাইল এসেছে কিনা দেখো, তারপর দরকার হলে আবার চেষ্টা করো।',
+              'Saving is taking long — check the Downloads/Examelia folder before retrying.');
+        });
+        return;
       } catch (_) {
         savedPath = null;
       }
@@ -5032,12 +5238,25 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
       if (savedPath == null || savedPath.isEmpty) {
         // Save না হলে share sheet, সেটাও fail হলে print preview
         // (সেখান থেকে Save as PDF) — কোনোভাবেই আটকে থাকবে না।
+        // ef: share cancel করলে print dialog নয়।
+        bool shared = false;
         try {
-          await Printing.sharePdf(bytes: bytes, filename: filename)
+          shared = await Printing.sharePdf(bytes: bytes, filename: filename)
               .timeout(const Duration(seconds: 30));
         } catch (_) {
           await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename)
               .timeout(const Duration(seconds: 30));
+          shared = true;
+        }
+        if (!shared) {
+          if (mounted) {
+            setState(() {
+              _working = false;
+              _error = tr('Share বাতিল হয়েছে — ফাইল সেভ হয়নি।',
+                  'Share cancelled — the file was not saved.');
+            });
+          }
+          return;
         }
         if (mounted) Navigator.of(context).pop();
         return;
@@ -5536,7 +5755,10 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
                                       headerHeight: paperHeaderHeight(
                                           widget.header,
                                           setLabel: widget.setLabel,
-                                          answerKeyOnly: widget.answerKeyOnly),
+                                          answerKeyOnly: widget.answerKeyOnly,
+                                          width: widget.format.previewWidth -
+                                              widget.format.marginLeftPx -
+                                              widget.format.marginRightPx),
                                       hasFooter: (widget.header['footer'] ?? '')
                                           .isNotEmpty),
                                 ),

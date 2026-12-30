@@ -32,6 +32,10 @@ class _El {
   final int row; // display row (9/10 = lanthanide/actinide)
   final String cat;
 
+  // ef: f-block-এ group আসলে display column (Ce=4 মানে
+  // chemical group 4 নয়) — detail-এ group দেখানো যাবে না।
+  bool get isFBlock => row >= 9 || cat == 'lanthanide' || cat == 'actinide';
+
   _El copyWith(
           {double? mass, String? en, String? bn, int? group, int? period}) =>
       _El(z, sym, en ?? this.en, bn ?? this.bn, mass ?? this.mass,
@@ -725,7 +729,7 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                    labelText: tr('ভর সংখ্যা (decimal)', 'Mass (decimal)')),
+                    labelText: tr('পারমাণবিক ভর (decimal)', 'Atomic mass (decimal)')),
               ),
               TextField(
                 controller: enCtl,
@@ -740,7 +744,10 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
               TextField(
                 controller: groupCtl,
                 keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: tr('গ্রুপ', 'Group')),
+                decoration: InputDecoration(
+                    labelText: e.isFBlock
+                        ? tr('কলাম (display)', 'Column (display)')
+                        : tr('গ্রুপ', 'Group')),
               ),
               TextField(
                 controller: periodCtl,
@@ -762,18 +769,35 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     );
     if (go != true || !mounted) return;
     final double? mass = double.tryParse(massCtl.text.trim());
-    if (mass == null || mass <= 0) {
+    // ef: NaN/Infinity পেরিয়ে যেত (NaN <= 0 false)।
+    if (mass == null || !mass.isFinite || mass <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr('ভর সংখ্যা ঠিক করে লেখো (যেমন 55.85)',
-              'Enter a valid mass (e.g. 55.85)'))));
+          content: Text(tr('পারমাণবিক ভর ঠিক করে লেখো (যেমন 55.85)',
+              'Enter a valid atomic mass (e.g. 55.85)'))));
+      return;
+    }
+    // ef: group/period range validation — ভুল মানে মৌল
+    // সারণীর বাইরে হারিয়ে যেত।
+    final int? group = int.tryParse(groupCtl.text.trim());
+    final int? period = int.tryParse(periodCtl.text.trim());
+    if (group == null ||
+        group < 1 ||
+        group > 18 ||
+        period == null ||
+        period < 1 ||
+        period > 7) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'গ্রুপ ১–১৮ আর পর্যায় ১–৭-এর মধ্যে লেখো',
+              'Group must be 1-18 and period 1-7'))));
       return;
     }
     final Map<String, dynamic> fields = <String, dynamic>{
       'mass': mass,
       'en': enCtl.text.trim(),
       'bn': bnCtl.text.trim(),
-      'group': int.tryParse(groupCtl.text.trim()) ?? e.group,
-      'period': int.tryParse(periodCtl.text.trim()) ?? e.period,
+      'group': group,
+      'period': period,
     };
     try {
       // Server override pack-এ উঠলেই সফল — সব user পাবে।
@@ -1058,8 +1082,11 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
                       const SizedBox(height: 8),
                       _row(
                           tr('পারমাণবিক সংখ্যা', 'Atomic number'), numStr(e.z)),
-                      _row(tr('ভর সংখ্যা', 'Mass number'), _massLabel(e.mass)),
-                      _row(tr('গ্রুপ', 'Group'), numStr(e.group)),
+                      _row(tr('পারমাণবিক ভর', 'Atomic mass'), _massLabel(e.mass)),
+                      // ef: f-block-এ display column-কে group
+                      // বলে দেখানো নয়।
+                      if (!e.isFBlock)
+                        _row(tr('গ্রুপ', 'Group'), numStr(e.group)),
                       _row(tr('পর্যায়', 'Period'), numStr(e.period)),
                       _configRow(e),
                     ],
@@ -1283,7 +1310,14 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
     // zoom out বাটন/pinch-এ পুরো fit-এ ফেরা যায়।
     _cell = (_cellManual ?? (fitCell * 1.3).clamp(fitCell, 96.0))
         .clamp(fitCell, 96.0);
-    final String tableSig = '$_cell|$_cat|$q|$_editMode|${_overrides.length}';
+    // ef: শুধু overrides.length নয় — একই মৌল re-edit করলে
+    // length একই থেকে stale table দেখাত। Content-ই signature।
+    final List<int> ovKeys = _overrides.keys.toList()..sort();
+    final String ovSig = ovKeys
+        .map((int z) =>
+            '$z:${_overrides[z]!.entries.map((MapEntry<String, dynamic> e) => '${e.key}=${e.value}').join(',')}')
+        .join(';');
+    final String tableSig = '$_cell|$_cat|$q|$_editMode|$ovSig';
     final Widget table = _cachedTableSig == tableSig && _cachedTable != null
         ? _cachedTable!
         : RepaintBoundary(

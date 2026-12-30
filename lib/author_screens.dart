@@ -84,6 +84,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   // সারি আবার বানাত (dashboard scroll slow)।
   List<DashboardRow>? _dashChildrenFor;
   final Map<int, List<Widget>> _dashChildrenCache = <int, List<Widget>>{};
+  // ef: theme/language/font বদলালে cached widget পুরনো নয়।
+  String _dashChildrenSig = '';
   bool _dashLoading = false;
   String? _dashError;
 
@@ -232,8 +234,11 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   /// এক ক্লাসের সব সারি: প্রত্যাশিত বিষয়/উৎস (data.dart অনুযায়ী) +
   /// database-এ থাকা অতিরিক্ত বিষয়/উৎস/বিভাগও সারি হয়ে আসে।
   List<Widget> _dashClassChildren(int classNo) {
-    if (!identical(_dashChildrenFor, _dash)) {
+    final String sig =
+        '${Store.instance.themeName}|${Store.instance.language}|${Store.instance.fontScale}';
+    if (!identical(_dashChildrenFor, _dash) || sig != _dashChildrenSig) {
       _dashChildrenFor = _dash;
+      _dashChildrenSig = sig;
       _dashChildrenCache.clear();
     }
     final List<Widget>? hit = _dashChildrenCache[classNo];
@@ -391,9 +396,18 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     // মোটটা স্পষ্ট সবুজে দেখা যাবে, 'নেই' মনে হবে না)।
     {
       final Map<String, int> subjectTotals = <String, int>{};
+      // ef: deterministic alias — মূল class-এ থাকা বিষয়
+      // alias থেকে আবার নয় (double count), মূলটায় না
+      // থাকা বিষয় alias থেকে আসবেই (order-নির্ভর নয়)।
+      final Set<String> mainSubjects = <String>{
+        for (final DashboardRow r in byKey.values)
+          if (r.classNo == classNo) r.subject,
+      };
       for (final DashboardRow r in byKey.values) {
         if (!classVisibleIn(r.classNo, classNo)) continue;
-        if (r.classNo != classNo && subjectTotals.isNotEmpty) continue;
+        if (r.classNo != classNo && mainSubjects.contains(r.subject)) {
+          continue;
+        }
         subjectTotals[r.subject] = (subjectTotals[r.subject] ?? 0) + r.total;
       }
       final List<String> subs = subjectTotals.keys.toList()..sort();
@@ -463,14 +477,18 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       }
       // এই বিভাগে database-এর অতিরিক্ত বিষয়/উৎস।
       for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
+        // ef: canonical key (byKey/used-এর মতোই) — duplicate
+        // extra row নয়; merged row-ই আসবে।
+        final String div = r.classNo <= 8 ? '' : r.division;
         final String key =
-            '${r.classNo}|${r.division}|${r.subject}|${r.source}';
+            '${r.classNo}|$div|${canonicalSubject(r.subject)}|${r.source}';
         if (classVisibleIn(r.classNo, classNo) &&
-            r.division == division &&
-            !dashboardSourceHidden(classNo, r.subject, r.source) &&
+            div == division &&
+            !dashboardSourceHidden(
+                classNo, canonicalSubject(r.subject), r.source) &&
             !used.contains(key)) {
           used.add(key);
-          rows.add(r);
+          rows.add(byKey[key] ?? r);
         }
       }
       addGroup(division, rows);
@@ -479,11 +497,17 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     final Map<String, List<DashboardRow>> extraDivisions =
         <String, List<DashboardRow>>{};
     for (final DashboardRow r in _dash ?? <DashboardRow>[]) {
-      final String key = '${r.classNo}|${r.division}|${r.subject}|${r.source}';
+      final String div = r.classNo <= 8 ? '' : r.division;
+      final String key =
+          '${r.classNo}|$div|${canonicalSubject(r.subject)}|${r.source}';
       if (classVisibleIn(r.classNo, classNo) &&
-          !dashboardSourceHidden(classNo, r.subject, r.source) &&
+          !dashboardSourceHidden(
+              classNo, canonicalSubject(r.subject), r.source) &&
           !used.contains(key)) {
-        extraDivisions.putIfAbsent(r.division, () => <DashboardRow>[]).add(r);
+        used.add(key);
+        extraDivisions
+            .putIfAbsent(div, () => <DashboardRow>[])
+            .add(byKey[key] ?? r);
       }
     }
     extraDivisions.forEach(addGroup);
@@ -1151,17 +1175,20 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
           .map((Map<String, dynamic> r) =>
               AuthController.instance.questionFromRowPublic(r).toJson())
           .toList();
-      await FilePicker.saveFile(
+      final Uri? savedPath = await FilePicker.saveFile(
         fileName: 'examelia-hidden-filtered.json',
         bytes: Uint8List.fromList(
             utf8.encode(const JsonEncoder.withIndent('  ').convert(json))),
         mimeType: 'application/json',
       );
       if (mounted) {
+        // ef: save cancel হলে success নয়।
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr(
-                '${numStr(json.length)}টি প্রশ্ন download হয়েছে ✓',
-                '${numStr(json.length)} questions downloaded ✓'))));
+            content: Text(savedPath == null
+                ? tr('Save করা হয়নি — বাতিল হয়েছে',
+                    'Not saved — cancelled')
+                : tr('${numStr(json.length)}টি প্রশ্ন download হয়েছে ✓',
+                    '${numStr(json.length)} questions downloaded ✓'))));
       }
     } catch (e) {
       if (mounted) {
@@ -2135,13 +2162,15 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: DropdownButtonFormField<int>(
-                  initialValue: classOptions.contains(_classNo) ? _classNo : 9,
+                  // ef: অজানা existing class সৎভাবে দেখা যাবে।
+                  initialValue: _classNo,
                   decoration: InputDecoration(labelText: tr('ক্লাস', 'Class')),
-                  items: classOptions
+                  items: <int>{...classOptions, _classNo}
                       .map((int c) => DropdownMenuItem<int>(
                           value: c, child: Text(classLabel(c))))
                       .toList(),
-                  onChanged: (int? v) => setState(() => _classNo = v ?? 9),
+                  onChanged: (int? v) =>
+                      setState(() => _classNo = v ?? _classNo),
                 ),
               ),
             ),
@@ -2157,29 +2186,37 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
           Row(children: <Widget>[
             Expanded(
               child: DropdownButtonFormField<String>(
-                initialValue:
-                    sourceNames.containsKey(_source) ? _source : 'textbook',
+                // ef: অজানা existing source সৎভাবে দেখা যাবে।
+                initialValue: _source,
                 decoration: InputDecoration(labelText: tr('উৎস', 'Source')),
-                items: sourceNames.entries
-                    .map((MapEntry<String, String> e) =>
-                        DropdownMenuItem<String>(
-                            value: e.key, child: Text(sourceLabelOf(e.key))))
-                    .toList(),
+                items: <DropdownMenuItem<String>>[
+                  ...sourceNames.entries.map((MapEntry<String, String> e) =>
+                      DropdownMenuItem<String>(
+                          value: e.key, child: Text(sourceLabelOf(e.key)))),
+                  if (!sourceNames.containsKey(_source))
+                    DropdownMenuItem<String>(
+                        value: _source, child: Text(_source)),
+                ],
                 onChanged: (String? v) =>
-                    setState(() => _source = v ?? 'textbook'),
+                    setState(() => _source = v ?? _source),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: DropdownButtonFormField<String>(
+                // ef: অজানা existing type-এ Dropdown crash নয়,
+                // সৎভাবে দেখা যাবে।
                 initialValue: _type,
                 decoration: InputDecoration(labelText: tr('ধরন', 'Type')),
-                items: questionTypes.entries
-                    .map((MapEntry<String, String> e) =>
-                        DropdownMenuItem<String>(
-                            value: e.key, child: Text(typeLabel(e.key))))
-                    .toList(),
-                onChanged: (String? v) => setState(() => _type = v ?? 'mcq'),
+                items: <DropdownMenuItem<String>>[
+                  ...questionTypes.entries.map(
+                      (MapEntry<String, String> e) => DropdownMenuItem<String>(
+                          value: e.key, child: Text(typeLabel(e.key)))),
+                  if (!questionTypes.containsKey(_type))
+                    DropdownMenuItem<String>(value: _type, child: Text(_type)),
+                ],
+                onChanged: (String? v) =>
+                    setState(() => _type = v ?? _type),
               ),
             ),
           ]),
@@ -2313,6 +2350,8 @@ class _AuthorQuestionFormScreenState extends State<AuthorQuestionFormScreen> {
                         sourceLabel: _sourceLabel.text.trim(),
                         // Edit-এ উপ-অধ্যায় tag হারাবে না।
                         subChapter: widget.existing?.subChapter ?? '',
+                        // ef: passage link preserve।
+                        passageId: widget.existing?.passageId ?? '',
                       );
                       if (widget.uncertainRow != null && _published) {
                         await AuthController.instance.authorPublishUncertain(q,
@@ -2376,6 +2415,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
   /// এগুলোই আবার উঠবে, পুরো ফাইল আবার দিতে হবে না।
   List<Question> _failedQuestions = <Question>[];
   int _failedTotal = 0;
+  // ef: 5000 cap-এর বাইরে store না হওয়া failed — retry-তে
+  // যাবে না, complete দাবিও হবে না।
+  int _failedUnstored = 0;
 
   @override
   void dispose() {
@@ -2452,14 +2494,22 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       final List<Question> questions = <Question>[];
       final List<Map<String, dynamic>> uncertain = <Map<String, dynamic>>[];
       int converted = 0;
+      int skipped = 0;
       for (final dynamic e in list) {
-        if (e is! Map) continue;
+        if (e is! Map) {
+          skipped++;
+          continue;
+        }
         final Map<String, dynamic> raw = Map<String, dynamic>.from(e);
         if (allUncertain || AuthController.isUncertainRaw(raw)) {
           uncertain.add(raw);
         } else {
           final Question q = Question.fromJson(raw);
-          if (q.id.isNotEmpty && q.stem.isNotEmpty) questions.add(q);
+          if (q.id.isNotEmpty && q.stem.isNotEmpty) {
+            questions.add(q);
+          } else {
+            skipped++;
+          }
         }
         // হাজার হাজার প্রশ্ন একটানা convert নয় — মাঝে UI-কে
         // নিঃশ্বাস নিতে দাও (progress/spinner চলবে)।
@@ -2499,9 +2549,29 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         u = await AuthController.instance
             .authorImportUncertainRaw(uncertain, origin: label);
       }
-      return tr(
-          '$label: ${numStr(n)}টি database-এ, ${numStr(u)}টি অনিশ্চিত file storage-এ উঠেছে ✓',
-          '$label: ${numStr(n)} to database, ${numStr(u)} uncertain to file storage ✓');
+      // ef: সৎ result — skipped/কম ওঠা লুকানো নয়, ✓ শুধু
+      // সব উঠলেই।
+      final int dbFailed = questions.length - n;
+      final int uncertainFailed = uncertain.length - u;
+      final StringBuffer line = StringBuffer(tr(
+          '$label: ${numStr(n)}টি database-এ, ${numStr(u)}টি অনিশ্চিত file storage-এ উঠেছে',
+          '$label: ${numStr(n)} to database, ${numStr(u)} uncertain to file storage'));
+      if (dbFailed > 0) {
+        line.write(tr('; ${numStr(dbFailed)}টি database-এ ওঠেনি',
+            '; ${numStr(dbFailed)} did not reach the database'));
+      }
+      if (uncertainFailed > 0) {
+        line.write(tr('; ${numStr(uncertainFailed)}টি অনিশ্চিত ওঠেনি',
+            '; ${numStr(uncertainFailed)} uncertain did not upload'));
+      }
+      if (skipped > 0) {
+        line.write(tr('; $skippedটি বাদ (id/stem নেই)',
+            '; $skipped skipped (missing id/stem)'));
+      }
+      if (dbFailed <= 0 && uncertainFailed <= 0 && skipped == 0) {
+        line.write(' ✓');
+      }
+      return line.toString();
     } catch (e) {
       return '$label: ✗ ${_errorText(e)}';
     }
@@ -2574,6 +2644,9 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     final bool allUncertain = file.name.toLowerCase().contains('uncertain');
     final List<Question> failedHere = <Question>[];
     Object? lastError;
+    // ef: uncertain flush fail আলাদা হিসাব — batch হারাবে না।
+    int uncertainFailed = 0;
+    Object? uncertainError;
     DateTime lastShow = DateTime.fromMillisecondsSinceEpoch(0);
 
     void showProgress({bool force = false}) {
@@ -2596,23 +2669,35 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       final List<Map<String, dynamic>> part =
           List<Map<String, dynamic>>.of(uncertainBatch);
       uncertainBatch.clear();
-      uncertainUploaded += await AuthController.instance
-          .authorImportUncertainRaw(part, origin: file.name);
+      try {
+        uncertainUploaded += await AuthController.instance
+            .authorImportUncertainRaw(part, origin: file.name);
+      } catch (e) {
+        // ef: throw করে ১টা skipped নয় — পুরো batch-এর
+        // হিসাব থাকবে, বাকি ফাইল চলবে।
+        uncertainFailed += part.length;
+        uncertainError = e;
+      }
     }
 
     Future<void> flush() async {
       if (batch.isEmpty) return;
       final List<Question> part = List<Question>.of(batch);
       batch.clear();
-      final (int up, List<Question> fail, Object? err) =
-          await AuthController.instance.authorBulkImportBatch(
-        part,
-        mergeLocal: false,
-        onProgress: (int _) => showProgress(),
-      );
-      uploaded += up;
-      failedHere.addAll(fail);
-      if (err != null) lastError = err;
+      try {
+        final (int up, List<Question> fail, Object? err) =
+            await AuthController.instance.authorBulkImportBatch(
+          part,
+          mergeLocal: false,
+          onProgress: (int _) => showProgress(),
+        );
+        uploaded += up;
+        failedHere.addAll(fail);
+        if (err != null) lastError = err;
+      } catch (e) {
+        failedHere.addAll(part);
+        lastError = e;
+      }
       showProgress(force: true);
       await Future<void>.delayed(Duration.zero);
     }
@@ -2663,17 +2748,27 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
     bytesRead = size;
     showProgress(force: true);
 
-    final int count =
-        uploaded + uncertainUploaded + failedHere.length + skipped;
+    final int count = uploaded +
+        uncertainUploaded +
+        failedHere.length +
+        uncertainFailed +
+        skipped;
     if (failedHere.isNotEmpty) {
       _failedTotal += failedHere.length;
-      if (_failedQuestions.length < 5000) {
-        _failedQuestions
-            .addAll(failedHere.take(5000 - _failedQuestions.length));
+      final int room = 5000 - _failedQuestions.length;
+      if (room > 0) {
+        _failedQuestions.addAll(failedHere.take(room));
+      }
+      // ef: cap-এর বাইরেরগুলো unstored হিসেবে থাকবে।
+      if (failedHere.length > room) {
+        _failedUnstored += failedHere.length - (room > 0 ? room : 0);
       }
     }
     final String sizeText = _fmtSize(size);
-    if (uploaded == 0 && uncertainUploaded == 0 && failedHere.isEmpty) {
+    if (uploaded == 0 &&
+        uncertainUploaded == 0 &&
+        failedHere.isEmpty &&
+        uncertainFailed == 0) {
       return tr(
           '${file.name} ($sizeText): ✗ কোনো প্রশ্ন পাওয়া যায়নি '
               '($skippedটি বাদ গেছে — id/stem নেই)',
@@ -2696,11 +2791,25 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
               '${importErrorDetail(lastError ?? '')} '
               '(the retry button below re-uploads only these)'));
     }
+    if (uncertainFailed > 0) {
+      line.write(tr(
+          '; ${numStr(uncertainFailed)}টি অনিশ্চিত ওঠেনি — কারণ: '
+              '${importErrorDetail(uncertainError ?? '')}',
+          '; ${numStr(uncertainFailed)} uncertain failed — reason: '
+              '${importErrorDetail(uncertainError ?? '')}'));
+    }
+    if (_failedUnstored > 0) {
+      line.write(tr(
+          '; ${numStr(_failedUnstored)}টি failed store করা যায়নি (5000 সীমা) — মূল ফাইল আবার import করতে হবে',
+          '; ${numStr(_failedUnstored)} failed could not be stored (5000 limit) — re-import the original file for those'));
+    }
     if (skipped > 0) {
       line.write(tr('; $skippedটি বাদ (id/stem নেই)',
           '; $skipped skipped (missing id/stem)'));
     }
-    if (failedHere.isEmpty) line.write(' ✓');
+    if (failedHere.isEmpty && uncertainFailed == 0 && skipped == 0) {
+      line.write(' ✓');
+    }
     return line.toString();
   }
 
@@ -2718,6 +2827,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       if (files.isEmpty) return;
       _failedQuestions = <Question>[];
       _failedTotal = 0;
+      _failedUnstored = 0;
       final List<int> sizes = <int>[];
       int totalBytes = 0;
       for (final PlatformFile file in files) {
@@ -2726,6 +2836,7 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
         totalBytes += size;
       }
       int offsetBytes = 0;
+      final List<String> fileLines = <String>[];
       for (int i = 0; i < files.length; i++) {
         final PlatformFile file = files[i];
         final int size = sizes[i];
@@ -2738,22 +2849,41 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             totalBytes: totalBytes,
             bytes: bytes,
           );
+          fileLines.add(line);
           if (mounted) setState(() => _results.insert(0, line));
         } catch (e) {
+          final String line =
+              '${file.name} (${_fmtSize(size)}): ✗ ${_errorText(e)}';
+          fileLines.add(line);
           if (mounted) {
-            setState(() => _results.insert(
-                0, '${file.name} (${_fmtSize(size)}): ✗ ${_errorText(e)}'));
+            setState(() => _results.insert(0, line));
           }
         }
         offsetBytes += size;
       }
       if (mounted) {
+        // ef: সৎ শেষ label — সব fail হলে 'হয়ে গেছে ✓' নয়।
+        final bool anyOk = fileLines.any((String l) => !l.contains('✗'));
+        final bool anyBad = fileLines.any((String l) =>
+            l.contains('✗') ||
+            l.contains('ওঠেনি') ||
+            l.contains('বাদ') ||
+            l.contains('failed') ||
+            l.contains('skipped'));
         _setProgress(
-          label: tr('হয়ে গেছে ✓', 'Done ✓'),
+          label: !anyOk
+              ? tr('হয়নি ✗', 'Failed ✗')
+              : (anyBad || _failedTotal > 0 || _failedUnstored > 0)
+                  ? tr('শেষ হয়েছে — কিছু ওঠেনি',
+                      'Finished — some did not upload')
+                  : tr('হয়ে গেছে ✓', 'Done ✓'),
           done: totalBytes,
           total: totalBytes,
-          detail: tr('প্রশ্ন উঠে গেছে; app পেছনে sync করছে।',
-              'Questions uploaded; syncing in the background.'),
+          detail: !anyOk
+              ? tr('কোনো ফাইলই ওঠেনি — নিচে ফলাফল দেখো।',
+                  'No file uploaded — see results below.')
+              : tr('প্রশ্ন উঠে গেছে; app পেছনে sync করছে।',
+                  'Questions uploaded; syncing in the background.'),
           isBytes: true,
         );
       }
@@ -2775,6 +2905,8 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       final List<Question> retry = List<Question>.of(_failedQuestions);
       _failedQuestions = <Question>[];
       _failedTotal = 0;
+      // ef: unstored retry-তে যাবে না — হিসাব থেকে যাবে।
+      final int unstored = _failedUnstored;
       int processed = 0;
       int uploaded = 0;
       Object? lastError;
@@ -2808,10 +2940,16 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
       if (mounted) {
         setState(() => _results.insert(
             0,
-            _failedQuestions.isEmpty
+            _failedQuestions.isEmpty && unstored == 0
                 ? tr('আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে ✓',
                     'Retry: ${numStr(uploaded)} uploaded ✓')
-                : tr(
+                : _failedQuestions.isEmpty
+                    ? tr(
+                        'আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে; '
+                            '${numStr(unstored)}টি store করা ছিল না বলে retry হয়নি — মূল ফাইল আবার import করো',
+                        'Retry: ${numStr(uploaded)} uploaded; '
+                            '${numStr(unstored)} were not stored so not retried — re-import the original file')
+                    : tr(
                     'আবার চেষ্টা: ${numStr(uploaded)}টি উঠেছে, '
                         '${numStr(_failedTotal)}টি এখনো ওঠেনি — কারণ: '
                         '${importErrorDetail(lastError ?? '')}',
@@ -2964,9 +3102,13 @@ class _AuthorBulkImportScreenState extends State<AuthorBulkImportScreen> {
             ElevatedButton.icon(
               onPressed: _retryFailed,
               icon: const Icon(Icons.refresh),
-              label: Text(tr(
-                  'বাদ যাওয়া ${numStr(_failedTotal)}টি আবার চেষ্টা করো',
-                  'Retry the ${numStr(_failedTotal)} failed')),
+              label: Text(_failedUnstored > 0
+                  ? tr(
+                      'বাদ যাওয়া ${numStr(_failedQuestions.length)}টি আবার চেষ্টা করো (আরো ${numStr(_failedUnstored)}টি store হয়নি — ফাইল আবার import)',
+                      'Retry the ${numStr(_failedQuestions.length)} failed (${numStr(_failedUnstored)} more not stored — re-import the file)')
+                  : tr(
+                      'বাদ যাওয়া ${numStr(_failedQuestions.length)}টি আবার চেষ্টা করো',
+                      'Retry the ${numStr(_failedQuestions.length)} failed')),
             ),
           ],
           if (_results.isNotEmpty) ...<Widget>[
@@ -3540,15 +3682,21 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
           'End time must be after start time.'));
       return;
     }
+    // ef: snapshot — save চলাকালে edit করলে নতুন লেখা
+    // success-এ clear হবে না।
+    final String snapBody = _body.text;
+    final String? snapEditId = _editId;
+    final DateTime snapStart = _start;
+    final DateTime snapEnd = _end;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
       await AuthController.instance.authorSaveNotice(
-          id: _editId, body: _body.text, startsAt: _start, endsAt: _end);
-      _body.clear();
-      _editId = null;
+          id: snapEditId, body: snapBody, startsAt: snapStart, endsAt: snapEnd);
+      if (_body.text == snapBody) _body.clear();
+      if (_editId == snapEditId) _editId = null;
       await _load();
     } catch (e) {
       if (mounted) {

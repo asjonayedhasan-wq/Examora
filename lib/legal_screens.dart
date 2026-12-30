@@ -25,7 +25,7 @@ class _LegalScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: Text(title), actions: <Widget>[fontSizeTopButton()]),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -170,13 +170,13 @@ const List<_Section> _privacySections = <_Section>[
         'marks আর login অ্যাকাউন্ট স্থায়ীভাবে মুছে যাবে — এটা ফেরত '
         'আনা যাবে না। Web থেকেও একইভাবে login করে অ্যাকাউন্ট মোছা '
         'যায়: https://examelia.web.app/privacy.html#delete-account\n'
-        'কোনো সমস্যা হলে যোগাযোগ করো: YOUR-SUPPORT-EMAIL-HERE',
+        'কোনো সমস্যা হলে যোগাযোগ করো: rajonayed@gmail.com',
     'Inside the app, choose "Delete account" from the drawer or from '
         'Settings → Privacy. Your profile, saved sets, marks and login '
         'account will be permanently deleted — this cannot be undone. '
         'You can also log in on the web and delete your account the '
         'same way: https://examelia.web.app/privacy.html#delete-account\n'
-        'If you have any problem, contact: YOUR-SUPPORT-EMAIL-HERE',
+        'If you have any problem, contact: rajonayed@gmail.com',
   ),
   _Section(
     'শিশুদের ব্যবহার',
@@ -194,9 +194,9 @@ const List<_Section> _privacySections = <_Section>[
     'পরিবর্তন ও যোগাযোগ',
     'Changes and contact',
     'এই Policy বদলালে এই পেজেই নতুন তারিখসহ জানানো হবে। প্রশ্ন '
-        'থাকলে যোগাযোগ করো: YOUR-SUPPORT-EMAIL-HERE',
+        'থাকলে যোগাযোগ করো: rajonayed@gmail.com',
     'If this policy changes, the new version will be posted here with '
-        'a new date. For questions, contact: YOUR-SUPPORT-EMAIL-HERE',
+        'a new date. For questions, contact: rajonayed@gmail.com',
   ),
 ];
 
@@ -284,9 +284,9 @@ const List<_Section> _termsSections = <_Section>[
   _Section(
     'যোগাযোগ',
     'Contact',
-    'শর্ত নিয়ে প্রশ্ন থাকলে যোগাযোগ করো: YOUR-SUPPORT-EMAIL-HERE',
+    'শর্ত নিয়ে প্রশ্ন থাকলে যোগাযোগ করো: rajonayed@gmail.com',
     'For questions about these terms, contact: '
-        'YOUR-SUPPORT-EMAIL-HERE',
+        'rajonayed@gmail.com',
   ),
 ];
 
@@ -319,11 +319,34 @@ class DeleteAccountScreen extends StatefulWidget {
 }
 
 class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
+  bool? _lastHasPassword;
+
+  // ef: identity বদলালে (password যোগ/বাদ) label/helper
+  // পুরনো থেকে যেত — auth change-এ rebuild। Delete logic
+  // আগের মতোই, শুধু UI হালনাগাদ।
+  void _onAuthChanged() {
+    if (!mounted) return;
+    final bool has = AuthController.instance.hasPasswordIdentity;
+    if (_lastHasPassword != null && _lastHasPassword != has) {
+      _password.clear();
+    }
+    _lastHasPassword = has;
+    setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastHasPassword = AuthController.instance.hasPasswordIdentity;
+    AuthController.instance.addListener(_onAuthChanged);
+  }
+
   final TextEditingController _password = TextEditingController();
   bool _busy = false;
 
   @override
   void dispose() {
+    AuthController.instance.removeListener(_onAuthChanged);
     _password.dispose();
     super.dispose();
   }
@@ -403,10 +426,10 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         _msg(tr(
           'তোমার তথ্য মুছে গেছে, কিন্তু login অ্যাকাউন্ট মোছা শেষ হয়নি — '
               'একটু পরে আবার চেষ্টা করো, না হলে যোগাযোগ করো: '
-              'YOUR-SUPPORT-EMAIL-HERE',
+              'rajonayed@gmail.com',
           'Your data was deleted but removing the login account did not '
               'finish — please try again in a bit, or contact: '
-              'YOUR-SUPPORT-EMAIL-HERE',
+              'rajonayed@gmail.com',
         ));
       } else if (e.toString().contains('wrong-current-password')) {
         _msg(tr('Password ভুল হয়েছে — কিছুই মোছা হয়নি। আবার চেষ্টা করো।',
@@ -424,7 +447,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     final AuthController auth = AuthController.instance;
     final bool hasPassword = auth.hasPasswordIdentity;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Delete account', 'Delete account'))),
+      appBar: AppBar(title: Text(tr('Delete account', 'Delete account')), actions: <Widget>[fontSizeTopButton()]),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),

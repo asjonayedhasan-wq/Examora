@@ -28,6 +28,9 @@ class SpeedMeter {
   static final SpeedMeter instance = SpeedMeter._();
 
   String _screen = 'Home';
+  // ef: screen বদলের timestamp ইতিহাস — frame batch পরে
+  // এলেও frame-এর vsync সময় অনুযায়ী আগের screen-এই যাবে।
+  final List<(int, String)> _screenHistory = <(int, String)>[(0, 'Home')];
   bool _started = false;
   final DateTime _since = DateTime.now();
   final Map<String, _Agg> _byScreen = <String, _Agg>{};
@@ -40,7 +43,24 @@ class SpeedMeter {
 
   /// বর্তমান screen-এর নাম; একই নাম বারবার এলে কিছু হয় না।
   void mark(String screen) {
-    if (screen.isNotEmpty) _screen = screen;
+    if (screen.isEmpty || screen == _screen) return;
+    _screen = screen;
+    int at = 0;
+    try {
+      at = SchedulerBinding.instance.currentFrameTimeStamp.inMicroseconds;
+    } catch (_) {}
+    _screenHistory.add((at, screen));
+    while (_screenHistory.length > 32) {
+      _screenHistory.removeAt(0);
+    }
+  }
+
+  String _screenAt(int vsyncStartUs) {
+    String name = _screenHistory.first.$2;
+    for (final (int at, String screen) in _screenHistory) {
+      if (at <= vsyncStartUs) name = screen;
+    }
+    return name;
   }
 
   void _onTimings(List<ui.FrameTiming> timings) {
@@ -48,15 +68,17 @@ class SpeedMeter {
     // নিজে ভারী হবে না।
     final List<ui.FrameTiming> list =
         timings.length > 120 ? timings.sublist(timings.length - 120) : timings;
-    final _Agg agg = _byScreen.putIfAbsent(_screen, () => _Agg());
     for (final ui.FrameTiming t in list) {
+      final _Agg agg =
+          _byScreen.putIfAbsent(_screenAt(t.timestampInMicroseconds(ui.FramePhase.vsyncStart)), () => _Agg());
       final double total = t.totalSpan.inMicroseconds / 1000.0;
       agg.frames++;
       agg.sumMs += total;
       agg.buildSumMs += t.buildDuration.inMicroseconds / 1000.0;
       agg.rasterSumMs += t.rasterDuration.inMicroseconds / 1000.0;
       if (total > agg.worstMs) agg.worstMs = total;
-      if (total > 16) agg.over16++;
+      // ef: 60Hz frame 16.7ms — 16 ধরলে স্বাভাবিক frame-ও slow।
+      if (total > 16.7) agg.over16++;
       if (total > 32) agg.over32++;
       if (total > 100) agg.over100++;
     }
@@ -81,22 +103,31 @@ class SpeedMeter {
       int biggest = 0;
       int failedKeys = 0;
       final Set<String> keys = prefs.getKeys();
+      // ef: char count নয় UTF-8 byte — Bengali লেখা কম দেখাত।
+      int utf8Len(String v) {
+        int n = 0;
+        for (final int r in v.runes) {
+          n += r < 0x80 ? 1 : r < 0x800 ? 2 : r < 0x10000 ? 3 : 4;
+        }
+        return n;
+      }
+
       for (final String k in keys) {
         int n = 8;
         try {
           final Object? v = prefs.get(k);
           if (v is String) {
-            n = v.length;
+            n = utf8Len(v);
           } else if (v is List) {
             n = 0;
             for (final Object? e in v) {
-              n += e is String ? e.length : 8;
+              n += e is String ? utf8Len(e) : 8;
             }
           }
         } catch (_) {
           failedKeys++;
         }
-        bytes += n + k.length;
+        bytes += n + utf8Len(k);
         if (n > biggest) {
           biggest = n;
           biggestKey = k;
@@ -111,7 +142,7 @@ class SpeedMeter {
     b.writeln('cached questions in memory: ${Store.instance.questions.length}');
     b.writeln('saved sets: ${Store.instance.sets.length}');
     b.writeln('');
-    b.writeln('screen | frames | avg ms | worst ms | >16 | >32 | >100 | build avg | raster avg');
+    b.writeln('screen | frames | avg ms | worst ms | >16.7 | >32 | >100 | build avg | raster avg');
     final List<MapEntry<String, _Agg>> rows = _byScreen.entries.toList()
       ..sort((a, c) => c.value.over32.compareTo(a.value.over32));
     if (rows.isEmpty) {

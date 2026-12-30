@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.30-ee';
+const String kBuildMarker = 'build 2026.12.30-ef';
 
 class AppPalette {
   const AppPalette({
@@ -102,6 +102,13 @@ const AppPalette kOceanPalette = AppPalette(
 
 /// বর্তমান palette — Store settings বদলালে এটা বদলে যায়, UI rebuild হয়।
 AppPalette currentPalette = kWhitePalette;
+
+/// ef: UI ভাষা English কিনা — main.dart root build-এ Store
+/// থেকে বসায় (theme i18n/store import করলে cycle হতো)।
+/// VersionMenu-র label দুই ভাষাতেই ঠিক থাকার জন্য।
+bool appIsEn = false;
+
+String _trTheme(String bn, String en) => appIsEn ? en : bn;
 
 AppPalette paletteFor(String themeName) {
   if (themeName == 'dark') return kDarkPalette;
@@ -244,7 +251,7 @@ class VersionMenu extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          tab('বাংলা ভার্সন', false, banglaCount),
+          tab(_trTheme('বাংলা ভার্সন', 'Bangla Version'), false, banglaCount),
           const SizedBox(width: 4),
           tab('English Version', true, englishCount),
           if (onKarigari != null) ...<Widget>[
@@ -271,7 +278,7 @@ class VersionMenu extends StatelessWidget {
                       children: <Widget>[
                         Flexible(
                           child: Text(
-                            'কারিগরি',
+                            _trTheme('কারিগরি', 'Vocational'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,

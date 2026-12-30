@@ -2184,9 +2184,19 @@ class ProgressScreen extends StatelessWidget {
               subtitle: Text(AuthController.instance.lastSyncMessage ??
                   tr('সেট আর অগ্রগতি তোমার অ্যাকাউন্টে সেভ থাকে',
                       'Sets and progress stay saved in your account')),
-              trailing: IconButton(
-                icon: const Icon(Icons.sync),
-                onPressed: () => AuthController.instance.syncAll(),
+              trailing: ValueListenableBuilder<bool>(
+                valueListenable: _syncBusy,
+                builder: (BuildContext context, bool busy, Widget? child) =>
+                    busy
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2))
+                        : IconButton(
+                            icon: const Icon(Icons.sync),
+                            onPressed: () => _runSyncGuarded(context),
+                          ),
               ),
             ),
           ),
@@ -2200,6 +2210,33 @@ class ProgressScreen extends StatelessWidget {
 /// বিষয় ধরে download নেই — প্রশ্ন database থেকে পেজ ধরে
 /// আসে, download চাইলে প্রশ্নের তালিকার ওপরে অধ্যায়
 /// download বাটন। এখানে download করা অধ্যায়ের তালিকা।
+// ef: sync button shared guard — double sync/unhandled
+// error নয়, busy + feedback দুই screen-এই একই।
+final ValueNotifier<bool> _syncBusy = ValueNotifier<bool>(false);
+
+Future<void> _runSyncGuarded(BuildContext context,
+    {VoidCallback? onDone}) async {
+  if (_syncBusy.value || AuthController.instance.syncing) return;
+  _syncBusy.value = true;
+  try {
+    await AuthController.instance.syncAll();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(AuthController.instance.lastSyncMessage ??
+              tr('Sync হয়ে গেছে ✓', 'Synced ✓'))));
+    }
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('Sync হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+              'Sync failed — check internet and retry'))));
+    }
+  } finally {
+    _syncBusy.value = false;
+    onDone?.call();
+  }
+}
+
 class OfflinePacksScreen extends StatefulWidget {
   const OfflinePacksScreen({super.key});
   @override
@@ -2224,18 +2261,23 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
               subtitle: Text(tr(
                   'Supabase থেকে আসা প্রশ্ন এখন ${numStr(Store.instance.remoteCount)}টি cache-এ আছে',
                   '${numStr(Store.instance.remoteCount)} Supabase questions are cached now')),
-              trailing: AuthController.instance.syncing
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : IconButton(
-                      icon: const Icon(Icons.sync),
-                      onPressed: () async {
-                        await AuthController.instance.syncAll();
-                        if (mounted) setState(() {});
-                      },
-                    ),
+              trailing: ValueListenableBuilder<bool>(
+                valueListenable: _syncBusy,
+                builder: (BuildContext context, bool busy, Widget? child) =>
+                    (busy || AuthController.instance.syncing)
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2))
+                        : IconButton(
+                            icon: const Icon(Icons.sync),
+                            onPressed: () => _runSyncGuarded(context,
+                                onDone: () {
+                              if (mounted) setState(() {});
+                            }),
+                          ),
+              ),
             ),
           ),
           const SizedBox(height: 10),

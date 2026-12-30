@@ -339,7 +339,11 @@ bool chapterMatches(String stored, String filter) {
   String flat(String x) =>
       x.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
   final String fa = flat(a), fb = flat(b);
-  return fb.length >= 8 && (fa.contains(fb) || fb.contains(fa));
+  // ef: stored নাম শুধু বাংলা হলে flat ফাঁকা — fb.contains('')
+  // সবসময় true হয়ে অপ্রাসঙ্গিক অধ্যায় match হতো।
+  return fa.isNotEmpty &&
+      fb.length >= 8 &&
+      (fa.contains(fb) || fb.contains(fa));
 }
 
 /// ---------- উপ-অধ্যায় (sub-chapter) ----------
@@ -480,11 +484,22 @@ List<int>? chapterNumberKey(String name) {
   List<int> parse(String raw) =>
       raw.split('.').map((String e) => int.tryParse(e) ?? 0).toList();
   // অধ্যায়/Unit/Lesson/পাঠ/অনুশীলনী-র পরের নম্বরই আসল ক্রম।
-  final RegExpMatch? labelled = RegExp(
+  // ef: word-boundary — 'সহপাঠ: ১৯৭১'-এর ভেতরের 'পাঠ' ধরে
+  // key 1971 হয়ে order ভুল হতো; আগের অক্ষর হরফ হলে বাদ।
+  bool isLetter(String c) {
+    final int u = c.codeUnitAt(0);
+    return (u >= 0x41 && u <= 0x5A) ||
+        (u >= 0x61 && u <= 0x7A) ||
+        (u >= 0x0980 && u <= 0x09FE);
+  }
+
+  for (final RegExpMatch labelled in RegExp(
           r'(?:অধ্যায়|অধ্যায়|পরিচ্ছেদ|পাঠ|অনুশীলনী|chapter|unit|lesson|exercise|part|খণ্ড)\s*[:\-]?\s*(\d+(?:\.\d+)?)',
           caseSensitive: false)
-      .firstMatch(t);
-  if (labelled != null) return parse(labelled.group(1)!);
+      .allMatches(t)) {
+    if (labelled.start > 0 && isLetter(t[labelled.start - 1])) continue;
+    return parse(labelled.group(1)!);
+  }
   // '৮ম অধ্যায়' / '8th chapter' — নম্বর আগে।
   final RegExpMatch? before = RegExp(
           r'^(\d+(?:\.\d+)?)\s*(?:ম|য়|র্থ|st|nd|rd|th)?\s*(?:অধ্যায়|অধ্যায়|পরিচ্ছেদ|পাঠ|chapter|unit|lesson)',
@@ -4296,7 +4311,13 @@ List<String>? knownChapters(String subject, int classNo) {
 List<String> chaptersFor(String subject, [int classNo = 0]) {
   final List<String>? known = knownChapters(subject, classNo);
   if (known != null) return sortChapterNames(known);
-  return List<String>.generate(12, (int i) => 'অধ্যায় ${bnNum(i + 1)}');
+  // ef: জানা তালিকা না থাকলে বানানো 'অধ্যায় ১–১২' নয় (SSC
+  // ICT-র আসল ৬ অধ্যায়েও ভুয়া ৭–১২ আসত)। আসল তালিকা
+  // database taxonomy/facet থেকেই আসে (chaptersWithRemote /
+  // author facet); এখানে ফাঁকা দিলে caller দুটোই নিরাপদ —
+  // author filter-এ facet-এর আসল নাম, সূত্র Board MCQ-তে
+  // নামটাই fallback। ভুয়া অধ্যায়ে filter করে ফাঁকা ফল নয়।
+  return const <String>[];
 }
 
 /// ইংরেজি সংখ্যাকে বাংলা সংখ্যায় বদলায়। যেমন 9 -> ৯

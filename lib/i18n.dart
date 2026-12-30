@@ -49,6 +49,11 @@ String divisionLabel(String division) =>
 
 const Map<String, String> _sourceEn = <String, String>{
   'general': 'General',
+  // ef: book/admission/english_version আগে ছিল না — English
+  // UI-তে বাংলা label মিশে থাকত।
+  'book': 'Book Questions',
+  'admission': 'Admission Questions',
+  'english_version': 'English Version',
   'textbook': 'Textbook Questions',
   'board': 'Board Questions',
   'school': 'School Questions',
@@ -359,6 +364,10 @@ const Map<String, String> _subjectEn = <String, String>{
   'হিসাববিজ্ঞান': 'Accounting',
   'ফিন্যান্স ও ব্যাংকিং': 'Finance & Banking',
   'ফিন্যান্স, ব্যাংকিং ও বীমা': 'Finance, Banking & Insurance',
+  // ef: data.dart-র আসল subject নামে 'বিমা' (বীমা নয়) —
+  // ওই spelling-এর key না থাকায় English label বাংলাই থাকত।
+  // Subject নাম বদলালে database match ভাঙবে, তাই key-ই ঠিক।
+  'ফিন্যান্স, ব্যাংকিং ও বিমা': 'Finance, Banking & Insurance',
   'ব্যবসায় সংগঠন ও ব্যবস্থাপনা': 'Business Organization & Management',
   'ব্যবসায় উদ্যোগ': 'Business Entrepreneurship',
   'বিপণন': 'Marketing',

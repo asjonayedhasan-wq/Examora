@@ -151,6 +151,11 @@ List<String> cleanMcqOptions(List<String> options, {String subject = ''}) {
   ];
 }
 
+/// ef: row-তে passage_id key-ই ছিল না (পুরনো RPC/pack) —
+/// linkage অজানা, ফাঁকা নয়। Merge-এ আগের linkage থাকে;
+/// cache/pack-এ এই sentinel কখনো লেখা হয় না।
+const String kUnknownPassageId = '\u0000unknown-passage-id';
+
 class Question {
   Question({
     required this.id,
@@ -249,7 +254,8 @@ class Question {
       'sourceLabel': sourceLabel,
       // Tag থাকলেই cache/pack-এ যায় (ফাঁকা হলে আকার বাড়ে না)।
       if (subChapter.isNotEmpty) 'subChapter': subChapter,
-      if (passageId.isNotEmpty) 'passageId': passageId,
+      if (passageId.isNotEmpty && passageId != kUnknownPassageId)
+        'passageId': passageId,
     };
   }
 
@@ -595,6 +601,10 @@ class Store extends ChangeNotifier {
   // ঠিক থাকলে download সফল।
   static const String _packIndexFileName = 'pack_index.json';
   bool _packIndexFileLoaded = false;
+  // ef: load ব্যর্থ (file আছে কিন্তু পড়া/parse যায়নি) হলে
+  // subset দিয়ে index overwrite বন্ধ — পরের call-এ retry।
+  bool _packIndexLoadFailed = false;
+  Future<void>? _packIndexLoadJob;
 
   /// Download করা pack-এর version (unit id -> version):
   /// নতুন প্রশ্ন এলে update/delta সিদ্ধান্ত এর ওপর দাঁড়ায়।
@@ -617,26 +627,57 @@ class Store extends ChangeNotifier {
         'packVersions': _packVersions,
       });
 
-  Future<(bool, String)> _writePackIndexFile() async {
+  Future<(bool, String)> _writePackIndexFile() {
     if (!packFilesSupported) {
-      return (false, 'DL-SAVE-MARKER-Unsupported');
+      return Future<(bool, String)>.value(
+          (false, 'DL-SAVE-MARKER-Unsupported'));
     }
-    final (bool ok, String code) =
-        await _writePack(_packIndexFileName, _packIndexJson());
-    if (ok) _packIndexFileLoaded = true;
-    return (ok, ok ? '' : 'DL-SAVE-MARKER-$code');
+    // ef: serial + snapshot chain-এর ভেতরে (সর্বশেষ অবস্থা),
+    // আর লেখার আগে index load নিশ্চিত — নাহলে memory-র
+    // subset দিয়ে পুরো index overwrite হতো।
+    return _serializedWrite<(bool, String)>('pack-index', () async {
+      await _loadPackIndexFile();
+      if (_packIndexLoadFailed) {
+        return (false, 'DL-SAVE-MARKER-IndexLoad');
+      }
+      final (bool ok, String code) =
+          await _writePack(_packIndexFileName, _packIndexJson());
+      if (ok) _packIndexFileLoaded = true;
+      return (ok, ok ? '' : 'DL-SAVE-MARKER-$code');
+    });
   }
 
   /// Index file থেকে marker/count memory-তে মেশায় (prefs-এর
   /// সঙ্গে union — কোনোটাই অন্যটাকে মুছবে না)।
-  Future<void> _loadPackIndexFile() async {
-    if (!packFilesSupported || _packIndexFileLoaded) return;
-    _packIndexFileLoaded = true;
+  Future<void> _loadPackIndexFile() {
+    if (!packFilesSupported || _packIndexFileLoaded) {
+      return Future<void>.value();
+    }
+    return _packIndexLoadJob ??= _loadPackIndexFileInner().whenComplete(() {
+      _packIndexLoadJob = null;
+    });
+  }
+
+  Future<void> _loadPackIndexFileInner() async {
     try {
       final String? raw = await readPackFile(_packIndexFileName);
-      if (raw == null || raw.isEmpty) return;
+      if (raw == null || raw.isEmpty) {
+        // File সত্যিই নেই/খালি কিনা: আকার থাকলে পড়া
+        // ব্যর্থ হয়েছে — loaded ধরা যাবে না, retry হবে।
+        final int len = await packFileLength(_packIndexFileName);
+        if (len > 0) {
+          _packIndexLoadFailed = true;
+          return;
+        }
+        _packIndexLoadFailed = false;
+        _packIndexFileLoaded = true;
+        return;
+      }
       final Object? decoded = jsonDecode(raw);
-      if (decoded is! Map) return;
+      if (decoded is! Map) {
+        _packIndexLoadFailed = true;
+        return;
+      }
       final Object? chapters = decoded['downloadedChapters'];
       if (chapters is List) {
         for (final dynamic k in chapters) {
@@ -655,7 +696,12 @@ class Store extends ChangeNotifier {
           _packVersions[k.toString()] = v.toString();
         });
       }
-    } catch (_) {}
+      // ef: সফল load-এর পরেই flag।
+      _packIndexLoadFailed = false;
+      _packIndexFileLoaded = true;
+    } catch (_) {
+      _packIndexLoadFailed = true;
+    }
   }
 
   @visibleForTesting
@@ -663,6 +709,7 @@ class Store extends ChangeNotifier {
     _downloadedChapters.clear();
     _chapterPackCounts.clear();
     _packIndexFileLoaded = false;
+    _packIndexLoadFailed = false;
     await _loadPackIndexFile();
   }
 
@@ -821,47 +868,80 @@ class Store extends ChangeNotifier {
       'examelia_chapter_pack_chunks_v1_${_packHash(key)}';
   static String _chapterPackChunkKey(String key, int i) =>
       'examelia_chapter_pack_chunk_v1_${_packHash(key)}_$i';
+  // ef: generation chunk key — নতুন pack আলাদা key-তে লিখে
+  // meta একবারে বদলায়; মাঝপথে fail হলে পুরনো pack অক্ষত,
+  // মিশ্র pack হয় না। Meta: JSON string {g: generation,
+  // n: chunks}; পুরনো int meta-ও পড়া হয় (legacy key)।
+  static String _chapterPackChunkGenKey(String key, String gen, int i) =>
+      'examelia_chapter_pack_chunk_v1_${_packHash(key)}_g${gen}_$i';
 
-  Future<bool> _writeChunkedPack(String key, String rawJsonl) async {
+  int _chunkGenCounter = 0;
+
+  (String, int) _chunkMeta(SharedPreferences prefs, String key) {
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final List<String> lines = rawJsonl
-          .split('\n')
-          .where((String l) => l.trim().isNotEmpty)
-          .toList();
-      final int oldChunks =
-          prefs.getInt(_chapterPackChunkMetaKey(key)) ?? 0;
-      int chunks = 0;
-      for (int i = 0; i < lines.length; i += 100) {
-        final int end = i + 100 > lines.length ? lines.length : i + 100;
-        final bool ok = await prefs.setString(_chapterPackChunkKey(key, chunks),
-            lines.sublist(i, end).join('\n'));
-        if (!ok) return false;
-        chunks++;
-      }
-      final bool metaOk =
-          await prefs.setInt(_chapterPackChunkMetaKey(key), chunks);
-      // dz: ছোট pack দিয়ে overwrite হলে পুরনো বাড়তি chunk
-      // prefs-এ পড়ে থাকত (storage bloat) — মুছে ফেলো।
-      if (metaOk) {
-        for (int i = chunks; i < oldChunks; i++) {
-          await prefs.remove(_chapterPackChunkKey(key, i));
+      final String? raw = prefs.getString(_chapterPackChunkMetaKey(key));
+      if (raw != null && raw.isNotEmpty) {
+        final Object? d = jsonDecode(raw);
+        if (d is Map) {
+          return ('${d['g'] ?? ''}', (d['n'] as num?)?.toInt() ?? 0);
         }
       }
-      return metaOk;
+    } catch (_) {}
+    try {
+      return ('', prefs.getInt(_chapterPackChunkMetaKey(key)) ?? 0);
     } catch (_) {
-      return false;
+      return ('', 0);
     }
+  }
+
+  Future<bool> _writeChunkedPack(String key, String rawJsonl) {
+    return _serializedWrite<bool>('chunked:$key', () async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        final List<String> lines = rawJsonl
+            .split('\n')
+            .where((String l) => l.trim().isNotEmpty)
+            .toList();
+        final (String oldGen, int oldChunks) = _chunkMeta(prefs, key);
+        final String gen =
+            '${DateTime.now().microsecondsSinceEpoch}_${_chunkGenCounter++}';
+        int chunks = 0;
+        for (int i = 0; i < lines.length; i += 100) {
+          final int end = i + 100 > lines.length ? lines.length : i + 100;
+          final bool ok = await prefs.setString(
+              _chapterPackChunkGenKey(key, gen, chunks),
+              lines.sublist(i, end).join('\n'));
+          if (!ok) return false;
+          chunks++;
+        }
+        final bool metaOk = await prefs.setString(
+            _chapterPackChunkMetaKey(key),
+            jsonEncode(<String, dynamic>{'g': gen, 'n': chunks}));
+        if (metaOk) {
+          // পুরনো generation/legacy chunk পরিষ্কার।
+          for (int i = 0; i < oldChunks; i++) {
+            await prefs.remove(oldGen.isEmpty
+                ? _chapterPackChunkKey(key, i)
+                : _chapterPackChunkGenKey(key, oldGen, i));
+          }
+        }
+        return metaOk;
+      } catch (_) {
+        return false;
+      }
+    });
   }
 
   Future<String?> _readChunkedPack(String key) async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final int? chunks = prefs.getInt(_chapterPackChunkMetaKey(key));
-      if (chunks == null || chunks <= 0) return null;
+      final (String gen, int chunks) = _chunkMeta(prefs, key);
+      if (chunks <= 0) return null;
       final StringBuffer buf = StringBuffer();
       for (int i = 0; i < chunks; i++) {
-        final String? part = prefs.getString(_chapterPackChunkKey(key, i));
+        final String? part = prefs.getString(gen.isEmpty
+            ? _chapterPackChunkKey(key, i)
+            : _chapterPackChunkGenKey(key, gen, i));
         if (part == null) return null;
         buf.writeln(part);
       }
@@ -874,11 +954,11 @@ class Store extends ChangeNotifier {
   Future<void> _deleteChunkedPack(String key) async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final int? chunks = prefs.getInt(_chapterPackChunkMetaKey(key));
-      if (chunks != null) {
-        for (int i = 0; i < chunks; i++) {
-          await prefs.remove(_chapterPackChunkKey(key, i));
-        }
+      final (String gen, int chunks) = _chunkMeta(prefs, key);
+      for (int i = 0; i < chunks; i++) {
+        await prefs.remove(gen.isEmpty
+            ? _chapterPackChunkKey(key, i)
+            : _chapterPackChunkGenKey(key, gen, i));
       }
       await prefs.remove(_chapterPackChunkMetaKey(key));
     } catch (_) {}
@@ -889,11 +969,25 @@ class Store extends ChangeNotifier {
   int chapterPackStoredCount(int classNo, String subject, String chapter) =>
       _chapterPackCounts[chapterCacheKey(classNo, subject, chapter)] ?? 0;
 
+  // ef: প্রতি file/key write chain — parallel write-এ পুরনো
+  // snapshot-এর rename নতুনের পরে বসে rollback হতো। একই
+  // key-র write call-ক্রমেই disk-এ যাবে।
+  final Map<String, Future<void>> _writeChains = <String, Future<void>>{};
+
+  Future<T> _serializedWrite<T>(String key, Future<T> Function() op) {
+    final Future<void> prev = _writeChains[key] ?? Future<void>.value();
+    final Future<T> result = prev.then((_) => op());
+    _writeChains[key] = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   Future<(bool, String)> _writePack(String name, String contents) {
-    final Future<(bool, String)> Function(String, String)? override =
-        packWriteOverride;
-    if (override != null) return override(name, contents);
-    return writePackFileAtomic(name, contents);
+    return _serializedWrite<(bool, String)>('pack:$name', () {
+      final Future<(bool, String)> Function(String, String)? override =
+          packWriteOverride;
+      if (override != null) return override(name, contents);
+      return writePackFileAtomic(name, contents);
+    });
   }
 
   /// অধ্যায়ের প্রশ্ন+উত্তর pack file-এ লেখে, আবার পড়ে
@@ -1167,7 +1261,12 @@ class Store extends ChangeNotifier {
     await _loadPackIndexFile();
     final int inMemory = chapterQuestionCount(classNo, subject, chapter);
     final int stored = chapterPackStoredCount(classNo, subject, chapter);
-    if (inMemory > 0 && (stored == 0 || inMemory >= stored)) {
+    // ef: stored==0 কিন্তু download marker আছে মানেই pack
+    // file-এ প্রশ্ন থাকতে পারে — memory-তে কয়েকটা থাকলেই
+    // ফিরে যাওয়া নয়, pack যাচাই/load হবে।
+    final bool marked = _downloadedChapters
+        .contains(chapterCacheKey(classNo, subject, chapter));
+    if (inMemory > 0 && inMemory >= stored && !(stored == 0 && marked)) {
       return inMemory;
     }
     final String key = chapterCacheKey(classNo, subject, chapter);
@@ -1764,9 +1863,9 @@ class Store extends ChangeNotifier {
   /// সেট বদলালে/সেটের প্রশ্ন memory-তে এলে cache আবার লেখা
   /// (debounce — প্রতি tap-এ file লেখা নয়)।
   void schedulePersistSavedSetQuestions() {
-    if (!_savedSetQuestionsLoaded && _savedSetQuestionsJob == null) {
-      // Cache এখনো পড়াই হয়নি: আগে পড়ো, নাহলে অর্ধেক
-      // প্রশ্ন দিয়ে ভালো cache overwrite হয়ে যেত।
+    if (!_savedSetQuestionsLoaded) {
+      // ef: load চলমান থাকলেও অপেক্ষা — আগে job থাকলে
+      // timer বসত, load শেষের আগেই subset overwrite হতো।
       unawaited(ensureSavedSetQuestionsLoaded()
           .then((_) => schedulePersistSavedSetQuestions()));
       return;
@@ -1777,8 +1876,18 @@ class Store extends ChangeNotifier {
     });
   }
 
-  Future<void> persistSavedSetQuestionsNow() async {
+  Future<void> persistSavedSetQuestionsNow() {
     _savedSetQuestionsSaveTimer?.cancel();
+    // ef: serial write + load শেষ না হলে আগে load।
+    return _serializedWrite<void>('saved-set-questions', () async {
+      if (!_savedSetQuestionsLoaded) {
+        await ensureSavedSetQuestionsLoaded();
+      }
+      await _persistSavedSetQuestionsInner();
+    });
+  }
+
+  Future<void> _persistSavedSetQuestionsInner() async {
     try {
       final Set<String> wantIds = <String>{
         for (final QuestionSet s in sets) ...s.questionIds,
@@ -2096,9 +2205,20 @@ class Store extends ChangeNotifier {
   // সাধারণ cache এখন ছোট (৫ হাজার/২MB); download করা
   // অধ্যায়/বিষয় আলাদা pack file-এ থাকে, এখানে নয়।
   static const int kMaxCachedQuestions = 5000;
-  Future<void> _persistRemoteCache() async {
-    if (!cacheLoaded) return;
+  Future<void> _persistRemoteCache() {
+    if (!cacheLoaded) return Future<void>.value();
     final int gen = ++_cachePersistGen;
+    // ef: serial — পুরনো encode-এর write নতুনের পরে বসে
+    // rollback হবে না; নতুন persist queue-তে থাকলে পুরনোটা
+    // বাদ (নতুনটাই সর্বশেষ অবস্থা লিখবে)।
+    return _serializedWrite<void>('remote-cache', () async {
+      if (gen != _cachePersistGen) return;
+      await _persistRemoteCacheInner(gen);
+    });
+  }
+
+  Future<void> _persistRemoteCacheInner(int gen) async {
+    if (!cacheLoaded) return;
     try {
       // পুরো bank (১.৬ লাখ+) একটা SharedPreferences string-এ রাখলে
       // OOM হয়। Cache cap: শেষ ২৫ হাজারই persist, বাকি বিষয়
@@ -2201,6 +2321,10 @@ class Store extends ChangeNotifier {
     final List<Question> effectivePack = <Question>[];
     for (final Question q in pack) {
       final Question? old = _byId[q.id];
+      // ef: অজানা linkage হলে আগেরটাই থাকে (মুছে যায় না)।
+      if (q.passageId == kUnknownPassageId) {
+        q.passageId = old?.passageId ?? '';
+      }
       if (old == null ||
           old.stem != q.stem ||
           old.answer != q.answer ||
@@ -2216,6 +2340,7 @@ class Store extends ChangeNotifier {
           old.year != q.year ||
           old.institution != q.institution ||
           old.sourceLabel != q.sourceLabel ||
+          old.passageId != q.passageId ||
           old.options.join('\u0001') != q.options.join('\u0001')) {
         effectivePack.add(q);
       }
@@ -2335,10 +2460,16 @@ class Store extends ChangeNotifier {
           cacheSaveFailed.value = true;
         }
       }
-      final bool indexOk = await prefs.setString(
-          _packIndexKey, jsonEncode(_downloadedSubjects.toList()));
-      final bool completeOk = await prefs.setString(
-          _packCompleteKey, jsonEncode(_completeSubjects.toList()));
+      // ef: snapshot chain-এর ভেতরে, serial — parallel
+      // subject persist-এ পুরনো index নতুনের পরে বসবে না।
+      final (bool indexOk, bool completeOk) =
+          await _serializedWrite<(bool, bool)>('pack-index-prefs', () async {
+        final bool a = await prefs.setString(
+            _packIndexKey, jsonEncode(_downloadedSubjects.toList()));
+        final bool b = await prefs.setString(
+            _packCompleteKey, jsonEncode(_completeSubjects.toList()));
+        return (a, b);
+      });
       if (!indexOk || !completeOk) {
         allOk = false;
         cacheSaveFailed.value = true;
@@ -2418,6 +2549,11 @@ class Store extends ChangeNotifier {
   final Set<String> selectedIds = <String>{};
   final Map<String, String> _selectionScopes = <String, String>{};
   String? _lastSelectionScope;
+  // ef: startup load-এর আগেই selection বদলালে dirty —
+  // load তখন clear না করে merge করবে, আর load-এর আগে
+  // subset prefs-এ লেখাও হবে না।
+  bool _selectionLoaded = false;
+  bool _selectionDirtyBeforeLoad = false;
 
   static String selectionScopeKey(int classNo, String subject) =>
       '${normalizeClassNo(classNo)}|${canonicalSubject(subject.trim())}';
@@ -2719,9 +2855,23 @@ class Store extends ChangeNotifier {
       final List<String>? selRaw =
           prefs.getStringList('examelia_selected_ids_v1');
       if (selRaw != null) {
-        selectedIds
-          ..clear()
-          ..addAll(selRaw.map(remapQuestionId));
+        final List<String> loaded =
+            selRaw.map(remapQuestionId).toList();
+        if (_selectionDirtyBeforeLoad) {
+          // ef: load-এর আগের বদল মোছা নয় — পুরনো ক্রমে
+          // loaded, তারপর নতুন যোগগুলো।
+          final List<String> fresh = selectedIds
+              .where((String id) => !loaded.contains(id))
+              .toList();
+          selectedIds
+            ..clear()
+            ..addAll(loaded)
+            ..addAll(fresh);
+        } else {
+          selectedIds
+            ..clear()
+            ..addAll(loaded);
+        }
       }
       final String? scopeRaw = prefs.getString('examelia_selected_scopes_v1');
       if (scopeRaw != null && scopeRaw.isNotEmpty) {
@@ -2729,14 +2879,23 @@ class Store extends ChangeNotifier {
         if (decoded is Map) {
           decoded.forEach((dynamic k, dynamic v) {
             final String id = remapQuestionId(k.toString());
-            if (selectedIds.contains(id)) {
+            if (selectedIds.contains(id) &&
+                !_selectionScopes.containsKey(id)) {
               _selectionScopes[id] = v.toString();
             }
           });
         }
       }
-      _lastSelectionScope = prefs.getString('examelia_selected_scope_last_v1');
+      if (!_selectionDirtyBeforeLoad || _lastSelectionScope == null) {
+        _lastSelectionScope =
+            prefs.getString('examelia_selected_scope_last_v1');
+      }
     } catch (_) {}
+    _selectionLoaded = true;
+    if (_selectionDirtyBeforeLoad) {
+      _selectionDirtyBeforeLoad = false;
+      _persistSelection();
+    }
     final String? stRaw = prefs.getString(_selfTestKey);
     if (stRaw != null && stRaw.isNotEmpty) {
       try {
@@ -2778,7 +2937,13 @@ class Store extends ChangeNotifier {
     );
   }
 
-  Future<bool> _saveSets() async {
+  Future<bool> _saveSets() {
+    // ef: serial + snapshot chain-এর ভেতরে — পুরনো snapshot
+    // নতুনের পরে লিখে rollback হবে না।
+    return _serializedWrite<bool>('sets', _saveSetsInner);
+  }
+
+  Future<bool> _saveSetsInner() async {
     // ea: disk-এর সেট JSON parse হয়নি আর memory খালি —
     // খালি তালিকা লিখে আসল copy চিরতরে মোছা যাবে না।
     // Memory-তে সেট থাকলে (নতুন সেট বানানো হয়েছে) লেখা
@@ -3184,6 +3349,7 @@ class Store extends ChangeNotifier {
   Timer? _selectionSaveTimer;
 
   void _persistSelection() {
+    if (!_selectionLoaded) _selectionDirtyBeforeLoad = true;
     // প্রতি tap-এ ৩টা prefs write নয়: শেষ tap-এর ৪০০ms পরে
     // একবার। Background-এ গেলে flushRemoteCache লিখে দেয়।
     _selectionSaveTimer?.cancel();
@@ -3193,6 +3359,9 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _writeSelectionNow() async {
+    // ef: load-এর আগে subset লিখলে disk-এর পুরো selection
+    // হারাত — load merge-এর পর persist হবে।
+    if (!_selectionLoaded) return;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(
@@ -3291,9 +3460,13 @@ class Store extends ChangeNotifier {
     final String? key = (classNo != null && subject != null)
         ? selectionScopeKey(classNo, subject)
         : null;
+    // ef: memory-তে না থাকলেই prune নয় — lazy pack-এর
+    // বৈধ selection মুছে যেত। শুধু tombstone (সত্যিই মোছা)
+    // id-ই prune হবে।
     final List<String> gone = selectedIds
         .where((String id) =>
-            (key == null || _scopeOf(id) == key) && questionById(id) == null)
+            (key == null || _scopeOf(id) == key) &&
+            _tombstoneIds.contains(id))
         .toList();
     if (gone.isEmpty) return;
     for (final String id in gone) {
@@ -3692,8 +3865,25 @@ class Store extends ChangeNotifier {
 
   void setChapterTaxonomy(
       int classNo, String subject, Map<String, int> counts) {
-    if (counts.isEmpty) return;
+    // ef: authoritative খালি counts মানেই পুরনো taxonomy
+    // clear (আগে return করে পুরনোটাই থেকে যেত)।
     final String key = '${normalizeClassNo(classNo)}|$subject';
+    if (counts.isEmpty) {
+      _taxonomyChapters.remove(key);
+      _taxonomyCounts.remove(key);
+      _chaptersCache.remove(key);
+      dataVersion.value++;
+      notifyListeners();
+      unawaited(() async {
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.setString(
+              'examelia_chapter_taxonomy_v1', jsonEncode(_taxonomyCounts));
+        } catch (_) {}
+      }());
+      return;
+    }
     _taxonomyChapters[key] = sortChapterNames(counts.keys);
     _taxonomyCounts[key] = Map<String, int>.of(counts);
     _chaptersCache.remove(key);

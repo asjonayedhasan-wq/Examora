@@ -1140,32 +1140,35 @@ class MathText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // চিত্র: [figure:...] থাকলে লেখার নিচে চিত্র দেখায়।
+    // চিত্র: [figure:...]/[চিত্র:...] যেখানে আছে সেখানেই —
+    // ef: আগে সব লেখা, তারপর সব চিত্র শেষে জড়ো হতো,
+    // মাঝের অবস্থান/order হারাত।
     if ((text.contains('[figure:') ||
             text.contains('[চিত্র:') ||
             text.contains('[চিত্র]')) &&
         maxLines == null) {
-      final (String clean, List<String> figs) = splitFigures(text);
+      final List<(String, String?)> segments = figureTextSegments(text);
       // শুধু '[চিত্র]' placeholder, আসল চিত্র নেই: recursion
       // নয়, সাধারণ লেখা হিসেবেই নিচে যাবে।
-      if (figs.isEmpty) {
-        // fall through
-      } else
+      if (segments.any(((String, String?) e) => e.$2 != null)) {
         return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (clean.isNotEmpty)
-            MathText(clean,
-                style: style,
-                textAlign: textAlign,
-                exactStyle: exactStyle,
-                formula: formula,
-                answerSteps: answerSteps,
-                mathMaxWidth: mathMaxWidth),
-            for (final String f in figs) QuestionFigure(f),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (final (String segText, String? fig) in segments)
+              if (fig != null)
+                QuestionFigure(fig)
+              else if (segText.trim().isNotEmpty)
+                MathText(segText.trim(),
+                    style: style,
+                    textAlign: textAlign,
+                    exactStyle: exactStyle,
+                    formula: formula,
+                    answerSteps: answerSteps,
+                    mathMaxWidth: mathMaxWidth),
           ],
         );
+      }
     }
     // CQ stem: উদ্দীপক first, then ক./খ./গ./ঘ. each on its own line.
     // Code fences are left alone here; the non-code parts recurse into
@@ -1283,6 +1286,9 @@ class MathText extends StatelessWidget {
                                 vertical: matchingTableCellVPadding),
                             child: pipeTable.header && r == 0
                                 ? Text(pipeTable.rows[r][c],
+                                    // ef: cellStyle-এ scaler bake করা —
+                                    // Text আবার scale করলে double।
+                                    textScaler: TextScaler.noScaling,
                                     textAlign: TextAlign.center,
                                     style: cellStyle.copyWith(
                                         fontWeight: FontWeight.w700))
@@ -1347,6 +1353,7 @@ class MathText extends StatelessWidget {
                                 r * cols + c < cloze.words.length
                                     ? cloze.words[r * cols + c]
                                     : '',
+                                textScaler: TextScaler.noScaling,
                                 textAlign: TextAlign.center,
                                 style: cellStyle.copyWith(
                                     fontWeight: FontWeight.w600),
@@ -1409,6 +1416,7 @@ class MathText extends StatelessWidget {
                                     ? flow.boxes[r * cols + c]
                                     : '${flow.boxes[r * cols + c]} →')
                                 : '',
+                            textScaler: TextScaler.noScaling,
                             textAlign: TextAlign.center,
                             style:
                                 cellStyle.copyWith(fontWeight: FontWeight.w600),
@@ -1441,6 +1449,7 @@ class MathText extends StatelessWidget {
                   vertical: matchingTableCellVPadding),
               child: header
                   ? Text(value,
+                      textScaler: TextScaler.noScaling,
                       textAlign: TextAlign.center,
                       style: cellStyle.copyWith(fontWeight: FontWeight.w700))
                   : MathText(value,
@@ -2021,6 +2030,11 @@ String canonicalChapterInstruction(String chapter) {
   // SSC Eng1 Q7 (2026-12-27-bq): শুধু number লিখলেই হবে।
   if (c.contains('rearrang')) {
     return 'Put the following parts of the story in correct order to rewrite the whole story. Only the corresponding numbers of the sentences need to be written.';
+  }
+  // ef: Theme of Poem আগে — 'poem' check আগে থাকলে ভুল
+  // any-five instruction আসত।
+  if (c.contains('theme')) {
+    return 'Write the theme of the following poem.';
   }
   // SSC Eng1 Q8/Q9: any five, marks 2×5=10।
   if (c.contains('poem')) {
@@ -2663,9 +2677,19 @@ class _Parser {
       i++;
       var shown = c;
       // Book-style minus / multiplication when clearly between operands.
-      final prevOperand =
-          previous.isNotEmpty && previous.last.kind == _Kind.operand;
-      final nextOperand = i < s.length && _isOperandStart(s[i], i);
+      // ef: space পেরিয়ে — 'a - b' / 'a * b'-তেও আগের/পরের
+      // operand দেখা হয় (আগে শুধু 'a-b'-তে হতো)।
+      bool prevOperand = false;
+      for (int k = previous.length - 1; k >= 0; k--) {
+        if (previous[k].kind == _Kind.space) continue;
+        prevOperand = previous[k].kind == _Kind.operand;
+        break;
+      }
+      int j = i;
+      while (j < s.length && (s[j] == ' ' || s[j] == '\t')) {
+        j++;
+      }
+      final nextOperand = j < s.length && _isOperandStart(s[j], j);
       if (c == '-' && prevOperand && nextOperand) shown = '−';
       if (c == '*' && prevOperand && nextOperand) shown = '×';
       return _Item(
@@ -3325,7 +3349,8 @@ class _Parser {
       return inner;
     }
     final start = i;
-    if (c == '-' || c == '−') i++;
+    // ef: '+' sign-ও — x^+2 আগে parse হতো না।
+    if (c == '-' || c == '−' || c == '+') i++;
     if (i >= s.length) {
       i = start;
       return null;
@@ -4153,9 +4178,11 @@ class QuestionFigure extends StatelessWidget {
               errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             );
     } else {
+      // ef: theme ink — Dark/AMOLED-এ কালো চিত্র অদৃশ্য হতো।
       child = CustomPaint(
         size: const Size(220, 160),
-        painter: _FigurePainter(s),
+        painter: _FigurePainter(s,
+            ink: Theme.of(context).colorScheme.onSurface),
       );
     }
     return Padding(
@@ -4166,20 +4193,21 @@ class QuestionFigure extends StatelessWidget {
 }
 
 class _FigurePainter extends CustomPainter {
-  _FigurePainter(this.spec);
+  _FigurePainter(this.spec, {this.ink = Colors.black87});
   final String spec;
+  final Color ink;
 
   @override
   void paint(Canvas canvas, Size size) {
     final Paint line = Paint()
-      ..color = Colors.black87
+      ..color = ink
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
     final Paint thin = Paint()
-      ..color = Colors.black87
+      ..color = ink
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
-    final Paint fill = Paint()..color = Colors.black87;
+    final Paint fill = Paint()..color = ink;
     final int colon = spec.indexOf(':');
     final String kind =
         (colon < 0 ? spec : spec.substring(0, colon)).trim().toLowerCase();
@@ -4195,7 +4223,7 @@ class _FigurePainter extends CustomPainter {
         text: TextSpan(
           text: text,
           style: TextStyle(
-            color: Colors.black87,
+            color: ink,
             fontSize: fontSize,
             fontFamily: 'LiberationSerif',
             fontFamilyFallback: const <String>['SolaimanLipi'],
@@ -4347,7 +4375,7 @@ class _FigurePainter extends CustomPainter {
               if (n.length >= 4) {
                 final Rect r = Rect.fromLTWH(n[0], n[1], n[2], n[3]);
                 canvas.drawRect(
-                    r, Paint()..color = Colors.black.withValues(alpha: 0.14));
+                    r, Paint()..color = ink.withValues(alpha: 0.14));
                 canvas.drawRect(r, thin);
                 drawLabel(body.substring(c2 + 1), r.center, 13);
               }
@@ -4691,35 +4719,65 @@ class _FigurePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_FigurePainter oldDelegate) => oldDelegate.spec != spec;
+  bool shouldRepaint(_FigurePainter oldDelegate) =>
+      oldDelegate.spec != spec || oldDelegate.ink != ink;
+}
+
+/// stem-কে (লেখা, চিত্র) segment-এ ভাগ করে আসল ক্রমেই:
+/// fig != null হলে সেই segment চিত্র, নইলে লেখা।
+/// [figure:...] আর [চিত্র: বর্ণনা] দুটোই অবস্থান অনুযায়ী।
+List<(String, String?)> figureTextSegments(String text) {
+  final RegExp re = RegExp(
+      r'\[figure:([^\]]+)\]|\[চিত্র:\s*([^\]]+)\]|\[\s*(?:চিত্র|figure)\s*\]',
+      caseSensitive: false);
+  // প্রথম pass: আসল চিত্র আছে কিনা (placeholder মোছার সিদ্ধান্ত)।
+  bool hasFig = false;
+  for (final RegExpMatch m in re.allMatches(text)) {
+    if (m.group(1) != null) hasFig = true;
+    if (m.group(2) != null &&
+        figureSpecFromDescription(m.group(2)!) != null) {
+      hasFig = true;
+    }
+  }
+  final List<(String, String?)> out = <(String, String?)>[];
+  int cursor = 0;
+  for (final RegExpMatch m in re.allMatches(text)) {
+    final String? spec = m.group(1) ??
+        (m.group(2) == null
+            ? null
+            : figureSpecFromDescription(m.group(2)!));
+    if (spec == null && hasFig) {
+      // dc: আসল চিত্র থাকলে খালি/চেনা-না-যাওয়া placeholder
+      // লেখা stem-এ দেখাবে না — চিত্রটাই থাকবে।
+      if (m.start > cursor) out.add((text.substring(cursor, m.start), null));
+      cursor = m.end;
+      continue;
+    }
+    if (spec == null) continue; // placeholder লেখা হিসেবেই থাকে
+    if (m.start > cursor) out.add((text.substring(cursor, m.start), null));
+    out.add(('', spec));
+    cursor = m.end;
+  }
+  if (cursor < text.length) out.add((text.substring(cursor), null));
+  if (out.isEmpty) out.add((text, null));
+  return out;
 }
 
 /// stem থেকে [figure:...] আলাদা করে (লেখা, figure spec list) দেয়।
+/// ef: figure list আসল অবস্থানের ক্রমেই (আগে [figure:] সব
+/// আগে, [চিত্র:] পরে আসত)।
 (String, List<String>) splitFigures(String text) {
-  final RegExp re = RegExp(r'\[figure:([^\]]+)\]');
-  final List<String> figs =
-      re.allMatches(text).map((RegExpMatch m) => m.group(1)!).toList();
-  String clean = text.replaceAll(re, '');
-  // Data-তে থাকা [চিত্র: ABC সমকোণী ত্রিভুজ, B বিন্দুতে সমকোণ...]
-  // বর্ণনা থেকে আসল চিত্র আঁকা হয় (trigonometry/geometry)।
-  final RegExp bn = RegExp(r'\[চিত্র:\s*([^\]]+)\]');
-  clean = clean.replaceAllMapped(bn, (Match m) {
-    final String desc = m.group(1)!;
-    final String? spec = figureSpecFromDescription(desc);
-    if (spec == null) return m.group(0)!;
-    figs.add(spec);
-    return '';
-  });
-  // dc: আসল চিত্র থাকলে খালি placeholder লেখা ('[চিত্র]',
-  // '[figure]', চেনা-না-যাওয়া '[চিত্র: …]') stem-এ দেখাবে
-  // না — চিত্রটাই থাকবে। চিত্র না থাকলে লেখা যেমন আছে
-  // (legitimate bracket text কাটা নয়)।
+  final List<(String, String?)> segments = figureTextSegments(text);
+  final List<String> figs = <String>[
+    for (final (String _, String? fig) in segments)
+      if (fig != null) fig,
+  ];
+  String clean = <String>[
+    for (final (String segText, String? fig) in segments)
+      if (fig == null) segText,
+  ].join();
   if (figs.isNotEmpty) {
     clean = clean
-        .replaceAll(RegExp(r'\[\s*(?:চিত্র|figure)\s*\]',
-            caseSensitive: false), '')
-        .replaceAll(RegExp(r'\[(?:চিত্র|figure)\s*:[^\]]*\]',
-            caseSensitive: false), '')
         .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
         .replaceAll(RegExp(r'\n{3,}'), '\n\n');
   }
@@ -4743,25 +4801,48 @@ String? figureSpecFromDescription(String desc) {
   // অতিরিক্ত বিন্দু/মান থাকতে পারে, সেটা [figure:draw:...] দিয়ে
   // data-তে ঠিক করে দেওয়া হয়, অনুমানে আঁকা হয় না।
   final bool simple = desc.length <= 60 && !desc.contains(';');
-  if (!simple) {
-    if (desc.contains('বৃত্ত')) return 'circle';
-    return null;
-  }
+  // ef: লম্বা/জটিল বর্ণনায় অনুমানে auto-draw নয় (আগে লম্বা
+  // বৃত্ত-বর্ণনায় খালি circle আঁকা হতো, বিন্দু/মান হারাত) —
+  // placeholder লেখাই থাকবে, আসল চিত্র data-তে draw spec-এ।
+  if (!simple) return null;
   if (desc.contains('সামান্তরিক')) return 'parallelogram$quad';
   if (desc.contains('ট্রাপিজিয়াম')) return 'trapezium$quad';
   if (desc.contains('রম্বস')) return 'rhombus$quad';
   if (desc.contains('চতুর্ভুজ')) return 'quadrilateral$quad';
   if (desc.contains('ষড়ভুজ')) return 'hexagon';
   if (desc.contains('পঞ্চভুজ')) return 'pentagon';
-  if (desc.contains('ভেন')) return 'venn2';
+  if (desc.contains('ভেন')) {
+    // ef: তিন set-এর ভেন venn2 হয়ে যেত। 'তিন/৩' বা আলাদা
+    // করে লেখা তিনটি set নাম (A, B ও C) থাকলে venn3।
+    final List<String> sets = <String>[];
+    for (final RegExpMatch m
+        in RegExp(r'(?:^|[^A-Z])([A-Z])(?![A-Z])').allMatches(desc)) {
+      if (!sets.contains(m.group(1))) sets.add(m.group(1)!);
+    }
+    final bool three = desc.contains('তিন') ||
+        desc.contains('৩') ||
+        desc.toLowerCase().contains('three') ||
+        sets.length >= 3;
+    if (three) {
+      return sets.length >= 3
+          ? 'venn3:${sets[0]},${sets[1]},${sets[2]}'
+          : 'venn3';
+    }
+    return sets.length == 2 ? 'venn2:${sets[0]},${sets[1]}' : 'venn2';
+  }
   if (desc.contains('বেলন') || desc.contains('সিলিন্ডার')) return 'cylinder';
   if (desc.contains('শঙ্কু')) return 'cone';
   if (desc.contains('গোলক')) return 'sphere';
   if (desc.contains('আয়তঘন')) return 'cuboid';
   if (desc.contains('ঘনক')) return 'cube';
   if (desc.contains('বৃত্ত')) return 'circle';
-  if (desc.contains('আয়ত') || desc.contains('বর্গ')) {
-    return 'rectangle$labels';
+  // ef: বর্গ rectangle হয়ে যেত, আর ABCD-র D হারাত (labels
+  // ৩টা) — বর্গে square, দুটোতেই চার কোণার নাম quad।
+  if (desc.contains('বর্গ') && !desc.contains('বর্গমূল')) {
+    return 'square$quad';
+  }
+  if (desc.contains('আয়ত') && !desc.contains('আয়তন')) {
+    return 'rectangle$quad';
   }
   return null;
 }
@@ -4787,12 +4868,20 @@ String formulaDisplayTitle(String title, String formula) {
       .replaceAll('₂', '2');
   final String f = norm(formula);
   if (f.isEmpty) return t;
+  // ef: এক-দুই অক্ষরের title (a/x/θ) সূত্রে থাকলেই লুকিয়ে
+  // যেত — ছোট নাম আসল নামই, minimum দৈর্ঘ্য ছাড়া লুকানো নয়।
+  if (norm(t).length < 3) return t;
   // পুরো নামটাই সূত্রের ভেতরে আছে কিনা।
   if (f.contains(norm(t))) return '';
   // নামের শেষে বন্ধনীতে qualifier থাকলে মূল অংশটা মেলাও:
   // "sin²θ (cos দিয়ে)" → "sin²θ" সূত্রে থাকলেই redundant।
   final String base = t.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '').trim();
-  if (base.isNotEmpty && base != t && f.contains(norm(base))) return '';
+  if (base.isNotEmpty &&
+      base != t &&
+      norm(base).length >= 3 &&
+      f.contains(norm(base))) {
+    return '';
+  }
   return t;
 }
 

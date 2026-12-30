@@ -192,6 +192,8 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     return AnimatedBuilder(
       animation: Store.instance.appearanceVersion,
       builder: (BuildContext context, Widget? child) {
+        // ef: VersionMenu (theme.dart) ভাষা এখান থেকে পায়।
+        appIsEn = Store.instance.language == 'en';
         final AppPalette pal = currentPalette;
         return MaterialApp(
           // Home বাটনে বেরিয়ে ফিরলে আগের screen/state restore
@@ -615,6 +617,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final List<int> _tabHistory = <int>[];
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _syncingTab = false;
+  bool _drawerOpen = false;
+  bool _exiting = false;
   DateTime? _lastHomeBackAt;
 
   @override
@@ -682,7 +686,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final DateTime now = DateTime.now();
     if (_lastHomeBackAt != null &&
         now.difference(_lastHomeBackAt!) < const Duration(seconds: 2)) {
+      if (_exiting) return;
+      _exiting = true;
       // পুরোপুরি exit: পরেরবার Home থেকেই শুরু হবে।
+      // ef: clear শেষ হওয়ার পরেই pop — আগে unawaited clear-এর
+      // আগেই pop হয়ে পুরনো stack restore হতো।
       unawaited(() async {
         try {
           final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -692,8 +700,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           // মুছলে পরের খোলায় formula screen restore হতো।
           await clearExameliaNavStack();
         } catch (_) {}
+        await SystemNavigator.pop();
       }());
-      SystemNavigator.pop();
       return;
     }
     _lastHomeBackAt = now;
@@ -718,7 +726,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       tr('বোর্ড প্রশ্ন', 'Board'),
       tr('প্রশ্ন বানানো', 'Make'),
       tr('সংরক্ষিত', 'Saved'),
-      'Settings',
+      tr('সেটিংস', 'Settings'),
     ];
     const List<IconData> icons = <IconData>[
       Icons.home,
@@ -735,6 +743,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       },
       child: Scaffold(
         key: _scaffoldKey,
+        onDrawerChanged: (bool open) {
+          if (_drawerOpen != open) setState(() => _drawerOpen = open);
+        },
         // Hamburger/drawer শুধু Home-এ; Practice/Make/সূত্রের ভেতরে নয়।
         drawer: _tab != 0
             ? null
@@ -822,11 +833,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             // খালি জায়গায় সুন্দর vertical sidebar; mobile
             // bottom tab আগের মতোই।
             if (wide)
-              Container(
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
                 width: 216,
                 // de (akter): hamburger drawer (288) যেন tab sidebar
                 // ঢেকে না ফেলে — tab ভেতরের দিকে, drawer-এর পাশে।
-                margin: const EdgeInsets.fromLTRB(300, 12, 0, 12),
+                // ef: margin শুধু drawer খোলা থাকলেই — আগে স্থায়ী
+                // 300 ফাঁকায় 900px-এ content চেপে যেত।
+                margin:
+                    EdgeInsets.fromLTRB(
+                        _drawerOpen && _tab == 0 ? 300 : 12, 12, 0, 12),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
                 decoration: BoxDecoration(
@@ -1020,6 +1037,30 @@ const String _kApkArm32Url =
 const MethodChannel _updateChannel = MethodChannel('examelia/app');
 
 bool _updateDialogOpen = false;
+// ef: native download চলমান থাকলে retry duplicate নয়।
+bool _updateDownloadRunning = false;
+
+/// Cancel/timeout-এর পরেও native download শেষ না হওয়া পর্যন্ত
+/// retry আটকে রাখে — installer হঠাৎ এসে duplicate হবে না।
+Future<void> _watchUpdateDownloadEnd() async {
+  final DateTime deadline = DateTime.now().add(const Duration(minutes: 3));
+  while (DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    try {
+      final Map<String, Object?>? r = await _updateChannel
+          .invokeMapMethod<String, Object?>('updateProgress');
+      if (r == null) break;
+      final String st = '${r['state']}';
+      if (st == 'done' || st == 'error' || st == 'installing' ||
+          st == 'idle' || st == 'cancelled') {
+        break;
+      }
+    } catch (_) {
+      break;
+    }
+  }
+  _updateDownloadRunning = false;
+}
 bool _updateChecking = false;
 DateTime _lastUpdateCheck = DateTime.fromMillisecondsSinceEpoch(0);
 Timer? _updateTimer;
@@ -1028,15 +1069,18 @@ Future<void> checkExameliaUpdate() async {
   await _checkUpdateOnce();
 }
 
-/// একবার update check; নতুন popup দেখালে true।
+/// একবার update check: 1=নতুন popup, 0=up to date,
+/// -1=network/parse fail, -2=check চলছে/throttle,
+/// -3=build তথ্য নেই (ef: আগে সব -1 হয়ে UI internet বলত)।
 Future<int> _checkUpdateOnce() async {
-  if (kIsWeb || kExameliaBuild <= 0 || _updateChecking) return -1;
+  if (kIsWeb || kExameliaBuild <= 0) return -3;
+  if (_updateChecking) return -2;
   _updateTimer ??= Timer.periodic(
     const Duration(minutes: 5),
     (_) => unawaited(checkExameliaUpdate()),
   );
   final DateTime now = DateTime.now();
-  if (now.difference(_lastUpdateCheck).inSeconds < 30) return -1;
+  if (now.difference(_lastUpdateCheck).inSeconds < 30) return -2;
   _lastUpdateCheck = now;
   _updateChecking = true;
   try {
@@ -1145,6 +1189,12 @@ Future<void> checkExameliaUpdateManual() async {
   if (st == 0) {
     say('তুমি সর্বশেষ version-এই আছো (build $kExameliaBuild)।',
         'You are on the latest version (build $kExameliaBuild).');
+  } else if (st == -2) {
+    say('আপডেট check ইতিমধ্যে চলছে — একটু পরে আবার চেষ্টা করো।',
+        'Update check is already running — try again shortly.');
+  } else if (st == -3) {
+    say('এই build-এর তথ্য পাওয়া যায়নি — আপডেট check করা যাচ্ছে না।',
+        'Build information is unavailable — cannot check for updates.');
   } else if (st < 0) {
     say('আপডেট check করা গেল না — internet দেখে আবার চেষ্টা করো।',
         'Could not check for update — check internet and retry.');
@@ -1215,6 +1265,16 @@ void _showUpdateRequiredDialog(
 
 Future<void> _downloadUpdate(
     BuildContext ctx, String apkArm64, String apkArm32, int build) async {
+  if (_updateDownloadRunning) {
+    if (ctx.mounted) {
+      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+          content: Text(tr(
+              'আগের আপডেট download এখনো চলছে — শেষ হলে আবার চেষ্টা করো।',
+              'The previous update download is still running — retry when it finishes.'))));
+    }
+    return;
+  }
+  _updateDownloadRunning = true;
   String url = apkArm64.isNotEmpty ? apkArm64 : _kApkArm64Url;
   // Fixed APK নামের পুরনো cache যাতে নতুন build-এর বদলে পুরনো
   // APK না দেয়: build নম্বর query-তে (workflow এখন versioned
@@ -1230,9 +1290,25 @@ Future<void> _downloadUpdate(
         abis.contains('armeabi-v7a')) {
       url = apkArm32.isNotEmpty ? apkArm32 : _kApkArm32Url;
       if (!url.contains('?')) url = '$url?v=$build';
+    } else if (abis.isNotEmpty &&
+        !abis.contains('arm64-v8a') &&
+        !abis.contains('armeabi-v7a')) {
+      // ef: x86 ইত্যাদি অসমর্থিত ABI-তে arm APK দিয়ে install
+      // fail নয় — স্পষ্ট বার্তা।
+      _updateDownloadRunning = false;
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+            content: Text(tr(
+                'এই ফোনের processor (${abis.join(', ')})-এর জন্য Examelia APK নেই — আপডেট করা যাবে না।',
+                'No Examelia APK is available for this phone processor (${abis.join(', ')}).'))));
+      }
+      return;
     }
   } catch (_) {}
-  if (!ctx.mounted) return;
+  if (!ctx.mounted) {
+    _updateDownloadRunning = false;
+    return;
+  }
   int pct = -1;
   String failed = '';
   // eb: cancel পথ + ৩ মিনিট timeout — আগে progress loop
@@ -1276,6 +1352,16 @@ Future<void> _downloadUpdate(
                 TextButton(
                   onPressed: () {
                     cancelled = true;
+                    // ef: native cancel চেষ্টা (channel-এ method
+                    // না থাকলে ব্যর্থ হবে, তখন watcher retry
+                    // আটকে রাখবে যতক্ষণ native শেষ না হয়)।
+                    unawaited(() async {
+                      try {
+                        await _updateChannel
+                            .invokeMethod<void>('cancelUpdateDownload');
+                      } catch (_) {}
+                    }());
+                    unawaited(_watchUpdateDownloadEnd());
                     Navigator.pop(c);
                   },
                   child: Text(tr('বাতিল করো', 'Cancel')),
@@ -1293,6 +1379,7 @@ Future<void> _downloadUpdate(
     );
   } catch (_) {
     if (cancelled) return;
+    _updateDownloadRunning = false;
     failed = tr('Download শুরু হয়নি (UDL0)', 'Download did not start (UDL0)');
     setDlg?.call(() {});
     return;
@@ -1305,6 +1392,8 @@ Future<void> _downloadUpdate(
         'Download is taking too long (3 minutes). Check internet and tap "Update now" again.',
       );
       setDlg?.call(() {});
+      // ef: native এখনো চলতে পারে — শেষ না হলে retry নয়।
+      unawaited(_watchUpdateDownloadEnd());
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -1318,6 +1407,7 @@ Future<void> _downloadUpdate(
       if (st == 'installing' || st == 'done') break;
       if (cancelled) return;
       if (st == 'error') {
+        _updateDownloadRunning = false;
         failed = tr(
           'Download/install হয়নি (${r['code']})। আবার "এখনই আপডেট করো" চাপো।',
           'Download/install failed (${r['code']}). Tap "Update now" again.',
@@ -1328,11 +1418,13 @@ Future<void> _downloadUpdate(
       setDlg?.call(() {});
     } catch (_) {
       if (cancelled) return;
+      _updateDownloadRunning = false;
       failed = tr('Download হয়নি (UDL1)', 'Download failed (UDL1)');
       setDlg?.call(() {});
       return;
     }
   }
+  _updateDownloadRunning = false;
   // Installer খুলেছে; progress dialog বন্ধ, required popup থাকে
   // (install শেষে নতুন app খুললে build মিলে popup আর আসবে না)।
   if (!cancelled && ctx.mounted) {

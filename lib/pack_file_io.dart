@@ -21,8 +21,8 @@ bool get packFilesSupported => true;
 // ছেড়ে পরের call-এ আবার চেষ্টা।
 Future<Directory>? _packDirJob;
 
-Future<Directory> _packDir() {
-  return _packDirJob ??= () async {
+Future<Directory> _packDir() async {
+  final Future<Directory> job = _packDirJob ??= () async {
     try {
       final Directory base = await getApplicationSupportDirectory();
       final Directory dir = Directory('${base.path}/examelia_packs');
@@ -35,6 +35,16 @@ Future<Directory> _packDir() {
       rethrow;
     }
   }();
+  final Directory dir = await job;
+  // ef: directory বাইরে থেকে মুছে গেলে cached job-এর
+  // path-এ সব operation ENOENT-এ fail হতো restart
+  // পর্যন্ত। না থাকলে cache বাতিল করে recreate।
+  if (!await dir.exists()) {
+    if (identical(_packDirJob, job)) _packDirJob = null;
+    final Directory fresh = await _packDir();
+    return fresh;
+  }
+  return dir;
 }
 
 String _codeFor(Object e) {
@@ -47,9 +57,23 @@ String _codeFor(Object e) {
   return 'DL-SAVE-${e.runtimeType}';
 }
 
+// ef: প্রতি file write chain — parallel atomic write-এ
+// পুরনো temp-এর rename নতুনের পরে বসে rollback হতো।
+final Map<String, Future<void>> _packWriteChains =
+    <String, Future<void>>{};
+
 /// Atomic write: আগে temp file-এ পুরোটা লিখে flush, তারপর
 /// rename। ফেরত: (সফল কিনা, error code — সফল হলে ফাঁকা)।
-Future<(bool, String)> writePackFileAtomic(
+Future<(bool, String)> writePackFileAtomic(String name, String contents) {
+  final Future<void> prev = _packWriteChains[name] ?? Future<void>.value();
+  final Future<(bool, String)> result =
+      prev.then((_) => _writePackFileAtomicInner(name, contents));
+  _packWriteChains[name] =
+      result.then<void>((_) {}, onError: (Object _) {});
+  return result;
+}
+
+Future<(bool, String)> _writePackFileAtomicInner(
     String name, String contents) async {
   File? tmp;
   try {

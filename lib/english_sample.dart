@@ -5,6 +5,7 @@
 // Question। Table code-এ (instant, কোনো load নয়);
 // sample লেখা file-storage pack থেকে শুধু screen
 // খুললেই আসে — subject খুললেই preload নয় (slowness)।
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -25,15 +26,23 @@ import 'theme.dart';
 String? englishSamplePaper(int classNo, String subject) {
   final int c = normalizeClassNo(classNo);
   final String s = subject.toLowerCase();
+  // ef: আসল English বিষয়ই — 'English Version Chemistry'-তে
+  // contains('english') ধরে sample card আসত। Version শব্দ
+  // বাদ দিয়ে নামটা English/ইংরেজি দিয়ে শুরু হতে হবে।
+  final String base = s
+      .replaceAll('english version', '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final bool isEnglishSubject = base == 'english' ||
+      base.startsWith('english ') ||
+      subject.trim().startsWith('ইংরেজি');
   if (c == 13) {
-    return (s.contains('english') || subject.contains('ইংরেজি'))
-        ? 'admission'
-        : null;
+    return isEnglishSubject ? 'admission' : null;
   }
   if (!const <int>[6, 7, 8, 9, 11].contains(c)) return null;
   // শুধু English বিষয়েই — বাংলা ১ম পত্রে '১ম' দেখে English
   // card আসবে না (বাংলার নিজের card আছে)।
-  if (!s.contains('english') && !subject.contains('ইংরেজি')) return null;
+  if (!isEnglishSubject) return null;
   if (s.contains('1st') || s.contains('first') || subject.contains('১ম')) {
     return '1st';
   }
@@ -565,6 +574,11 @@ class EnglishSampleEntryCard extends StatelessWidget {
         : paper == 'admission'
             ? 'Admission English'
             : 'English ${paper == '1st' ? '1st' : '2nd'} Paper';
+    // ef: Admission-এ total 0 হলে '0 Marks' নয়।
+    final int sampleTotal = sampleMarksFor(kind, classNo, paper)
+        .fold<int>(0, (int a, SampleMarkRow r) => a + r.marks);
+    final String paperMarksLabel =
+        sampleTotal > 0 ? '$paperLabel · $sampleTotal Marks' : paperLabel;
     // Marks Distribution + Sample (akter, 2026-12-28):
     // সাদা background, cool cyan highlight — আগের teal
     // gradient আশপাশের রঙে মিশে চোখে পড়ত না।
@@ -629,8 +643,7 @@ class EnglishSampleEntryCard extends StatelessWidget {
                           height: 1.25),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                        '$paperLabel · ${sampleMarksFor(kind, classNo, paper).fold<int>(0, (int a, SampleMarkRow r) => a + r.marks)} Marks',
+                    Text(paperMarksLabel,
                         style: const TextStyle(
                             color: Color(0xFF0077B6),
                             fontSize: 13,
@@ -1112,8 +1125,18 @@ List<SampleBlock> parseSampleBlocks(String raw) {
           if (headerAt >= 0 && headerCount >= 2) {
             final List<List<String>> rows = <List<String>>[];
             // Header-এর আগের জোড়া লাইন: label | value।
-            for (int k = 0; k + 1 < headerAt; k += 2) {
-              rows.add(<String>[chunk[k], chunk[k + 1]]);
+            // ef: header ৩+ কলাম হলে এই row-ও তত কলামে pad —
+            // আগে প্রথম row ২ কলাম বলে render-এ ৩য়+ header
+            // কেটে যেত। বিজোড় শেষ label-ও হারাবে না।
+            for (int k = 0; k < headerAt; k += 2) {
+              final List<String> row = <String>[
+                chunk[k],
+                if (k + 1 < headerAt) chunk[k + 1],
+              ];
+              while (row.length < headerCount) {
+                row.add('');
+              }
+              rows.add(row);
             }
             final List<String> rest = chunk.sublist(headerAt + headerCount);
             if (rest.isNotEmpty) {
@@ -1212,9 +1235,21 @@ List<SampleBlock> parseSampleBlocks(String raw) {
     }
 
     // শেষের নম্বর আলাদা করে ডানে।
+    // ef: instruction context বাধ্যতামূলক — আগে গণিতের লাইন
+    // শেষের '2 x 3' marks ধরে কেটে যেত। Instruction/heading
+    // বা স্পষ্ট 'marks'/'(…)' লেখা থাকলেই strip হবে।
+    final bool headingLine = RegExp(
+            r'^(section|part|time|subject|class|grade|full marks|সময়|বিষয়|বোর্ড প্রশ্ন|sample question|english|বাংলা|set \d)',
+            caseSensitive: false)
+        .hasMatch(line);
+    final bool instructionContext =
+        headingLine || _isSampleInstruction(line);
     String marks = '';
     final RegExpMatch? mm = _sampleMarksRe.firstMatch(line);
-    if (mm != null && mm.start > 8) {
+    final bool mmExplicit = mm != null &&
+        (mm.group(0)!.contains('(') ||
+            mm.group(0)!.toLowerCase().contains('mark'));
+    if (mm != null && mm.start > 8 && (instructionContext || mmExplicit)) {
       marks = _marksLabel(mm);
       line = line.substring(0, mm.start).trim();
       line = line.replaceAll(RegExp(r'[:：]\s*$'), ':');
@@ -1225,7 +1260,10 @@ List<SampleBlock> parseSampleBlocks(String raw) {
               r'[\s\t]*\(\s*(?:marks?\s*[-:]?\s*)?(\d+|[০-৯]+)\s*\)\s*$',
               caseSensitive: false)
           .firstMatch(line);
-      if (pm != null && pm.start > 8) {
+      if (pm != null &&
+          pm.start > 8 &&
+          (instructionContext ||
+              pm.group(0)!.toLowerCase().contains('mark'))) {
         marks = pm.group(1)!;
         line = line.substring(0, pm.start).trim();
       } else {
@@ -1236,10 +1274,7 @@ List<SampleBlock> parseSampleBlocks(String raw) {
         }
       }
     }
-    final bool heading = RegExp(
-            r'^(section|part|time|subject|class|grade|full marks|সময়|বিষয়|বোর্ড প্রশ্ন|sample question|english|বাংলা|set \d)',
-            caseSensitive: false)
-        .hasMatch(line);
+    final bool heading = headingLine;
     bold = bold || heading || _isSampleInstruction(line);
     out.add(SampleBlock(line,
         marks: marks, bold: bold, center: heading && line.length < 90));
@@ -1288,12 +1323,17 @@ Widget sampleBlockWidget(SampleBlock b,
   Widget main;
   if (b.rows != null) {
     final List<List<String>> rows = b.rows!;
-    final int cols = rows.first.length;
+    // ef: ragged row-তে সবচেয়ে লম্বা row-এর কলামই — প্রথম
+    // row ছোট হলে বাকি কলাম কেটে যেত/ক্র্যাশ হতো।
+    int cols = 0;
+    for (final List<String> r in rows) {
+      if (r.length > cols) cols = r.length;
+    }
     final Map<int, TableColumnWidth> widths = <int, TableColumnWidth>{};
     for (int c = 0; c < cols; c++) {
       int longest = 4;
       for (final List<String> r in rows) {
-        if (r[c].length > longest) longest = r[c].length;
+        if (c < r.length && r[c].length > longest) longest = r[c].length;
       }
       widths[c] = FlexColumnWidth(1 + longest / 18);
     }
@@ -1307,10 +1347,10 @@ Widget sampleBlockWidget(SampleBlock b,
             for (int c = 0; c < cols; c++)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-                child: Text(rows[r][c],
+                child: Text(c < rows[r].length ? rows[r][c] : '',
                     textAlign: b.bold && r == 0
                         ? TextAlign.center
-                        : (rows[r][c].length >= 40
+                        : ((c < rows[r].length ? rows[r][c].length : 0) >= 40
                             ? TextAlign.justify
                             : TextAlign.start),
                     style: style.copyWith(
@@ -1380,6 +1420,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
   String _sampleText = '';
   String _sampleTitle = '';
   String _error = '';
+  bool _errorRetryable = false;
 
   @override
   void initState() {
@@ -1389,6 +1430,8 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
 
   Future<void> _load() async {
     // শুধু এই screen খুললেই একটা ছোট pack download।
+    _error = '';
+    _errorRetryable = false;
     try {
       final String path =
           samplePackPath(widget.kind, widget.classNo, widget.paper);
@@ -1422,9 +1465,29 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
         }
       }
       if (_sampleText.isEmpty) throw StateError('EMPTY');
-    } catch (_) {
-      _error = tr('Sample question এখনো আপলোড হয়নি — শীঘ্রই আসবে।',
-          'Sample question is not uploaded yet — coming soon.');
+    } on TimeoutException {
+      // ef: সব error-এ 'আপলোড হয়নি' নয় — কারণ অনুযায়ী বার্তা।
+      _errorRetryable = true;
+      _error = tr('Sample আনতে দেরি হচ্ছে — internet দেখে আবার চেষ্টা করো।',
+          'Loading the sample timed out — check internet and retry.');
+    } on http.ClientException {
+      _errorRetryable = true;
+      _error = tr('Internet সংযোগ পাওয়া যাচ্ছে না — আবার চেষ্টা করো।',
+          'No internet connection — please retry.');
+    } on FormatException {
+      _errorRetryable = true;
+      _error = tr('Sample file পড়া যায়নি — আবার চেষ্টা করো।',
+          'The sample file could not be read — please retry.');
+    } catch (e) {
+      final String msg = '$e';
+      if (msg.contains('HTTP 404') || msg.contains('EMPTY')) {
+        _error = tr('Sample question এখনো আপলোড হয়নি — শীঘ্রই আসবে।',
+            'Sample question is not uploaded yet — coming soon.');
+      } else {
+        _errorRetryable = true;
+        _error = tr('Sample আনা যায়নি — internet দেখে আবার চেষ্টা করো।',
+            'Could not load the sample — check internet and retry.');
+      }
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -1463,6 +1526,17 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
         : widget.paper == 'admission'
             ? 'Admission English'
             : 'English ${widget.paper == '1st' ? '1st' : '2nd'} Paper';
+    // ef: hardcoded সাল নয় — pack title-এর সাল, না থাকলে
+    // শুধু Board Question।
+    final String? sampleYear =
+        RegExp(r'20\d\d').firstMatch(_sampleTitle)?.group(0);
+    final String sampleHeading = bangla
+        ? tr('বোর্ড প্রশ্ন', 'Board Question')
+        : (widget.classNo == 9 || widget.classNo == 11)
+            ? (sampleYear == null
+                ? 'Board Question'
+                : 'Board Question $sampleYear')
+            : 'Sample Question';
     // সব row একই শান্ত রঙ (akter, build 171): আগে
     // section ধরে রঙ বদলাত বলে শেষের Writing row
     // হলুদ/cream আর বাকি সাদা দেখাত — অসঙ্গত লাগত।
@@ -1535,11 +1609,7 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      bangla
-                          ? tr('বোর্ড প্রশ্ন', 'Board Question')
-                          : (widget.classNo == 9 || widget.classNo == 11)
-                              ? 'Board Question 2026'
-                              : 'Sample Question',
+                      sampleHeading,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1574,8 +1644,27 @@ class _EnglishSampleScreenState extends State<EnglishSampleScreen> {
                   child: _loading
                       ? const Center(child: CircularProgressIndicator())
                       : _sampleText.isEmpty
-                          ? Text(_error,
-                              style: TextStyle(color: kMuted, height: 1.5))
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(_error,
+                                    style:
+                                        TextStyle(color: kMuted, height: 1.5)),
+                                if (_errorRetryable) ...<Widget>[
+                                  const SizedBox(height: 12),
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                        minimumSize: const Size(0, 44)),
+                                    onPressed: () {
+                                      setState(() => _loading = true);
+                                      _load();
+                                    },
+                                    icon: const Icon(Icons.refresh, size: 18),
+                                    label: Text(tr('আবার চেষ্টা করো', 'Retry')),
+                                  ),
+                                ],
+                              ],
+                            )
                           : Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: <Widget>[
