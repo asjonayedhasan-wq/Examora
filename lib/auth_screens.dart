@@ -12,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'auth_service.dart';
 import 'i18n.dart';
 import 'legal_screens.dart';
-import 'screens.dart' show exameliaTab;
+import 'screens.dart' show exameliaTab, kSavedTab;
 import 'store.dart';
 import 'theme.dart';
 
@@ -2515,7 +2515,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
             title: Text(tr('আমার সেভ করা সেট', 'My saved sets')),
             onTap: () {
               Navigator.of(context).pop();
-              exameliaTab.value = 3;
+              exameliaTab.value = kSavedTab;
             },
           ),
           ListTile(

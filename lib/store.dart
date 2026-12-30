@@ -1596,6 +1596,34 @@ class Store extends ChangeNotifier {
   bool setsLoaded = false;
   Future<void>? _setsLoadJob;
 
+  // ea: সেভ করা সেটের raw JSON-ই parse না হলে (ভাঙা/corrupt)
+  // disk-এর copy overwrite করা বন্ধ — নাহলে একটা corrupt
+  // entry-তে সব সেট অদৃশ্য হয়ে পরের save-এ চিরতরে মুছত।
+  bool _setsRawCorrupt = false;
+
+  /// Entry ধরে parse: একটা ভাঙা entry বাদ, বাকি সব সেট থাকে।
+  /// Top-level JSON/list-ই ভাঙা হলে null (overwrite বন্ধের সংকেত)।
+  List<QuestionSet>? _parseSetsRaw(String sRaw) {
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(sRaw);
+    } catch (_) {
+      return null;
+    }
+    if (decoded is! List) return null;
+    final List<QuestionSet> out = <QuestionSet>[];
+    for (final dynamic e in decoded) {
+      try {
+        if (e is Map) {
+          out.add(QuestionSet.fromJson(Map<String, dynamic>.from(e)));
+        }
+      } catch (_) {
+        // ভাঙা entry শুধু বাদ — বাকি সেট অক্ষত।
+      }
+    }
+    return out;
+  }
+
   Future<void> loadSetsFast() => _setsLoadJob ??= _loadSetsFastInner();
 
   Future<void> _loadSetsFastInner() async {
@@ -1610,9 +1638,9 @@ class Store extends ChangeNotifier {
       } catch (_) {}
       final String? sRaw = prefs.getString(_setsKey);
       if (sRaw != null && sRaw.isNotEmpty) {
-        final List<dynamic> list = jsonDecode(sRaw) as List<dynamic>;
-        final List<QuestionSet> loaded = list
-            .map((dynamic e) => QuestionSet.fromJson(e as Map<String, dynamic>))
+        final List<QuestionSet>? parsed = _parseSetsRaw(sRaw);
+        if (parsed == null) _setsRawCorrupt = true;
+        final List<QuestionSet> loaded = (parsed ?? <QuestionSet>[])
             .where((QuestionSet e) => !deletedSetIds.contains(e.id))
             .toList();
         if (sets.isEmpty) {
@@ -1630,6 +1658,8 @@ class Store extends ChangeNotifier {
     } catch (_) {
       // পড়া ব্যর্থ হলে memory-র সেটই থাকবে; পরের load-এ
       // আবার চেষ্টা হবে (job ছেড়ে দেওয়া হয় নিচে)।
+      // ea: পড়াই যায়নি এমন copy খালি তালিকা দিয়ে মোছা নয়।
+      _setsRawCorrupt = true;
       _setsLoadJob = null;
     }
     setsLoaded = true;
@@ -2571,15 +2601,15 @@ class Store extends ChangeNotifier {
       } catch (_) {}
       final String? sRaw = prefs.getString(_setsKey);
       if (sRaw != null && sRaw.isNotEmpty) {
-        try {
-          final List<dynamic> list = jsonDecode(sRaw) as List<dynamic>;
-          sets = list
-              .map((dynamic e) =>
-                  QuestionSet.fromJson(e as Map<String, dynamic>))
+        final List<QuestionSet>? parsed = _parseSetsRaw(sRaw);
+        if (parsed == null) {
+          // ea: ভাঙা raw — memory-র সেটই থাকবে, disk copy
+          // overwrite হবে না (_saveSets guard)।
+          _setsRawCorrupt = true;
+        } else {
+          sets = parsed
               .where((QuestionSet e) => !deletedSetIds.contains(e.id))
               .toList();
-        } catch (_) {
-          sets = <QuestionSet>[];
         }
       }
       setsLoaded = true;
@@ -2646,6 +2676,11 @@ class Store extends ChangeNotifier {
   }
 
   Future<bool> _saveSets() async {
+    // ea: disk-এর সেট JSON parse হয়নি আর memory খালি —
+    // খালি তালিকা লিখে আসল copy চিরতরে মোছা যাবে না।
+    // Memory-তে সেট থাকলে (নতুন সেট বানানো হয়েছে) লেখা
+    // যাবে, নাহলে নতুন সেটটাই হারাত।
+    if (_setsRawCorrupt && sets.isEmpty) return false;
     final String encoded =
         jsonEncode(sets.map((QuestionSet s) => s.toJson()).toList());
     try {

@@ -1317,53 +1317,79 @@ double paperUsableHeight(PaperFormat f,
 /// (উত্তর শুধু আলাদা উত্তরমালায়)।
 /// CQ-র marks bracket বাদ: ক. ... [১]  খ. ... [২]  [১+২+৩+৪]
 /// Math interval [0, 1] থাকবে (comma আছে বলে মিলবে না)।
+// ea: RegExp প্রতি call-এ compile নয় — static final, আর
+// ফল ছোট LRU cache-এ (প্রশ্নের কার্ড প্রতি build-এ ডাকে)।
+final RegExp _cqMarksRe =
+    RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\]');
+final RegExp _cqMarksWordRe = RegExp(r'\s*\[নম্বর[^\]]*\]');
+final Map<String, String> _stripCqMarksCache = <String, String>{};
+
 String stripCqMarks(String stem) {
-  return stem
-      .replaceAll(RegExp(r'\s*\[[০-৯0-9]+(?:\s*[+×x]\s*[০-৯0-9]+)*\]'), '')
-      .replaceAll(RegExp(r'\s*\[নম্বর[^\]]*\]'), '');
+  final String? hit = _stripCqMarksCache.remove(stem);
+  if (hit != null) {
+    _stripCqMarksCache[stem] = hit;
+    return hit;
+  }
+  final String out =
+      stem.replaceAll(_cqMarksRe, '').replaceAll(_cqMarksWordRe, '');
+  _stripCqMarksCache[stem] = out;
+  while (_stripCqMarksCache.length > 256) {
+    _stripCqMarksCache.remove(_stripCqMarksCache.keys.first);
+  }
+  return out;
 }
 
 /// SSC/HSC stem-এর ভেতরে থাকা বাড়তি board tag বাদ:
 /// [রা. বো. ১৯], [ঢাকা বোর্ড ২০১৯], [Rajshahi Board 2019]।
 /// Board+year label আলাদা ডানদিকে থাকেই। Math interval [0, 1]
 /// বা অর্থপূর্ণ অন্য bracket এতে মুছবে না।
+final RegExp _admTagRe = RegExp(
+  r'\s*[\[(]\s*[0-9\u09E6-\u09EF]*\s*[A-Za-z]{2,6}\s*[-,·]?\s*[\x27\u2019]?\s*[0-9\u09E6-\u09EF]{2,4}(?:\s*[-–/]\s*[0-9\u09E6-\u09EF]{2,4})?\s*[\])]',
+);
+final RegExp _admTagTailRe = RegExp(
+  r'\s*[-—–]\s*[0-9\u09E6-\u09EF]*\s*[A-Za-z]{2,6}\s*[-,·]?\s*[0-9\u09E6-\u09EF]{4}(?:\s*[-–/]\s*[0-9\u09E6-\u09EF]{2,4})?\s*$',
+);
+final RegExp _boardTagRe = RegExp(
+  r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
+  caseSensitive: false,
+);
+final RegExp _boardTagTailRe = RegExp(
+  r'\s*[-—–]\s*[^\n]{0,32}?(?:বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*$',
+  caseSensitive: false,
+);
+final RegExp _multiSpaceRe = RegExp(r'[ \t]{2,}');
+final Map<String, String> _stripBoardTagCache = <String, String>{};
+
 String stripEmbeddedBoardTag(String stem, int classNo) {
   if (classNo < 9) return stem;
+  final String cacheKey = '$classNo\u0000$stem';
+  final String? hit = _stripBoardTagCache.remove(cacheKey);
+  if (hit != null) {
+    _stripBoardTagCache[cacheKey] = hit;
+    return hit;
+  }
+  final String out = _stripEmbeddedBoardTagUncached(stem, classNo);
+  _stripBoardTagCache[cacheKey] = out;
+  while (_stripBoardTagCache.length > 256) {
+    _stripBoardTagCache.remove(_stripBoardTagCache.keys.first);
+  }
+  return out;
+}
+
+String _stripEmbeddedBoardTagUncached(String stem, int classNo) {
   // cw: Admission (13)-এর stem-এ embedded "[1NU 2014-15]" /
   // "[DU 2016-17]" tag — board label ডানদিকে আলাদা থাকেই,
   // stem-এর ভেতরেরটা বাদ। Math interval [0, 1] মুছবে না
   // (abbreviation + সাল দুটোই লাগবে)।
-  String adm = stem.replaceAll(
-    RegExp(
-      r'\s*[\[(]\s*[0-9\u09E6-\u09EF]*\s*[A-Za-z]{2,6}\s*[-,·]?\s*[\x27\u2019]?\s*[0-9\u09E6-\u09EF]{2,4}(?:\s*[-–/]\s*[0-9\u09E6-\u09EF]{2,4})?\s*[\])]',
-    ),
-    '',
-  );
-  adm = adm.replaceAll(
-    RegExp(
-      r'\s*[-—–]\s*[0-9\u09E6-\u09EF]*\s*[A-Za-z]{2,6}\s*[-,·]?\s*[0-9\u09E6-\u09EF]{4}(?:\s*[-–/]\s*[0-9\u09E6-\u09EF]{2,4})?\s*$',
-    ),
-    '',
-  );
+  String adm = stem.replaceAll(_admTagRe, '');
+  adm = adm.replaceAll(_admTagTailRe, '');
   if (classNo > 12) {
-    return adm.replaceAll(RegExp(r'[ \t]{2,}'), ' ').trim();
+    return adm.replaceAll(_multiSpaceRe, ' ').trim();
   }
   stem = adm;
-  String out = stem.replaceAll(
-    RegExp(
-      r'\s*[\[(]\s*[^\])]{0,32}?(?:বো\.?|বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*[\])]',
-      caseSensitive: false,
-    ),
-    '',
-  );
-  out = out.replaceAll(
-    RegExp(
-      r'\s*[-—–]\s*[^\n]{0,32}?(?:বোর্ড|Board)\s*[-,·]?\s*[\x27\u2019]?\s*[০-৯0-9]{2,4}\s*$',
-      caseSensitive: false,
-    ),
-    '',
-  );
-  return out.replaceAll(RegExp(r'[ \t]{2,}'), ' ').trim();
+  String out = stem.replaceAll(_boardTagRe, '');
+  out = out.replaceAll(_boardTagTailRe, '');
+  return out.replaceAll(_multiSpaceRe, ' ').trim();
 }
 
 String cleanPaperStem(String stem, {int classNo = 0}) {
@@ -4030,6 +4056,9 @@ void pushNotePdf(
   required String filename,
   required List<NotePdfItem> items,
   bool formulaBranding = false,
+  // ea: preview খুললেই নয় — আসল Download সফল হলেই একবার
+  // ডাকা হয় (সূত্র whole-subject quota record-এর জন্য)।
+  Future<void> Function()? onDownloaded,
 }) {
   Navigator.of(context).push(MaterialPageRoute<void>(
     builder: (_) => _NotePdfScreen(
@@ -4037,7 +4066,8 @@ void pushNotePdf(
         subtitle: subtitle,
         filename: filename,
         items: items,
-        formulaBranding: formulaBranding),
+        formulaBranding: formulaBranding,
+        onDownloaded: onDownloaded),
   ));
 }
 
@@ -4079,12 +4109,14 @@ class _NotePdfScreen extends StatefulWidget {
       required this.subtitle,
       required this.filename,
       required this.items,
-      this.formulaBranding = false});
+      this.formulaBranding = false,
+      this.onDownloaded});
   final String title;
   final String subtitle;
   final String filename;
   final List<NotePdfItem> items;
   final bool formulaBranding;
+  final Future<void> Function()? onDownloaded;
   @override
   State<_NotePdfScreen> createState() => _NotePdfScreenState();
 }
@@ -4096,6 +4128,7 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
       usable: widget.formulaBranding ? 972 : 940);
   int _page = 0;
   bool _working = false;
+  bool _downloadNotified = false;
   String? _error;
 
   Widget _pageWidget(int pi) {
@@ -4183,7 +4216,7 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
   }
 
   Future<void> _download() async {
-    if (_working) return;
+    if (_working || widget.items.isEmpty) return;
     setState(() {
       _working = true;
       _error = null;
@@ -4234,6 +4267,14 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
           await doc.save().timeout(const Duration(seconds: 120));
       if (!mounted) return;
       await savePdfBytes(context, bytes: bytes, filename: widget.filename);
+      // আসল download সফল — তবেই quota record (ea)। একই
+      // preview থেকে বারবার download-এ একবারই।
+      if (!_downloadNotified && widget.onDownloaded != null) {
+        _downloadNotified = true;
+        try {
+          await widget.onDownloaded!();
+        } catch (_) {}
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _error = tr('PDF বানানো যায়নি — আবার চেষ্টা করো',
@@ -4246,6 +4287,25 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // ea: items খালি হলে _pages খালি — clamp(0, -1) crash
+    // হতো। ফাঁকা অবস্থা দেখাও, Download বন্ধ।
+    if (_pages.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(
+            title: Text(widget.title), actions: <Widget>[fontSizeTopButton()]),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              tr('এখানে PDF বানানোর মতো কিছু নেই।',
+                  'There is nothing here to make a PDF from.'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54, height: 1.45),
+            ),
+          ),
+        ),
+      );
+    }
     final int pi = _page.clamp(0, _pages.length - 1);
     return Scaffold(
       appBar: AppBar(
@@ -4803,6 +4863,17 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
     try {
       final pw.Document doc = pw.Document(title: widget.title);
       final int totalPages = _pageCount;
+      if (totalPages <= 0) {
+        // ea: প্রশ্ন খালি হলে clamp/capture crash নয় — ফাঁকা অবস্থা।
+        if (mounted) {
+          setState(() {
+            _working = false;
+            _error = tr('এখানে PDF বানানোর মতো প্রশ্ন নেই।',
+                'There are no questions here to make a PDF from.');
+          });
+        }
+        return;
+      }
       for (int pi = 0; pi < totalPages; pi++) {
         if (!mounted || _cancelled) return;
         setState(() => _capturePage = pi);
@@ -5257,6 +5328,25 @@ class _PaperPdfScreenState extends State<_PaperPdfScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_pageCount <= 0) {
+      return Scaffold(
+        appBar: AppBar(
+            title: Text(widget.omr ? tr('OMR শিট', 'OMR sheet') : widget.title),
+            actions: <Widget>[fontSizeTopButton()]),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              _error ??
+                  tr('এখানে PDF বানানোর মতো প্রশ্ন নেই।',
+                      'There are no questions here to make a PDF from.'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54, height: 1.45),
+            ),
+          ),
+        ),
+      );
+    }
     final int pi = _capturePage.clamp(0, _pageCount - 1);
     int serial = 0;
     if (widget.omr) {

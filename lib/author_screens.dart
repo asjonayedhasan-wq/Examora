@@ -993,14 +993,17 @@ class _AuthorHiddenScreenState extends State<AuthorHiddenScreen> {
   }
 
   Future<void> _loadFacets() async {
-    setState(() => _loading = true);
+    // ea: edit screen থেকে ফিরে আসার আগেই এই screen বন্ধ
+    // হয়ে গেলে unmounted setState crash হতো।
+    if (mounted) setState(() => _loading = true);
     try {
       _facets = await AuthController.instance.authorHiddenFacets();
       _error = null;
     } catch (e) {
       _error = friendlyAuthError(e);
     }
-    if (mounted) setState(() => _loading = false);
+    if (!mounted) return;
+    setState(() => _loading = false);
     await _loadRows(reset: true);
   }
 
@@ -1471,11 +1474,14 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
   }
 
   Future<void> _loadFacets() async {
-    setState(() => _loading = true);
+    // ea: edit screen থেকে ফিরে আসার আগেই এই screen বন্ধ
+    // হয়ে গেলে unmounted setState crash হতো।
+    if (mounted) setState(() => _loading = true);
     // Facets না এলেও (SQL চালানো হয়নি) filter চলবে —
     // তখন জানা তালিকা থেকে option, সংখ্যা ছাড়া।
     _facets = await AuthController.instance.authorAllFacets();
-    if (mounted) setState(() => _loading = false);
+    if (!mounted) return;
+    setState(() => _loading = false);
     await _loadRows(reset: true);
   }
 
@@ -1948,6 +1954,33 @@ class _AuthorQuestionListScreenState extends State<AuthorQuestionListScreen> {
                               await auth.authorSetPublished(
                                   r['id'].toString(), !published);
                             } else if (v == 'delete') {
+                              // ea: এক tap-এ server থেকে মুছে যেত,
+                              // confirmation ছিল না — ভুল tap-এ
+                              // প্রশ্ন হারাত। আগে নিশ্চিত করো।
+                              final bool? yes = await showDialog<bool>(
+                                context: context,
+                                builder: (BuildContext c) => AlertDialog(
+                                  title: Text(tr('প্রশ্নটা delete করবে?',
+                                      'Delete this question?')),
+                                  content: Text(tr(
+                                      'Server থেকেই মুছে যাবে — সব user-এর তালিকা থেকে সরবে। ফেরত আনা যাবে না।',
+                                      'It will be removed on the server for everyone. This cannot be undone.')),
+                                  actions: <Widget>[
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(c).pop(false),
+                                      child: Text(tr('না', 'No')),
+                                    ),
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(c).pop(true),
+                                      child: Text(
+                                          tr('হ্যাঁ, delete করো', 'Yes, delete')),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (yes != true) return;
                               await auth
                                   .authorDeleteQuestion(r['id'].toString());
                             }

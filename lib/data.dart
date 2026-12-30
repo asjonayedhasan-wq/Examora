@@ -2519,7 +2519,31 @@ EnglishPatternSlot? englishPatternSlotFor({
 /// * Rearranging: (a)…(b)…(i) প্রতিটা আলাদা লাইনে।
 /// * Information Transfer row: '(i) —' জাতীয় ফাঁকা label বাদ।
 /// অন্য subject/chapter-এ stem হুবহু থাকে।
+// ea: stem-clean regex chain প্রতি build-এ চলত (প্রশ্নের কার্ড
+// scroll/rebuild)। ফল LRU cache-এ (সর্বোচ্চ ২৫৬) — একই
+// stem+subject+chapter আবার এলে সঙ্গে সঙ্গে ফেরত।
+final Map<String, String> _normalizeEnglishStemCache = <String, String>{};
+
 String normalizeEnglishStem(String stem,
+    {required String subject, String chapter = '', int classNo = 0}) {
+  final String sub = subject.toLowerCase();
+  if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;
+  final String key = '$classNo\u0000$subject\u0000$chapter\u0000$stem';
+  final String? hit = _normalizeEnglishStemCache.remove(key);
+  if (hit != null) {
+    _normalizeEnglishStemCache[key] = hit;
+    return hit;
+  }
+  final String out = _normalizeEnglishStemUncached(stem,
+      subject: subject, chapter: chapter, classNo: classNo);
+  _normalizeEnglishStemCache[key] = out;
+  while (_normalizeEnglishStemCache.length > 256) {
+    _normalizeEnglishStemCache.remove(_normalizeEnglishStemCache.keys.first);
+  }
+  return out;
+}
+
+String _normalizeEnglishStemUncached(String stem,
     {required String subject, String chapter = '', int classNo = 0}) {
   final String sub = subject.toLowerCase();
   if (!sub.contains('english') && !subject.contains('ইংরেজি')) return stem;

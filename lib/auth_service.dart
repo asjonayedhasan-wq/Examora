@@ -2376,14 +2376,13 @@ class AuthController extends ChangeNotifier {
 
   /// শুধু count মিলিয়ে দেখে নতুন প্রশ্ন আছে কিনা — প্রশ্ন টানে না।
   /// Internet না থাকলে চুপচাপ কিছুই দেখায় না, banner নয়।
+  /// ea: আলাদা exact-count query বাদ — home-stats RPC-র
+  /// total-ই একমাত্র count পথ (dedupe + ১০ মিনিট TTL সহ)।
+  /// আগে দুটো count query পাশাপাশি চলত।
   Future<void> checkNewQuestions() async {
     try {
-      final int total =
-          await _exactCountRetry('questions', equals: const <String, Object>{
-        'is_published': true,
-        'is_deleted': false,
-      });
-      serverQuestionCount = total;
+      final int? total = await _loadHomeStats();
+      if (total == null) return; // offline: pill/banner নয়
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final int? seen = prefs.getInt(_seenCountKey);
       if (seen == null) {
@@ -2397,7 +2396,6 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       // Offline/server ব্যস্ত: কোনো banner/pill নয়।
     }
-    unawaited(_loadHomeStats());
   }
 
   Future<void> _markQuestionsSeen() async {
@@ -2807,16 +2805,38 @@ class AuthController extends ChangeNotifier {
     return complete;
   }
 
+  // ea: home-stats dedupe + TTL — একই সময়ে একটাই RPC,
+  // সফল হলে ১০ মিনিট cache (Home খোলা/sync/checkNew
+  // তিন পথেই আগে আলাদা আলাদা count চলত)।
+  Future<int?>? _homeStatsJob;
+  DateTime? _homeStatsAt;
+
   /// Home-এর বিষয়/অধ্যায় সংখ্যা server থেকে (RPC থাকলে)।
   /// supabase/speed_indexes.sql চালানো না থাকলে চুপচাপ cache-এর
   /// সংখ্যাই থাকে — কোনো error দেখায় না।
-  Future<void> _loadHomeStats() async {
+  /// ফেরত: মোট প্রশ্ন সংখ্যা, না পেলে আগের জানা/null।
+  Future<int?> _loadHomeStats() {
+    final Future<int?>? running = _homeStatsJob;
+    if (running != null) return running;
+    final DateTime? at = _homeStatsAt;
+    if (at != null &&
+        DateTime.now().difference(at) < const Duration(minutes: 10)) {
+      return Future<int?>.value(serverQuestionCount);
+    }
+    final Future<int?> job = _loadHomeStatsInner();
+    _homeStatsJob = job;
+    return job.whenComplete(() {
+      if (identical(_homeStatsJob, job)) _homeStatsJob = null;
+    });
+  }
+
+  Future<int?> _loadHomeStatsInner() async {
     try {
       final dynamic res = await _db
           .rpc<dynamic>('examelia_home_stats')
           .timeout(const Duration(seconds: 10));
       final List<dynamic> rows = res is List<dynamic> ? res : <dynamic>[res];
-      if (rows.isEmpty) return;
+      if (rows.isEmpty) return null;
       final Map<String, dynamic> row =
           Map<String, dynamic>.from(rows.first as Map);
       final int? total = (row['total'] as num?)?.toInt();
@@ -2828,7 +2848,9 @@ class AuthController extends ChangeNotifier {
       if (total != null) serverQuestionCount = total;
       serverSubjectCount = subjects;
       serverChapterCount = chapters;
+      if (total != null) _homeStatsAt = DateTime.now();
       if (changed) notifyListeners();
+      return serverQuestionCount;
     } catch (_) {
       // RPC তৈরি হয়নি: শুধু মোট সংখ্যার exact count fallback।
       try {
@@ -2841,7 +2863,11 @@ class AuthController extends ChangeNotifier {
           serverQuestionCount = total;
           notifyListeners();
         }
-      } catch (_) {}
+        _homeStatsAt = DateTime.now();
+        return total;
+      } catch (_) {
+        return null;
+      }
     }
   }
 
@@ -7219,6 +7245,14 @@ class AuthController extends ChangeNotifier {
                   upsert: true, contentType: 'application/json'),
             );
         _cqAnswerCache.remove(path);
+        // ea: ৬ ঘণ্টা TTL থাকলেও author-এর নিজের upload-এর
+        // পর নতুন উত্তর সঙ্গে সঙ্গে আসবে — cache+timestamp মুছো।
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.remove('cq_answers_$path');
+          await prefs.remove('cq_answers_at_$path');
+        } catch (_) {}
         totalAnswers += outAnswers.length;
         cqLines
             .add('${pack.subject}: CQ উত্তর ${outAnswers.length}টি → $path ✓');
@@ -8438,6 +8472,10 @@ Future<Map<String, String>> _loadCqAnswersInner(String path) async {
   // network থেকে পুরো pack নামিয়ে তারপর cache দেখা হতো —
   // cache থাকলেও প্রতি প্রথম tap-এ অপেক্ষা। এখন ফোনের
   // cache সঙ্গে সঙ্গে, নতুন pack পেছনে refresh হয়।
+  // ea: ৬ ঘণ্টা TTL — cache তাজা থাকলে পেছনে পুরো pack
+  // আবার download নয় (আগে প্রতি session-এই নামত)।
+  // Author CQ pack upload করলে ওই path-এর cache+timestamp
+  // মুছে যায় (upload পথে), তাই নতুন উত্তর সঙ্গে সঙ্গে আসবে।
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? cached = prefs.getString('cq_answers_$path');
@@ -8446,7 +8484,11 @@ Future<Map<String, String>> _loadCqAnswersInner(String path) async {
           await compute(_parseCqAnswerJson, cached);
       if (answers.isNotEmpty) {
         _cqAnswerCache[path] = answers;
-        unawaited(_refreshCqAnswers(path));
+        final int at = prefs.getInt('cq_answers_at_$path') ?? 0;
+        if (DateTime.now().millisecondsSinceEpoch - at >=
+            const Duration(hours: 6).inMilliseconds) {
+          unawaited(_refreshCqAnswers(path));
+        }
         return answers;
       }
     }
@@ -8465,6 +8507,8 @@ Future<Map<String, String>> _refreshCqAnswers(String path) async {
         _cqAnswerCache[path] = answers;
         final SharedPreferences prefs = await SharedPreferences.getInstance();
         await prefs.setString('cq_answers_$path', json);
+        await prefs.setInt(
+            'cq_answers_at_$path', DateTime.now().millisecondsSinceEpoch);
         return answers;
       }
     }

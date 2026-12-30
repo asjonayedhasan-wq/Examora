@@ -63,6 +63,12 @@ List<int> visibleClassNos(int wantClassNo) {
 /// নিচের ট্যাব বদলানোর জন্য (সেট সেভ হলে সেভ করা ট্যাবে যাওয়া)।
 final ValueNotifier<int> exameliaTab = ValueNotifier<int>(0);
 
+/// Tab ক্রম (main.dart Shell): 0 Home, 1 Bookshelf, 2 Board,
+/// 3 Make (SetTab), 4 Saved, 5 Settings। ea: Saved-এ যাওয়ার
+/// call-গুলো পুরনো 3 (Make) ধরে ছিল — সেট সেভ হলে ভুল ট্যাবে
+/// যেত। এখন নাম-ধরা constant, ক্রম বদলালে এক জায়গায় বদলাবে।
+const int kSavedTab = 4;
+
 /// Home section: false=SSC/HSC/Admission (default), true=Class 1-8.
 final ValueNotifier<bool> homeJuniorSection = ValueNotifier<bool>(false);
 
@@ -124,6 +130,9 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
       classNo, () => AuthController.instance.classDownloadInfo(classNo));
 
   void _refreshInfo(int classNo) {
+    // ea: download শেষ হওয়ার callback screen বন্ধের পরেও
+    // আসতে পারে — unmounted setState guard।
+    if (!mounted) return;
     setState(() => _info.remove(classNo));
     unawaited(_loadStorage());
   }
@@ -173,11 +182,11 @@ class _DownloadCentreScreenState extends State<DownloadCentreScreen> {
         ],
       ),
     );
-    if (go != true) return;
+    if (go != true || !mounted) return;
     await DownloadEngine.instance.cancel(AuthController.classJobId(classNo));
     await DownloadEngine.instance.removeJob(AuthController.classJobId(classNo));
     await Store.instance.deleteClassDownloads(classNo);
-    _refreshInfo(classNo);
+    if (mounted) _refreshInfo(classNo);
   }
 
   @override
@@ -670,20 +679,45 @@ Future<bool> showPackDownloading(
     BuildContext context, Future<int> job, String title,
     {Future<int> Function()? retry}) async {
   bool done = false;
+  bool cancelled = false;
+  bool timedOut = false;
   Object? jobError;
   unawaited(job.then((_) {}, onError: (Object e) {
     jobError = e;
   }));
   BuildContext? dialogCtx;
-  unawaited(job.whenComplete(() {
-    done = true;
-    // শুধু dialog-টাই এখনো উপরে থাকলে pop — Back চেপে dialog
-    // সরিয়ে থাকলে ভুল screen pop হবে না।
+  void closeDialog() {
+    // শুধু dialog-টাই এখনো উপরে থাকলে pop — অন্য screen
+    // উপরে থাকলে ভুল screen pop হবে না।
     final BuildContext? dc = dialogCtx;
     if (dc != null && dc.mounted && (ModalRoute.of(dc)?.isCurrent ?? false)) {
       Navigator.of(dc).pop();
     }
+  }
+
+  unawaited(job.whenComplete(() {
+    done = true;
+    closeDialog();
   }));
+  // ea: timeout dialog খোলা থাকা অবস্থাতেই কাজ করবে। আগে
+  // timeout ছিল dialog বন্ধ হওয়ার পরে, আর dialog বন্ধ হতো
+  // শুধু job শেষ হলে — job আটকে গেলে dialog চিরকাল hang।
+  // Cancel/timeout-এ dialog বন্ধ হয়; পেছনের download job
+  // নিজে চলতে থাকে (শেষ হলে cache-এ থাকবে), UI আটকায় না।
+  if (!context.mounted) {
+    try {
+      await job.timeout(const Duration(seconds: 180));
+      return jobError == null;
+    } catch (_) {
+      return false;
+    }
+  }
+  final Timer timeoutTimer = Timer(const Duration(seconds: 180), () {
+    if (!done) {
+      timedOut = true;
+      closeDialog();
+    }
+  });
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -746,11 +780,26 @@ Future<bool> showPackDownloading(
               ),
             ],
           ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () {
+                cancelled = true;
+                Navigator.of(c).pop();
+              },
+              child: Text(tr('বাতিল করো', 'Cancel')),
+            ),
+          ],
         ),
       );
     },
   );
-  if (!done) {
+  timeoutTimer.cancel();
+  if (cancelled && !done) return false;
+  if (timedOut && !done) {
+    jobError ??= TimeoutException('pack download timeout');
+  } else if (!done) {
+    // Dialog অন্য কারণে বন্ধ (route বদল) — job-এর জন্য
+    // সীমিত অপেক্ষা, আগের মতোই।
     try {
       await job.timeout(const Duration(seconds: 180));
     } catch (e) {
@@ -807,18 +856,38 @@ Future<T> showFilePackDownloading<T>(
   final ValueNotifier<(int, int?)> progress =
       ValueNotifier<(int, int?)>((0, null));
   bool done = false;
+  bool cancelled = false;
+  bool timedOut = false;
   BuildContext? dialogCtx;
   final Future<T> future = job((int received, int? total) {
     progress.value = (received, total);
   });
-  unawaited(future.then((_) {}, onError: (_) {}).whenComplete(() {
-    done = true;
+  void closeDialog() {
     final BuildContext? dc = dialogCtx;
     if (dc != null && dc.mounted && (ModalRoute.of(dc)?.isCurrent ?? false)) {
       Navigator.of(dc).pop();
     }
+  }
+
+  unawaited(future.then((_) {}, onError: (_) {}).whenComplete(() {
+    done = true;
+    closeDialog();
   }));
-  unawaited(showDialog<void>(
+  // ea: pack dialog-এর মতোই — timeout dialog খোলা থাকতেই
+  // কাজ করবে, Cancel-এ বেরোনো যাবে। আগে কোনো timeout-ই
+  // ছিল না: job আটকে গেলে dialog + caller চিরকাল hang।
+  // Cancel/timeout-এ পেছনের job চলতে থাকে, UI আটকায় না।
+  if (!context.mounted) {
+    Future<void>.delayed(const Duration(milliseconds: 600), progress.dispose);
+    return future.timeout(const Duration(seconds: 180));
+  }
+  final Timer timeoutTimer = Timer(const Duration(seconds: 180), () {
+    if (!done) {
+      timedOut = true;
+      closeDialog();
+    }
+  });
+  await showDialog<void>(
     context: context,
     barrierDismissible: false,
     builder: (BuildContext c) {
@@ -880,19 +949,28 @@ Future<T> showFilePackDownloading<T>(
               ),
             ],
           ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () {
+                cancelled = true;
+                Navigator.of(c).pop();
+              },
+              child: Text(tr('বাতিল করো', 'Cancel')),
+            ),
+          ],
         ),
       );
     },
-  ));
+  );
+  timeoutTimer.cancel();
   try {
+    if (cancelled && !done) throw StateError('DL-CANCELLED');
+    if (timedOut && !done) {
+      throw TimeoutException('file pack download timeout');
+    }
     return await future;
   } finally {
-    if (!done) {
-      final BuildContext? dc = dialogCtx;
-      if (dc != null && dc.mounted && (ModalRoute.of(dc)?.isCurrent ?? false)) {
-        Navigator.of(dc).pop();
-      }
-    }
+    if (!done) closeDialog();
     // Dialog pop animation শেষ হওয়ার আগে dispose করলে
     // builder disposed notifier ছুঁয়ে generic error ছোড়ে।
     Future<void>.delayed(const Duration(milliseconds: 600), progress.dispose);
@@ -2668,6 +2746,31 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
   Map<String, int> _boardCounts = <String, int>{};
   Map<String, int> _yearCounts = <String, int>{};
   int _seq = 0;
+  final TextEditingController _searchCtl = TextEditingController();
+  String _subjectQuery = '';
+
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
+
+  void _resetSelection({int? classNo}) {
+    _seq++;
+    setState(() {
+      if (classNo != null) _classNo = classNo;
+      _subject = null;
+      _board = null;
+      _year = null;
+      _counts = const {};
+      _boardCounts = <String, int>{};
+      _yearCounts = <String, int>{};
+      _loadingBoards = false;
+      _error = '';
+      _subjectQuery = '';
+      _searchCtl.clear();
+    });
+  }
 
   @override
   void initState() {
@@ -2677,35 +2780,227 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
     unawaited(AuthController.instance.ensureShelfCounts());
   }
 
-  List<String> _subjects(bool ev) {
-    final Set<String> subs = <String>{};
-    // dy (akter): আগে বিষয় শুধু groupCounts/shelfServerCounts
-    // থেকে আসত — count দেরিতে এলে/না এলে SSC-তে মাত্র
-    // ৩টা, Intermediate-এ কিছুই দেখাত না, আর এই tab
-    // dataVersion শুনত না বলে পরে এলেও rebuild হতো না।
-    // এখন শ্রেণির সব বিভাগের taxonomy বিষয় সঙ্গে সঙ্গে,
-    // count-এ থাকা বাড়তি বিষয়ও যোগ হয়।
-    for (final String d in const <String>[
-      'সাধারণ',
-      'বিজ্ঞান',
-      'মানবিক',
-      'ব্যবসায় শিক্ষা',
-      'কারিগরি',
-    ]) {
-      subs.addAll(subjectsFor(_classNo, d));
-    }
+  /// ea (akter screenshot): বিষয় বিভাগ অনুযায়ী group —
+  /// সাধারণ / বিজ্ঞান / মানবিক / ব্যবসায় শিক্ষা, আর কারিগরি
+  /// সম্পূর্ণ আলাদা tab (বাংলা ভার্সনে কারিগরি বিষয় মিশবে
+  /// না)। dy fix অক্ষত: taxonomy বিষয় সঙ্গে সঙ্গে আসে,
+  /// count-এর অপেক্ষা নয়; count-এ থাকা বাড়তি বিষয় নিজের
+  /// বিভাগের group-এ যোগ হয়।
+  List<(String, List<String>)> _subjectGroups(bool ev, bool karigari) {
+    // কারিগরি Home থেকে on থাকলে _classNo পুরনো (11) হতে
+    // পারে — কারিগরি মানেই SSC (9)।
+    final int classNo = karigari ? 9 : _classNo;
+    final List<String> divisions = karigari
+        ? const <String>['কারিগরি']
+        : classNo == 8
+            ? const <String>['সাধারণ']
+            : const <String>['সাধারণ', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'];
+    final Map<String, Set<String>> groups = <String, Set<String>>{
+      for (final String d in divisions)
+        d: <String>{...subjectsFor(classNo, d)},
+    };
+    // কারিগরি বিষয়ের নাম (taxonomy + database) — সাধারণ
+    // version-এ server count দিয়ে ঢুকতে পারবে না।
+    final Set<String> karigariNames = <String>{
+      ...subjectsFor(9, 'কারিগরি'),
+    };
     Store.instance.groupCounts
         .forEach(((String, bool, int, String) key, int n) {
-      final (String sub, bool e, int c, String _) = key;
-      if (normalizeClassNo(c) == _classNo && e == ev) subs.add(sub);
+      final (String sub, bool e, int c, String div) = key;
+      if (normalizeClassNo(c) == 9 && div == 'কারিগরি') {
+        karigariNames.add(sub);
+      }
+      if (normalizeClassNo(c) != classNo) return;
+      if (karigari) {
+        if (div == 'কারিগরি') groups['কারিগরি']!.add(sub);
+        return;
+      }
+      if (div == 'কারিগরি' || e != ev) return;
+      groups[divisions.contains(div) ? div : 'সাধারণ']!.add(sub);
     });
-    Store.instance.shelfServerCounts.forEach(((int, String, bool) key, int n) {
-      final (int c, String sub, bool e) = key;
-      if (c == _classNo && e == ev) subs.add(sub);
-    });
-    final List<String> out =
-        subjectsForVersion(subs.toList(), englishVersion: ev)..sort();
-    return out;
+    if (!karigari) {
+      Store.instance.shelfServerCounts
+          .forEach(((int, String, bool) key, int n) {
+        final (int c, String sub, bool e) = key;
+        if (c != classNo || e != ev || karigariNames.contains(sub)) {
+          return;
+        }
+        String home = 'সাধারণ';
+        for (final String d in divisions) {
+          if (groups[d]!.contains(sub)) {
+            home = d;
+            break;
+          }
+        }
+        groups[home]!.add(sub);
+      });
+    }
+    return <(String, List<String>)>[
+      for (final String d in divisions)
+        (
+          d,
+          karigari
+              ? groups[d]!.toList()
+              : subjectsForVersion(groups[d]!.toList(), englishVersion: ev),
+        ),
+    ];
+  }
+
+  static Color _divisionColor(String division) => switch (division) {
+        'বিজ্ঞান' => const Color(0xFF2E7D6B),
+        'মানবিক' => const Color(0xFFC96F4A),
+        'ব্যবসায় শিক্ষা' => const Color(0xFF8A6D3B),
+        'কারিগরি' => const Color(0xFF7A5C2E),
+        _ => const Color(0xFFF5A400),
+      };
+
+  Widget _subjectCard(String subject) {
+    final bool selected = subject == _subject;
+    return Material(
+      color: selected ? kAmberSoft : kSurface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _pickSubject(subject),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: selected ? const Color(0xFFF5A400) : kBorder,
+                width: selected ? 1.6 : 1),
+          ),
+          child: Row(
+            children: <Widget>[
+              subjectTile(subject, size: 32),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(subject,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: kInk,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        height: 1.15)),
+              ),
+              if (selected)
+                const Icon(Icons.check_circle,
+                    size: 18, color: Color(0xFFF5A400)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _subjectGroupsWidget(List<(String, List<String>)> groups) {
+    final String q = _subjectQuery.trim().toLowerCase();
+    final List<(String, List<String>)> visible = <(String, List<String>)>[
+      for (final (String d, List<String> subs) in groups)
+        if (subs.any((String x) => x.toLowerCase().contains(q)))
+          (
+            d,
+            <String>[
+              for (final String x in subs)
+                if (x.toLowerCase().contains(q)) x,
+            ],
+          ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        TextField(
+          controller: _searchCtl,
+          onChanged: (String v) => setState(() => _subjectQuery = v),
+          decoration: InputDecoration(
+            hintText: tr('বিষয় খুঁজো…', 'Search subject…'),
+            prefixIcon: const Icon(Icons.search, size: 20),
+            suffixIcon: _subjectQuery.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => setState(() {
+                      _subjectQuery = '';
+                      _searchCtl.clear();
+                    }),
+                  ),
+            isDense: true,
+            filled: true,
+            fillColor: kSurface,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: kBorder),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: kBorder),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (visible.isEmpty)
+          Text(tr('এই নামে কোনো বিষয় নেই', 'No subject with this name'),
+              style: TextStyle(color: kMuted, fontWeight: FontWeight.w700)),
+        for (final (String division, List<String> subs) in visible) ...<Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 4,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: _divisionColor(division),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(division,
+                  style: TextStyle(
+                      color: kInk,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w900)),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _divisionColor(division).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(numStr(subs.length),
+                    style: TextStyle(
+                        color: kInk,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final int cols = box.maxWidth >= 900
+                  ? 4
+                  : box.maxWidth >= 600
+                      ? 3
+                      : 2;
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cols,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  mainAxisExtent: 60,
+                ),
+                itemCount: subs.length,
+                itemBuilder: (BuildContext context, int i) =>
+                    _subjectCard(subs[i]),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+        ],
+      ],
+    );
   }
 
   // ds (akter): board/সাল সঙ্গে সঙ্গে — count এক query-তে
@@ -2724,8 +3019,8 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
       _loadingBoards = true;
       _error = '';
     });
-    final Map<(String, String), int> counts =
-        await AuthController.instance.fetchBoardCounts(_classNo, subject);
+    final Map<(String, String), int> counts = await AuthController.instance
+        .fetchBoardCounts(shelfKarigari.value ? 9 : _classNo, subject);
     if (!mounted || seq != _seq) return;
     setState(() {
       _counts = counts;
@@ -2758,11 +3053,12 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
     if (subject == null || board == null) return;
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => BoardPaperScreen(
-        classNo: _classNo,
+        classNo: shelfKarigari.value ? 9 : _classNo,
         subject: subject,
         board: board,
         year: year,
         part: part,
+        division: shelfKarigari.value ? 'কারিগরি' : '',
       ),
     ));
   }
@@ -2817,157 +3113,156 @@ class _BoardQuestionTabState extends State<BoardQuestionTab> {
         builder: (BuildContext context, int _, Widget? child) =>
             ValueListenableBuilder<bool>(
           valueListenable: shelfEnglishVersion,
-          builder: (BuildContext context, bool ev, Widget? child) {
-            final counts = shelfCounts();
-            int total(bool v) => classOptions.fold(
-                0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
-            final List<String> subjects = _subjects(ev);
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1100),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-                  children: <Widget>[
-                    Text(tr('বোর্ড প্রশ্ন', 'Board Questions'),
-                        style: TextStyle(
-                            color: kAmber,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w900)),
-                    Text(
-                        tr('বোর্ডের পুরো প্রশ্নপত্র',
-                            'Full board question paper'),
-                        style: TextStyle(
-                            color: kInk,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            height: 1.2)),
-                    const SizedBox(height: 10),
-                    VersionMenu(
-                      englishVersion: ev,
-                      banglaCount: total(false),
-                      englishCount: total(true),
-                      onChanged: (bool v) {
-                        shelfEnglishVersion.value = v;
-                        setState(() {
-                          _subject = null;
-                          _board = null;
-                          _boardCounts = <String, int>{};
-                          _yearCounts = <String, int>{};
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    _step(
-                      tr('১. শ্রেণি বেছে নাও', '1. Choose class'),
-                      _chips<int>(
-                        items: const <int>[
-                          8,
-                          9,
-                          11
-                        ], // cu: Board শুধু JSC(8)/SSC/HSC
-                        selected: _classNo,
-                        label: classLabel,
-                        onTap: (int c) => setState(() {
-                          _classNo = c;
-                          _subject = null;
-                          _board = null;
-                          _boardCounts = <String, int>{};
-                          _yearCounts = <String, int>{};
-                        }),
+          builder: (BuildContext context, bool ev, Widget? child) =>
+              ValueListenableBuilder<bool>(
+            valueListenable: shelfKarigari,
+            builder: (BuildContext context, bool karigari, Widget? child) {
+              final counts = shelfCounts();
+              int total(bool v) => classOptions.fold(
+                  0, (int a, int c) => a + (counts.books[(c, v)] ?? 0));
+              final List<(String, List<String>)> subjectGroups =
+                  _subjectGroups(ev, karigari);
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1100),
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+                    children: <Widget>[
+                      Text(tr('বোর্ড প্রশ্ন', 'Board Questions'),
+                          style: TextStyle(
+                              color: kAmber,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900)),
+                      Text(
+                          tr('বোর্ডের পুরো প্রশ্নপত্র',
+                              'Full board question paper'),
+                          style: TextStyle(
+                              color: kInk,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w900,
+                              height: 1.2)),
+                      const SizedBox(height: 10),
+                      VersionMenu(
+                        englishVersion: ev,
+                        banglaCount: total(false),
+                        englishCount: total(true),
+                        karigari: karigari,
+                        karigariCount: karigariCounts().books,
+                        onKarigari: () {
+                          shelfKarigari.value = true;
+                          _resetSelection(classNo: 9);
+                        },
+                        onChanged: (bool v) {
+                          shelfKarigari.value = false;
+                          shelfEnglishVersion.value = v;
+                          _resetSelection();
+                        },
                       ),
-                    ),
-                    _step(
-                      tr('২. বিষয় বেছে নাও', '2. Choose subject'),
-                      subjects.isEmpty
-                          ? Text(
-                              tr('এই শ্রেণিতে এখনো প্রশ্ন নেই',
-                                  'No questions in this class yet'),
-                              style: TextStyle(color: kMuted))
-                          : _chips<String>(
-                              items: subjects,
-                              selected: _subject,
-                              label: (String s) => s,
-                              onTap: _pickSubject,
-                            ),
-                    ),
-                    if (_subject != null)
+                      const SizedBox(height: 16),
                       _step(
-                        tr('৩. বোর্ড বেছে নাও', '3. Choose board'),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            if (_loadingBoards)
-                              const Padding(
-                                padding: EdgeInsets.only(bottom: 8),
-                                child: LinearProgressIndicator(),
-                              ),
-                            _chips<String>(
-                              items: _boardCounts.isEmpty
-                                  ? boards
-                                  : boards
-                                      .where((String b) =>
-                                          (_boardCounts[b] ?? 0) > 0)
-                                      .toList(),
-                              selected: _board,
-                              // dw: chip-এ count নয় (115 জাতীয়)।
-                              label: (String b) => '$b ${tr('বোর্ড', 'Board')}',
-                              onTap: _pickBoard,
-                            ),
-                          ],
+                        tr('১. শ্রেণি বেছে নাও', '1. Choose class'),
+                        _chips<int>(
+                          // cu: Board শুধু JSC(8)/SSC/HSC;
+                          // কারিগরি শুধু SSC।
+                          items:
+                              karigari ? const <int>[9] : const <int>[8, 9, 11],
+                          selected: karigari ? 9 : _classNo,
+                          label: classLabel,
+                          onTap: (int c) => _resetSelection(classNo: c),
                         ),
                       ),
-                    if (_board != null)
                       _step(
-                        tr('৪. সাল বেছে নাও', '4. Choose year'),
-                        _chips<String>(
-                          items: _yearCounts.isEmpty
-                              ? <String>[
-                                  for (int y = _classNo == 8 ? 2018 : 2026;
-                                      y >= (_classNo == 8 ? 2014 : 2015);
-                                      y--)
-                                    '$y'
-                                ]
-                              : (_yearCounts.keys.toList()
-                                ..sort((String a, String b) => b.compareTo(a))),
-                          selected: _year,
-                          // dw: সালের chip-এ প্রশ্নসংখ্যা নয়।
-                          label: (String y) => numStr(int.tryParse(canonicalYear(y)) ?? 0),
-                          onTap: (String y) => setState(() => _year = y),
-                        ),
+                        tr('২. বিষয় বেছে নাও', '2. Choose subject'),
+                        _subjectGroupsWidget(subjectGroups),
                       ),
-                    if (_board != null && _year != null && _subject != null)
-                      _step(
-                        tr('৫. কোন অংশ দেখবে', '5. Which part'),
-                        englishPatternSlots(_classNo, _subject!).isNotEmpty
-                            // dw: English পুরো set একসঙ্গে, MCQ/CQ ভাগ নয়।
-                            ? _chips<String>(
-                                items: <String>[
-                                  tr('পুরো প্রশ্নপত্র', 'Full paper')
-                                ],
-                                selected: null,
-                                label: (String x) => x,
-                                onTap: (_) => _openPaper(_year!),
-                              )
-                            : _chips<String>(
-                                items: const <String>['mcq', 'cq', ''],
-                                selected: null,
-                                label: (String x) => switch (x) {
-                                  'mcq' => tr('বহুনির্বাচনি (MCQ)', 'MCQ only'),
-                                  'cq' => tr('সৃজনশীল (CQ)', 'CQ only'),
-                                  _ => tr('পুরো প্রশ্নপত্র', 'Full paper'),
-                                },
-                                onTap: (String x) => _openPaper(_year!, x),
+                      if (_subject != null)
+                        _step(
+                          tr('৩. বোর্ড বেছে নাও', '3. Choose board'),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              if (_loadingBoards)
+                                const Padding(
+                                  padding: EdgeInsets.only(bottom: 8),
+                                  child: LinearProgressIndicator(),
+                                ),
+                              _chips<String>(
+                                items: _boardCounts.isEmpty
+                                    ? (karigari
+                                        ? const <String>['কারিগরি']
+                                        : boards
+                                            .where((String b) => b != 'কারিগরি')
+                                            .toList())
+                                    : boards
+                                        .where((String b) =>
+                                            (_boardCounts[b] ?? 0) > 0)
+                                        .toList(),
+                                selected: _board,
+                                // dw: chip-এ count নয় (115 জাতীয়)।
+                                label: (String b) =>
+                                    '$b ${tr('বোর্ড', 'Board')}',
+                                onTap: _pickBoard,
                               ),
-                      ),
-                    if (_error.isNotEmpty)
-                      Text(_error,
-                          style: const TextStyle(
-                              color: Colors.red, fontWeight: FontWeight.w700)),
-                  ],
+                            ],
+                          ),
+                        ),
+                      if (_board != null)
+                        _step(
+                          tr('৪. সাল বেছে নাও', '4. Choose year'),
+                          _chips<String>(
+                            items: _yearCounts.isEmpty
+                                ? <String>[
+                                    for (int y = _classNo == 8 ? 2018 : 2026;
+                                        y >= (_classNo == 8 ? 2014 : 2015);
+                                        y--)
+                                      '$y'
+                                  ]
+                                : (_yearCounts.keys.toList()
+                                  ..sort(
+                                      (String a, String b) => b.compareTo(a))),
+                            selected: _year,
+                            // dw: সালের chip-এ প্রশ্নসংখ্যা নয়।
+                            label: (String y) =>
+                                numStr(int.tryParse(canonicalYear(y)) ?? 0),
+                            onTap: (String y) => setState(() => _year = y),
+                          ),
+                        ),
+                      if (_board != null && _year != null && _subject != null)
+                        _step(
+                          tr('৫. কোন অংশ দেখবে', '5. Which part'),
+                          englishPatternSlots(_classNo, _subject!).isNotEmpty
+                              // dw: English পুরো set একসঙ্গে, MCQ/CQ ভাগ নয়।
+                              ? _chips<String>(
+                                  items: <String>[
+                                    tr('পুরো প্রশ্নপত্র', 'Full paper')
+                                  ],
+                                  selected: null,
+                                  label: (String x) => x,
+                                  onTap: (_) => _openPaper(_year!),
+                                )
+                              : _chips<String>(
+                                  items: const <String>['mcq', 'cq', ''],
+                                  selected: null,
+                                  label: (String x) => switch (x) {
+                                    'mcq' =>
+                                      tr('বহুনির্বাচনি (MCQ)', 'MCQ only'),
+                                    'cq' => tr('সৃজনশীল (CQ)', 'CQ only'),
+                                    _ => tr('পুরো প্রশ্নপত্র', 'Full paper'),
+                                  },
+                                  onTap: (String x) => _openPaper(_year!, x),
+                                ),
+                        ),
+                      if (_error.isNotEmpty)
+                        Text(_error,
+                            style: const TextStyle(
+                                color: Colors.red,
+                                fontWeight: FontWeight.w700)),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -2985,11 +3280,14 @@ class BoardPaperScreen extends StatefulWidget {
     required this.board,
     required this.year,
     this.part = '',
+    this.division = '',
   });
   final int classNo;
   final String subject;
   final String board;
   final String year;
+  // ea: কারিগরি paper-এ division='কারিগরি'।
+  final String division;
   // dw: '' পুরো set, 'mcq' শুধু MCQ, 'cq' শুধু CQ।
   final String part;
   @override
@@ -3013,7 +3311,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   Future<QuestionPageResult> _page(int page) =>
       AuthController.instance.fetchQuestionPage(
         classNo: widget.classNo,
-        division: '',
+        division: widget.division,
         subject: widget.subject,
         chapter: '',
         sources: const <String>{'board'},
@@ -3184,13 +3482,24 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
             .timeout(const Duration(seconds: 5));
       } catch (_) {}
       if (json == null || json.isEmpty) {
+        // ea: cache-bust (?v=) বাদ + download করা pack cache
+        // file-এ save। আগে প্রতি board paper-এ পুরো passage
+        // pack আবার নামত, save হতো না।
         final http.Response r = await http.get(
           Uri.parse('$kSupabaseUrl/storage/v1/object/public/'
-              'examelia-formulas/$path?v=${DateTime.now().millisecondsSinceEpoch}'),
+              'examelia-formulas/$path'),
           headers: <String, String>{'apikey': kSupabaseAnonKey},
         ).timeout(const Duration(seconds: 20));
         if (r.statusCode != 200 || r.body.isEmpty) return const [];
         json = r.body;
+        final String downloaded = json;
+        unawaited(() async {
+          try {
+            if (packFilesSupported) {
+              await writePackFileAtomic(dest, downloaded);
+            }
+          } catch (_) {}
+        }());
       }
       try {
         return await compute(parsePassagesJson, json);
@@ -3205,8 +3514,7 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   bool _isBoardYear(Map<dynamic, dynamic> q) =>
       canonicalBoard(_pStr(q, <String>['board'])) ==
           canonicalBoard(widget.board) &&
-      canonicalYear(_pStr(q, <String>['year'])) ==
-          canonicalYear(widget.year);
+      canonicalYear(_pStr(q, <String>['year'])) == canonicalYear(widget.year);
 
   Future<List<Question>> _assembleEnglish(
       List<Question> db, List<EnglishPatternSlot> slots) async {
@@ -4694,9 +5002,11 @@ class _HomeTabState extends State<HomeTab> {
       final Map<String, dynamic>? session = await _loadLiveSession();
       final Object? data = session?['data'];
       if (mounted && data is Map && session?['endAtMs'] is num) {
+        final Map<String, dynamic> examData = Map<String, dynamic>.from(data);
+        // ea: end_at ভাঙা থাকলেও session-এর endAtMs fallback।
+        examData['endAtMs'] ??= session!['endAtMs'];
         Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) =>
-                LiveExamScreen(data: Map<String, dynamic>.from(data))));
+            builder: (_) => LiveExamScreen(data: examData)));
       }
     });
   }
@@ -5070,7 +5380,7 @@ class _HomeTabState extends State<HomeTab> {
                   showSets,
                   tr('আমার সেট', 'My sets'),
                   modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
-                  () => exameliaTab.value = 3),
+                  () => exameliaTab.value = kSavedTab),
               const SizedBox(width: 8),
               // অধ্যায় → প্র্যাকটিস ট্যাব (বিষয়ের ভেতরে অধ্যায়ের তালিকা)
               stat(Icons.bookmark_outline, showChapters,
@@ -7268,6 +7578,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           final QuestionPageResult r = await _fetchPageFromServer(page + 1);
           if (!mounted || sig != _filterSig) return;
           _pageCache[key] = r;
+          _sharedPageCacheAt[key] = DateTime.now().millisecondsSinceEpoch;
         } catch (_) {}
       }());
     });
@@ -7405,10 +7716,18 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 
   /// Server পেজ সফল হলে cache-এ রাখা + chapter মোট জানা।
+  /// [freshFromServer] false = cache hit: timestamp বদলাবে
+  /// না (ea) — আগে hit-এই timestamp refresh হয়ে ২ মিনিটের
+  /// TTL কখনো শেষ হতো না, পুরনো পেজই চিরকাল চলত।
   void _rememberServerPage(
-      String cacheKey, String sig, QuestionPageResult result) {
+      String cacheKey, String sig, QuestionPageResult result,
+      {bool freshFromServer = true}) {
+    // LRU ক্রম: hit-এও শেষে সরাও, timestamp অপরিবর্তিত।
+    _pageCache.remove(cacheKey);
     _pageCache[cacheKey] = result;
-    _sharedPageCacheAt[cacheKey] = DateTime.now().millisecondsSinceEpoch;
+    if (freshFromServer) {
+      _sharedPageCacheAt[cacheKey] = DateTime.now().millisecondsSinceEpoch;
+    }
     // Cache সীমিত (সর্বশেষ ~১৬ পেজ) — memory ফুলবে না।
     while (_pageCache.length > 16) {
       final String oldest = _pageCache.keys.first;
@@ -7535,7 +7854,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final String cacheKey = '$sig|$page';
     if (!force && _pageCache.containsKey(cacheKey)) {
       final QuestionPageResult hit = _pageCache[cacheKey]!;
-      _rememberServerPage(cacheKey, sig, hit);
+      _rememberServerPage(cacheKey, sig, hit, freshFromServer: false);
       if (mounted) {
         setState(() {
           _page = hit.page;
@@ -8252,7 +8571,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
           (e.source != 'board' || !boardMatches(_boardsSel, e.board))) {
         return false;
       }
-      if (_year.isNotEmpty && canonicalYear(e.year) != canonicalYear(_year)) return false;
+      if (_year.isNotEmpty && canonicalYear(e.year) != canonicalYear(_year))
+        return false;
       if (_reaction.isNotEmpty && Store.instance.reactions[e.id] != _reaction) {
         return false;
       }
@@ -9394,7 +9714,9 @@ String questionSourceTag(Question q) {
   if (q.classNo == 13) {
     final String name = cleanBoardName(q.board);
     if (name.toLowerCase() == 'extra') return 'Extra';
-    return name.isEmpty ? '' : (q.year.isEmpty ? name : '$name · ${canonicalYear(q.year)}');
+    return name.isEmpty
+        ? ''
+        : (q.year.isEmpty ? name : '$name · ${canonicalYear(q.year)}');
   }
   // Board+year থাকলে board label-ই (bv): source extra/
   // school হলেও board প্রশ্ন Extra হয়ে যাবে না; board
@@ -10054,20 +10376,17 @@ class _QuestionCardState extends State<QuestionCard> {
               SizedBox(
                 width: double.infinity,
                 child: MathText(
-                  widget.hideInstruction
-                      ? (splitQuestionInstruction(stripEmbeddedBoardTag(
-                                  stripCqMarks(normalizeEnglishStem(q.stem,
-                                      subject: q.subject, chapter: q.chapter)),
-                                  q.classNo))
-                              ?.body ??
-                          stripRearrangeInstruction(stripEmbeddedBoardTag(
-                              stripCqMarks(normalizeEnglishStem(q.stem,
-                                  subject: q.subject, chapter: q.chapter)),
-                              q.classNo)))
-                      : stripEmbeddedBoardTag(
-                          stripCqMarks(normalizeEnglishStem(q.stem,
-                              subject: q.subject, chapter: q.chapter)),
-                          q.classNo),
+                  // ea: clean করা stem একবারই হিসাব (আগে
+                  // hideInstruction পথে একই chain দুবার চলত)।
+                  () {
+                    final String cleaned = stripEmbeddedBoardTag(
+                        stripCqMarks(normalizeEnglishStem(q.stem,
+                            subject: q.subject, chapter: q.chapter)),
+                        q.classNo);
+                    if (!widget.hideInstruction) return cleaned;
+                    return splitQuestionInstruction(cleaned)?.body ??
+                        stripRearrangeInstruction(cleaned);
+                  }(),
                   style: TextStyle(
                     fontSize: 16.5,
                     fontWeight: FontWeight.w600,
@@ -11495,7 +11814,7 @@ class _SortScreenState extends State<SortScreen> {
       return;
     }
     Store.instance.clearSelected(classNo: _scopeClass, subject: _scopeSubject);
-    exameliaTab.value = 3;
+    exameliaTab.value = kSavedTab;
     if (mounted) {
       final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
@@ -11543,7 +11862,7 @@ class _SortScreenState extends State<SortScreen> {
       Navigator.of(context).popUntil((Route<dynamic> r) =>
           r.settings.name == 'saved-set-view' || r.isFirst);
     } else {
-      exameliaTab.value = 3;
+      exameliaTab.value = kSavedTab;
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
     }
     messenger.showSnackBar(SnackBar(
@@ -12944,12 +13263,24 @@ class _PracticeScreenState extends State<PracticeScreen> {
 /// MCQ load-এর পর উত্তর background-এ আগেই parse/cache
 /// (akter 2026-12-29): Show Answer/option tap-এ seconds
 /// দেরি নয়, সঙ্গে সঙ্গে। Chunk করে yield — UI আটকায় না।
+// ea: একই প্রশ্নের উত্তর বারবার preload নয় (page load +
+// CQ pack fill + প্রতি AnswerToggle থেকে একই কাজ চলত)।
+// Key-তে answer/explanation-এর দৈর্ঘ্য আছে — CQ উত্তর পরে
+// বসলে আবার preload হবে, একই অবস্থায় duplicate নয়।
+final Set<String> _preloadedAnswerKeys = <String>{};
+
 void preloadAnswersBackground(BuildContext context, List<Question> questions) {
   unawaited(() async {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     for (int i = 0; i < questions.length; i++) {
       if (!context.mounted) return;
       final Question q = questions[i];
+      final String preloadKey =
+          '${q.id}|${q.answer.length}|${q.explanation.length}';
+      if (!_preloadedAnswerKeys.add(preloadKey)) continue;
+      if (_preloadedAnswerKeys.length > 4000) {
+        _preloadedAnswerKeys.remove(_preloadedAnswerKeys.first);
+      }
       correctOptionIndex(q);
       if (q.answer.isNotEmpty) {
         warmMathText(
@@ -17062,7 +17393,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       }
       return;
     }
-    exameliaTab.value = 3;
+    exameliaTab.value = kSavedTab;
     if (mounted) {
       final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
@@ -17102,7 +17433,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         .firstWhere((QuestionSet e) => e.id == target.id)
         .questionIds
         .length;
-    exameliaTab.value = 3;
+    exameliaTab.value = kSavedTab;
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
     messenger.showSnackBar(SnackBar(
@@ -19477,7 +19808,13 @@ Future<Map<String, dynamic>?> _loadLiveSession() async {
       }
       return out;
     }
-  } catch (_) {}
+    // ea: session-এর আকারই ভাঙা — রেখে দিলে প্রতি খোলায়
+    // একই ভাঙা session ফিরে আসত। মুছে দাও।
+    await _clearLiveSession();
+  } catch (_) {
+    // ea: JSON parse-ই হয়নি — ভাঙা session clear।
+    await _clearLiveSession();
+  }
   return null;
 }
 
@@ -19596,8 +19933,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
         _loadFailed = false;
       });
     }
+    bool loadOk = false;
     try {
       final dynamic r = await _liveRpc('examelia_notifications_list');
+      loadOk = r is List;
       if (mounted) {
         setState(() {
           _items = r is List
@@ -19608,6 +19947,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   .toList()
               : <dynamic>[];
           _loading = false;
+          _loadFailed = !loadOk;
         });
       }
     } catch (_) {
@@ -19619,9 +19959,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
         });
       }
     }
-    // Live-only তালিকায় সব notification read করা নয় —
-    // সূত্রের unread মুছে যেত।
-    if (!widget.liveOnly) {
+    // ea: শুধু সফল load-এর পরেই mark-read। আগে load fail
+    // হলেও read হয়ে যেত — না দেখা notification-এর badge
+    // মুছে যেত। Live-only তালিকায় সব notification read
+    // করা নয় — সূত্রের unread মুছে যেত।
+    if (loadOk && !widget.liveOnly) {
       try {
         await _liveRpc('examelia_notifications_mark_read');
       } catch (_) {}
@@ -19745,151 +20087,158 @@ class _NotificationScreenState extends State<NotificationScreen> {
                           ]),
                     )
                   : _items.isEmpty
-                  ? Center(
-                      child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(Icons.forum_outlined,
-                                size: 52, color: kMuted.withValues(alpha: 0.6)),
-                            const SizedBox(height: 10),
-                            Text(
-                                tr('এখনো কোনো notification নেই।',
-                                    'No notifications yet.'),
-                                style: TextStyle(
-                                    color: kMuted,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700)),
-                          ]),
-                    )
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
-                        itemCount: _items.length,
-                        itemBuilder: (BuildContext context, int i) {
-                          final dynamic raw = _items[i];
-                          if (raw is! Map) return const SizedBox.shrink();
-                          final (
-                            IconData icon,
-                            Color color,
-                            String head,
-                            String sub
-                          ) = _describe(raw);
-                          final bool unread = raw['read_at'] == null;
-                          final bool isRequest =
-                              raw['kind'] == 'formula_download_request';
-                          final String status = '${raw['status'] ?? ''}';
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: kSurface,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                  color: unread
-                                      ? kPrimary.withValues(alpha: 0.45)
-                                      : kBorder),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                      ? Center(
+                          child: Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
-                                Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Container(
-                                        width: 38,
-                                        height: 38,
-                                        decoration: BoxDecoration(
-                                          color: color.withValues(alpha: 0.14),
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child:
-                                            Icon(icon, color: color, size: 20),
-                                      ),
-                                      const SizedBox(width: 11),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: <Widget>[
-                                            Text(head,
-                                                style: TextStyle(
-                                                    color: kInk,
-                                                    fontSize: 14.5,
-                                                    fontWeight: unread
-                                                        ? FontWeight.w900
-                                                        : FontWeight.w700,
-                                                    height: 1.35)),
-                                            if (sub.trim().isNotEmpty) ...[
-                                              const SizedBox(height: 3),
-                                              Text(sub,
-                                                  style: TextStyle(
-                                                      color: kMuted,
-                                                      fontSize: 12.5,
-                                                      height: 1.35)),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                      if (unread)
-                                        Container(
-                                          width: 9,
-                                          height: 9,
-                                          decoration: BoxDecoration(
-                                              color: kPrimary,
-                                              shape: BoxShape.circle),
-                                        ),
-                                    ]),
-                                if (isRequest && status == 'pending') ...[
-                                  const SizedBox(height: 12),
-                                  Row(children: <Widget>[
-                                    Expanded(
-                                      child: FilledButton.icon(
-                                        onPressed:
-                                            _deciding.contains('${raw['id']}')
+                                Icon(Icons.forum_outlined,
+                                    size: 52,
+                                    color: kMuted.withValues(alpha: 0.6)),
+                                const SizedBox(height: 10),
+                                Text(
+                                    tr('এখনো কোনো notification নেই।',
+                                        'No notifications yet.'),
+                                    style: TextStyle(
+                                        color: kMuted,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700)),
+                              ]),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _load,
+                          child: ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
+                            itemCount: _items.length,
+                            itemBuilder: (BuildContext context, int i) {
+                              final dynamic raw = _items[i];
+                              if (raw is! Map) return const SizedBox.shrink();
+                              final (
+                                IconData icon,
+                                Color color,
+                                String head,
+                                String sub
+                              ) = _describe(raw);
+                              final bool unread = raw['read_at'] == null;
+                              final bool isRequest =
+                                  raw['kind'] == 'formula_download_request';
+                              final String status = '${raw['status'] ?? ''}';
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: kSurface,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                      color: unread
+                                          ? kPrimary.withValues(alpha: 0.45)
+                                          : kBorder),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Container(
+                                            width: 38,
+                                            height: 38,
+                                            decoration: BoxDecoration(
+                                              color:
+                                                  color.withValues(alpha: 0.14),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(icon,
+                                                color: color, size: 20),
+                                          ),
+                                          const SizedBox(width: 11),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: <Widget>[
+                                                Text(head,
+                                                    style: TextStyle(
+                                                        color: kInk,
+                                                        fontSize: 14.5,
+                                                        fontWeight: unread
+                                                            ? FontWeight.w900
+                                                            : FontWeight.w700,
+                                                        height: 1.35)),
+                                                if (sub.trim().isNotEmpty) ...[
+                                                  const SizedBox(height: 3),
+                                                  Text(sub,
+                                                      style: TextStyle(
+                                                          color: kMuted,
+                                                          fontSize: 12.5,
+                                                          height: 1.35)),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                          if (unread)
+                                            Container(
+                                              width: 9,
+                                              height: 9,
+                                              decoration: BoxDecoration(
+                                                  color: kPrimary,
+                                                  shape: BoxShape.circle),
+                                            ),
+                                        ]),
+                                    if (isRequest && status == 'pending') ...[
+                                      const SizedBox(height: 12),
+                                      Row(children: <Widget>[
+                                        Expanded(
+                                          child: FilledButton.icon(
+                                            onPressed: _deciding
+                                                    .contains('${raw['id']}')
                                                 ? null
                                                 : () => _decide(raw, true),
-                                        icon: const Icon(Icons.check, size: 17),
-                                        label:
-                                            Text(tr('অনুমতি দাও', 'Approve')),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: OutlinedButton.icon(
-                                        onPressed:
-                                            _deciding.contains('${raw['id']}')
+                                            icon: const Icon(Icons.check,
+                                                size: 17),
+                                            label: Text(
+                                                tr('অনুমতি দাও', 'Approve')),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            onPressed: _deciding
+                                                    .contains('${raw['id']}')
                                                 ? null
                                                 : () => _decide(raw, false),
-                                        icon: const Icon(Icons.close,
-                                            size: 17, color: Color(0xFFD32F2F)),
-                                        label: Text(tr('বাতিল', 'Reject'),
-                                            style: const TextStyle(
-                                                color: Color(0xFFD32F2F))),
-                                      ),
-                                    ),
-                                  ]),
-                                ] else if (isRequest && status.isNotEmpty) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                      status == 'approved'
-                                          ? tr('অনুমতি দেওয়া হয়েছে ✓',
-                                              'Approved ✓')
-                                          : tr('বাতিল করা হয়েছে', 'Rejected'),
-                                      style: TextStyle(
-                                          color: status == 'approved'
-                                              ? kGood
-                                              : kMuted,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800)),
-                                ],
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                                            icon: const Icon(Icons.close,
+                                                size: 17,
+                                                color: Color(0xFFD32F2F)),
+                                            label: Text(tr('বাতিল', 'Reject'),
+                                                style: const TextStyle(
+                                                    color: Color(0xFFD32F2F))),
+                                          ),
+                                        ),
+                                      ]),
+                                    ] else if (isRequest &&
+                                        status.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Text(
+                                          status == 'approved'
+                                              ? tr('অনুমতি দেওয়া হয়েছে ✓',
+                                                  'Approved ✓')
+                                              : tr('বাতিল করা হয়েছে',
+                                                  'Rejected'),
+                                          style:
+                                              TextStyle(
+                                                  color: status == 'approved'
+                                                      ? kGood
+                                                      : kMuted,
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w800)),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
         ),
       ),
     );
@@ -20933,8 +21282,23 @@ class _LiveExamScreenState extends State<LiveExamScreen>
           .whereType<Map<dynamic, dynamic>>()
           .map((Map<dynamic, dynamic> e) => Map<String, dynamic>.from(e))
           .toList();
-  late final int _endAtMs =
-      DateTime.parse(widget.data['end_at'].toString()).millisecondsSinceEpoch;
+  bool _endAtBroken = false;
+  // ea: end_at অরক্ষিত DateTime.parse ছিল — server/session
+  // data-তে end_at না থাকলে/ভাঙা হলে screen খুলতেই crash।
+  // এখন tryParse + session endAtMs fallback; দুটোই না থাকলে
+  // সময় শেষ ধরে auto-submit-এর চেষ্টা (backoffসহ), আর ভাঙা
+  // session persist/clear — crash-loop নয়।
+  late final int _endAtMs = _parseEndAtMs();
+
+  int _parseEndAtMs() {
+    final DateTime? dt = DateTime.tryParse('${widget.data['end_at'] ?? ''}');
+    if (dt != null) return dt.millisecondsSinceEpoch;
+    final Object? ms = widget.data['endAtMs'];
+    if (ms is num && ms > 0) return ms.toInt();
+    _endAtBroken = true;
+    return DateTime.now().millisecondsSinceEpoch;
+  }
+
   final Map<int, int> _answers = <int, int>{}; // i -> option (lock)
   final Map<int, TextEditingController> _written =
       <int, TextEditingController>{};
@@ -20976,6 +21340,12 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   Timer? _timer;
   Timer? _persistTimer;
   bool _submitting = false;
+  // ea: সময় শেষে auto-submit fail হলে প্রতি সেকেন্ডে RPC +
+  // snackbar loop হতো। এখন ৩০ সেকেন্ড backoff-এ retry,
+  // snackbar একবারই, আর fail অবস্থায় বেরোনোর পথ খোলে
+  // (session persisted থাকে, পরে আবার ঢুকলে submit হবে)।
+  bool _autoSubmitFailed = false;
+  DateTime? _nextAutoRetryAt;
   Map<String, dynamic>? _result;
   // উদ্দীপক group display (akter, ২০২৬-১২-২৫): header +
   // প্রশ্ন, আসল index (উত্তরের key) অপরিবর্তিত।
@@ -21051,7 +21421,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   late final String _dataJson = jsonEncode(widget.data);
 
   void _persistSession() {
-    if (_result != null) return;
+    if (_result != null || _endAtBroken) return;
     // শুধু উত্তর save হয়; পুরো exam data আলাদা key-তে
     // একবারই — MCQ tap-এর পরের persist হালকা, lock-এর
     // পর আটকাবে না (akter, ২০২৬-১২-২৫)।
@@ -21133,7 +21503,11 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted || _result != null) return;
       _secondsLeft.value = _remainingSeconds();
-      if (_secondsLeft.value <= 0) _submit(auto: true);
+      if (_secondsLeft.value <= 0 && !_submitting) {
+        final DateTime? next = _nextAutoRetryAt;
+        if (next != null && DateTime.now().isBefore(next)) return;
+        _submit(auto: true);
+      }
     });
   }
 
@@ -21142,23 +21516,30 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     if (session != null && session['code'].toString() == _code) {
       ((session['answers'] as Map<dynamic, dynamic>?) ?? <dynamic, dynamic>{})
           .forEach((dynamic k, dynamic v) {
-        _answers[int.parse(k.toString())] = (v as num).toInt();
+        final int? i = int.tryParse(k.toString());
+        if (i != null && v is num) _answers[i] = v.toInt();
       });
       ((session['written'] as Map<dynamic, dynamic>?) ?? <dynamic, dynamic>{})
           .forEach((dynamic k, dynamic v) {
-        _writtenFor(int.parse(k.toString())).text = v.toString();
+        final int? i = int.tryParse(k.toString());
+        if (i != null) _writtenFor(i).text = v.toString();
       });
       ((session['cqImages'] as Map<dynamic, dynamic>?) ?? <dynamic, dynamic>{})
           .forEach((dynamic k, dynamic v) {
-        if (v is List) {
-          _cqImages[int.parse(k.toString())] =
-              v.map((dynamic e) => e.toString()).toList();
+        final int? i = int.tryParse(k.toString());
+        if (i != null && v is List) {
+          _cqImages[i] = v.map((dynamic e) => e.toString()).toList();
         }
       });
       _refreshAnsweredCount();
       if (mounted) setState(() {});
     } else {
       _persistSession();
+    }
+    if (_endAtBroken) {
+      // উত্তর memory-তে তোলা হয়ে গেছে; ভাঙা end_at-ওয়ালা
+      // persisted session রেখে crash-loop নয় (ea)।
+      await _clearLiveSession();
     }
     if (_remainingSeconds() <= 0 && mounted) {
       // সময় পেরিয়ে গেছে (app বন্ধ থাকা অবস্থায়) — auto-submit।
@@ -21190,7 +21571,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     try {
       final List<PlatformFile> picked =
           await FilePicker.pickFiles(type: FileType.image);
-      if (picked.isEmpty) return;
+      if (picked.isEmpty || !mounted) return;
       final List<String> current = _cqImages.putIfAbsent(i, () => <String>[]);
       setState(() => _uploadingCq.add(i));
       for (final PlatformFile file in picked) {
@@ -21253,7 +21634,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
   }
 
   Future<void> _submit({bool auto = false}) async {
-    if (_submitting || _result != null) return;
+    if (_submitting || _result != null || !mounted) return;
     setState(() => _submitting = true);
     try {
       final Map<String, dynamic> studentAnswers = <String, dynamic>{
@@ -21286,12 +21667,24 @@ class _LiveExamScreenState extends State<LiveExamScreen>
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _submitting = false);
+      final bool timeOver = auto || _remainingSeconds() <= 0;
+      final bool firstAutoFail = timeOver && !_autoSubmitFailed;
+      setState(() {
+        _submitting = false;
+        if (timeOver) {
+          _autoSubmitFailed = true;
+          _nextAutoRetryAt = DateTime.now().add(const Duration(seconds: 30));
+        }
+      });
       _persistSession();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(tr(
-              'Submit হয়নি (ইন্টারনেট/server) — উত্তর save আছে, আবার Submit চাপো।',
-              'Submit failed (internet/server) — answers are saved, tap Submit again.'))));
+      // ea: auto-retry fail-এ বারবার snackbar নয় — প্রথমবার
+      // আর manual Submit চাপলেই শুধু বার্তা।
+      if (!auto || firstAutoFail) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'Submit হয়নি (ইন্টারনেট/server) — উত্তর save আছে, আবার Submit চাপো।',
+                'Submit failed (internet/server) — answers are saved, tap Submit again.'))));
+      }
     }
   }
 
@@ -21308,7 +21701,9 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     }
     final String title = (widget.data['title'] ?? '').toString();
     return PopScope(
-      canPop: false,
+      // স্বাভাবিক অবস্থায় back-lock আগের মতোই; শুধু সময়
+      // শেষে auto-submit fail হলে বেরোনো যাবে (ea)।
+      canPop: _autoSubmitFailed,
       child: Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: false,
@@ -21350,6 +21745,52 @@ class _LiveExamScreenState extends State<LiveExamScreen>
                 ),
               ),
             ),
+            if (_autoSubmitFailed)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: kAmberSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: kAmber),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        _endAtBroken
+                            ? tr(
+                                'সময় শেষ, কিন্তু Submit হয়নি (ইন্টারনেট/server)। ৩০ সেকেন্ড পর নিজে আবার চেষ্টা হবে — চাইলে এখনই আবার Submit চাপো। বেরিয়ে গেলে এই session আর থাকবে না।',
+                                'Time is over but submit failed (internet/server). It will retry automatically in 30 seconds — tap Submit to retry now. Exiting will end this session.')
+                            : tr(
+                                'সময় শেষ, কিন্তু Submit হয়নি (ইন্টারনেট/server)। উত্তর save আছে — ৩০ সেকেন্ড পর নিজে আবার চেষ্টা হবে। চাইলে এখনই আবার Submit চাপো, বা বেরিয়ে যাও — পরে আবার ঢুকলে উত্তরসহ submit হবে।',
+                                'Time is over but submit failed (internet/server). Answers are saved — it will retry automatically in 30 seconds. Tap Submit to retry now, or exit and submit later with your answers intact.'),
+                        style: TextStyle(color: kInk, height: 1.45),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: <Widget>[
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              _persistSession();
+                              Navigator.of(context).pop();
+                            },
+                            icon: const Icon(Icons.exit_to_app, size: 18),
+                            label: Text(tr('বেরিয়ে যাও', 'Exit')),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: _submitting ? null : () => _submit(),
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: Text(tr('আবার Submit', 'Submit again')),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             Expanded(
               child: Stack(
                 children: <Widget>[
@@ -26543,14 +26984,36 @@ class _FormulaHomeScreenState extends State<FormulaHomeScreen> {
     // এক session-এ একবারই পেছনে refresh, আর খোলার animation
     // শেষ হওয়ার পর — প্রতি tap-এ download/parse নয়।
     if (!_sessionRefreshed.add(key)) return;
-    // do: ২৪ ঘণ্টার gate ছিল বলে v22 import-এর পরও পুরনো
-    // cache-এর অঙ্ক দেখাত। এখন প্রতি session-এ একবার পেছনে
-    // fresh pack যাচাই — খোলা screen সঙ্গে সঙ্গে update।
+    // ea: ৬ ঘণ্টা TTL — cache ৬ ঘণ্টার কম পুরনো হলে পুরো
+    // pack আবার download নয় (আগে প্রতি session-এই নামত)।
+    // জোর করে নতুন আনতে refresh বাটন (forceDownload) আর
+    // pull-down refresh আগের মতোই — ওগুলো এই gate-এর বাইরে।
+    // Author edit/upload-এ _publishFormulaPackJson session
+    // pack-ই বদলে দেয়, সেটাও অক্ষত।
+    try {
+      final String? atRaw = await _readFormulaCache(
+          '${_formulaPackFileName(_packClassNo, subject)}.at', '${key}_at');
+      final int at = int.tryParse(atRaw ?? '') ?? 0;
+      if (at > 0 &&
+          DateTime.now().millisecondsSinceEpoch - at <
+              const Duration(hours: 6).inMilliseconds) {
+        return;
+      }
+    } catch (_) {}
     await Future<void>.delayed(const Duration(seconds: 2));
     try {
       final String? fresh = await downloadFormulaPack(_packClassNo, subject)
           .timeout(const Duration(seconds: 30));
-      if (fresh == null || fresh.isEmpty || fresh == cached) return;
+      if (fresh == null || fresh.isEmpty) return;
+      if (fresh == cached) {
+        // একই pack — শুধু timestamp এগিয়ে দাও, নাহলে প্রতি
+        // session-এ আবার পুরোটা নামত (ea)।
+        await _writeFormulaCache(
+            '${_formulaPackFileName(_packClassNo, subject)}.at',
+            '${key}_at',
+            '${DateTime.now().millisecondsSinceEpoch}');
+        return;
+      }
       jsonDecode(fresh);
       await _savePackCache(key, fresh);
     } catch (_) {
@@ -27154,8 +27617,14 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
     setState(() => _busy = true);
     try {
       final String cls = classLabel(widget.classNo);
+      // ea: preview খুললেই quota কাটবে না — আসল Download
+      // সফল হলেই record (onDownloaded)। আগে push-এর পরপরই
+      // record হতো, preview দেখে ফিরে গেলেও quota কাটত।
+      final bool recordAfter = _recordAfterDownload;
+      _recordAfterDownload = false;
       pushNotePdf(
         context,
+        onDownloaded: recordAfter ? _recordWholeSubjectDownload : null,
         title: widget.chapterOnly && widget.chapters.isNotEmpty
             ? '$cls · ${widget.subject} · ${widget.chapters.first.name}'
             : widget.shortcutMode
@@ -27177,31 +27646,6 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
             (ch.name, ch.formulas),
         ]),
       );
-      if (_recordAfterDownload) {
-        _recordAfterDownload = false;
-        try {
-          final dynamic r = await _liveRpc('examelia_formula_download_record',
-              <String, dynamic>{'p_subject': _subjectKey});
-          final int used =
-              r is Map ? ((r['used_count'] as num?)?.toInt() ?? 0) : 0;
-          if (used == 1 && mounted) {
-            await showDialog<void>(
-              context: context,
-              builder: (BuildContext c) => AlertDialog(
-                icon: Icon(Icons.info_outline, color: kPrimary, size: 32),
-                content: Text(tr(
-                    'আপনি সর্বোচ্চ দুইটা subject-এর সূত্র একসাথে download করতে পারবেন, এর মধ্যে একটি করে ফেলেছেন, আরেকটি করতে পারবেন, পরেরগুলোর জন্য author-এর permission লাগবে',
-                    'You can download whole-subject formulas for at most two subjects. You have used one, you can do one more; beyond that you will need the author\'s permission.')),
-                actions: <Widget>[
-                  FilledButton(
-                      onPressed: () => Navigator.of(c).pop(),
-                      child: Text(tr('ঠিক আছে', 'OK'))),
-                ],
-              ),
-            );
-          }
-        } catch (_) {}
-      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -27211,6 +27655,31 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// আসল PDF download সফল হওয়ার পরেই server-এ record।
+  Future<void> _recordWholeSubjectDownload() async {
+    try {
+      final dynamic r = await _liveRpc('examelia_formula_download_record',
+          <String, dynamic>{'p_subject': _subjectKey});
+      final int used = r is Map ? ((r['used_count'] as num?)?.toInt() ?? 0) : 0;
+      if (used == 1 && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (BuildContext c) => AlertDialog(
+            icon: Icon(Icons.info_outline, color: kPrimary, size: 32),
+            content: Text(tr(
+                'আপনি সর্বোচ্চ দুইটা subject-এর সূত্র একসাথে download করতে পারবেন, এর মধ্যে একটি করে ফেলেছেন, আরেকটি করতে পারবেন, পরেরগুলোর জন্য author-এর permission লাগবে',
+                'You can download whole-subject formulas for at most two subjects. You have used one, you can do one more; beyond that you will need the author\'s permission.')),
+            actions: <Widget>[
+              FilledButton(
+                  onPressed: () => Navigator.of(c).pop(),
+                  child: Text(tr('ঠিক আছে', 'OK'))),
+            ],
+          ),
+        );
+      }
+    } catch (_) {}
   }
 
   Future<bool> _checkWholeSubjectPermission() async {
@@ -28107,8 +28576,8 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                               ElevatedButton.icon(
                                 icon: const Icon(Icons.refresh),
                                 label: Text(tr('আবার চেষ্টা করো', 'Retry')),
-                                onPressed: () => setSheet(() =>
-                                    chapterFutures.remove(pickedSubject)),
+                                onPressed: () => setSheet(
+                                    () => chapterFutures.remove(pickedSubject)),
                               ),
                             ],
                           ),
@@ -29752,8 +30221,12 @@ Future<void> _openFormulaRecycleBin(
                 _publishFormulaPackJson(
                     packClassNo, subject, jsonEncode(fresh.pack));
                 final Object? binRaw = fresh.pack!['recycleBin'];
-                setDialogState(
-                    () => bin = binRaw is List ? binRaw : <dynamic>[]);
+                // ea: refresh চলার মধ্যে dialog বন্ধ হলে
+                // unmounted setDialogState crash হতো।
+                if (c.mounted) {
+                  setDialogState(
+                      () => bin = binRaw is List ? binRaw : <dynamic>[]);
+                }
               } else if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text(tr(

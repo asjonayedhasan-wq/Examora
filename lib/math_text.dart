@@ -151,11 +151,17 @@ MatchingColumns? parseMatchingColumns(String text) {
   }
   final int cacheKey = Object.hash(text.length, text.hashCode);
   if (_matchingCache.containsKey(cacheKey)) {
-    return _matchingCache[cacheKey];
+    final MatchingColumns? hit = _matchingCache.remove(cacheKey);
+    _matchingCache[cacheKey] = hit;
+    return hit;
   }
   final MatchingColumns? parsed = _parseMatchingColumnsUncached(text);
-  if (_matchingCache.length > 32) _matchingCache.clear();
   _matchingCache[cacheKey] = parsed;
+  // ea: ৩২ পেরোলেই পুরো cache clear নয় — বড় LRU (১২৮),
+  // শুধু সবচেয়ে পুরনোটা বাদ।
+  while (_matchingCache.length > 128) {
+    _matchingCache.remove(_matchingCache.keys.first);
+  }
   return parsed;
 }
 
@@ -757,10 +763,17 @@ ClozeBox? parseClozeBox(String text) {
     return null;
   }
   final int key = Object.hash(text.length, text.hashCode);
-  if (_clozeCache.containsKey(key)) return _clozeCache[key];
+  if (_clozeCache.containsKey(key)) {
+    final ClozeBox? hit = _clozeCache.remove(key);
+    _clozeCache[key] = hit;
+    return hit;
+  }
   final ClozeBox? parsed = _parseClozeBoxUncached(text);
-  if (_clozeCache.length > 32) _clozeCache.clear();
   _clozeCache[key] = parsed;
+  // ea: ৩২ পেরোলেই পুরো cache clear নয় — বড় LRU (১২৮)।
+  while (_clozeCache.length > 128) {
+    _clozeCache.remove(_clozeCache.keys.first);
+  }
   return parsed;
 }
 
@@ -1182,13 +1195,16 @@ class MathText extends StatelessWidget {
       );
     }
 
+    // ea: parseClozeBox একবারই — pipe check আর cloze
+    // section দুটোতেই একই ফল reuse (আগে দুবার call হতো)।
+    final ClozeBox? clozeBox =
+        (maxLines == null && !answerSteps) ? parseClozeBox(displayText) : null;
     // Substitution/Matching pipe টেবিল: আসল কলামে।
     if (maxLines == null && !answerSteps) {
       // Clue box আগে: ২×৫ pipe box generic টেবিলে গেলে
       // cell বাঁয়ে চেপে board রূপ হারাত (2026-12-27-bc)।
-      final PipeTable? pipeTable = parseClozeBox(displayText) == null
-          ? parsePipeTable(displayText)
-          : null;
+      final PipeTable? pipeTable =
+          clozeBox == null ? parsePipeTable(displayText) : null;
       if (pipeTable != null) {
         final ColorScheme scheme = Theme.of(context).colorScheme;
         final TextStyle cellStyle = mathTextEffectiveStyle(context,
@@ -1258,7 +1274,7 @@ class MathText extends StatelessWidget {
     }
     // Cloze word box: আসল টেবিলে (akter, 2026-12-26)।
     if (maxLines == null && !answerSteps) {
-      final ClozeBox? cloze = parseClozeBox(displayText);
+      final ClozeBox? cloze = clozeBox;
       if (cloze != null) {
         final ColorScheme scheme = Theme.of(context).colorScheme;
         final TextStyle cellStyle = mathTextEffectiveStyle(context,
@@ -4027,6 +4043,34 @@ class _Parser {
 /// [figure:draw:L:x1,y1,x2,y2;T:x,y:text;...] (220x160 canvas redraw)
 /// — label চাইলে [figure:triangle:A,B,C]। অজানা shape-এ triangle
 /// আঁকা হয় না, শুধু 'চিত্র' label box দেখায়।
+// ea: data-URI figure প্রতি build-এ base64 decode হতো —
+// scroll-এ একই ছবি বারবার decode। Bytes + MemoryImage
+// provider ছোট LRU cache-এ (সর্বোচ্চ ২৪টা; বড় ছবি cache নয়)।
+final Map<String, MemoryImage> _figureDataUriCache = <String, MemoryImage>{};
+
+MemoryImage? _figureDataUriImage(String spec) {
+  final MemoryImage? hit = _figureDataUriCache.remove(spec);
+  if (hit != null) {
+    _figureDataUriCache[spec] = hit;
+    return hit;
+  }
+  Uint8List? bytes;
+  try {
+    bytes = Uri.parse(spec).data?.contentAsBytes();
+  } catch (_) {
+    return null;
+  }
+  if (bytes == null || bytes.isEmpty) return null;
+  final MemoryImage image = MemoryImage(bytes);
+  if (spec.length <= 2 * 1024 * 1024) {
+    _figureDataUriCache[spec] = image;
+    while (_figureDataUriCache.length > 24) {
+      _figureDataUriCache.remove(_figureDataUriCache.keys.first);
+    }
+  }
+  return image;
+}
+
 class QuestionFigure extends StatelessWidget {
   const QuestionFigure(this.spec, {super.key});
   final String spec;
@@ -4047,13 +4091,12 @@ class QuestionFigure extends StatelessWidget {
       );
     } else if (s.startsWith('data:image')) {
       final int comma = s.indexOf(',');
-      child = comma < 0
+      final MemoryImage? image = comma < 0 ? null : _figureDataUriImage(s);
+      child = image == null
           ? const SizedBox.shrink()
-          : Image.memory(
-              Uri.parse(s).data?.contentAsBytes() ??
-                  Uint8List.fromList(const <int>[]),
+          : Image(
+              image: ResizeImage(image, width: 480),
               height: 180,
-              cacheWidth: 480,
               fit: BoxFit.contain,
               errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             );
