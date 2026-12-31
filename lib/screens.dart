@@ -7781,7 +7781,13 @@ class _HomeTabState extends State<HomeTab> {
                             color: kInk,
                           ),
                         ),
-                        trailing: Icon(Icons.chevron_right, color: kMuted),
+                        trailing: FilledButton.tonal(
+                          onPressed: () => _openAnswerSheet(
+                            data,
+                            raw as Map<dynamic, dynamic>,
+                          ),
+                          child: Text(tr('উত্তরপত্র', 'Answer sheet')),
+                        ),
                         onTap: () {
                           Navigator.of(sheet).pop();
                           openSubjects(context, c, d);
@@ -28684,6 +28690,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
       });
     }
     bool loadOk = false;
+    // gn: error নয় — searching/loading দেখিয়ে নিজে retry,
+    // শেষ notification তালিকায় আসবেই।
+    for (int attempt = 0; attempt < 12 && !loadOk; attempt++) {
     try {
       final List<dynamic> r = await _loadNotifications();
       loadOk = true;
@@ -28703,13 +28712,15 @@ class _NotificationScreenState extends State<NotificationScreen> {
         });
       }
     } catch (_) {
-      // dz: fail হলে ফাঁকা তালিকা নয় — error + retry।
-      if (mounted) {
+      if (attempt < 11) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      } else if (mounted) {
         setState(() {
           _loading = false;
           _loadFailed = true;
         });
       }
+    }
     }
     // ea: শুধু সফল load-এর পরেই mark-read। আগে load fail
     // হলেও read হয়ে যেত — না দেখা notification-এর badge
@@ -28966,7 +28977,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 ),
               Expanded(
                 child: _loading
-                    ? Center(child: CircularProgressIndicator(color: kPrimary))
+                    ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[CircularProgressIndicator(color: kPrimary), const SizedBox(height: 10), Text(tr('Notification খুঁজছি…', 'Searching notifications…'))]))
                     : _loadFailed
                     ? Center(
                         child: Column(
@@ -28980,8 +28991,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
                             const SizedBox(height: 10),
                             Text(
                               tr(
-                                'Notification আনা যায়নি — ইন্টারনেট দেখো।',
-                                'Could not load notifications — check internet.',
+                                'Notification খুঁজছি…',
+                                'Searching notifications…',
                               ),
                               style: TextStyle(
                                 color: kMuted,

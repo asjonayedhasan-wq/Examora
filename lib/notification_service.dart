@@ -177,6 +177,7 @@ class ExameliaNotifications extends ChangeNotifier {
   /// থাকলে শুধু নিজের class-এরটা দেখাবে; Customize বন্ধ
   /// থাকলে সব দেখাবে (app-এ তখন সব class-ই দেখা যায়)।
   bool isVisible(Map<dynamic, dynamic> raw) {
+    if ('${raw['kind'] ?? ''}'.startsWith('live_')) return true;
     final Object? rawTarget = raw['target_class'];
     final int target =
         rawTarget is num ? rawTarget.toInt() : int.tryParse('$rawTarget') ?? 0;

@@ -276,7 +276,7 @@ async function api(path,opt={}){
 async function rpc(name,body){const r=await api('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(body||{})});const t=await r.text();return t?JSON.parse(t):null;}
 async function rest(path,opt){const r=await api('/rest/v1/'+path,opt);const t=await r.text();return t?JSON.parse(t):null;}
 async function countOf(path){const r=await api('/rest/v1/'+path,{headers:{Prefer:'count=exact',Range:'0-0'}});const cr=r.headers.get('content-range')||'';return parseInt(cr.split('/')[1])||0;}
-function togglePanel(id){$(id).classList.toggle('open');}
+function togglePanel(id){const el=$(id);el.classList.toggle('open');if(el.classList.contains('open'))el.scrollIntoView({behavior:'smooth',block:'start'});}
 function openPanel(id){$(id).classList.add('open');$(id).scrollIntoView({behavior:'smooth',block:'start'});}
 async function login(){
  $('loginMsg').textContent='Login হচ্ছে…';
@@ -313,8 +313,9 @@ async function fsCount(coll){
  const d=await r.json();return parseInt(d[0]?.result?.aggregateFields?.n?.integerValue||'0');
 }
 async function loadStats(){
- try{const[pub,hid,users]=await Promise.all([countOf('questions?published=eq.true'),countOf('questions?published=eq.false'),countOf('profiles')]);
-  $('stQ').textContent=(pub+hid).toLocaleString('bn-BD');
+ try{const[rows,users]=await Promise.all([rpc('examelia_dashboard_counts'),countOf('profiles')]);
+  let tot=0,hid=0;(rows||[]).forEach(r=>{tot+=(r.mcq||0)+(r.cq||0)+(r.short||0)+(r.other||0)+(r.total||0);hid+=(r.hidden||0);});
+  $('stQ').textContent=tot.toLocaleString('bn-BD');
   $('stQl').innerHTML='মোট প্রশ্ন<br>লুকানো: '+hid.toLocaleString('bn-BD');
   $('stU').textContent=users.toLocaleString('bn-BD');
  }catch(e){$('stQ').textContent='—';}
@@ -351,17 +352,17 @@ function classify(q){
  return'অন্যান্য unpublished';
 }
 function renderChips(){
- $('hiddenChips').innerHTML=CATS.map(c=>'<button class="'+(c===hiddenCat?'sel':'')+'" onclick="hiddenCat=\''+c+'\';renderChips();renderHidden()">'+c+'</button>').join('');
+ $('hiddenChips').innerHTML=CATS.map(c=>'<button class="'+(c===hiddenCat?'sel':'')+'" onclick="hiddenCat=\''+c+'\';renderChips();openPanel(\'pHidden\');if(hiddenRows.length)renderHidden();else loadHidden()">'+c+'</button>').join('');
 }
 async function loadHiddenCount(){
- try{const n=await countOf('questions?published=eq.false');
+ try{const n=await countOf('questions?or=(is_deleted.eq.true,is_published.eq.false)');
   $('hiddenAlert').textContent='⚠ Hidden / unpublished প্রশ্ন: '+n.toLocaleString('bn-BD')+'টি — দেখতে চাপ দাও';
  }catch(e){}
  renderChips();
 }
 async function loadHidden(){
  $('hiddenMsg').textContent='আসছে…';
- let p='questions?published=eq.false&select=*&limit=200&order=class_no,subject';
+ let p='questions?or=(is_deleted.eq.true,is_published.eq.false)&select=*&limit=200&order=class_no,subject';
  if($('hClass').value)p+='&class_no=eq.'+$('hClass').value;
  if($('hSubject').value.trim())p+='&subject=ilike.*'+encodeURIComponent($('hSubject').value.trim())+'*';
  try{hiddenRows=await rest(p);renderHidden();
@@ -369,12 +370,12 @@ async function loadHidden(){
  }catch(e){$('hiddenMsg').textContent='আসেনি: '+e.message;}
 }
 function qCard(q){
- return '<div class="q"><div class="meta">'+esc(className(q.class_no))+' · '+esc(q.subject)+' · '+esc(q.chapter||'অধ্যায় নেই')+' · '+esc(q.source)+' · '+esc(q.type)+(q.board?' · '+esc(q.board)+' '+esc(q.year):'')+' · '+(q.published?'published':'hidden')+'</div>'
+ return '<div class="q"><div class="meta">'+esc(className(q.class_no))+' · '+esc(q.subject)+' · '+esc(q.chapter||'অধ্যায় নেই')+' · '+esc(q.source)+' · '+esc(q.type)+(q.board?' · '+esc(q.board)+' '+esc(q.year):'')+' · '+(q.is_deleted?'deleted / hidden':q.is_published?'published':'hidden')+'</div>'
  +'<div class="stem">'+esc(q.stem)+'</div>'
  +(Array.isArray(q.options)&&q.options.length?'<div class="stem">'+q.options.map((o,i)=>'('+'কখগঘ'[i]+') '+esc(o)).join('  ')+'</div>':'')
  +'<div class="meta">উত্তর: '+esc(q.answer||'—')+'</div>'
  +'<div class="acts"><button class="btn small" onclick="editQuestion(\''+esc(q.id)+'\')">✎ Edit</button>'
- +(q.published?'<button class="btn small ghost" onclick="setPublished(\''+esc(q.id)+'\',false)">Hide</button>'
+ +(q.is_published&&!q.is_deleted?'<button class="btn small ghost" onclick="setPublished(\''+esc(q.id)+'\',false)">Hide</button>'
    :'<button class="btn small" onclick="setPublished(\''+esc(q.id)+'\',true)">Publish</button>')
  +'<button class="btn small danger" onclick="deleteQuestion(\''+esc(q.id)+'\')">Delete</button></div></div>';
 }
@@ -386,15 +387,18 @@ function renderHidden(){
  $('hiddenList').innerHTML=rows.length?rows.map(qCard).join(''):'<p class="msg">এই category-তে কিছু নেই।</p>';
 }
 async function setPublished(id,val){
- try{await rest('questions?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({published:val})});
-  if(rowCache[id])rowCache[id].published=val;
+ try{const body=val?{is_published:true,is_deleted:false}:{is_published:false};
+  const out=await rest('questions?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(body)});
+  if(!Array.isArray(out)||!out.length)throw new Error('server কোনো row বদলায়নি');
+  if(rowCache[id]){rowCache[id].is_published=val;if(val)rowCache[id].is_deleted=false;}
   hiddenRows=hiddenRows.filter(q=>q.id!==id||!val);renderHidden();loadHiddenCount();loadStats();
   alert(val?'Publish হয়ে গেছে ✓':'Hide হয়ে গেছে ✓');
  }catch(e){alert('হয়নি: '+e.message);}
 }
 async function deleteQuestion(id){
  if(!confirm('প্রশ্নটা স্থায়ীভাবে মুছে ফেলবেন?'))return;
- try{await rest('questions?id=eq.'+encodeURIComponent(id),{method:'DELETE',headers:{Prefer:'return=minimal'}});
+ try{const out=await rest('questions?id=eq.'+encodeURIComponent(id),{method:'DELETE',headers:{Prefer:'return=representation'}});
+  if(!Array.isArray(out)||!out.length)throw new Error('server কোনো row মোছেনি');
   hiddenRows=hiddenRows.filter(q=>q.id!==id);renderHidden();loadHiddenCount();
   document.querySelectorAll('.q').forEach(el=>{if(el.innerHTML.includes(id))el.remove();});
  }catch(e){alert('মোছা যায়নি: '+e.message);}
@@ -412,7 +416,7 @@ function qForm(q,isNew){
  +'<label>উত্তর</label><textarea id="fAnswer">'+v('answer')+'</textarea>'
  +'<label>ব্যাখ্যা</label><textarea id="fExpl">'+v('explanation')+'</textarea>'
  +'<div class="row"><span>বোর্ড <input id="fBoard" value="'+v('board')+'"></span><span>সাল <input id="fYear" value="'+v('year')+'"></span>'
- +'<label style="display:inline"><input type="checkbox" id="fPublished"'+(!q||q.published?' checked':'')+'> Published</label></div>'
+ +'<label style="display:inline"><input type="checkbox" id="fPublished"'+(!q||q.is_published?' checked':'')+'> Published</label></div>'
  +'<button class="btn" onclick="saveQuestion('+(isNew?'null':"'"+esc(q.id)+"'")+')">'+(isNew?'যোগ করো':'Save করো')+'</button>'
  +'<p class="msg" id="fMsg"></p>';
 }
@@ -426,16 +430,18 @@ async function saveQuestion(id){
   chapter:$('fChapter').value.trim(),source:$('fSource').value.trim()||'general',type:$('fType').value.trim()||'mcq',
   stem:$('fStem').value,options:$('fOptions').value.split('\n').map(s=>s.trim()).filter(Boolean),
   answer:$('fAnswer').value,explanation:$('fExpl').value,board:$('fBoard').value.trim(),year:$('fYear').value.trim(),
-  published:$('fPublished').checked};
+  is_published:$('fPublished').checked,is_deleted:false};
  try{
-  if(id){await rest('questions?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify(row)});}
-  else{row.id='dash-'+Date.now();await rest('questions',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify(row)});}
+  let out;
+  if(id){out=await rest('questions?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(row)});}
+  else{row.id='dash-'+Date.now();out=await rest('questions',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)});}
+  if(!Array.isArray(out)||!out.length)throw new Error('server কোনো row লেখেনি');
   $('fMsg').textContent='Save হয়ে গেছে ✓';loadHiddenCount();loadStats();
  }catch(e){$('fMsg').textContent='Save হয়নি: '+e.message;}
 }
 async function searchQuestions(){
  $('qMsg').textContent='খুঁজছি…';
- let p='questions?select=*&limit=100&order=class_no,subject';
+ let p='questions?select=*&limit=100&is_deleted=eq.false&order=class_no,subject';
  if($('qClass').value)p+='&class_no=eq.'+$('qClass').value;
  if($('qSubject').value.trim())p+='&subject=ilike.*'+encodeURIComponent($('qSubject').value.trim())+'*';
  if($('qText').value.trim())p+='&stem=ilike.*'+encodeURIComponent($('qText').value.trim())+'*';
@@ -457,9 +463,9 @@ async function practiceSubjects(){
 }
 async function practiceQuestions(subject){
  $('prMsg').textContent=subject+' — প্রশ্ন আসছে…';
- try{const rows=await rest('questions?select=*&limit=100&class_no=eq.'+$('prClass').value+'&subject=eq.'+encodeURIComponent(subject)+'&order=chapter');
+ try{const rows=await rest('questions?select=*&limit=100&is_deleted=eq.false&class_no=eq.'+$('prClass').value+'&subject=eq.'+encodeURIComponent(subject)+'&order=chapter');
   cacheRows(rows);
-  const hid=rows.filter(q=>!q.published).length;
+  const hid=rows.filter(q=>!q.is_published).length;
   $('prMsg').innerHTML=esc(subject)+': '+rows.length+'টি দেখানো হলো'+(hid?' · <b style="color:#991b1b">⚠ hidden '+hid+'টি</b>':'');
   $('prList').innerHTML=rows.map(qCard).join('');
  }catch(e){$('prMsg').textContent='আসেনি: '+e.message;}
@@ -469,13 +475,13 @@ function saveJson(name,data){
  a.download=name;a.click();URL.revokeObjectURL(a.href);
 }
 async function downloadHidden(){
- try{const rows=await rest('questions?published=eq.false&select=*&limit=5000');
+ try{const rows=await rest('questions?or=(is_deleted.eq.true,is_published.eq.false)&select=*&limit=5000');
   saveJson('hidden-questions.json',rows);
  }catch(e){alert('হয়নি: '+e.message);}
 }
 async function downloadQuestions(){
  $('dMsg').textContent='আনছি… (বড় class হলে সময় লাগবে)';
- let base='questions?select=*&order=class_no,subject';
+ let base='questions?select=*&is_deleted=eq.false&order=class_no,subject';
  if($('dClass').value)base+='&class_no=eq.'+$('dClass').value;
  if($('dSubject').value.trim())base+='&subject=ilike.*'+encodeURIComponent($('dSubject').value.trim())+'*';
  try{let all=[],from=0;
@@ -492,7 +498,7 @@ function mapRow(q){
   source:q.source||'general',source_label:q.source_label||q.sourceLabel||'',type:q.type||'mcq',stem:q.stem||q.question||'',
   options:Array.isArray(q.options)?q.options.map(String):[],board:q.board||'',year:String(q.year||''),
   institution:q.institution||'',answer:String(q.answer??''),explanation:q.explanation||'',
-  sub_chapter:q.sub_chapter||q.subChapter||'',published:q.published!==false};
+  sub_chapter:q.sub_chapter||q.subChapter||'',is_published:q.is_published!==undefined?q.is_published:q.published!==false,is_deleted:q.is_deleted===true};
 }
 function fsValue(v){
  if(v===null||v===undefined)return{nullValue:null};
@@ -530,8 +536,9 @@ async function importQuestions(){
   if(target==='firestore'){const n=await fsCommit('questions_new',rows,m);m.textContent=n+'টি Firestore-এ উঠেছে ✓';}
   else{let done=0;
    for(let i=0;i<rows.length;i+=500){
-    await rest('questions?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows.slice(i,i+500))});
-    done+=Math.min(500,rows.length-i);m.textContent=done+'/'+rows.length+' উঠেছে…';}
+    const out=await rest('questions?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify(rows.slice(i,i+500))});
+    if(!Array.isArray(out)||out.length!==Math.min(500,rows.length-i))throw new Error('server '+(Array.isArray(out)?out.length:0)+'টি row লিখেছে, আশা ছিল '+Math.min(500,rows.length-i)+'টি');
+    done+=out.length;m.textContent=done+'/'+rows.length+' উঠেছে…';}
    m.textContent=done+'টি Supabase-এ উঠেছে ✓';}
   loadStats();loadHiddenCount();
  }catch(e){m.textContent='Import হয়নি: '+e.message;}
@@ -668,13 +675,15 @@ async function saveNotice(){
  const now=new Date(),week=new Date(Date.now()+7*864e5);
  const row={body,starts_at:$('nStart').value?new Date($('nStart').value).toISOString():now.toISOString(),
   ends_at:$('nEnd').value?new Date($('nEnd').value).toISOString():week.toISOString()};
- try{await rest('app_notices',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify(row)});
+ try{const out=await rest('app_notices',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)});
+  if(!Array.isArray(out)||!out.length)throw new Error('server নোটিশ লেখেনি');
   $('nBody').value='';$('nMsg').textContent='নোটিশ দেওয়া হয়েছে ✓';loadNotices();
  }catch(e){$('nMsg').textContent='হয়নি: '+e.message;}
 }
 async function deleteNotice(id){
  if(!confirm('নোটিশটা মুছে ফেলবেন?'))return;
- try{await rest('app_notices?id=eq.'+id,{method:'DELETE',headers:{Prefer:'return=minimal'}});loadNotices();}
+ try{const out=await rest('app_notices?id=eq.'+id,{method:'DELETE',headers:{Prefer:'return=representation'}});
+  if(!Array.isArray(out)||!out.length)throw new Error('server কোনো নোটিশ মোছেনি');loadNotices();}
  catch(e){alert('হয়নি: '+e.message);}
 }
 async function sendBroadcast(){
