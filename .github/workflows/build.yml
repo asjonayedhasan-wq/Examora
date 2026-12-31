@@ -206,6 +206,9 @@ jobs:
               'import android.os.Environment',
               'import android.provider.MediaStore',
               'import android.provider.Settings',
+              'import android.view.WindowManager',
+              'import android.media.AudioAttributes',
+              'import android.media.RingtoneManager',
               'import io.flutter.embedding.android.FlutterActivity',
               'import io.flutter.embedding.engine.FlutterEngine',
               'import io.flutter.plugin.common.MethodChannel',
@@ -283,6 +286,56 @@ jobs:
               '        } catch (e: Exception) { }',
               '    }',
               '',
+              '    // fy: notification permission + bar (akter).',
+              '    private var notifPermResult: MethodChannel.Result? = null',
+              '',
+              '    private fun notificationPermissionState(): String {',
+              '        if (Build.VERSION.SDK_INT < 33) return "granted"',
+              '        return if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "granted" else "default"',
+              '    }',
+              '',
+              '    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {',
+              '        super.onRequestPermissionsResult(requestCode, permissions, grantResults)',
+              '        if (requestCode == 4802) {',
+              '            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED',
+              '            notifPermResult?.success(if (granted) "granted" else "denied")',
+              '            notifPermResult = null',
+              '        }',
+              '    }',
+              '',
+              '    private fun showAppNotification(title: String, body: String, sound: Boolean): Boolean {',
+              '        try {',
+              '            if (notificationPermissionState() != "granted") return false',
+              '            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager',
+              '            val snd = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)',
+              '            val channelId = if (sound) "examelia_notifications" else "examelia_notifications_silent"',
+              '            if (Build.VERSION.SDK_INT >= 26) {',
+              '                val ch = NotificationChannel(channelId, "Examelia notification", if (sound) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)',
+              '                if (sound) {',
+              '                    ch.setSound(snd, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())',
+              '                    ch.enableVibration(true)',
+              '                    ch.vibrationPattern = longArrayOf(0, 120, 80, 120)',
+              '                } else {',
+              '                    ch.setSound(null, null)',
+              '                    ch.enableVibration(false)',
+              '                }',
+              '                nm.createNotificationChannel(ch)',
+              '            }',
+              '            val launch = packageManager.getLaunchIntentForPackage(packageName)',
+              '            val pi = if (launch == null) null else PendingIntent.getActivity(this, 4802, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)',
+              '            var icon = resources.getIdentifier("ic_launcher", "mipmap", packageName)',
+              '            if (icon == 0) icon = android.R.drawable.stat_notify_chat',
+              '            val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(this, channelId) else android.app.Notification.Builder(this)',
+              '            b.setSmallIcon(icon).setContentTitle(title).setContentText(body)',
+              '                .setStyle(android.app.Notification.BigTextStyle().bigText(body))',
+              '                .setAutoCancel(true)',
+              '            if (sound) b.setSound(snd).setVibrate(longArrayOf(0, 120, 80, 120))',
+              '            if (pi != null) b.setContentIntent(pi)',
+              '            nm.notify((System.currentTimeMillis() % 100000).toInt() + 5000, b.build())',
+              '            return true',
+              '        } catch (e: Exception) { return false }',
+              '    }',
+              '',
               '    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {',
               '        super.configureFlutterEngine(flutterEngine)',
               '        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "examelia/downloads")',
@@ -303,9 +356,21 @@ jobs:
               '            .setMethodCallHandler { call, result ->',
               '                when (call.method) {',
               '                    "deviceSupport" -> result.success(mapOf("sdk" to Build.VERSION.SDK_INT, "abis" to Build.SUPPORTED_ABIS.toList()))',
+              '                    "setSecureScreen" -> {',
+              '                        val secure = call.argument<Boolean>("secure") ?: false',
+              '                        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)',
+              '                        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)',
+              '                        result.success(null)',
+              '                    }',
               '                    "downloadAndInstallApk" -> { downloadAndInstallApk(call.argument<String>("url") ?: ""); result.success(null) }',
               '                    "updateProgress" -> result.success(mapOf("pct" to updPct, "state" to updState, "code" to updCode))',
               '                    "showUpdateNotification" -> { showUpdateNotification(call.argument<String>("title") ?: "Examelia", call.argument<String>("body") ?: ""); result.success(null) }',
+              '                    "notificationPermission" -> result.success(notificationPermissionState())',
+              '                    "requestNotificationPermission" -> {',
+              '                        if (notificationPermissionState() == "granted") result.success("granted")',
+              '                        else { notifPermResult = result; requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4802) }',
+              '                    }',
+              '                    "showNotification" -> result.success(showAppNotification(call.argument<String>("title") ?: "Examelia", call.argument<String>("body") ?: "", call.argument<Boolean>("sound") ?: true))',
               '                    "fetchUrl" -> {',
               '                        val url = call.argument<String>("url") ?: ""',
               '                        Thread {',
@@ -344,7 +409,9 @@ jobs:
               '    }',
               '}',
           ]
-          for kt in pathlib.Path("android/app/src/main/kotlin").rglob("MainActivity.kt"):
+          _kt_found = list(pathlib.Path("android/app/src/main/kotlin").rglob("MainActivity.kt"))
+          assert _kt_found, "MainActivity.kt not found - FLAG_SECURE/notification handler land hobe na"
+          for kt in _kt_found:
               src = kt.read_text(encoding="utf-8")
               pkg = "com.examelia.examelia"
               for line in src.splitlines():
@@ -353,8 +420,12 @@ jobs:
                       break
               kt.write_text("\n".join(_kotlin_lines).replace("__PKG__", pkg) + "\n", encoding="utf-8")
               print("MainActivity downloads channel injected:", kt)
+              _kt_text = kt.read_text(encoding="utf-8")
+              assert "FLAG_SECURE" in _kt_text and "setSecureScreen" in _kt_text, "FLAG_SECURE handler missing in MainActivity"
+              assert "requestNotificationPermission" in _kt_text and "showNotification" in _kt_text, "notification handler missing in MainActivity"
+              print("FLAG_SECURE handler verified:", kt)
           else:
-              print("Manifest not found, skipped")
+              raise SystemExit("AndroidManifest not found - MainActivity handler land hobe na")
 
           for name in ("android/app/build.gradle.kts", "android/app/build.gradle"):
               gradle = pathlib.Path(name)
@@ -1011,77 +1082,137 @@ jobs:
           fi
           SUPABASE_URL="${SUPABASE_URL:-https://dahivqabuhqnbxzjxzmp.supabase.co}"
           export SUPABASE_URL
-          for f in app-arm64-v8a-release.apk app-armeabi-v7a-release.apk; do
-            # Versioned name too: fixed-name cache must never serve
-            # an older APK as the new build.
-            vf="${f%.apk}-$RUN_NUMBER.apk"
-            for name in "$f" "$vf"; do
-              echo "Upload $name"
-              curl -sf -X PUT \
-                "$SUPABASE_URL/storage/v1/object/examelia-apk/$name" \
-                -H "apikey: $SUPABASE_SECRET_KEY" \
-                -H "Content-Type: application/vnd.android.package-archive" \
-                -H "x-upsert: true" \
-                --data-binary "@apk-artifact/$f"
-              echo
-            done
-          done
-          # পুরনো versioned APK auto-delete (akter, 2026-12-24):
-          # প্রতি build-এ নতুন APK উঠত, পুরনো মোছা হতো না বলে
-          # Supabase file storage 1.11 GB / 1 GB full হয়ে গেছে।
-          # নতুন upload সফল হওয়ার পরই পুরনো versioned মুছি —
-          # শুধু এই build-এর দুটো + unversioned দুটো থাকে।
-          python3 - <<'PYEOF'
-          import json, os, re, urllib.request
+          # fp fix (2026-12-31): bucket 1.11GB/1GB full thakay
+          # armeabi-v7a upload curl HTTP 22-e fail korechilo, karon
+          # purono APK cleanup chilo upload-er PORE — upload-i
+          # atke gele cleanup porjonto pouchano jeto na.
+          # Ekhon: upload-er AGE purono versioned APK muche jayga
+          # khali kori (shudhu sobcheye notun ager build-er jora
+          # rakhi, jate upload fail holeo purono update.json-er
+          # link bhenge na jay). Upload shesh-e ager jorao muche
+          # feli — bucket-e thake shudhu ei build-er 2 versioned
+          # + 2 fixed-name APK.
+          cleanup() {
+            PHASE="$1" python3 - <<'PYEOF'
+          import json, os, re, urllib.error, urllib.request
           base = os.environ['SUPABASE_URL'].rstrip('/')
           key = os.environ['SUPABASE_SECRET_KEY']
-          run = os.environ['RUN_NUMBER']
-          keep = {
-              'app-arm64-v8a-release.apk',
-              'app-armeabi-v7a-release.apk',
-              f'app-arm64-v8a-release-{run}.apk',
-              f'app-armeabi-v7a-release-{run}.apk',
-          }
+          run = int(os.environ['RUN_NUMBER'])
+          phase = os.environ['PHASE']
           def req(method, path, body=None):
               r = urllib.request.Request(
                   base + path, method=method,
                   data=json.dumps(body).encode() if body is not None else None,
                   headers={'apikey': key, 'Content-Type': 'application/json'})
-              with urllib.request.urlopen(r, timeout=60) as resp:
-                  raw = resp.read().decode()
-                  return json.loads(raw) if raw else None
-          try:
-              items = req('POST', '/storage/v1/object/list/examelia-apk',
-                          {'prefix': '', 'limit': 1000, 'offset': 0}) or []
-              old = [i['name'] for i in items
-                     if re.fullmatch(r'app-(arm64-v8a|armeabi-v7a)-release-\d+\.apk', i.get('name', ''))
-                     and i['name'] not in keep]
-              print('পুরনো APK পাওয়া গেছে:', len(old))
-              if old:
-                  req('DELETE', '/storage/v1/object/examelia-apk',
-                      {'prefixes': old})
-                  print('মুছে ফেলা হলো:', len(old), 'টা পুরনো APK')
-          except Exception as e:
-              # Cleanup fail হলেও build fail নয় — পরের build-এ
-              # আবার চেষ্টা হবে, নতুন APK ইতিমধ্যে উঠে গেছে।
-              print('::warning::পুরনো APK cleanup হয়নি:', e)
+              try:
+                  with urllib.request.urlopen(r, timeout=60) as resp:
+                      raw = resp.read().decode()
+                      return resp.status, (json.loads(raw) if raw else None)
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()[:500]
+          items, offset = [], 0
+          while True:
+              st, page = req('POST', '/storage/v1/object/list/examelia-apk',
+                             {'prefix': '', 'limit': 1000, 'offset': offset})
+              if st >= 300 or not isinstance(page, list):
+                  # fp: chupchap warning noy — list fail hole
+                  # cleanup hobei na, APK jomtei thakbe (ager
+                  # silent-fail-i jomar karon). Lal kore dao.
+                  print(f'::error::APK list fail HTTP {st}: {page}')
+                  raise SystemExit(1)
+              items += page
+              if len(page) < 1000:
+                  break
+              offset += 1000
+          ver = []
+          other_apks = []
+          for i in items:
+              m = re.fullmatch(r'app-(arm64-v8a|armeabi-v7a)-release-(\d+)\.apk', i.get('name', ''))
+              if m:
+                  ver.append((int(m.group(2)), i['name']))
+              elif i.get('name', '').endswith('.apk') and i['name'] not in (
+                      'app-arm64-v8a-release.apk',
+                      'app-armeabi-v7a-release.apk'):
+                  # Naam bodle joma purono APK (x86_64/universal
+                  # ityadi) — shudhu last build thakbe.
+                  other_apks.append(i['name'])
+          if phase == 'verify':
+              left = [n for r, n in ver if r != run] + other_apks
+              print(f'verify: bucket-e versioned APK {[n for _, n in ver]}, onno APK {other_apks}')
+              if left:
+                  print(f'::error::Cleanup-er poreo purono APK roye geche: {left}')
+                  raise SystemExit(1)
+              print('verify OK: shudhu ei build-er APK ache.')
+              raise SystemExit(0)
+          if phase == 'pre':
+              older = sorted({r for r, _ in ver if r < run})
+              keep_run = older[-1] if older else None
+              old = [n for r, n in ver if r != run and r != keep_run] + other_apks
+              print(f'pre-cleanup: versioned APK {len(ver)}ta, ager build {keep_run} rekhe {len(old)}ta muchbo')
+          else:
+              old = [n for r, n in ver if r != run] + other_apks
+              print(f'post-cleanup: ei build ({run}) rekhe {len(old)}ta purono muchbo')
+          for i in range(0, len(old), 100):
+              chunk = old[i:i+100]
+              st, body = req('DELETE', '/storage/v1/object/examelia-apk',
+                             {'prefixes': chunk})
+              print(f'DELETE {len(chunk)}ta -> HTTP {st}' + ('' if st < 300 else f' {body}'))
+              if st >= 300:
+                  print('::error::Purono APK delete fail — chupchap egobo na, nahole abar jombe.')
+                  raise SystemExit(1)
           PYEOF
+          }
+          cleanup pre
+          # Prottek upload alada: ekta fail hole baki theme jabe na,
+          # HTTP code + server response log-e sposhto dekhabe.
+          ok64v=0; ok32v=0; ok64f=0; ok32f=0; failed=""
+          upload_one() {
+            local src="$1" name="$2" code
+            echo "Upload $name ($(du -h "apk-artifact/$src" | cut -f1))"
+            code=$(curl -sS -o /tmp/up_resp.txt -w '%{http_code}' -X PUT \
+              "$SUPABASE_URL/storage/v1/object/examelia-apk/$name" \
+              -H "apikey: $SUPABASE_SECRET_KEY" \
+              -H "Content-Type: application/vnd.android.package-archive" \
+              -H "x-upsert: true" \
+              --data-binary "@apk-artifact/$src") || code="curl-error-$?"
+            echo "  -> HTTP $code $(head -c 300 /tmp/up_resp.txt)"
+            [ "$code" = "200" ] || [ "$code" = "201" ]
+          }
+          upload_one app-arm64-v8a-release.apk "app-arm64-v8a-release-$RUN_NUMBER.apk" && ok64v=1 || failed="$failed arm64-versioned"
+          upload_one app-armeabi-v7a-release.apk "app-armeabi-v7a-release-$RUN_NUMBER.apk" && ok32v=1 || failed="$failed arm32-versioned"
+          upload_one app-arm64-v8a-release.apk app-arm64-v8a-release.apk && ok64f=1 || failed="$failed arm64-fixed"
+          upload_one app-armeabi-v7a-release.apk app-armeabi-v7a-release.apk && ok32f=1 || failed="$failed arm32-fixed"
           ls -lh apk-artifact/
-          python3 - <<'PYEOF'
+          if [ "$ok64v" = 1 ] && [ "$ok32v" = 1 ]; then
+            cleanup post
+            cleanup verify
+          else
+            echo "::warning::versioned upload puropuri hoyni, ager build-er APK rakha holo (update link bhangbe na)"
+          fi
+          # update.json: versioned uthle versioned link, na uthle
+          # fixed-name link (jeta uthse) — bhul/missing link kokhono na.
+          OK64V=$ok64v OK32V=$ok32v OK64F=$ok64f OK32F=$ok32f python3 - <<'PYEOF'
           import json, os, pathlib, re
           def read(p):
               f = pathlib.Path(p)
               return f.read_text(encoding='utf-8').strip() if f.exists() else ''
           m = re.search(r'^version:\s*([0-9.]+)', read('pubspec.yaml'), re.M)
           base = os.environ['SUPABASE_URL'].rstrip('/')
+          run = os.environ['RUN_NUMBER']
+          def url(abi, vok, fok):
+              if os.environ[vok] == '1':
+                  return f'{base}/storage/v1/object/public/examelia-apk/app-{abi}-release-{run}.apk'
+              if os.environ[fok] == '1':
+                  return f'{base}/storage/v1/object/public/examelia-apk/app-{abi}-release.apk'
+              return ''
           min_build = read('min_build.txt')
           data = {
-              'build': int(os.environ['RUN_NUMBER']),
+              'build': int(run),
               'minBuild': int(min_build) if min_build.isdigit() else 0,
               'version': m.group(1) if m else '',
               'notes': read('release_notes.txt') or 'নতুন আপডেট এসেছে।',
-              'apkArm64': base + '/storage/v1/object/public/examelia-apk/app-arm64-v8a-release-' + os.environ['RUN_NUMBER'] + '.apk',
-              'apkArm32': base + '/storage/v1/object/public/examelia-apk/app-armeabi-v7a-release-' + os.environ['RUN_NUMBER'] + '.apk',
+              'apkArm64': url('arm64-v8a', 'OK64V', 'OK64F'),
+              'apkArm32': url('armeabi-v7a', 'OK32V', 'OK32F'),
           }
           pathlib.Path('build/web/update.json').write_text(
               json.dumps(data, ensure_ascii=False), encoding='utf-8')
@@ -1089,6 +1220,11 @@ jobs:
               json.dumps(data, ensure_ascii=False), encoding='utf-8')
           print('update.json', data)
           PYEOF
+          if [ -n "$failed" ]; then
+            echo "::error::APK upload fail:$failed — uporer HTTP code/response dekho. Bucket full hole pre-cleanup log dekho; 401/403 hole SUPABASE_SECRET_KEY check koro."
+            exit 1
+          fi
+          echo "Shob APK upload sofol."
 
       - name: firebase.json na thakle baniye nao
         run: |
