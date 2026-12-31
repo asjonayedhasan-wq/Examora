@@ -37,6 +37,9 @@ class ExameliaNotifications extends ChangeNotifier {
   bool _deniedOnce = false;
 
   bool soundEnabled = true;
+  // gm: sound বদলালে push token-এর sound flag server-এ
+  // হালনাগাদ (main থেকে বসানো হয়, circular import এড়াতে)।
+  static void Function()? onSoundChanged;
   // granted / denied / default / unsupported / unknown
   String permission = 'unknown';
   bool _loaded = false;
@@ -79,6 +82,7 @@ class ExameliaNotifications extends ChangeNotifier {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_kSound, value);
     } catch (_) {}
+    onSoundChanged?.call();
     if (value && _pendingFresh.isNotEmpty) {
       // ff: বন্ধ থাকা অবস্থায় আসা notification এখন alert।
       unawaited(_flushPending());
@@ -381,6 +385,20 @@ class ExameliaNotifications extends ChangeNotifier {
         await HapticFeedback.lightImpact();
       } catch (_) {}
     }
+  }
+
+  /// gm: FCM push app সামনে থাকা অবস্থায় এলে native
+  /// channel দিয়ে দেখানো; seen চিহ্ন বসে যাতে poll একই
+  /// notification-এ আবার শব্দ না করে।
+  Future<void> showPushAlert(String head, String body,
+      {String notificationId = ''}) async {
+    await load();
+    if (notificationId.isNotEmpty && _seen.add(notificationId)) {
+      await _saveSeen();
+    }
+    await refreshPermission();
+    await _alert(head, body, 1,
+        sound: soundEnabled && permission == 'granted');
   }
 
   /// Settings থেকে শব্দ শুনে দেখা।

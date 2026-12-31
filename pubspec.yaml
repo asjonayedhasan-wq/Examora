@@ -20,6 +20,9 @@ dependencies:
   # Download করা অধ্যায়ের pack file-এ রাখতে (আগে transitive
   # হিসেবে lockfile-এ ছিলই, এখন সরাসরি dependency)।
   path_provider: ^2.1.5
+  # gm: FCM push — app বন্ধ থাকলেও notification।
+  firebase_core: ^3.15.2
+  firebase_messaging: ^15.2.10
 
 dev_dependencies:
   flutter_test:
@@ -30,7 +33,6 @@ flutter:
   assets:
     - assets/logo.png
     - assets/covers/
-    - assets/cartoon/
     - assets/assets/covers/
   fonts:
     - family: SolaimanLipi

@@ -15,6 +15,7 @@ import 'guest.dart';
 import 'secure_screen.dart';
 import 'i18n.dart';
 import 'notification_service.dart';
+import 'push_service.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
 import 'screens.dart';
@@ -588,6 +589,8 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   bool _shellMounted = false;
   Uri? _pendingLink;
   String _lastLinkHandled = '';
+  // gm: push tap-এর data — login তৈরি না থাকলে ধরে রাখা।
+  Map<String, dynamic>? _pendingPush;
   DateTime _lastResumeCheck = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastLanguage = Store.instance.language;
 
@@ -658,7 +661,17 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Store.instance.addListener(_onStoreChanged);
     AuthController.instance.addListener(_tryOpenPendingLink);
+    AuthController.instance.addListener(_onAuthForPush);
     _initDeepLinks();
+    // gm: FCM push চালু (app বন্ধ থাকলেও notification)।
+    // google-services.json না থাকলে নিজে বন্ধ থাকবে।
+    ExameliaNotifications.onSoundChanged =
+        () => unawaited(ExameliaPush.instance.registerToken());
+    ExameliaPush.instance.onTap = (Map<String, dynamic> data) {
+      _pendingPush = data;
+      _tryOpenPendingPush();
+    };
+    unawaited(ExameliaPush.instance.start());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Update check startup/login-এর পথে নয়, একটু পরে।
       unawaited(Future<void>.delayed(
@@ -731,9 +744,49 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     nav.push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
+  void _onAuthForPush() {
+    if (AuthController.instance.phase == AuthPhase.signedIn) {
+      unawaited(ExameliaPush.instance.registerToken());
+      _tryOpenPendingPush();
+    }
+  }
+
+  // gm: push tap — live_submitted হলে সরাসরি ওই ছাত্রের
+  // উত্তরপত্র, live_started হলে ফলাফল তালিকা, বাকি সব
+  // Notification তালিকা।
+  void _tryOpenPendingPush() {
+    final Map<String, dynamic>? data = _pendingPush;
+    if (data == null) return;
+    if (AuthController.instance.phase != AuthPhase.signedIn) return;
+    final NavigatorState? nav = exameliaNavKey.currentState;
+    if (nav == null) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _tryOpenPendingPush());
+      return;
+    }
+    _pendingPush = null;
+    final String kind = '${data['kind'] ?? ''}';
+    final String code = '${data['exam_code'] ?? ''}'.trim();
+    final Widget page;
+    if ((kind == 'live_submitted' || kind == 'live_started') &&
+        code.isNotEmpty) {
+      page = LiveExamResultsScreen(
+        code: code,
+        focusStudentId:
+            kind == 'live_submitted' ? '${data['student_id'] ?? ''}' : '',
+        focusStudentName:
+            kind == 'live_submitted' ? '${data['student_name'] ?? ''}' : '',
+      );
+    } else {
+      page = const NotificationScreen();
+    }
+    nav.push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
   @override
   void dispose() {
     AuthController.instance.removeListener(_tryOpenPendingLink);
+    AuthController.instance.removeListener(_onAuthForPush);
     _cancelUpdateTimer();
     Store.instance.removeListener(_onStoreChanged);
     WidgetsBinding.instance.removeObserver(this);

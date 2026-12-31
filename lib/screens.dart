@@ -28519,6 +28519,33 @@ bool liveShowBoard(Map<String, dynamic> data) => data['show_board'] != false;
 /// পরিচালনার বিশেষ notification-ও (সূত্র download অনুমতির
 /// request) একই menu-তে। কারো notification না থাকলে ফাঁকা
 /// দেখাবে। SQL চালানো না থাকলেও icon থাকবে, তালিকা ফাঁকা।
+
+/// gm: notification তালিকা — "Could not load notifications"
+/// root fix। আগে screen সরাসরি _liveRpc ডাকত: update-এর পর
+/// session তৈরি হতে একটু দেরি হলেই সঙ্গে সঙ্গে throw, আর
+/// RPC কোনো কারণে server-এ না থাকলে/ভাঙলে তালিকাই আসত
+/// না। এখন (১) session-এর জন্য ধৈর্য ধরে অপেক্ষা+retry,
+/// (২) RPC fail হলে নিজের row সরাসরি table থেকে (RLS-এ
+/// শুধু নিজেরটাই আসে — অন্যের notification আসার পথ নেই)।
+Future<List<dynamic>> _loadNotifications() async {
+  try {
+    final dynamic r = await _liveRpcPatient('examelia_notifications_list');
+    if (r is List) return r;
+  } catch (_) {}
+  final String? uid = AuthController.instance.user?.id;
+  if (uid == null || uid.isEmpty) {
+    throw _LiveSetupException();
+  }
+  final List<dynamic> rows = await Supabase.instance.client
+      .from('examelia_notifications')
+      .select('*')
+      .eq('user_id', uid)
+      .order('created_at', ascending: false)
+      .limit(50)
+      .timeout(const Duration(seconds: 15));
+  return rows;
+}
+
 class NotificationMenuButton extends StatefulWidget {
   const NotificationMenuButton({super.key, this.liveOnly = false});
   // cv: Live Exam-এর ভেতরে শুধু Live notification-ই।
@@ -28563,12 +28590,8 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton>
     if (isGuest || _loadingUnread) return;
     _loadingUnread = true;
     try {
-      final dynamic r = await _liveRpc(
-        'examelia_notifications_list',
-        null,
-        const Duration(seconds: 8),
-      );
-      if (r is List) {
+      final List<dynamic> r = await _loadNotifications();
+      if (true) {
         // es: নতুন unread হলে একবার শব্দ/system notification
         // (service নিজে spam রোধ করে)।
         unawaited(ExameliaNotifications.instance.handleFetched(r));
@@ -28662,12 +28685,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
     }
     bool loadOk = false;
     try {
-      final dynamic r = await _liveRpc('examelia_notifications_list');
-      loadOk = r is List;
+      final List<dynamic> r = await _loadNotifications();
+      loadOk = true;
       if (mounted) {
         setState(() {
-          _items = r is List
-              ? r
+          _items = r
                     .where(
                       (dynamic e) =>
                           e is Map &&
@@ -28675,8 +28697,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                           (!widget.liveOnly ||
                               '${e['kind'] ?? ''}'.startsWith('live_')),
                     )
-                    .toList()
-              : <dynamic>[];
+                    .toList();
           _loading = false;
           _loadFailed = !loadOk;
         });
@@ -28696,8 +28717,21 @@ class _NotificationScreenState extends State<NotificationScreen> {
     // করা নয় — সূত্রের unread মুছে যেত।
     if (loadOk && !widget.liveOnly) {
       try {
-        await _liveRpc('examelia_notifications_mark_read');
-      } catch (_) {}
+        await _liveRpcPatient('examelia_notifications_mark_read');
+      } catch (_) {
+        try {
+          final String? uid = AuthController.instance.user?.id;
+          if (uid != null && uid.isNotEmpty) {
+            await Supabase.instance.client
+                .from('examelia_notifications')
+                .update(<String, dynamic>{
+                  'read_at': DateTime.now().toUtc().toIso8601String(),
+                })
+                .eq('user_id', uid)
+                .filter('read_at', 'is', null);
+          }
+        } catch (_) {}
+      }
     }
   }
 
