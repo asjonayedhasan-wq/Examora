@@ -655,7 +655,36 @@ class AuthController extends ChangeNotifier {
 
   AuthPhase phase = AuthPhase.loading;
   UserProfile? profile;
-  bool isAuthor = false;
+  // ft: User mode / Author mode (শুধু আসল author-এর জন্য,
+  // Settings-এর একদম উপরে দুই menu)। Default Author mode।
+  // User mode-এ isAuthor false হয়ে যায় — পরিচালনা, pencil,
+  // hidden alert, screenshot-ছাড় সব বন্ধ, সাধারণ user-এর
+  // মতোই দেখবে। আসল পরিচয় isRealAuthor-এ থাকে, mode
+  // switch শুধু তখনই দেখায়। Server অধিকার বদলায় না।
+  bool _isAuthorReal = false;
+  bool authorModeEnabled = true;
+  bool get isRealAuthor => _isAuthorReal;
+  bool get isAuthor => _isAuthorReal && authorModeEnabled;
+  set isAuthor(bool v) => _isAuthorReal = v;
+  static const String _authorModeKey = 'examelia_author_mode_v1';
+  Future<void> loadAuthorMode() async {
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      authorModeEnabled = prefs.getBool(_authorModeKey) ?? true;
+    } catch (_) {}
+  }
+
+  Future<void> setAuthorMode(bool authorMode) async {
+    authorModeEnabled = authorMode;
+    notifyListeners();
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      await prefs.setBool(_authorModeKey, authorMode);
+    } catch (_) {}
+  }
+
   /// fi: Author Settings থেকে দেওয়া screenshot access।
   bool screenshotAllowed = false;
   /// fk guest: login ছাড়া published প্রশ্ন পড়া (anon key)।
@@ -1216,6 +1245,7 @@ class AuthController extends ChangeNotifier {
   bool get signedIn => phase == AuthPhase.signedIn;
 
   Future<void> init() {
+    unawaited(loadAuthorMode());
     // Spinner কখনোই forever নয়: ৬ সেকেন্ডে session সিদ্ধান্ত না
     // এলে login page দেখাবে, init background-এ চলতেই থাকবে —
     // session পরে এলে listener নিজে Home-এ নিয়ে যাবে।
@@ -1624,7 +1654,7 @@ class AuthController extends ChangeNotifier {
       } catch (_) {}
     }
     final bool sameUser = user?.id == uid || _cachedUid == uid;
-    if (cached != null && sameUser && isAuthor != cached) {
+    if (cached != null && sameUser && isRealAuthor != cached) {
       isAuthor = cached;
       notifyListeners();
     }
@@ -1703,7 +1733,7 @@ class AuthController extends ChangeNotifier {
     if (serverAuthor != null && user?.id == uid) {
       isAuthor = serverAuthor;
       notifyListeners();
-      await _saveCachedRole(uid, isAuthor);
+      await _saveCachedRole(uid, isRealAuthor);
     }
     // fi: screenshot access (best-effort; SQL না চালালে false)।
     try {
@@ -7707,6 +7737,26 @@ class AuthController extends ChangeNotifier {
       if (rows.length < 1000) break;
     }
     return out;
+  }
+
+  /// ft: subject-এ ঢুকলেই red alert-এর সংখ্যা — শুধু
+  /// author mode-এ ডাকা হয়, সাধারণ user কখনো নয়।
+  /// Count query, প্রশ্ন load নয় (স্লো হবে না)।
+  Future<int> authorHiddenCountForSubject(
+      int classNo, String subject) async {
+    if (!isAuthor) return 0;
+    try {
+      final int n = await _db
+          .from('questions')
+          .count(CountOption.exact)
+          .eq('class_no', classNo)
+          .eq('subject', subject)
+          .or('is_deleted.eq.true,is_published.eq.false')
+          .timeout(const Duration(seconds: 15));
+      return n;
+    } catch (_) {
+      return 0;
+    }
   }
 
   /// এক class+subject-এর লুকানো প্রশ্ন (page ধরে, download-এ সব)।

@@ -8463,6 +8463,295 @@ class BookOptionsScreen extends StatelessWidget {
   }
 }
 
+
+/// ft: subject-এর উপরে author-only red alert — hidden/
+/// unpublished (সন্দেহজনক) প্রশ্ন থাকলে চোখে পড়বে, click-এ
+/// category অনুযায়ী তালিকা। সাধারণ user / User mode-এ
+/// count query-ও চলে না, কিছু দেখায়ও না।
+class _AuthorHiddenAlert extends StatefulWidget {
+  const _AuthorHiddenAlert(
+      {required this.classNo, required this.division, required this.subject});
+  final int classNo;
+  final String division;
+  final String subject;
+  @override
+  State<_AuthorHiddenAlert> createState() => _AuthorHiddenAlertState();
+}
+
+class _AuthorHiddenAlertState extends State<_AuthorHiddenAlert> {
+  int _count = 0;
+  bool _asked = false;
+
+  void _ask() {
+    if (_asked || !AuthController.instance.isAuthor) return;
+    _asked = true;
+    AuthController.instance
+        .authorHiddenCountForSubject(widget.classNo, widget.subject)
+        .then((int n) {
+      if (mounted && n != _count) setState(() => _count = n);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: AuthController.instance,
+      builder: (BuildContext context, Widget? child) {
+        if (!AuthController.instance.isAuthor) {
+          return const SizedBox.shrink();
+        }
+        _ask();
+        if (_count <= 0) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => _AuthorHiddenCategoryScreen(
+                    classNo: widget.classNo,
+                    division: widget.division,
+                    subject: widget.subject),
+              ));
+              _asked = false;
+              _ask();
+            },
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: kBadBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: kBad, width: 2),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.warning_amber_rounded,
+                      color: kBad, size: 28),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      tr('⚠ Hidden / unpublished প্রশ্ন: ${numStr(_count)}টি — দেখতে চাপ দাও',
+                          '⚠ Hidden / unpublished questions: $_count — tap to view'),
+                      style: TextStyle(
+                          color: kBad,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, color: kBad),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// ft: সন্দেহজনক কারণ অনুযায়ী category — author ঠিক করে
+/// publish করতে পারবে, বা unpublished-ই রেখে দিতে পারবে।
+class _AuthorHiddenCategoryScreen extends StatefulWidget {
+  const _AuthorHiddenCategoryScreen(
+      {required this.classNo, required this.division, required this.subject});
+  final int classNo;
+  final String division;
+  final String subject;
+  @override
+  State<_AuthorHiddenCategoryScreen> createState() =>
+      _AuthorHiddenCategoryScreenState();
+}
+
+class _AuthorHiddenCategoryScreenState
+    extends State<_AuthorHiddenCategoryScreen> {
+  List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  bool _loading = true;
+  String _cat = '';
+
+  static String reasonOf(Map<String, dynamic> r) {
+    final String stem = (r['stem'] ?? '').toString().trim();
+    final String answer = (r['answer'] ?? '').toString().trim();
+    final String chapter = (r['chapter'] ?? '').toString().trim();
+    final String type = (r['type'] ?? '').toString();
+    final dynamic opts = r['options'];
+    final List<String> options = opts is List
+        ? opts.map((dynamic e) => e.toString().trim()).toList()
+        : <String>[];
+    if (stem.length < 3 ||
+        stem.contains('�') ||
+        stem.contains('[চিত্র') ||
+        stem.contains('বর্ণনা]')) {
+      return 'লেখা ভাঙা / অসম্পূর্ণ';
+    }
+    if (chapter.isEmpty || chapter == 'সকল অধ্যায়') {
+      return 'অধ্যায় ফাঁকা';
+    }
+    if (type == 'mcq' &&
+        (options.where((String o) => o.isNotEmpty).length < 4 ||
+            options.toSet().length != options.length)) {
+      return 'MCQ option সমস্যা';
+    }
+    if (answer.isEmpty) return 'উত্তর ফাঁকা';
+    if (type == 'mcq' &&
+        answer.length <= 60 &&
+        !options.contains(answer)) {
+      return 'উত্তর option-এ নেই';
+    }
+    if ((r['source'] ?? '').toString() == 'board' &&
+        ((r['year'] ?? '').toString().trim().isEmpty ||
+            (r['board'] ?? '').toString().trim().isEmpty)) {
+      return 'বোর্ড নাম/সাল নেই';
+    }
+    return 'অন্যান্য unpublished';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      _rows = await AuthController.instance.authorHiddenQuestions(
+          widget.classNo, widget.subject,
+          all: true);
+    } catch (_) {
+      _rows = <Map<String, dynamic>>[];
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AuthController.instance.isAuthor) {
+      return Scaffold(
+          appBar: AppBar(title: const Text('Hidden questions')),
+          body: const SizedBox.shrink());
+    }
+    final Map<String, int> cats = <String, int>{};
+    for (final Map<String, dynamic> r in _rows) {
+      final String c = reasonOf(r);
+      cats[c] = (cats[c] ?? 0) + 1;
+    }
+    final List<Map<String, dynamic>> shown = _cat.isEmpty
+        ? _rows
+        : _rows
+            .where((Map<String, dynamic> r) => reasonOf(r) == _cat)
+            .toList();
+    return Scaffold(
+      appBar: AppBar(
+        leading: exameliaBackButton(context),
+        title: Text(tr('Hidden / unpublished — ${widget.subject}',
+            'Hidden / unpublished — ${widget.subject}')),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: <Widget>[
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: <Widget>[
+                      ChoiceChip(
+                        label: Text(
+                            tr('সব (${numStr(_rows.length)})',
+                                'All (${_rows.length})')),
+                        selected: _cat.isEmpty,
+                        onSelected: (_) => setState(() => _cat = ''),
+                      ),
+                      for (final MapEntry<String, int> e in cats.entries)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: ChoiceChip(
+                            label: Text('${e.key} (${numStr(e.value)})'),
+                            selected: _cat == e.key,
+                            onSelected: (_) =>
+                                setState(() => _cat = e.key),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: shown.isEmpty
+                      ? Center(
+                          child: Text(tr('এই category-তে প্রশ্ন নেই ✓',
+                              'No questions in this category ✓')))
+                      : ListView.builder(
+                          itemCount: shown.length,
+                          itemBuilder: (BuildContext context, int i) {
+                            final Map<String, dynamic> r = shown[i];
+                            final Question q = AuthController.instance
+                                .questionFromRowPublic(r);
+                            return Card(
+                              margin: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 5),
+                              child: ListTile(
+                                title: Text(
+                                  q.stem.isEmpty ? '(ফাঁকা)' : q.stem,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                    '${reasonOf(r)} · ${q.chapter} · ${q.type}'),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    IconButton(
+                                      tooltip: tr('ঠিক করো', 'Fix'),
+                                      icon: Icon(Icons.edit_outlined,
+                                          color: kPrimary),
+                                      onPressed: () async {
+                                        await Navigator.of(context)
+                                            .push(MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              AuthorQuestionFormScreen(
+                                            existing: q,
+                                            published: false,
+                                            confirmPublish: true,
+                                          ),
+                                        ));
+                                        _load();
+                                      },
+                                    ),
+                                    IconButton(
+                                      tooltip: tr('Publish করো',
+                                          'Publish'),
+                                      icon: Icon(Icons.publish,
+                                          color: kBad),
+                                      onPressed: () async {
+                                        try {
+                                          await AuthController.instance
+                                              .authorSetPublished(
+                                                  q.id, true);
+                                          _load();
+                                        } catch (_) {
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(SnackBar(
+                                                    content: Text(tr(
+                                                        'Publish হয়নি — আবার চেষ্টা করো',
+                                                        'Publish failed — retry'))));
+                                          }
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
 class ChapterShelfScreen extends StatefulWidget {
   const ChapterShelfScreen({
     super.key,
@@ -8647,6 +8936,11 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
     final bool isChemistry = subject.contains('রসায়ন') ||
         subject.toLowerCase().contains('chemistry');
     final List<_ShelfItem> items = <_ShelfItem>[
+      // ft: author mode-এ subject-এর একদম উপরে red alert
+      // (hidden/unpublished থাকলে)। সাধারণ user / User
+      // mode-এ কিছুই load বা show হয় না।
+      _ShelfWidget(_AuthorHiddenAlert(
+          classNo: classNo, division: division, subject: subject)),
       const _ShelfWidget(_CacheSaveWarning()),
       // cq open-book header: বই খোলা পাতার মতো — বাঁয়ে cover,
       // ডানে বইয়ের নাম/অধ্যায় হিসাব। রসায়ন বইয়ে পর্যায়
@@ -13382,8 +13676,8 @@ class _QuestionCardState extends State<QuestionCard> {
                   (q.answer.isNotEmpty || q.type == 'cq' || q.type == 'short'))
                 AnswerToggle(
                     answer: q.answer, explanation: q.explanation, question: q),
-              // fj: Translate — stored অনুবাদ আগে, না থাকলে
-              // auto-translate হয়ে save, পরে offline-এও।
+              // fs: Translate — শুধু Firestore stored অনুবাদ,
+              // online auto-translate সম্পূর্ণ off।
               // fq: Practice/প্রশ্ন বানানো (selectable)/Board
               // সব জায়গায়; Settings toggle বদলালেই সঙ্গে সঙ্গে
               // আসবে/যাবে (appearanceVersion শোনে)।
@@ -13407,7 +13701,7 @@ class _QuestionCardState extends State<QuestionCard> {
                             child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.translate, size: 18),
                     label: Text(_trBusy
-                        ? tr('অনুবাদ হচ্ছে…', 'Translating…')
+                        ? tr('English Version আসছে…', 'Loading English Version…')
                         : _trShown
                             ? tr('English Version লুকাও',
                                 'Hide English Version')
@@ -18575,6 +18869,92 @@ class SettingsScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: <Widget>[
+              // ft: একদম উপরে পাশাপাশি দুই menu — User mode /
+              // Author mode। শুধু আসল author login-এ দেখায়,
+              // অন্য user কখনো নয়। Default Author mode।
+              AnimatedBuilder(
+                animation: AuthController.instance,
+                builder: (BuildContext context, Widget? child) {
+                  final AuthController auth = AuthController.instance;
+                  if (!auth.isRealAuthor) {
+                    return const SizedBox.shrink();
+                  }
+                  Widget modeCard(bool authorMode, IconData icon,
+                      String title, String sub) {
+                    final bool selected =
+                        auth.authorModeEnabled == authorMode;
+                    return Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => auth.setAuthorMode(authorMode),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 14),
+                          decoration: BoxDecoration(
+                            color: selected ? kPrimary : kSoft,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                                color: selected ? kPrimary : kBorder,
+                                width: selected ? 2 : 1),
+                          ),
+                          child: Column(
+                            children: <Widget>[
+                              Icon(icon,
+                                  size: 24,
+                                  color: selected
+                                      ? Colors.white
+                                      : kPrimary),
+                              const SizedBox(height: 6),
+                              Text(title,
+                                  style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w900,
+                                      color: selected
+                                          ? Colors.white
+                                          : kInk)),
+                              const SizedBox(height: 2),
+                              Text(sub,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: selected
+                                          ? Colors.white
+                                          : kMuted)),
+                              if (selected) ...<Widget>[
+                                const SizedBox(height: 4),
+                                const Icon(Icons.check_circle,
+                                    size: 16, color: Colors.white),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        modeCard(
+                            false,
+                            Icons.person_outline,
+                            'User mode',
+                            tr('সাধারণ user-এর মতো সব',
+                                'Everything like a normal user')),
+                        const SizedBox(width: 10),
+                        modeCard(
+                            true,
+                            Icons.admin_panel_settings_outlined,
+                            'Author mode',
+                            tr('পরিচালনা ও author জিনিস',
+                                'Management and author tools')),
+                      ],
+                    ),
+                  );
+                },
+              ),
               categoryTile(
                 Icons.auto_awesome_outlined,
                 tr('নিজের মতো সাজাও (Customize)', 'Customize'),

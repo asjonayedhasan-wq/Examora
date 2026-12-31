@@ -137,9 +137,24 @@ class QuestionCopyMigration {
   }
 
   static Future<void> setEnabled(bool on) async {
+    // ft: switch চাপলেই সঙ্গে সঙ্গে enable দেখাবে — prefs
+    // লেখা/load শেষ হওয়ার অপেক্ষায় switch আটকে থাকবে না।
+    final QuestionCopyProgress? cur = progress.value;
+    if (cur != null) {
+      progress.value = QuestionCopyProgress(
+        copied: cur.copied,
+        verified: cur.verified,
+        skipped: cur.skipped,
+        todayWrites: cur.todayWrites,
+        status: cur.status,
+        message: cur.message,
+        enabled: on,
+        currentScope: cur.currentScope,
+      );
+    }
+    if (!on) _stopRequested = true;
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_enabledKey, on);
-    if (!on) _stopRequested = true;
     await loadProgress();
   }
 

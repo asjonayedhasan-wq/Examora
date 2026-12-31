@@ -1,4 +1,7 @@
-// English Version translation (fj, akter 2026-12-31 রাত)।
+// English Version translation (ft hybrid, akter 2026-12-31)।
+// Database-এ stored থাকলে সেটাই আগে; না থাকলে online
+// থেকে এসে database (Firestore translations)-এ store
+// হবে — পরেরবার stored থেকেই আসবে, contradict নয়।
 //
 // পথ: ১) ফোনের cache (offline-এও চলে) → ২) Firestore
 // `translations` collection-এ stored অনুবাদ (আগে import করা
@@ -174,6 +177,36 @@ class TranslationService {
       ]);
     } catch (_) {}
     return t;
+  }
+
+  /// ft Management batch: database-এ stored না থাকলে online
+  /// translate করে store করো। true = নতুন store, false =
+  /// আগেই stored ছিল (online ডাকা হয়নি)।
+  Future<bool> ensureStored(Question q) async {
+    final Map<String, dynamic>? doc = await FirestoreService().getDocument(
+      kFirestoreTranslationsCollection,
+      FirestoreService.documentIdFor(q.id),
+    );
+    if (doc != null &&
+        QuestionTranslation.fromMap(doc, stored: true) != null) {
+      return false;
+    }
+    final QuestionTranslation t = await _autoTranslate(q);
+    await _saveCache(q.id, t);
+    await FirestoreService().importTranslations(<Map<String, dynamic>>[
+      <String, dynamic>{
+        'id': q.id,
+        'stem_en': t.stemEn,
+        'options_en': t.optionsEn,
+        'answer_en': t.answerEn,
+        'explanation_en': t.explanationEn,
+        'subject': q.subject,
+        'chapter': q.chapter,
+        'source': 'auto',
+      },
+    ]);
+    _memory[q.id] = t;
+    return true;
   }
 
   Future<void> _saveCache(String id, QuestionTranslation t) async {

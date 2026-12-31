@@ -21,6 +21,7 @@ import 'math_text.dart';
 import 'screens.dart' show DownloadCentreScreen;
 import 'store.dart';
 import 'theme.dart';
+import 'translation_service.dart';
 import 'visitor_count.dart';
 
 // eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
@@ -148,6 +149,10 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   String? _supaStatsError;
   String? _fsStatsError;
   bool _supaStatsLoading = true;
+  // ft: translation fill batch (class by class)।
+  bool _trFillRunning = false;
+  bool _trFillStop = false;
+  String _trFillStatus = '';
   bool _fsStatsLoading = true;
   int _statsGen = 0;
 
@@ -1492,22 +1497,37 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                           color: v.status == 'error' ? kBad : kAmber)),
                 ],
                 const SizedBox(height: 10),
+                // ft root fix: theme-এর minimumSize
+                // Size.fromHeight(50) মানে width infinite —
+                // Row-তে বসালে button overflow করে card-এর
+                // বামে অদ্ভুত আয়তাকার আকৃতি আঁকত আর switch-এর
+                // tap আটকে enable হতো না। Expanded + সীমিত
+                // minimumSize দিয়ে দুটোই ঠিক।
                 Row(
                   children: <Widget>[
-                    FilledButton.icon(
-                      onPressed: running
-                          ? null
-                          : () => unawaited(runner().runDailyBatch()),
-                      icon: const Icon(Icons.play_arrow, size: 18),
-                      label: Text(tr('এখন চালাও', 'Run now')),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 50)),
+                        onPressed: running
+                            ? null
+                            : () => unawaited(runner().runDailyBatch()),
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        label: Text(tr('এখন চালাও', 'Run now')),
+                      ),
                     ),
                     const SizedBox(width: 10),
-                    OutlinedButton.icon(
-                      onPressed: running
-                          ? () => QuestionCopyMigration.requestStop()
-                          : null,
-                      icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                      label: Text(tr('থামাও', 'Stop')),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 50)),
+                        onPressed: running
+                            ? () => QuestionCopyMigration.requestStop()
+                            : null,
+                        icon: const Icon(Icons.stop_circle_outlined,
+                            size: 18),
+                        label: Text(tr('থামাও', 'Stop')),
+                      ),
                     ),
                   ],
                 ),
@@ -1516,6 +1536,142 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           ),
         );
       },
+    );
+  }
+
+
+  /// ft (akter): click করলে class by class (1→5→…→SSC→HSC→
+  /// Admission) যেসব প্রশ্নের translation database-এ নেই,
+  /// online translate হয়ে Firestore translations-এ store
+  /// হবে। Stored থাকলে online ডাকা হয় না। বাংলা/English
+  /// subject বাদ। থামানো যায়, আবার চালালে stored গুলো
+  /// পেরিয়ে যেখানে ছিল সেখান থেকে এগোয়।
+  Future<void> _runTranslationFill() async {
+    if (_trFillRunning) return;
+    setState(() {
+      _trFillRunning = true;
+      _trFillStop = false;
+      _trFillStatus = tr('শুরু হচ্ছে…', 'Starting…');
+    });
+    int checked = 0, newly = 0, already = 0, failed = 0;
+    try {
+      for (final int classNo in <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13]) {
+        int offset = 0;
+        while (!_trFillStop) {
+          final List<Map<String, dynamic>> rows =
+              await AuthController.instance.authorQuestionsFiltered(
+                  classNo: classNo, offset: offset, limit: 100);
+          if (rows.isEmpty) break;
+          for (final Map<String, dynamic> row in rows) {
+            if (_trFillStop) break;
+            final Question q =
+                AuthController.instance.questionFromRowPublic(row);
+            if (!TranslationService.canTranslate(q)) continue;
+            checked++;
+            try {
+              final bool isNew =
+                  await TranslationService.instance.ensureStored(q);
+              if (isNew) {
+                newly++;
+              } else {
+                already++;
+              }
+            } catch (_) {
+              failed++;
+            }
+            if (mounted && checked % 5 == 0) {
+              setState(() => _trFillStatus = tr(
+                  'Class $classNo চলছে — দেখা ${numStr(checked)} · নতুন store ${numStr(newly)} · আগেই ছিল ${numStr(already)} · ব্যর্থ ${numStr(failed)}',
+                  'Class $classNo — checked $checked · newly stored $newly · already $already · failed $failed'));
+            }
+          }
+          offset += rows.length;
+          if (rows.length < 100) break;
+        }
+        if (_trFillStop) break;
+      }
+      if (mounted) {
+        setState(() => _trFillStatus = _trFillStop
+            ? tr('থামানো হয়েছে — দেখা ${numStr(checked)} · নতুন store ${numStr(newly)} · আগেই ছিল ${numStr(already)} · ব্যর্থ ${numStr(failed)}। আবার চালালে এগিয়ে যাবে।',
+                'Stopped — checked $checked · newly stored $newly · already $already · failed $failed. Run again to continue.')
+            : tr('শেষ ✓ — দেখা ${numStr(checked)} · নতুন store ${numStr(newly)} · আগেই ছিল ${numStr(already)} · ব্যর্থ ${numStr(failed)}',
+                'Done ✓ — checked $checked · newly stored $newly · already $already · failed $failed'));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _trFillStatus = tr(
+            'আটকে গেছে: ${_friendlyAuthorError(e)} — আবার চালালে এগিয়ে যাবে।',
+            'Stopped: ${_friendlyAuthorError(e)} — run again to continue.'));
+      }
+    } finally {
+      if (mounted) setState(() => _trFillRunning = false);
+    }
+  }
+
+  Widget _translationFillCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.translate, color: kPrimary, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                      tr('Translation fill — class by class database-এ store',
+                          'Translation fill — store class by class'),
+                      style: const TextStyle(
+                          fontSize: 14.5, fontWeight: FontWeight.w900)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              tr('Click করলে Class 1 থেকে ধারাবাহিক যেসব প্রশ্নের translation database-এ নেই, online translate হয়ে store হবে। Stored থাকলে online ডাকা হবে না। বাংলা/English subject বাদ।',
+                  'Tap to go class by class from Class 1: questions without a stored translation are translated online and stored. Stored ones are skipped. Bangla/English subjects excluded.'),
+              style: TextStyle(fontSize: 12.5, height: 1.4, color: kMuted),
+            ),
+            if (_trFillStatus.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(_trFillStatus,
+                  style: const TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ],
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 50)),
+                    onPressed: _trFillRunning
+                        ? null
+                        : () => unawaited(_runTranslationFill()),
+                    icon: const Icon(Icons.play_arrow, size: 18),
+                    label: Text(tr('শুরু করো', 'Start')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 50)),
+                    onPressed: _trFillRunning
+                        ? () => setState(() => _trFillStop = true)
+                        : null,
+                    icon:
+                        const Icon(Icons.stop_circle_outlined, size: 18),
+                    label: Text(tr('থামাও', 'Stop')),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1557,6 +1713,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       _packMigrationProgressCard(),
       const SizedBox(height: 12),
       _questionCopyCard(),
+      const SizedBox(height: 12),
+      _translationFillCard(),
       const SizedBox(height: 12),
       GridView.count(
         crossAxisCount: cols,
