@@ -11,7 +11,7 @@ final RegExp _eoRe2 = RegExp(r'[\s_-]+');
 /// Build marker (akter, 2026-12-25): Settings > About-এ দেখা
 /// যাবে — screenshot দেখেই বোঝা যাবে কোন build চলছে, ZIP-এর
 /// file সত্যিই পৌঁছেছে কিনা। প্রতি round-এ বদলাতে হবে।
-const String kBuildMarker = 'build 2026.12.31-gf';
+const String kBuildMarker = 'build 2026.12.31-gj';
 
 class AppPalette {
   const AppPalette({
@@ -152,7 +152,9 @@ String _countLabel(int count) => appIsEn
     ? '${count < 0 ? 0 : count}'
     // em: ঋণাত্মক count-এ '-' int.parse crash করত।
     : '${count < 0 ? 0 : count}'.replaceAllMapped(
-        _eoRe1, (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)]);
+        _eoRe1,
+        (Match m) => '০১২৩৪৫৬৭৮৯'[int.parse(m.group(0)!)],
+      );
 
 AppPalette paletteFor(String themeName) {
   // Normalize: save করা মানের case/ফাঁকা জায়গা/alias যাই
@@ -269,34 +271,39 @@ class VersionMenu extends StatelessWidget {
                 duration: const Duration(milliseconds: 260),
                 curve: Curves.easeOut,
                 margin: EdgeInsets.only(top: stair),
-                padding:
-                    const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+                padding: const EdgeInsets.symmetric(
+                  vertical: 14,
+                  horizontal: 6,
+                ),
                 decoration: BoxDecoration(
                   gradient: on
                       ? const LinearGradient(
-                          colors: <Color>[Color(0xFF146B5A), Color(0xFF1F8271)])
+                          colors: <Color>[Color(0xFF146B5A), Color(0xFF1F8271)],
+                        )
                       : null,
                   // eh dark contrast: unselected সাদা-আভা bg-তে
                   // হালকা kInk পড়া যেত না — dark-এ গাঢ় surface।
                   color: on
                       ? null
                       : kDarkMode
-                          ? kSurface.withValues(alpha: 0.85)
-                          : Colors.white.withValues(alpha: 0.55),
+                      ? kSurface.withValues(alpha: 0.85)
+                      : Colors.white.withValues(alpha: 0.55),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                      color: on
-                          ? const Color(0xFF146B5A)
-                          : kDarkMode
-                              ? Colors.white.withValues(alpha: 0.35)
-                              : Colors.white.withValues(alpha: 0.9),
-                      width: on ? 2 : 1),
+                    color: on
+                        ? const Color(0xFF146B5A)
+                        : kDarkMode
+                        ? Colors.white.withValues(alpha: 0.35)
+                        : Colors.white.withValues(alpha: 0.9),
+                    width: on ? 2 : 1,
+                  ),
                   boxShadow: on
                       ? const <BoxShadow>[
                           BoxShadow(
-                              color: Color(0x40146B5A),
-                              blurRadius: 12,
-                              offset: Offset(0, 5)),
+                            color: Color(0x40146B5A),
+                            blurRadius: 12,
+                            offset: Offset(0, 5),
+                          ),
                         ]
                       : const <BoxShadow>[],
                 ),
@@ -322,7 +329,9 @@ class VersionMenu extends StatelessWidget {
                       const SizedBox(height: 4),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: on
                               ? const Color(0xFF1F1A14)
@@ -355,16 +364,24 @@ class VersionMenu extends StatelessWidget {
         color: Colors.white.withValues(alpha: kDarkMode ? 0.10 : 0.72),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-            color: Colors.white.withValues(alpha: kDarkMode ? 0.25 : 0.95)),
+          color: Colors.white.withValues(alpha: kDarkMode ? 0.25 : 0.95),
+        ),
         boxShadow: const <BoxShadow>[
           BoxShadow(
-              color: Color(0x14000000), blurRadius: 10, offset: Offset(0, 4)),
+            color: Color(0x14000000),
+            blurRadius: 10,
+            offset: Offset(0, 4),
+          ),
         ],
       ),
       child: Row(
         children: <Widget>[
-          tab(_trTheme('বাংলা ভার্সন', 'Bangla Version'), false, banglaCount,
-              stair: 8),
+          tab(
+            _trTheme('বাংলা ভার্সন', 'Bangla Version'),
+            false,
+            banglaCount,
+            stair: 8,
+          ),
           const SizedBox(width: 4),
           tab('English Version', true, englishCount, stair: 4),
           if (onKarigari != null) ...<Widget>[
@@ -376,87 +393,95 @@ class VersionMenu extends StatelessWidget {
                 selected: karigari,
                 label: _trTheme('কারিগরি', 'Vocational'),
                 child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: karigari ? () {} : onKarigari, // ff L1
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOut,
-                    margin: const EdgeInsets.only(top: 0),
-                    padding:
-                        const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-                    decoration: BoxDecoration(
-                      gradient: karigari
-                          ? const LinearGradient(colors: <Color>[
-                              Color(0xFF146B5A),
-                              Color(0xFF1F8271)
-                            ])
-                          : null,
-                      color: karigari
-                          ? null
-                          : kDarkMode
-                              ? kSurface.withValues(alpha: 0.85)
-                              : Colors.white.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: karigari ? () {} : onKarigari, // ff L1
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOut,
+                      margin: const EdgeInsets.only(top: 0),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 14,
+                        horizontal: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: karigari
+                            ? const LinearGradient(
+                                colors: <Color>[
+                                  Color(0xFF146B5A),
+                                  Color(0xFF1F8271),
+                                ],
+                              )
+                            : null,
+                        color: karigari
+                            ? null
+                            : kDarkMode
+                            ? kSurface.withValues(alpha: 0.85)
+                            : Colors.white.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
                           color: karigari
                               ? const Color(0xFF146B5A)
                               : kDarkMode
-                                  ? Colors.white.withValues(alpha: 0.35)
-                                  : Colors.white.withValues(alpha: 0.9),
-                          width: karigari ? 2 : 1),
-                      boxShadow: karigari
-                          ? const <BoxShadow>[
-                              BoxShadow(
+                              ? Colors.white.withValues(alpha: 0.35)
+                              : Colors.white.withValues(alpha: 0.9),
+                          width: karigari ? 2 : 1,
+                        ),
+                        boxShadow: karigari
+                            ? const <BoxShadow>[
+                                BoxShadow(
                                   color: Color(0x40146B5A),
                                   blurRadius: 12,
-                                  offset: Offset(0, 5)),
-                            ]
-                          : const <BoxShadow>[],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            _trTheme('কারিগরি', 'Vocational'),
-                            maxLines: 1,
-                            softWrap: false,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: karigari ? 16.5 : 15,
-                              fontWeight: FontWeight.w900,
-                              color: karigari ? Colors.white : kInk,
-                            ),
-                          ),
-                        ),
-                        if (karigariCount != null) ...<Widget>[
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: karigari
-                                  ? const Color(0xFF1F1A14)
-                                  : kAmber.withValues(alpha: 0.18),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
+                                  offset: Offset(0, 5),
+                                ),
+                              ]
+                            : const <BoxShadow>[],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
                             child: Text(
-                              _countLabel(karigariCount!),
+                              _trTheme('কারিগরি', 'Vocational'),
+                              maxLines: 1,
+                              softWrap: false,
+                              textAlign: TextAlign.center,
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: karigari ? 16.5 : 15,
                                 fontWeight: FontWeight.w900,
-                                color: karigari ? kAmberFill : kInk,
+                                color: karigari ? Colors.white : kInk,
                               ),
                             ),
                           ),
+                          if (karigariCount != null) ...<Widget>[
+                            const SizedBox(height: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: karigari
+                                    ? const Color(0xFF1F1A14)
+                                    : kAmber.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _countLabel(karigariCount!),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: karigari ? kAmberFill : kInk,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
                 ),
               ),
             ),

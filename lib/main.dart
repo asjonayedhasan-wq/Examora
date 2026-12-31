@@ -146,6 +146,31 @@ Future<void> _boot() async {
 }
 
 final GlobalKey<NavigatorState> exameliaNavKey = GlobalKey<NavigatorState>();
+/// gj (akter): Examelia link router — WhatsApp/Messenger-এর
+/// মতো https://examelia.web.app/<path> link click-এ app
+/// থাকলে সরাসরি app-এ (Android App Links), না থাকলে
+/// web-এ একই screen খুলবে। ভবিষ্যতের সব in-app content
+/// link এই একই পথে আসবে: নতুন content-এর জন্য শুধু
+/// নিচের switch-এ একটা case আর workflow manifest-এ
+/// pathPrefix যোগ করলেই হবে।
+/// এখন: /live/<code> (Live Exam), ?live=<code> পুরনো আকার।
+Widget? exameliaLinkRoute(Uri uri) {
+  final List<String> seg =
+      uri.pathSegments.where((String e) => e.isNotEmpty).toList();
+  String? liveCode;
+  if (seg.length >= 2 && seg[0] == 'live') liveCode = seg[1];
+  liveCode ??= uri.queryParameters['live'];
+  if (liveCode != null && liveCode.trim().isNotEmpty) {
+    return LiveExamTakeScreen(code: liveCode.trim().toLowerCase());
+  }
+  return null;
+}
+
+bool _isExameliaLink(Uri uri) =>
+    uri.host == 'examelia.web.app' ||
+    uri.scheme == 'examelia' ||
+    uri.queryParameters.containsKey('live');
+
 
 /// es contrast (akter: Ocean-এ লেখা পড়া যায় না, Settings-সহ):
 /// আগে ColorScheme.fromSeed ছিল — subtitle/hint/disabled/nav/
@@ -561,6 +586,8 @@ class ExameliaApp extends StatefulWidget {
 
 class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   bool _shellMounted = false;
+  Uri? _pendingLink;
+  String _lastLinkHandled = '';
   DateTime _lastResumeCheck = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastLanguage = Store.instance.language;
 
@@ -630,6 +657,8 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Store.instance.addListener(_onStoreChanged);
+    AuthController.instance.addListener(_tryOpenPendingLink);
+    _initDeepLinks();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Update check startup/login-এর পথে নয়, একটু পরে।
       unawaited(Future<void>.delayed(
@@ -644,8 +673,67 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     });
   }
 
+  // gj: link-এর উৎস — web-এ Uri.base, Android-এ native
+  // intent (app বন্ধ থাকলে getInitialLink, খোলা থাকলে
+  // onNewIntent থেকে onLink callback)।
+  void _initDeepLinks() {
+    if (kIsWeb) {
+      final Uri base = Uri.base;
+      if (_isExameliaLink(base) && exameliaLinkRoute(base) != null) {
+        _pendingLink = base;
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => _tryOpenPendingLink());
+      }
+      return;
+    }
+    const MethodChannel channel = MethodChannel('examelia/app');
+    channel.setMethodCallHandler((MethodCall call) async {
+      if (call.method == 'onLink') {
+        final Uri? uri = Uri.tryParse('${call.arguments ?? ''}');
+        if (uri != null && _isExameliaLink(uri)) {
+          _pendingLink = uri;
+          _tryOpenPendingLink();
+        }
+      }
+      return null;
+    });
+    unawaited(() async {
+      try {
+        final String? raw =
+            await channel.invokeMethod<String>('getInitialLink');
+        final Uri? uri = raw == null ? null : Uri.tryParse(raw);
+        if (uri != null && _isExameliaLink(uri)) {
+          _pendingLink = uri;
+          _tryOpenPendingLink();
+        }
+      } catch (_) {}
+    }());
+  }
+
+  // Login না থাকলে link ধরে রাখা হয় — login হলেই সরাসরি
+  // ওই screen; guest-এ Live খুলবে না (login লাগে)।
+  void _tryOpenPendingLink() {
+    final Uri? uri = _pendingLink;
+    if (uri == null) return;
+    if (AuthController.instance.phase != AuthPhase.signedIn) return;
+    final NavigatorState? nav = exameliaNavKey.currentState;
+    if (nav == null) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _tryOpenPendingLink());
+      return;
+    }
+    final Widget? page = exameliaLinkRoute(uri);
+    _pendingLink = null;
+    if (page == null) return;
+    final String key = uri.toString();
+    if (key == _lastLinkHandled) return;
+    _lastLinkHandled = key;
+    nav.push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
   @override
   void dispose() {
+    AuthController.instance.removeListener(_tryOpenPendingLink);
     _cancelUpdateTimer();
     Store.instance.removeListener(_onStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
