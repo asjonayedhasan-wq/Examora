@@ -13,7 +13,6 @@ import 'auth_service.dart';
 import 'feature_cards.dart';
 import 'guest.dart';
 import 'i18n.dart';
-import 'legal_screens.dart';
 import 'screens.dart' show exameliaTab, kSavedTab;
 import 'store.dart';
 import 'visitor_count.dart';
@@ -60,39 +59,44 @@ Color get _neuDanger =>
 List<BoxShadow> _neuRaised({double blur = 30, double offset = 14}) =>
     <BoxShadow>[
       BoxShadow(
-          color: _neuShadowSoft,
-          offset: Offset(offset, offset),
-          blurRadius: blur),
+        color: _neuShadowSoft,
+        offset: Offset(offset, offset),
+        blurRadius: blur,
+      ),
       BoxShadow(
-          color: _neuShadowLight,
-          offset: Offset(-offset, -offset),
-          blurRadius: blur),
+        color: _neuShadowLight,
+        offset: Offset(-offset, -offset),
+        blurRadius: blur,
+      ),
     ];
 
 /// ভেতরে ঢোকানো (inset) ভাব: Flutter-এ inset shadow নেই, তাই
 /// হালকা border + নিচে সাদা আভা দিয়ে একই অনুভূতি।
 BoxDecoration _neuInset({double radius = 999}) => BoxDecoration(
-      color: _neuScreen,
-      borderRadius: BorderRadius.circular(radius),
-      border: Border.all(
-          color: kDarkMode ? const Color(0x14FFFFFF) : const Color(0x0F17322E)),
-      boxShadow: <BoxShadow>[
-        BoxShadow(
-            color: _neuShadowLight,
-            offset: const Offset(0, 1.5),
-            blurRadius: 1),
-      ],
-    );
+  color: _neuScreen,
+  borderRadius: BorderRadius.circular(radius),
+  border: Border.all(
+    color: kDarkMode ? const Color(0x14FFFFFF) : const Color(0x0F17322E),
+  ),
+  boxShadow: <BoxShadow>[
+    BoxShadow(
+      color: _neuShadowLight,
+      offset: const Offset(0, 1.5),
+      blurRadius: 1,
+    ),
+  ],
+);
 
 const String _kBnFont = 'HindSiliguri';
 
 TextStyle _bn(double size, FontWeight weight, Color color, {double? height}) =>
     TextStyle(
-        fontFamily: _kBnFont,
-        fontSize: size,
-        fontWeight: weight,
-        color: color,
-        height: height);
+      fontFamily: _kBnFont,
+      fontSize: size,
+      fontWeight: weight,
+      color: color,
+      height: height,
+    );
 
 // ---------------------------------------------------------------------------
 // ছোট animated অংশগুলো
@@ -118,7 +122,9 @@ class _LogoBadge extends StatelessWidget {
             duration: const Duration(milliseconds: 700),
             curve: const Cubic(0.6, 0, 0.25, 1),
             builder: (BuildContext c, double v, Widget? _) => CustomPaint(
-                size: const Size(136, 136), painter: _RingPainter(v)),
+              size: const Size(136, 136),
+              painter: _RingPainter(v),
+            ),
           ),
           Container(
             width: 104,
@@ -141,18 +147,24 @@ class _LogoBadge extends StatelessWidget {
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: <Widget>[
-                        Text('E',
-                            style: TextStyle(
-                                fontFamily: _kBnFont,
-                                fontSize: 56,
-                                fontWeight: FontWeight.w800,
-                                height: 1,
-                                color: _neuIndigo)),
+                        Text(
+                          'E',
+                          style: TextStyle(
+                            fontFamily: _kBnFont,
+                            fontSize: 56,
+                            fontWeight: FontWeight.w800,
+                            height: 1,
+                            color: _neuIndigo,
+                          ),
+                        ),
                         const Positioned(
                           right: -20,
                           bottom: 2,
-                          child:
-                              Icon(Icons.check, size: 24, color: _kAmberTick),
+                          child: Icon(
+                            Icons.check,
+                            size: 24,
+                            color: _kAmberTick,
+                          ),
                         ),
                       ],
                     ),
@@ -184,7 +196,9 @@ class _RingPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     const double stroke = 6;
     final Rect rect = Rect.fromCircle(
-        center: size.center(Offset.zero), radius: (size.width - stroke) / 2);
+      center: size.center(Offset.zero),
+      radius: (size.width - stroke) / 2,
+    );
     final Paint track = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
@@ -233,9 +247,11 @@ class _ThemeToggle extends StatelessWidget {
                 shape: BoxShape.circle,
                 boxShadow: _neuRaised(blur: 5, offset: 2),
               ),
-              child: Icon(dark ? Icons.nightlight_round : Icons.wb_sunny,
-                  size: 15,
-                  color: dark ? const Color(0xFFF2C879) : _kAmberTick),
+              child: Icon(
+                dark ? Icons.nightlight_round : Icons.wb_sunny,
+                size: 15,
+                color: dark ? const Color(0xFFF2C879) : _kAmberTick,
+              ),
             ),
           ),
         ),
@@ -271,9 +287,10 @@ class _LanguageToggle extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
               boxShadow: on ? _neuRaised(blur: 5, offset: 2) : null,
             ),
-            child: Text(label,
-                style:
-                    _bn(12.5, FontWeight.w700, on ? _neuPillText : _neuMuted)),
+            child: Text(
+              label,
+              style: _bn(12.5, FontWeight.w700, on ? _neuPillText : _neuMuted),
+            ),
           ),
         ),
       );
@@ -315,8 +332,11 @@ class _ModeToggle extends StatelessWidget {
           child: Center(
             child: AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 300),
-              style:
-                  _bn(15, FontWeight.w600, active ? _neuPillText : _neuMuted),
+              style: _bn(
+                15,
+                FontWeight.w600,
+                active ? _neuPillText : _neuMuted,
+              ),
               child: Text(label),
             ),
           ),
@@ -343,8 +363,11 @@ class _ModeToggle extends StatelessWidget {
                         shape: BoxShape.circle,
                         boxShadow: _neuRaised(blur: 9, offset: 4),
                       ),
-                      child: Icon(Icons.chevron_left,
-                          size: 22, color: _neuPillText),
+                      child: Icon(
+                        Icons.chevron_left,
+                        size: 22,
+                        color: _neuPillText,
+                      ),
                     ),
                   ),
                 )
@@ -378,10 +401,12 @@ class _ModeToggle extends StatelessWidget {
                     ),
                   ),
                 ),
-                Row(children: <Widget>[
-                  tab(tr('লগইন', 'Log in'), false),
-                  tab(tr('নতুন অ্যাকাউন্ট', 'New account'), true),
-                ]),
+                Row(
+                  children: <Widget>[
+                    tab(tr('লগইন', 'Log in'), false),
+                    tab(tr('নতুন অ্যাকাউন্ট', 'New account'), true),
+                  ],
+                ),
               ],
             ),
           ),
@@ -439,8 +464,10 @@ class _NeuField extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(label,
-                    style: _bn(11, FontWeight.w600, _neuFaint, height: 1.2)),
+                Text(
+                  label,
+                  style: _bn(11, FontWeight.w600, _neuFaint, height: 1.2),
+                ),
                 TextField(
                   controller: controller,
                   focusNode: focusNode,
@@ -454,12 +481,13 @@ class _NeuField extends StatelessWidget {
                   textInputAction: TextInputAction.next,
                   onSubmitted: onSubmitted,
                   style: TextStyle(
-                      fontFamily: _kBnFont,
-                      fontSize: letterSpacing != null ? 19 : 16.5,
-                      fontWeight: FontWeight.w600,
-                      color: _neuInk,
-                      letterSpacing: letterSpacing,
-                      height: 1.35),
+                    fontFamily: _kBnFont,
+                    fontSize: letterSpacing != null ? 19 : 16.5,
+                    fontWeight: FontWeight.w600,
+                    color: _neuInk,
+                    letterSpacing: letterSpacing,
+                    height: 1.35,
+                  ),
                   decoration: InputDecoration(
                     isDense: true,
                     border: InputBorder.none,
@@ -478,8 +506,11 @@ class _NeuField extends StatelessWidget {
           if (obscure)
             IconButton(
               tooltip: tr('Password দেখাও / লুকাও', 'Show / hide password'),
-              icon: Icon(showPassword ? Icons.visibility_off : Icons.visibility,
-                  size: 19, color: _neuFaint),
+              icon: Icon(
+                showPassword ? Icons.visibility_off : Icons.visibility,
+                size: 19,
+                color: _neuFaint,
+              ),
               onPressed: onTogglePassword,
             ),
         ],
@@ -499,7 +530,9 @@ class _Shake extends StatefulWidget {
 
 class _ShakeState extends State<_Shake> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 450));
+    vsync: this,
+    duration: const Duration(milliseconds: 450),
+  );
 
   @override
   void didUpdateWidget(_Shake old) {
@@ -519,8 +552,9 @@ class _ShakeState extends State<_Shake> with SingleTickerProviderStateMixin {
       animation: _c,
       builder: (BuildContext c, Widget? child) {
         final double t = _c.value;
-        final double dx =
-            t == 0 || t == 1 ? 0 : math.sin(t * math.pi * 4) * 8 * (1 - t);
+        final double dx = t == 0 || t == 1
+            ? 0
+            : math.sin(t * math.pi * 4) * 8 * (1 - t);
         return Transform.translate(offset: Offset(dx, 0), child: child);
       },
       child: widget.child,
@@ -577,20 +611,24 @@ class _ArrowButton extends StatelessWidget {
             shape: BoxShape.circle,
             boxShadow: <BoxShadow>[
               BoxShadow(
-                  color: _neuShadowDark,
-                  offset: const Offset(7, 7),
-                  blurRadius: 16),
+                color: _neuShadowDark,
+                offset: const Offset(7, 7),
+                blurRadius: 16,
+              ),
               BoxShadow(
-                  color: _neuShadowLight,
-                  offset: const Offset(-7, -7),
-                  blurRadius: 16),
+                color: _neuShadowLight,
+                offset: const Offset(-7, -7),
+                blurRadius: 16,
+              ),
             ],
           ),
           child: busy
               ? const Padding(
                   padding: EdgeInsets.all(18),
-                  child:
-                      CircularProgressIndicator(strokeWidth: 3, color: _kTeal),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 3,
+                    color: _kTeal,
+                  ),
                 )
               : Icon(Icons.arrow_forward, size: 27, color: _neuPillText),
         ),
@@ -603,9 +641,10 @@ Widget _textLink(String label, VoidCallback? onTap) {
   return TextButton(
     onPressed: onTap,
     style: TextButton.styleFrom(
-        foregroundColor: _neuPillText,
-        minimumSize: const Size(0, 38),
-        padding: const EdgeInsets.symmetric(horizontal: 14)),
+      foregroundColor: _neuPillText,
+      minimumSize: const Size(0, 38),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+    ),
     child: Text(label, style: _bn(14, FontWeight.w600, _neuPillText)),
   );
 }
@@ -633,8 +672,9 @@ class _AuthShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final double w = MediaQuery.of(context).size.width;
     return Scaffold(
-      backgroundColor:
-          Store.instance.themeName == 'amoled' ? Colors.black : _neuScreen,
+      backgroundColor: Store.instance.themeName == 'amoled'
+          ? Colors.black
+          : _neuScreen,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -652,21 +692,38 @@ class _AuthShell extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            Text.rich(TextSpan(children: <InlineSpan>[
+                            Text.rich(
                               TextSpan(
-                                  text: 'Examelia',
-                                  style: _bn(29, FontWeight.w800, _neuInk,
-                                      height: 1.05)),
-                              TextSpan(
-                                  text: '.',
-                                  style: _bn(29, FontWeight.w800, _kTeal,
-                                      height: 1.05)),
-                            ])),
+                                children: <InlineSpan>[
+                                  TextSpan(
+                                    text: 'Examelia',
+                                    style: _bn(
+                                      29,
+                                      FontWeight.w800,
+                                      _neuInk,
+                                      height: 1.05,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: '.',
+                                    style: _bn(
+                                      29,
+                                      FontWeight.w800,
+                                      _kTeal,
+                                      height: 1.05,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                             const SizedBox(height: 3),
                             Text(
-                                tr('প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
-                                    'Make questions • Practice • Save sets'),
-                                style: _bn(12.5, FontWeight.w500, _neuMuted)),
+                              tr(
+                                'প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
+                                'Make questions • Practice • Save sets',
+                              ),
+                              style: _bn(12.5, FontWeight.w500, _neuMuted),
+                            ),
                           ],
                         ),
                       ),
@@ -700,26 +757,34 @@ class _AuthShell extends StatelessWidget {
                           duration: const Duration(milliseconds: 450),
                           transitionBuilder: (Widget c, Animation<double> a) =>
                               FadeTransition(
-                            opacity: a,
-                            child: SlideTransition(
-                              position: Tween<Offset>(
-                                      begin: const Offset(0, 0.18),
-                                      end: Offset.zero)
-                                  .animate(a),
-                              child: c,
-                            ),
-                          ),
+                                opacity: a,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0, 0.18),
+                                    end: Offset.zero,
+                                  ).animate(a),
+                                  child: c,
+                                ),
+                              ),
                           child: Column(
                             key: ValueKey<String>('$heading|$subtitle'),
                             children: <Widget>[
-                              Text(heading,
-                                  textAlign: TextAlign.center,
-                                  style: _bn(25, FontWeight.w700, _neuInk,
-                                      height: 1.25)),
+                              Text(
+                                heading,
+                                textAlign: TextAlign.center,
+                                style: _bn(
+                                  25,
+                                  FontWeight.w700,
+                                  _neuInk,
+                                  height: 1.25,
+                                ),
+                              ),
                               const SizedBox(height: 4),
-                              Text(subtitle,
-                                  textAlign: TextAlign.center,
-                                  style: _bn(14, FontWeight.w500, _neuMuted)),
+                              Text(
+                                subtitle,
+                                textAlign: TextAlign.center,
+                                style: _bn(14, FontWeight.w500, _neuMuted),
+                              ),
                             ],
                           ),
                         ),
@@ -769,18 +834,19 @@ Widget _hintText(String? hint) {
       child: AnimatedOpacity(
         opacity: hint == null ? 0 : 1,
         duration: const Duration(milliseconds: 250),
-        child: Text(hint ?? '',
-            textAlign: TextAlign.center,
-            style: _bn(13, FontWeight.w600, _neuDanger)),
+        child: Text(
+          hint ?? '',
+          textAlign: TextAlign.center,
+          style: _bn(13, FontWeight.w600, _neuDanger),
+        ),
       ),
     ),
   );
 }
 
 void _showError(BuildContext context, Object e) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(friendlyAuthError(e))),
-  );
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(friendlyAuthError(e))));
 }
 
 class SetupNeededScreen extends StatelessWidget {
@@ -789,32 +855,45 @@ class SetupNeededScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return _AuthShell(
       heading: tr('Supabase setup বাকি আছে', 'Supabase setup pending'),
-      subtitle: tr('প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
-          'Make questions • Practice • Save sets'),
+      subtitle: tr(
+        'প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
+        'Make questions • Practice • Save sets',
+      ),
       ringFraction: 0,
       success: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(children: <Widget>[
-            const Icon(Icons.cloud_off, color: _kAmberTick),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
+          Row(
+            children: <Widget>[
+              const Icon(Icons.cloud_off, color: _kAmberTick),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
                   tr('Supabase setup বাকি আছে', 'Supabase setup pending'),
-                  style: _bn(17, FontWeight.w800, _neuInk)),
-            ),
-          ]),
+                  style: _bn(17, FontWeight.w800, _neuInk),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
           Text(
-            tr('এই build-এ Supabase-এর ঠিকানা দেওয়া হয়নি, তাই login ',
-                    'This build has no Supabase address, so login ') +
-                tr('চালু করা যাচ্ছে না। SUPABASE_SETUP_BN.md ফাইলের ধাপগুলো ',
-                    'cannot start. Finish the steps in SUPABASE_SETUP_BN.md, ') +
-                tr('শেষ করে GitHub secrets-এ EXAMELIA_SUPABASE_URL আর ',
-                    'put EXAMELIA_SUPABASE_URL and ') +
-                tr('EXAMELIA_SUPABASE_ANON_KEY বসিয়ে আবার build দিলেই ',
-                    'EXAMELIA_SUPABASE_ANON_KEY in GitHub secrets and build again ') +
+            tr(
+                  'এই build-এ Supabase-এর ঠিকানা দেওয়া হয়নি, তাই login ',
+                  'This build has no Supabase address, so login ',
+                ) +
+                tr(
+                  'চালু করা যাচ্ছে না। SUPABASE_SETUP_BN.md ফাইলের ধাপগুলো ',
+                  'cannot start. Finish the steps in SUPABASE_SETUP_BN.md, ',
+                ) +
+                tr(
+                  'শেষ করে GitHub secrets-এ EXAMELIA_SUPABASE_URL আর ',
+                  'put EXAMELIA_SUPABASE_URL and ',
+                ) +
+                tr(
+                  'EXAMELIA_SUPABASE_ANON_KEY বসিয়ে আবার build দিলেই ',
+                  'EXAMELIA_SUPABASE_ANON_KEY in GitHub secrets and build again ',
+                ) +
                 tr('login চালু হবে।', 'to enable login.'),
             style: _bn(14, FontWeight.w500, _neuMuted, height: 1.45),
           ),
@@ -836,8 +915,10 @@ class AuthLoadingScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return _AuthShell(
       heading: tr('একটু অপেক্ষা করো…', 'Please wait…'),
-      subtitle: tr('প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
-          'Make questions • Practice • Save sets'),
+      subtitle: tr(
+        'প্রশ্ন বানাও • প্র্যাকটিস করো • সেট সেভ রাখো',
+        'Make questions • Practice • Save sets',
+      ),
       ringFraction: 0,
       success: false,
       child: const CircularProgressIndicator(color: _kTeal),
@@ -941,8 +1022,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
           _forward = true;
           _email.text = account.email;
         });
-        _msg(tr('Save করা password আর চলছে না — password-টা লেখো',
-            'Saved password no longer works — enter your password'));
+        _msg(
+          tr(
+            'Save করা password আর চলছে না — password-টা লেখো',
+            'Saved password no longer works — enter your password',
+          ),
+        );
         _passwordFocus.requestFocus();
       } else {
         _showError(context, e);
@@ -971,17 +1056,24 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         child: ListTile(
           leading: CircleAvatar(
             backgroundColor: _kAmberTick,
-            child: Icon(account.isGoogle ? Icons.g_mobiledata : Icons.person,
-                color: _kTealDeep),
+            child: Icon(
+              account.isGoogle ? Icons.g_mobiledata : Icons.person,
+              color: _kTealDeep,
+            ),
           ),
           title: Text(title, style: _bn(15, FontWeight.w800, _neuInk)),
           subtitle: Text(
-              account.oneClick
-                  ? tr('${account.email}\nTap করলেই ঢুকবে',
-                      '${account.email}\nTap to sign in')
-                  : tr('${account.email}\nTap করে শুধু password দাও',
-                      '${account.email}\nTap and just enter your password'),
-              style: _bn(12.5, FontWeight.w500, _neuMuted)),
+            account.oneClick
+                ? tr(
+                    '${account.email}\nTap করলেই ঢুকবে',
+                    '${account.email}\nTap to sign in',
+                  )
+                : tr(
+                    '${account.email}\nTap করে শুধু password দাও',
+                    '${account.email}\nTap and just enter your password',
+                  ),
+            style: _bn(12.5, FontWeight.w500, _neuMuted),
+          ),
           isThreeLine: true,
           trailing: IconButton(
             tooltip: tr('Account ভুলে যাও', 'Forget account'),
@@ -1048,8 +1140,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         return;
       }
     } else if (email.isEmpty || _password.text.length < 6) {
-      _fail(tr('Email দাও এবং password কমপক্ষে ৬ অক্ষরের দাও',
-          'Enter your email and a password of at least 6 characters'));
+      _fail(
+        tr(
+          'Email দাও এবং password কমপক্ষে ৬ অক্ষরের দাও',
+          'Enter your email and a password of at least 6 characters',
+        ),
+      );
       return;
     }
     setState(() {
@@ -1077,8 +1173,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted) return;
       if (!_isSignup && e.toString().toLowerCase().contains('not confirmed')) {
-        _fail(tr('এই email-এর sign up শেষ হয়নি। আবার sign up করো।',
-            'Sign up was not completed for this email. Please sign up again.'));
+        _fail(
+          tr(
+            'এই email-এর sign up শেষ হয়নি। আবার sign up করো।',
+            'Sign up was not completed for this email. Please sign up again.',
+          ),
+        );
       } else {
         _showError(context, e);
       }
@@ -1097,8 +1197,10 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       _hint = null;
     });
     try {
-      final bool isNew = await AuthController.instance
-          .verifySignupCode(_email.text, _code.text);
+      final bool isNew = await AuthController.instance.verifySignupCode(
+        _email.text,
+        _code.text,
+      );
       if (!mounted) return;
       if (!isNew) {
         setState(() {
@@ -1107,8 +1209,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
           _isSignup = false;
           _forward = false;
         });
-        _msg(tr('এই email-এ আগেই account আছে, login করো',
-            'An account already exists for this email. Please log in.'));
+        _msg(
+          tr(
+            'এই email-এ আগেই account আছে, login করো',
+            'An account already exists for this email. Please log in.',
+          ),
+        );
       } else {
         FocusManager.instance.primaryFocus?.unfocus();
         setState(() {
@@ -1131,8 +1237,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   Future<void> _createAccount() async {
     final String name = _username.text.trim();
     if (name.length < 3) {
-      _fail(tr('Username কমপক্ষে ৩ অক্ষরের দাও',
-          'Username must be at least 3 characters'));
+      _fail(
+        tr(
+          'Username কমপক্ষে ৩ অক্ষরের দাও',
+          'Username must be at least 3 characters',
+        ),
+      );
       return;
     }
     if (name.contains(RegExp(r'\s'))) {
@@ -1205,8 +1315,12 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       if (_uiStep == 0) {
         final String name = _username.text.trim();
         if (name.length < 3) {
-          _fail(tr('Username কমপক্ষে ৩ অক্ষরের দাও',
-              'Username must be at least 3 characters'));
+          _fail(
+            tr(
+              'Username কমপক্ষে ৩ অক্ষরের দাও',
+              'Username must be at least 3 characters',
+            ),
+          );
           return;
         }
         if (name.contains(RegExp(r'\s'))) {
@@ -1398,15 +1512,20 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                       Color(0xFF34A853),
                     ],
                   ).createShader(r),
-                  child: const Text('G',
-                      style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white)),
+                  child: const Text(
+                    'G',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 11),
-                Text(tr('Google দিয়ে লগইন করো', 'Continue with Google'),
-                    style: _bn(15.5, FontWeight.w700, const Color(0xFF2B3A36))),
+                Text(
+                  tr('Google দিয়ে লগইন করো', 'Continue with Google'),
+                  style: _bn(15.5, FontWeight.w700, const Color(0xFF2B3A36)),
+                ),
               ],
             ),
           ),
@@ -1433,9 +1552,10 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
             color: on ? Colors.white : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
           ),
-          child: Text(label,
-              style: _bn(13, FontWeight.w800,
-                  on ? _kTealDeep : _neuMuted)),
+          child: Text(
+            label,
+            style: _bn(13, FontWeight.w800, on ? _kTealDeep : _neuMuted),
+          ),
         ),
       );
     }
@@ -1449,38 +1569,44 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                   onPressed: _busy
                       ? null
                       : () => setState(() {
-                            _isSignup = signup;
-                            _step = 0;
-                            _uiStep = 0;
-                            _hint = null;
-                            _showForm = true;
-                          }),
+                          _isSignup = signup;
+                          _step = 0;
+                          _uiStep = 0;
+                          _hint = null;
+                          _showForm = true;
+                        }),
                   style: FilledButton.styleFrom(
                     backgroundColor: _kTealDeep,
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(999)),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
                   ),
-                  child: Text(label,
-                      style: _bn(15.5, FontWeight.w900, Colors.white)),
+                  child: Text(
+                    label,
+                    style: _bn(15.5, FontWeight.w900, Colors.white),
+                  ),
                 )
               : OutlinedButton(
                   onPressed: _busy
                       ? null
                       : () => setState(() {
-                            _isSignup = signup;
-                            _step = 0;
-                            _uiStep = 0;
-                            _hint = null;
-                            _showForm = true;
-                          }),
+                          _isSignup = signup;
+                          _step = 0;
+                          _uiStep = 0;
+                          _hint = null;
+                          _showForm = true;
+                        }),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: _kTealDeep,
                     side: const BorderSide(color: _kTealDeep, width: 1.6),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(999)),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
                   ),
-                  child: Text(label,
-                      style: _bn(15.5, FontWeight.w900, _kTealDeep)),
+                  child: Text(
+                    label,
+                    style: _bn(15.5, FontWeight.w900, _kTealDeep),
+                  ),
                 ),
         ),
       );
@@ -1503,20 +1629,27 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                         width: 38,
                         height: 38,
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: <Color>[
-                            Color(0xFFB45309),
-                            Color(0xFFF59E0B),
-                          ]),
+                          gradient: const LinearGradient(
+                            colors: <Color>[
+                              Color(0xFFB45309),
+                              Color(0xFFF59E0B),
+                            ],
+                          ),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.school_rounded,
-                            color: Colors.white, size: 22),
+                        child: const Icon(
+                          Icons.school_rounded,
+                          color: Colors.white,
+                          size: 22,
+                        ),
                       ),
                       const SizedBox(width: 9),
                       Expanded(
-                        child: Text('Examelia',
-                            overflow: TextOverflow.ellipsis,
-                            style: _bn(20, FontWeight.w900, _neuInk)),
+                        child: Text(
+                          'Examelia',
+                          overflow: TextOverflow.ellipsis,
+                          style: _bn(20, FontWeight.w900, _neuInk),
+                        ),
                       ),
                       Container(
                         padding: const EdgeInsets.all(3),
@@ -1538,31 +1671,36 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                   const SizedBox(height: 16),
                   const Expanded(
                     child: FeatureCardCarousel(
-                        cards: kFirstScreenCards, fill: true)),
+                      cards: kFirstScreenCards,
+                      fill: true,
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   _savedAccountCard(),
                   SizedBox(
                     height: 50,
                     child: OutlinedButton.icon(
-                      onPressed:
-                          _busy ? null : () => guestMode.value = true,
+                      onPressed: _busy ? null : () => guestMode.value = true,
                       style: OutlinedButton.styleFrom(
                         foregroundColor: _kTealDeep,
-                        side:
-                            const BorderSide(color: _kTeal, width: 1.4),
+                        side: const BorderSide(color: _kTeal, width: 1.4),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999)),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                       ),
                       icon: const Icon(Icons.visibility_outlined),
                       label: Text(
-                          tr('অ্যাপ ঘুরে দেখুন', 'Browse the app'),
-                          style: _bn(15.5, FontWeight.w900, _kTealDeep)),
+                        tr('অ্যাপ ঘুরে দেখুন', 'Browse the app'),
+                        style: _bn(15.5, FontWeight.w900, _kTealDeep),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    tr('সব সুবিধা পেতে লগইন বা সাইন আপ করুন',
-                        'Login or Sign up to get everything'),
+                    tr(
+                      'সব সুবিধা পেতে লগইন বা সাইন আপ করুন',
+                      'Login or Sign up to get everything',
+                    ),
                     textAlign: TextAlign.center,
                     style: _bn(14.5, FontWeight.w800, _neuInk),
                   ),
@@ -1589,37 +1727,42 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     final String heading = _success
         ? tr('হয়ে গেছে!', 'Done!')
         : (_isSignup
-            ? tr('অ্যাকাউন্ট তৈরি করো', 'Create your account')
-            : tr('আবার স্বাগতম', 'Welcome back'));
+              ? tr('অ্যাকাউন্ট তৈরি করো', 'Create your account')
+              : tr('আবার স্বাগতম', 'Welcome back'));
     final String subtitle = _success
         ? tr('স্বাগতম Examelia-তে', 'Welcome to Examelia')
         : (_step == 1
-            ? tr('৮ সংখ্যার code পাঠানো হয়েছে:\n${_email.text.trim()}',
-                'We sent a code to:\n${_email.text.trim()}')
-            : (_step == 2
-                ? _email.text.trim()
-                : (_isSignup
-                    ? tr('এক মিনিটেই হয়ে যাবে', 'It takes a minute')
-                    : tr('তোমার Examelia-তে লগইন করো',
-                        'Log in to your Examelia'))));
+              ? tr(
+                  '৮ সংখ্যার code পাঠানো হয়েছে:\n${_email.text.trim()}',
+                  'We sent a code to:\n${_email.text.trim()}',
+                )
+              : (_step == 2
+                    ? _email.text.trim()
+                    : (_isSignup
+                          ? tr('এক মিনিটেই হয়ে যাবে', 'It takes a minute')
+                          : tr(
+                              'তোমার Examelia-তে লগইন করো',
+                              'Log in to your Examelia',
+                            ))));
     return _AuthShell(
       heading: heading,
       subtitle: subtitle,
-      ringFraction:
-          (_busy || _success) ? 1 : (_stepIndex + 1) / (_stepCount + 1),
+      ringFraction: (_busy || _success)
+          ? 1
+          : (_stepIndex + 1) / (_stepCount + 1),
       success: _success,
       toggle: _ModeToggle(
         selected: _success ? null : _isSignup,
         onChanged: _busy
             ? null
             : (bool v) => setState(() {
-                  _isSignup = v;
-                  _step = 0;
-                  _uiStep = 0;
-                  _forward = v;
-                  _hint = null;
-                  if (!v) AuthController.instance.abandonSignupHold();
-                }),
+                _isSignup = v;
+                _step = 0;
+                _uiStep = 0;
+                _forward = v;
+                _hint = null;
+                if (!v) AuthController.instance.abandonSignupHold();
+              }),
         showBack: _showBack,
         onBack: _back,
       ),
@@ -1629,20 +1772,24 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
               children: <Widget>[
                 _googleButton(),
                 _textLink(
-                    tr('লগইন ছাড়া দেখো (Guest)', 'Browse without login (Guest)'),
-                    _busy ? null : () => guestMode.value = true),
+                  tr('লগইন ছাড়া দেখো (Guest)', 'Browse without login (Guest)'),
+                  _busy ? null : () => guestMode.value = true,
+                ),
                 if (!_isSignup)
                   _textLink(
-                      tr('Password ভুলে গেছো?', 'Forgot password?'),
-                      _busy
-                          ? null
-                          : () {
-                              Navigator.of(context)
-                                  .push(MaterialPageRoute<void>(
+                    tr('Password ভুলে গেছো?', 'Forgot password?'),
+                    _busy
+                        ? null
+                        : () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
                                 builder: (_) => ForgotPasswordScreen(
-                                    email: _email.text.trim()),
-                              ));
-                            }),
+                                  email: _email.text.trim(),
+                                ),
+                              ),
+                            );
+                          },
+                  ),
               ],
             )
           : null,
@@ -1665,40 +1812,48 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
           if (_busy) ...<Widget>[
             const SizedBox(height: 10),
             Text(
-                _step == 2
-                    ? tr('অ্যাকাউন্ট তৈরি হচ্ছে…', 'Creating your account…')
-                    : tr('অপেক্ষা করো…', 'Please wait…'),
-                style: _bn(13, FontWeight.w600, _neuMuted)),
+              _step == 2
+                  ? tr('অ্যাকাউন্ট তৈরি হচ্ছে…', 'Creating your account…')
+                  : tr('অপেক্ষা করো…', 'Please wait…'),
+              style: _bn(13, FontWeight.w600, _neuMuted),
+            ),
           ],
           if (_isSignup && _step == 0) ...<Widget>[
             const SizedBox(height: 12),
             Text(
               tr(
-                  'Gmail, Yahoo, Hotmail — যেকোনো email-এই হবে। '
-                      'তীর বাটনে চাপলেই ওই email-এ verification code যাবে। '
-                      'Code দিলে username আর password set করে account তৈরি হবে।',
-                  'Any email works — Gmail, Yahoo, Hotmail. '
-                      'Tap the arrow and a verification code will be sent to your '
-                      'email. Enter it, then set a username and password.'),
+                'Gmail, Yahoo, Hotmail — যেকোনো email-এই হবে। '
+                    'তীর বাটনে চাপলেই ওই email-এ verification code যাবে। '
+                    'Code দিলে username আর password set করে account তৈরি হবে।',
+                'Any email works — Gmail, Yahoo, Hotmail. '
+                    'Tap the arrow and a verification code will be sent to your '
+                    'email. Enter it, then set a username and password.',
+              ),
               style: _bn(12.5, FontWeight.w500, _neuMuted, height: 1.45),
               textAlign: TextAlign.center,
             ),
           ],
           if (_step == 1)
             _textLink(
-                tr('Code আসেনি? আবার পাঠাও', 'No code? Send again'),
-                _busy
-                    ? null
-                    : () async {
-                        try {
-                          await AuthController.instance
-                              .resendSignupCode(_email.text);
-                          _msg(tr('নতুন code পাঠানো হয়েছে',
-                              'A new code has been sent'));
-                        } catch (e) {
-                          if (mounted) _showError(context, e);
-                        }
-                      }),
+              tr('Code আসেনি? আবার পাঠাও', 'No code? Send again'),
+              _busy
+                  ? null
+                  : () async {
+                      try {
+                        await AuthController.instance.resendSignupCode(
+                          _email.text,
+                        );
+                        _msg(
+                          tr(
+                            'নতুন code পাঠানো হয়েছে',
+                            'A new code has been sent',
+                          ),
+                        );
+                      } catch (e) {
+                        if (mounted) _showError(context, e);
+                      }
+                    },
+            ),
           if (_step == 2)
             _textLink(tr('বাতিল', 'Cancel'), _busy ? null : _cancelSignup),
         ],
@@ -1715,8 +1870,9 @@ class ForgotPasswordScreen extends StatefulWidget {
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  late final TextEditingController _email =
-      TextEditingController(text: widget.email);
+  late final TextEditingController _email = TextEditingController(
+    text: widget.email,
+  );
   final TextEditingController _code = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _password2 = TextEditingController();
@@ -1783,9 +1939,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       await AuthController.instance.sendPasswordResetCode(_email.text);
       if (mounted) {
         setState(() => _sentEmail = _email.text.trim());
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(tr('নতুন code পাঠানো হয়েছে — email দেখো',
-                'A new code was sent — check your email'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(
+                'নতুন code পাঠানো হয়েছে — email দেখো',
+                'A new code was sent — check your email',
+              ),
+            ),
+          ),
+        );
       }
     } catch (e) {
       if (mounted) _showError(context, e);
@@ -1801,8 +1964,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       return;
     }
     if (_password.text != _password2.text) {
-      _fail(tr('দুটো password এক হয়নি — আবার লেখো',
-          'The two passwords do not match — try again'));
+      _fail(
+        tr(
+          'দুটো password এক হয়নি — আবার লেখো',
+          'The two passwords do not match — try again',
+        ),
+      );
       return;
     }
     setState(() {
@@ -1810,8 +1977,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _hint = null;
     });
     try {
-      await AuthController.instance
-          .resetPasswordWithCode(_email.text, _code.text, _password.text);
+      await AuthController.instance.resetPasswordWithCode(
+        _email.text,
+        _code.text,
+        _password.text,
+      );
       if (!mounted) return;
       // spinner → checkmark pop দেখিয়ে login-এ ফেরে।
       setState(() => _success = true);
@@ -1847,7 +2017,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       case 1:
         if (_code.text.trim().length < 6) {
           _fail(
-              tr('Email-এ আসা code-টা দাও', 'Enter the code from your email'));
+            tr('Email-এ আসা code-টা দাও', 'Enter the code from your email'),
+          );
           return;
         }
         setState(() {
@@ -1942,16 +2113,21 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       subtitle: _success
           ? tr('নতুন password দিয়ে লগইন করো', 'Log in with your new password')
           : (_uiStep == 0
-              ? tr(
-                  'ইমেইলে code পাঠানো হবে', 'A code will be sent to your email')
-              : tr('Email-এ পাঠানো code আর নতুন password লেখো।',
-                  'Enter the code sent to your email and a new password.')),
+                ? tr(
+                    'ইমেইলে code পাঠানো হবে',
+                    'A code will be sent to your email',
+                  )
+                : tr(
+                    'Email-এ পাঠানো code আর নতুন password লেখো।',
+                    'Enter the code sent to your email and a new password.',
+                  )),
       ringFraction: (_busy || _success) ? 1 : (_uiStep + 1) / 5,
       success: _success,
       toggle: _ModeToggle(
         selected: null,
-        onChanged:
-            _busy || _success ? null : (bool v) => Navigator.of(context).pop(),
+        onChanged: _busy || _success
+            ? null
+            : (bool v) => Navigator.of(context).pop(),
         showBack: !_busy && !_success,
         onBack: () {
           if (_uiStep > 0) {
@@ -1971,10 +2147,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 if (_sent && _uiStep == 1)
-                  _textLink(tr('আবার code পাঠাও', 'Resend code'),
-                      _busy ? null : _resendCode),
-                _textLink(tr('লগইনে ফিরে যাও', 'Back to log in'),
-                    _busy ? null : () => Navigator.of(context).pop()),
+                  _textLink(
+                    tr('আবার code পাঠাও', 'Resend code'),
+                    _busy ? null : _resendCode,
+                  ),
+                _textLink(
+                  tr('লগইনে ফিরে যাও', 'Back to log in'),
+                  _busy ? null : () => Navigator.of(context).pop(),
+                ),
               ],
             ),
       child: Column(
@@ -1990,8 +2170,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           _ArrowButton(busy: _busy, onPressed: _advance),
           if (_busy) ...<Widget>[
             const SizedBox(height: 10),
-            Text(tr('অপেক্ষা করো…', 'Please wait…'),
-                style: _bn(13, FontWeight.w600, _neuMuted)),
+            Text(
+              tr('অপেক্ষা করো…', 'Please wait…'),
+              style: _bn(13, FontWeight.w600, _neuMuted),
+            ),
           ],
         ],
       ),
@@ -2041,14 +2223,22 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   Future<void> _finish() async {
     if (_password.text != _password2.text) {
-      _fail(tr('দুটো password এক হয়নি — আবার লেখো',
-          'The two passwords do not match — try again'));
+      _fail(
+        tr(
+          'দুটো password এক হয়নি — আবার লেখো',
+          'The two passwords do not match — try again',
+        ),
+      );
       return;
     }
     if (_username.text.trim().length < 3 ||
         _username.text.trim().contains(RegExp(r'\s'))) {
-      _fail(tr('Username কমপক্ষে ৩ অক্ষরের, space ছাড়া দাও',
-          'Username: at least 3 characters, no spaces'));
+      _fail(
+        tr(
+          'Username কমপক্ষে ৩ অক্ষরের, space ছাড়া দাও',
+          'Username: at least 3 characters, no spaces',
+        ),
+      );
       return;
     }
     final String? policy = passwordPolicyError(_password.text);
@@ -2078,8 +2268,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     if (_uiStep == 0) {
       if (_username.text.trim().length < 3 ||
           _username.text.trim().contains(RegExp(r'\s'))) {
-        _fail(tr('Username কমপক্ষে ৩ অক্ষরের, space ছাড়া দাও',
-            'Username: at least 3 characters, no spaces'));
+        _fail(
+          tr(
+            'Username কমপক্ষে ৩ অক্ষরের, space ছাড়া দাও',
+            'Username: at least 3 characters, no spaces',
+          ),
+        );
         return;
       }
       setState(() {
@@ -2162,7 +2356,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   'email+password দিয়েও।',
               'This is your first time with $email. Set a '
                   'username and a password to create your account — later '
-                  'you can sign in with Google or email+password.'),
+                  'you can sign in with Google or email+password.',
+            ),
       ringFraction: (_busy || _success) ? 1 : (_uiStep + 1) / 4,
       success: _success,
       toggle: _ModeToggle(
@@ -2177,8 +2372,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       ),
       footer: _success
           ? null
-          : _textLink(tr('বাতিল / Sign out', 'Cancel / Sign out'),
-              _busy ? null : () => AuthController.instance.signOut()),
+          : _textLink(
+              tr('বাতিল / Sign out', 'Cancel / Sign out'),
+              _busy ? null : () => AuthController.instance.signOut(),
+            ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -2195,8 +2392,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           _ArrowButton(busy: _busy, onPressed: _advance),
           if (_busy) ...<Widget>[
             const SizedBox(height: 10),
-            Text(tr('অ্যাকাউন্ট তৈরি হচ্ছে…', 'Creating your account…'),
-                style: _bn(13, FontWeight.w600, _neuMuted)),
+            Text(
+              tr('অ্যাকাউন্ট তৈরি হচ্ছে…', 'Creating your account…'),
+              style: _bn(13, FontWeight.w600, _neuMuted),
+            ),
           ],
         ],
       ),
@@ -2211,10 +2410,12 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  late final TextEditingController _name =
-      TextEditingController(text: AuthController.instance.profile?.name ?? '');
+  late final TextEditingController _name = TextEditingController(
+    text: AuthController.instance.profile?.name ?? '',
+  );
   late final TextEditingController _username = TextEditingController(
-      text: AuthController.instance.profile?.username ?? '');
+    text: AuthController.instance.profile?.username ?? '',
+  );
   final TextEditingController _currentPassword = TextEditingController();
   bool _busy = false;
 
@@ -2234,7 +2435,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final AuthController auth = AuthController.instance;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('আমার Profile', 'My Profile')), actions: <Widget>[fontSizeTopButton()]),
+      appBar: AppBar(
+        title: Text(tr('আমার Profile', 'My Profile')),
+        actions: <Widget>[fontSizeTopButton()],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(18),
         children: <Widget>[
@@ -2247,8 +2451,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           const SizedBox(height: 10),
           Center(
-            child: Text(auth.profile?.email ?? '',
-                style: TextStyle(color: kMuted)),
+            child: Text(
+              auth.profile?.email ?? '',
+              style: TextStyle(color: kMuted),
+            ),
           ),
           const SizedBox(height: 18),
           TextField(
@@ -2268,8 +2474,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               obscureText: true,
               decoration: InputDecoration(
                 labelText: tr('বর্তমান Password', 'Current password'),
-                helperText: tr('Username বদলাতে বর্তমান password দিতে হবে',
-                    'Enter your current password to change your username'),
+                helperText: tr(
+                  'Username বদলাতে বর্তমান password দিতে হবে',
+                  'Enter your current password to change your username',
+                ),
                 prefixIcon: const Icon(Icons.lock_outline),
               ),
             ),
@@ -2280,20 +2488,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ? null
                 : () async {
                     if (_usernameChanged && _currentPassword.text.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(tr(
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            tr(
                               'Username বদলাতে বর্তমান password দাও',
-                              'Enter your current password to change your username'))));
+                              'Enter your current password to change your username',
+                            ),
+                          ),
+                        ),
+                      );
                       return;
                     }
                     setState(() => _busy = true);
                     try {
-                      await auth.updateProfile(_name.text, _username.text,
-                          currentPassword: _currentPassword.text);
+                      await auth.updateProfile(
+                        _name.text,
+                        _username.text,
+                        currentPassword: _currentPassword.text,
+                      );
                       if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: Text(tr(
-                                'Profile সেভ হয়েছে ✓', 'Profile saved ✓'))));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              tr('Profile সেভ হয়েছে ✓', 'Profile saved ✓'),
+                            ),
+                          ),
+                        );
                       }
                     } catch (e) {
                       if (mounted) _showError(context, e);
@@ -2315,10 +2536,12 @@ class ProgressScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final Store s = Store.instance;
     final int got = s.reactions.values.where((String v) => v == 'got').length;
-    final int wrong =
-        s.reactions.values.where((String v) => v == 'wrong').length;
-    final int doubt =
-        s.reactions.values.where((String v) => v == 'doubt').length;
+    final int wrong = s.reactions.values
+        .where((String v) => v == 'wrong')
+        .length;
+    final int doubt = s.reactions.values
+        .where((String v) => v == 'doubt')
+        .length;
     Widget tile(String label, int value, IconData icon) {
       return Card(
         child: Padding(
@@ -2327,9 +2550,13 @@ class ProgressScreen extends StatelessWidget {
             children: <Widget>[
               Icon(icon, color: kPrimary, size: 28),
               const SizedBox(height: 6),
-              Text('$value',
-                  style: const TextStyle(
-                      fontSize: 22, fontWeight: FontWeight.w900)),
+              Text(
+                '$value',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
               Text(label, style: TextStyle(color: kMuted, fontSize: 12.5)),
             ],
           ),
@@ -2338,8 +2565,10 @@ class ProgressScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar:
-          AppBar(title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress')), actions: <Widget>[fontSizeTopButton()]),
+      appBar: AppBar(
+        title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress')),
+        actions: <Widget>[fontSizeTopButton()],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -2351,8 +2580,11 @@ class ProgressScreen extends StatelessWidget {
             crossAxisSpacing: 10,
             childAspectRatio: 1.25,
             children: <Widget>[
-              tile(tr('সেভ করা সেট', 'Saved sets'), s.sets.length,
-                  Icons.folder_special),
+              tile(
+                tr('সেভ করা সেট', 'Saved sets'),
+                s.sets.length,
+                Icons.folder_special,
+              ),
               tile(tr('পারি ✓', 'Got it ✓'), got, Icons.check_circle),
               tile(tr('ভুল হয়েছে', 'Wrong'), wrong, Icons.cancel),
               tile(tr('সন্দেহ আছে', 'Doubt'), doubt, Icons.help),
@@ -2363,9 +2595,13 @@ class ProgressScreen extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.cloud_done, color: kPrimary),
               title: Text(tr('Account-এ sync', 'Account sync')),
-              subtitle: Text(AuthController.instance.lastSyncMessage ??
-                  tr('সেট আর অগ্রগতি তোমার অ্যাকাউন্টে সেভ থাকে',
-                      'Sets and progress stay saved in your account')),
+              subtitle: Text(
+                AuthController.instance.lastSyncMessage ??
+                    tr(
+                      'সেট আর অগ্রগতি তোমার অ্যাকাউন্টে সেভ থাকে',
+                      'Sets and progress stay saved in your account',
+                    ),
+              ),
               trailing: IconButton(
                 icon: const Icon(Icons.sync),
                 onPressed: () => AuthController.instance.syncAll(),
@@ -2394,23 +2630,31 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
     final List<String> chapters = Store.instance.downloadedChapterKeys.toList()
       ..sort();
     return Scaffold(
-      appBar: AppBar(title: const Text('Offline download'), actions: <Widget>[fontSizeTopButton()]),
+      appBar: AppBar(
+        title: const Text('Offline download'),
+        actions: <Widget>[fontSizeTopButton()],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
           Card(
             child: ListTile(
               leading: Icon(Icons.cloud_download, color: kPrimary),
-              title:
-                  Text(tr('সব নতুন প্রশ্ন sync করো', 'Sync all new questions')),
-              subtitle: Text(tr(
+              title: Text(
+                tr('সব নতুন প্রশ্ন sync করো', 'Sync all new questions'),
+              ),
+              subtitle: Text(
+                tr(
                   'Supabase থেকে আসা প্রশ্ন এখন ${numStr(Store.instance.remoteCount)}টি cache-এ আছে',
-                  '${numStr(Store.instance.remoteCount)} Supabase questions are cached now')),
+                  '${numStr(Store.instance.remoteCount)} Supabase questions are cached now',
+                ),
+              ),
               trailing: AuthController.instance.syncing
                   ? const SizedBox(
                       width: 20,
                       height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2))
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : IconButton(
                       icon: const Icon(Icons.sync),
                       onPressed: () async {
@@ -2422,21 +2666,27 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
           ),
           const SizedBox(height: 10),
           Text(
-            tr('প্রশ্ন সাধারণত database থেকে পেজ ধরে (একবারে ২৫টা) আসে — পুরো বিষয় download লাগে না। Offline-এর জন্য যেকোনো অধ্যায়ের প্রশ্নের তালিকার ওপরে “অধ্যায় download” চাপলেই শুধু ওই অধ্যায়টা percentসহ নেমে offline-এ থাকবে।',
-                'Questions normally load from the database 25 per page — no whole-subject download. For offline, tap “Download chapter” at the top of any chapter question list.'),
+            tr(
+              'প্রশ্ন সাধারণত database থেকে পেজ ধরে (একবারে ২৫টা) আসে — পুরো বিষয় download লাগে না। Offline-এর জন্য যেকোনো অধ্যায়ের প্রশ্নের তালিকার ওপরে “অধ্যায় download” চাপলেই শুধু ওই অধ্যায়টা percentসহ নেমে offline-এ থাকবে।',
+              'Questions normally load from the database 25 per page — no whole-subject download. For offline, tap “Download chapter” at the top of any chapter question list.',
+            ),
             style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5),
           ),
           const SizedBox(height: 14),
           Text(
-            tr('Download করা অধ্যায় (${numStr(chapters.length)}টা)',
-                'Downloaded chapters (${chapters.length})'),
+            tr(
+              'Download করা অধ্যায় (${numStr(chapters.length)}টা)',
+              'Downloaded chapters (${chapters.length})',
+            ),
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 8),
           if (chapters.isEmpty)
             Text(
-              tr('এখনো কোনো অধ্যায় download করা হয়নি।',
-                  'No chapter downloaded yet.'),
+              tr(
+                'এখনো কোনো অধ্যায় download করা হয়নি।',
+                'No chapter downloaded yet.',
+              ),
               style: TextStyle(color: kMuted),
             ),
           for (final String key in chapters)
@@ -2466,8 +2716,12 @@ Future<void> showLogoutDialog(BuildContext context) async {
         Future<void> doLogout(bool save) async {
           if (busy) return;
           if (save && !google && password.text.isEmpty) {
-            setD(() => error = tr('Save করতে বর্তমান password-টা লেখো',
-                'Enter your current password to save it'));
+            setD(
+              () => error = tr(
+                'Save করতে বর্তমান password-টা লেখো',
+                'Enter your current password to save it',
+              ),
+            );
             return;
           }
           setD(() {
@@ -2476,14 +2730,18 @@ Future<void> showLogoutDialog(BuildContext context) async {
           });
           try {
             await auth.signOutWithChoice(
-                savePassword: save, password: password.text);
+              savePassword: save,
+              password: password.text,
+            );
             if (c.mounted) Navigator.of(c).pop();
           } catch (e) {
             setD(() {
               busy = false;
               error = e.toString().contains('wrong-current-password')
-                  ? tr('Password ভুল — আবার লেখো, logout হয়নি',
-                      'Wrong password — try again, not logged out')
+                  ? tr(
+                      'Password ভুল — আবার লেখো, logout হয়নি',
+                      'Wrong password — try again, not logged out',
+                    )
                   : friendlyAuthError(e);
             });
           }
@@ -2499,10 +2757,12 @@ Future<void> showLogoutDialog(BuildContext context) async {
                 google
                     ? tr(
                         'Logout করলেও তোমার account এই ফোনে থেকে যাবে। পরের বার account-এ tap করলেই Google দিয়ে ঢুকতে পারবে।',
-                        'Your account stays on this phone. Next time, tap your account to sign in with Google.')
+                        'Your account stays on this phone. Next time, tap your account to sign in with Google.',
+                      )
                     : tr(
                         'Password save করে রাখলে পরের বার account-এ tap করলেই ঢুকতে পারবে। Save না করলেও account থেকে যাবে — পরের বার শুধু password দিলেই হবে, email আবার লিখতে হবে না।',
-                        'Save your password and next time one tap on your account signs you in. Without saving, your account still stays — next time just enter your password, no need to type your email again.'),
+                        'Save your password and next time one tap on your account signs you in. Without saving, your account still stays — next time just enter your password, no need to type your email again.',
+                      ),
                 style: TextStyle(color: kMuted, height: 1.45),
               ),
               if (!google) ...<Widget>[
@@ -2538,10 +2798,13 @@ Future<void> showLogoutDialog(BuildContext context) async {
                   ? const SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : Text(google
-                      ? 'Logout'
-                      : tr('Save করে Logout', 'Save and log out')),
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(
+                      google
+                          ? 'Logout'
+                          : tr('Save করে Logout', 'Save and log out'),
+                    ),
             ),
           ],
         );
@@ -2572,15 +2835,24 @@ Future<void> showAboutIntroDialog(BuildContext context) {
               children: <Widget>[
                 Icon(Icons.school_rounded, color: kOnPrimary, size: 34),
                 const SizedBox(height: 8),
-                Text('Examelia',
-                    style: TextStyle(
-                        color: kOnPrimary,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900)),
-                Text(tr('প্রশ্ন বানানোর সহজ সঙ্গী', 'Your question-making companion'),
-                    style: TextStyle(
-                        color: kOnPrimary.withValues(alpha: 0.88),
-                        fontSize: 13)),
+                Text(
+                  'Examelia',
+                  style: TextStyle(
+                    color: kOnPrimary,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                Text(
+                  tr(
+                    'প্রশ্ন বানানোর সহজ সঙ্গী',
+                    'Your question-making companion',
+                  ),
+                  style: TextStyle(
+                    color: kOnPrimary.withValues(alpha: 0.88),
+                    fontSize: 13,
+                  ),
+                ),
               ],
             ),
           ),
@@ -2591,24 +2863,32 @@ Future<void> showAboutIntroDialog(BuildContext context) {
               children: <Widget>[
                 Text(
                   tr(
-                      'Examelia শিক্ষকদের জন্য প্রশ্ন বানানোর app — Class 1 থেকে Admission পর্যন্ত MCQ, সৃজনশীল ও সংক্ষিপ্ত প্রশ্ন, সূত্র, OMR sheet আর পরীক্ষা এক জায়গায়।',
-                      'Examelia is a question-making app for tutors — MCQ, creative and short questions, formulas, OMR sheets and exams from Class 1 to Admission, all in one place.'),
+                    'Examelia শিক্ষকদের জন্য প্রশ্ন বানানোর app — Class 1 থেকে Admission পর্যন্ত MCQ, সৃজনশীল ও সংক্ষিপ্ত প্রশ্ন, সূত্র, OMR sheet আর পরীক্ষা এক জায়গায়।',
+                    'Examelia is a question-making app for tutors — MCQ, creative and short questions, formulas, OMR sheets and exams from Class 1 to Admission, all in one place.',
+                  ),
                   style: const TextStyle(fontSize: 14, height: 1.45),
                 ),
                 const SizedBox(height: 14),
-                Row(children: <Widget>[
-                  Icon(Icons.mail_outline, size: 18, color: kPrimary),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                      child: Text('rajonayed@gmail.com',
-                          style: TextStyle(fontWeight: FontWeight.w700))),
-                ]),
+                Row(
+                  children: <Widget>[
+                    Icon(Icons.mail_outline, size: 18, color: kPrimary),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'rajonayed@gmail.com',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 6),
-                Row(children: <Widget>[
-                  Icon(Icons.info_outline, size: 18, color: kPrimary),
-                  const SizedBox(width: 8),
-                  const Text(kBuildMarker),
-                ]),
+                Row(
+                  children: <Widget>[
+                    Icon(Icons.info_outline, size: 18, color: kPrimary),
+                    const SizedBox(width: 8),
+                    const Text(kBuildMarker),
+                  ],
+                ),
               ],
             ),
           ),
@@ -2629,8 +2909,11 @@ Future<void> showAboutIntroDialog(BuildContext context) {
 }
 
 /// Drawer-এর ভিতরের অংশ (main.dart থেকে ব্যবহার হয়)।
-Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
-    [VoidCallback? checkUpdate]) {
+Widget buildAppDrawer(
+  BuildContext context,
+  VoidCallback openAuthor, [
+  VoidCallback? checkUpdate,
+]) {
   final AuthController auth = AuthController.instance;
   auth.ensureAuthorRoleRefresh();
   // gd: guest/logout-এ drawer-এ আগের user identity/menu নয়।
@@ -2662,18 +2945,20 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
                   guestDrawer
                       ? tr('অতিথি (Guest)', 'Guest')
                       : (p?.name.isNotEmpty ?? false)
-                          ? p!.name
-                          : 'Examelia User',
+                      ? p!.name
+                      : 'Examelia User',
                   style: TextStyle(
-                      color: kOnPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800),
+                    color: kOnPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 Text(
                   p?.email ?? '',
                   style: TextStyle(
-                      color: kOnPrimary.withValues(alpha: 0.85),
-                      fontSize: 12.5),
+                    color: kOnPrimary.withValues(alpha: 0.85),
+                    fontSize: 12.5,
+                  ),
                 ),
               ],
             ),
@@ -2684,73 +2969,61 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
           if (auth.isAuthor)
             ListTile(
               leading: const Icon(Icons.admin_panel_settings),
-              title: Text(tr('পরিচালনা', 'Management'),
-                  style: const TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: Text(tr('JSON import · File storage · Dashboard',
-                  'JSON import · File storage · Dashboard')),
+              title: Text(
+                tr('পরিচালনা', 'Management'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              subtitle: Text(
+                tr(
+                  'JSON import · File storage · Dashboard',
+                  'JSON import · File storage · Dashboard',
+                ),
+              ),
               onTap: () {
                 Navigator.of(context).pop();
                 openAuthor();
               },
             ),
           if (!guestDrawer)
-          ListTile(
-            leading: const Icon(Icons.person_outline),
-            title: Text(tr('আমার Profile', 'My Profile')),
-            onTap: () => go(const ProfileScreen()),
-          ),
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: Text(tr('আমার Profile', 'My Profile')),
+              onTap: () => go(const ProfileScreen()),
+            ),
           if (!guestDrawer)
-          ListTile(
-            leading: const Icon(Icons.folder_special_outlined),
-            title: Text(tr('আমার সেভ করা সেট', 'My saved sets')),
-            onTap: () {
-              Navigator.of(context).pop();
-              exameliaTab.value = kSavedTab;
-            },
-          ),
+            ListTile(
+              leading: const Icon(Icons.folder_special_outlined),
+              title: Text(tr('আমার সেভ করা সেট', 'My saved sets')),
+              onTap: () {
+                Navigator.of(context).pop();
+                exameliaTab.value = kSavedTab;
+              },
+            ),
           if (!guestDrawer)
-          ListTile(
-            leading: const Icon(Icons.trending_up),
-            title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress')),
-            onTap: () => go(const ProgressScreen()),
-          ),
-          ListTile(
-            leading: const Icon(Icons.download_for_offline_outlined),
-            title: const Text('Offline download'),
-            onTap: () => go(const OfflinePacksScreen()),
-          ),
+            ListTile(
+              leading: const Icon(Icons.trending_up),
+              title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress')),
+              onTap: () => go(const ProgressScreen()),
+            ),
           const Divider(),
-          ListTile(
-            leading: const Icon(Icons.privacy_tip_outlined),
-            title: const Text('Privacy Policy'),
-            onTap: () => go(const PrivacyPolicyScreen()),
-          ),
-          ListTile(
-            leading: const Icon(Icons.description_outlined),
-            title: Text(tr('Terms (ব্যবহারের শর্ত)', 'Terms of Use')),
-            onTap: () => go(const TermsScreen()),
-          ),
+          // gu (akter): Offline/Privacy/Terms/Delete hamburger-এ
+          // নয় — Settings-এ category অনুযায়ী।
           if (!guestDrawer)
-          ListTile(
-            leading:
-                Icon(Icons.delete_forever_outlined, color: kBad),
-            title: Text(tr('Delete account', 'Delete account'),
-                style: TextStyle(color: kBad)),
-            onTap: () => go(const DeleteAccountScreen()),
-          ),
-          const Divider(),
-          if (!guestDrawer)
-          ListTile(
-            leading: const Icon(Icons.sync),
-            title: Text(auth.syncing
-                ? tr('Sync হচ্ছে…', 'Syncing…')
-                : tr('এখনই Sync করো', 'Sync now')),
-            subtitle: auth.lastSyncMessage == null
-                ? null
-                : Text(auth.lastSyncMessage!,
-                    style: const TextStyle(fontSize: 11.5)),
-            onTap: () => auth.syncAll(),
-          ),
+            ListTile(
+              leading: const Icon(Icons.sync),
+              title: Text(
+                auth.syncing
+                    ? tr('Sync হচ্ছে…', 'Syncing…')
+                    : tr('এখনই Sync করো', 'Sync now'),
+              ),
+              subtitle: auth.lastSyncMessage == null
+                  ? null
+                  : Text(
+                      auth.lastSyncMessage!,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+              onTap: () => auth.syncAll(),
+            ),
           // কোন build চলছে চোখে দেখা যাবে — web-এ পুরনো build
           // আটকে আছে কিনা বোঝার জন্য (akter, ২০২৬-১২-২১)।
           // Check for update (akter, 2026-12-25): automatic
@@ -2758,8 +3031,12 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
           ListTile(
             leading: const Icon(Icons.system_update_rounded),
             title: Text(tr('আপডেট check করো', 'Check for update')),
-            subtitle: Text(tr('নতুন version আছে কিনা দেখো',
-                'See if a new version is available')),
+            subtitle: Text(
+              tr(
+                'নতুন version আছে কিনা দেখো',
+                'See if a new version is available',
+              ),
+            ),
             onTap: () {
               Navigator.of(context).pop();
               checkUpdate?.call();
@@ -2767,7 +3044,9 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
           ),
           const ListTile(
             leading: Icon(Icons.info_outline),
-            title: Text('Build ${const int.fromEnvironment('EXAMELIA_BUILD')} · $kBuildMarker'),
+            title: Text(
+              'Build ${const int.fromEnvironment('EXAMELIA_BUILD')} · $kBuildMarker',
+            ),
             subtitle: Text('Examelia'),
           ),
           ListTile(
@@ -2789,14 +3068,14 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
               },
             ),
           if (!guestDrawer)
-          ListTile(
-            leading: const Icon(Icons.logout),
-            title: const Text('Logout'),
-            onTap: () async {
-              Navigator.of(context).pop();
-              await showLogoutDialog(context);
-            },
-          ),
+            ListTile(
+              leading: const Icon(Icons.logout),
+              title: const Text('Logout'),
+              onTap: () async {
+                Navigator.of(context).pop();
+                await showLogoutDialog(context);
+              },
+            ),
         ],
       ),
     ),
