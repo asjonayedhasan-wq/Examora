@@ -13384,9 +13384,19 @@ class _QuestionCardState extends State<QuestionCard> {
                     answer: q.answer, explanation: q.explanation, question: q),
               // fj: Translate — stored অনুবাদ আগে, না থাকলে
               // auto-translate হয়ে save, পরে offline-এও।
-              if (!selectable &&
-                  Store.instance.translateEnabled &&
-                  TranslationService.canTranslate(q)) ...<Widget>[
+              // fq: Practice/প্রশ্ন বানানো (selectable)/Board
+              // সব জায়গায়; Settings toggle বদলালেই সঙ্গে সঙ্গে
+              // আসবে/যাবে (appearanceVersion শোনে)।
+              if (TranslationService.canTranslate(q))
+                ValueListenableBuilder<int>(
+                  valueListenable: Store.instance.appearanceVersion,
+                  builder: (BuildContext context, int _, Widget? __) {
+                    if (!Store.instance.translateEnabled) {
+                      return const SizedBox.shrink();
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
@@ -13399,8 +13409,9 @@ class _QuestionCardState extends State<QuestionCard> {
                     label: Text(_trBusy
                         ? tr('অনুবাদ হচ্ছে…', 'Translating…')
                         : _trShown
-                            ? tr('অনুবাদ লুকাও', 'Hide translation')
-                            : 'Translate'),
+                            ? tr('English Version লুকাও',
+                                'Hide English Version')
+                            : 'English Version via Translate'),
                     onPressed: _trBusy
                         ? null
                         : () async {
@@ -13409,9 +13420,9 @@ class _QuestionCardState extends State<QuestionCard> {
                             if (isGuest) {
                               await showGuestLoginPrompt(context,
                                   reasonBn:
-                                      'Translate লগইন/signup করলেই পাবে।',
+                                      'English Version via Translate লগইন/signup করলেই পাবে।',
                                   reasonEn:
-                                      'Translate needs login/sign up.');
+                                      'English Version via Translate needs login/sign up.');
                               return;
                             }
                             if (_translation != null) {
@@ -13503,7 +13514,10 @@ class _QuestionCardState extends State<QuestionCard> {
                       ],
                     ),
                   ),
-              ],
+                      ],
+                    );
+                  },
+                ),
               QuestionMarks(question: q),
             ],
           ),
@@ -15459,6 +15473,29 @@ class _SavedTabState extends State<SavedTab> {
 
   @override
   Widget build(BuildContext context) {
+    // fq audit: guest Saved tab-এ পুরনো সেটও দেখবে না —
+    // save যেমন বন্ধ, তালিকাও login-এর পর।
+    if (isGuest) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            const Icon(Icons.lock_outline, size: 40),
+            const SizedBox(height: 12),
+            Text(
+                tr('সেভ করা সেট লগইন/signup করলেই পাবে।',
+                    'Saved sets need login/sign up.'),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            FilledButton(
+                onPressed: () => showGuestLoginPrompt(context,
+                    reasonBn: 'সেভ করা সেট লগইন/signup করলেই পাবে।',
+                    reasonEn: 'Saved sets need login/sign up.'),
+                child: Text(tr('লগইন / signup', 'Log in / sign up'))),
+          ]),
+        ),
+      );
+    }
     return AnimatedBuilder(
       // Store (সেট তালিকা) + AuthController (account-এ ওঠার
       // অবস্থা) — দুটো বদলালেই এই tab আবার আঁকা হবে।
@@ -18717,7 +18754,8 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
         'bn', 'বাংলা', tr('অ্যাপের লেখা বাংলায়', 'App text in Bengali')),
     languageTile(
         'en', 'English', tr('অ্যাপের লেখা English-এ', 'App text in English')),
-    SectionTitle(tr('English Version Translate', 'English Version Translate')),
+    SectionTitle(
+        tr('English Version via Translate', 'English Version via Translate')),
     Card(
       child: SwitchListTile(
         secondary: CircleAvatar(
@@ -18726,13 +18764,26 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
               color: store.translateEnabled ? kAmber : kPrimary),
         ),
         title: Text(
-            tr('প্রশ্নে Translate বাটন', 'Translate button on questions'),
+            tr('প্রশ্নে English Version via Translate বাটন',
+                'English Version via Translate button on questions'),
             style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
         subtitle: Text(tr(
             'চালু করলেই বাংলা প্রশ্ন এক চাপে English হবে। বাংলা আর English বিষয়ে আসবে না।',
             'Turn on to translate Bangla questions to English in one tap. Not for Bangla or English subjects.')),
-        value: store.translateEnabled,
-        onChanged: (bool v) => store.setTranslateEnabled(v),
+        // fq: guest চালু করতে পারবে না — চাপলেই login/signup
+        // popup, switch বন্ধই দেখাবে।
+        value: !isGuest && store.translateEnabled,
+        onChanged: (bool v) {
+          if (isGuest) {
+            showGuestLoginPrompt(context,
+                reasonBn:
+                    'English Version via Translate লগইন/signup করলেই পাবে।',
+                reasonEn:
+                    'English Version via Translate needs login/sign up.');
+            return;
+          }
+          store.setTranslateEnabled(v);
+        },
       ),
     ),
     SectionTitle(tr('Theme (রঙের mode)', 'Theme')),

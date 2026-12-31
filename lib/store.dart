@@ -2851,6 +2851,8 @@ class Store extends ChangeNotifier {
       if (wm != null) watermarkEnabled = wm;
       final bool? akb = prefs.getBool('examelia_answer_key_board_v1');
       if (akb != null) answerKeyBoardName = akb;
+      final bool? trLegacy = prefs.getBool('examelia_translate_v1');
+      if (trLegacy != null) translateEnabled = trLegacy;
       // eg: legacy OMR key না থাকলে (null) settings JSON-এর
       // মান মুছবে না — শুধু non-null হলেই override।
       final bool? omrPaperLegacy = prefs.getBool('examelia_omr_in_paper_v1');
@@ -4486,7 +4488,10 @@ class Store extends ChangeNotifier {
           customizeClass = (j['customizeClass'] as num?)?.toInt() ?? 0;
           customizeDivision = (j['customizeDivision'] ?? '').toString();
           customizeCardDismissed = j['customizeCardDismissed'] == true;
-        translateEnabled = j['translateEnabled'] == true;
+          // fq root fix: আগে এই লাইন if-এর বাইরে ছিল — পুরো
+          // load শেষে পুরনো prefs JSON (key ছাড়া) চালু করা
+          // Translate আবার বন্ধ করে দিত, বাটন আসত না।
+          translateEnabled = j['translateEnabled'] == true;
         }
       } catch (_) {}
     }
@@ -5512,6 +5517,7 @@ class Store extends ChangeNotifier {
         await prefs.setDouble('examelia_reading_font_v1', readingFontSize);
         await prefs.setBool('examelia_watermark_v1', watermarkEnabled);
         await prefs.setBool('examelia_answer_key_board_v1', answerKeyBoardName);
+        await prefs.setBool('examelia_translate_v1', translateEnabled);
         await prefs.setBool('examelia_omr_in_paper_v1', omrInPaper);
         await prefs.setBool('examelia_omr_in_saved_set_v1', omrInSavedSet);
         await prefs.setString(
@@ -5573,6 +5579,7 @@ class Store extends ChangeNotifier {
 
   Future<void> setTranslateEnabled(bool v) async {
     translateEnabled = v;
+    _settingsDirty = true;
     _appearanceChanged();
     notifyListeners();
     await _saveSettings();

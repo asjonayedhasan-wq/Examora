@@ -1491,9 +1491,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -1536,7 +1536,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  const FeatureCardCarousel(cards: kFirstScreenCards),
+                  const Expanded(
+                    child: FeatureCardCarousel(
+                        cards: kFirstScreenCards, fill: true)),
                   const SizedBox(height: 14),
                   _savedAccountCard(),
                   SizedBox(

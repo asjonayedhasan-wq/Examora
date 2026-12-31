@@ -36,8 +36,8 @@ const FeatureCard kCardTranslate = FeatureCard(
   image: 'assets/cartoon/translate.webp',
   tagBn: 'নতুন',
   tagEn: 'NEW',
-  titleBn: 'English Version Translate',
-  titleEn: 'English Version Translate',
+  titleBn: 'English Version via Translate',
+  titleEn: 'English Version via Translate',
   subBn: 'Settings থেকে চালু করলেই বাংলা প্রশ্ন এক চাপে English',
   subEn: 'Turn it on in Settings — Bangla questions in English, one tap',
   ctaBn: 'Settings-এ যাও',
@@ -132,6 +132,7 @@ class FeatureCardCarousel extends StatefulWidget {
     super.key,
     required this.cards,
     this.compact = false,
+    this.fill = false,
     this.onTapCard,
     this.homeTabOnly = false,
   });
@@ -139,6 +140,9 @@ class FeatureCardCarousel extends StatefulWidget {
 
   /// Home-এর ছোট আকার।
   final bool compact;
+
+  /// fq: প্রথম screen — বাকি পুরো জায়গা জুড়ে বড় কার্ড।
+  final bool fill;
   final void Function(FeatureCard card)? onTapCard;
 
   /// Home tab-এ থাকলেই ঘুরবে।
@@ -217,7 +221,7 @@ class _FeatureCardCarouselState extends State<FeatureCardCarousel>
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
                 color: Colors.white,
-                fontSize: compact ? 16.5 : 22,
+                fontSize: compact ? 16.5 : (widget.fill ? 26 : 22),
                 height: 1.25,
                 fontWeight: FontWeight.w900)),
         SizedBox(height: compact ? 3 : 5),
@@ -249,7 +253,7 @@ class _FeatureCardCarouselState extends State<FeatureCardCarousel>
     );
     return Container(
       key: ValueKey<String>(c.keyName),
-      height: compact ? 132 : 318,
+      height: compact ? 132 : (widget.fill ? double.infinity : 318),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -295,30 +299,32 @@ class _FeatureCardCarouselState extends State<FeatureCardCarousel>
     );
   }
 
+  Widget _gesture(FeatureCard c) {
+    return GestureDetector(
+      onTap: widget.onTapCard == null ? null : () => widget.onTapCard!(c),
+      onHorizontalDragEnd: (DragEndDetails d) {
+        final double v = d.primaryVelocity ?? 0;
+        if (v < -60) _go(1);
+        if (v > 60) _go(-1);
+      },
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 450),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (Widget child, Animation<double> anim) =>
+            FadeTransition(opacity: anim, child: child),
+        child: _card(c),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final FeatureCard c = widget.cards[_index];
     return Column(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: widget.fill ? MainAxisSize.max : MainAxisSize.min,
       children: <Widget>[
-        GestureDetector(
-          onTap: widget.onTapCard == null
-              ? null
-              : () => widget.onTapCard!(c),
-          onHorizontalDragEnd: (DragEndDetails d) {
-            final double v = d.primaryVelocity ?? 0;
-            if (v < -60) _go(1);
-            if (v > 60) _go(-1);
-          },
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 450),
-            switchInCurve: Curves.easeOut,
-            switchOutCurve: Curves.easeIn,
-            transitionBuilder: (Widget child, Animation<double> anim) =>
-                FadeTransition(opacity: anim, child: child),
-            child: _card(c),
-          ),
-        ),
+        if (widget.fill) Expanded(child: _gesture(c)) else _gesture(c),
         const SizedBox(height: 8),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
