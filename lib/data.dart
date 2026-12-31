@@ -498,12 +498,16 @@ const List<AdmissionCategory> admissionCategories = <AdmissionCategory>[
       'ঢাবি',
     ],
   ),
+  AdmissionCategory(id:'du_kha',division:'মানবিক',nameBn:'ঢাবি খ (মানবিক)',nameEn:'DU Kha (Arts)',subjects:<String>['বাংলা','English','সাধারণ জ্ঞান','ICT','তথ্য ও যোগাযোগ প্রযুক্তি'],matchTerms:<String>['ঢাবি খ','ঢাকা বিশ্ববিদ্যালয় খ','du kha'],excludeTerms:<String>['iba','আইবিএ','gst','গুচ্ছ']),
+  AdmissionCategory(id:'gst_humanities',division:'মানবিক',nameBn:'গুচ্ছ মানবিক (GST B)',nameEn:'GST Humanities (B)',subjects:<String>['বাংলা','English','সাধারণ জ্ঞান','ICT','তথ্য ও যোগাযোগ প্রযুক্তি'],matchTerms:<String>['gst','গুচ্ছ','cluster']),
+  AdmissionCategory(id:'varsity_humanities',division:'মানবিক',nameBn:'অন্যান্য ভার্সিটি মানবিক',nameEn:'Other Varsity Arts',subjects:<String>['বাংলা','English','সাধারণ জ্ঞান','ICT','তথ্য ও যোগাযোগ প্রযুক্তি'],matchTerms:<String>['রাজশাহী বিশ্ববিদ্যালয়','চট্টগ্রাম বিশ্ববিদ্যালয়','জাহাঙ্গীরনগর বিশ্ববিদ্যালয়','খুলনা বিশ্ববিদ্যালয়','জগন্নাথ বিশ্ববিদ্যালয়'],excludeTerms:<String>['iba','আইবিএ','gst','গুচ্ছ','ঢাকা বিশ্ববিদ্যালয়','ঢাবি']),
 ];
 
 /// বিভাগের Admission category তালিকা; মানবিক/সাধারণ/
 /// কারিগরিতে ফাঁকা (আগের মতোই, category স্তর নেই)।
 List<AdmissionCategory> admissionCategoriesFor(String division) {
   final String d = canonicalDivision(division);
+  if (d.isEmpty) return List<AdmissionCategory>.of(admissionCategories);
   return admissionCategories
       .where((AdmissionCategory c) => c.division == d)
       .toList();

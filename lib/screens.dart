@@ -8757,6 +8757,8 @@ class _SubjectScreenState extends State<SubjectScreen> {
   // ওই পরীক্ষার বিষয়গুলোই তাকে থাকে, 'সব'-এ সব ফেরে —
   // কোনো বিষয়/প্রশ্নের access হারায় না।
   String _admissionCategoryId = '';
+  // gv: SSC/HSC group filter ('' = সব বই)।
+  String _groupFilter = '';
 
   int get classNo => widget.classNo;
   String get division => widget.division;
@@ -8770,6 +8772,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
   int _cacheVersion = -1;
   bool _cacheEnglishVersion = false;
   String _cacheAdmissionCategoryId = '';
+  String _cacheGroupFilter = '';
   Map<String, int> _counts = <String, int>{};
   final Set<String> _banglaTaxonomyAsked = <String>{};
   List<(String, List<String>)> _sections = <(String, List<String>)>[];
@@ -8833,7 +8836,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
         admissionCatById != null && admissionCats.contains(admissionCatById)
         ? admissionCatById
         : null;
-    final List<String> subjects = admissionCat == null
+    final List<String> baseSubjects = admissionCat == null
         ? allSubjects
         : (allSubjects
               .where(
@@ -8852,6 +8855,18 @@ class _SubjectScreenState extends State<SubjectScreen> {
                     ),
                   ),
             ));
+    // gv group filter: group বাছলে common + ওই group-এর
+    // বই শুধু, অন্য group-এর বই নয়। Admission-এ unit
+    // category chip-ই এই কাজ করে।
+    final List<String> subjects =
+        _groupFilter.isEmpty || classNo == 13 || classNo <= 8
+        ? baseSubjects
+        : baseSubjects.where((String sub) {
+            final String b = banglaSubjectForEnglishVersion(sub) ?? sub;
+            return subjectsFor(classNo, 'সাধারণ').contains(b) ||
+                subjectsFor(classNo, _groupFilter).contains(b) ||
+                isCommonDivisionSubject(b, classNo: classNo);
+          }).toList();
     final String title = division.isEmpty
         ? classLabel(classNo)
         : '${classLabel(classNo)} · ${divisionLabel(division)}';
@@ -8860,10 +8875,12 @@ class _SubjectScreenState extends State<SubjectScreen> {
     // scroll-এর মাঝে rebuild হলেই তালিকা আটকাত।
     if (_cacheVersion != Store.instance.dataVersion.value ||
         _cacheEnglishVersion != _englishVersion ||
-        _cacheAdmissionCategoryId != (admissionCat?.id ?? '')) {
+        _cacheAdmissionCategoryId != (admissionCat?.id ?? '') ||
+        _cacheGroupFilter != _groupFilter) {
       _cacheVersion = Store.instance.dataVersion.value;
       _cacheEnglishVersion = _englishVersion;
       _cacheAdmissionCategoryId = admissionCat?.id ?? '';
+      _cacheGroupFilter = _groupFilter;
       final Map<(String, bool, int, String), int> grouped =
           Store.instance.groupCounts;
       final Map<String, int> counts = <String, int>{};
@@ -9185,6 +9202,43 @@ class _SubjectScreenState extends State<SubjectScreen> {
     // cover একসঙ্গে build+decode হতো (HSC-তে ৬০+), screen
     // খুললেই আটকে যেত। এখন row ধরে builder-এ তৈরি।
     final List<Widget Function()> itemBuilders = <Widget Function()>[
+      // gv: SSC/HSC-তে উপরে group filter — সব বই default,
+      // group বাছলে common + ওই group শুধু।
+      if ((classNo == 9 || classNo == 11) &&
+          division.isEmpty) ...<Widget Function()>[
+        () => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: <Widget>[
+              for (final String g in const <String>[
+                '',
+                'বিজ্ঞান',
+                'মানবিক',
+                'ব্যবসায় শিক্ষা',
+              ]) ...<Widget>[
+                if (g.isNotEmpty) const SizedBox(width: 6),
+                ChoiceChip(
+                  label: Text(
+                    g.isEmpty
+                        ? tr('সব বই', 'All books')
+                        : divisionLabel(g),
+                  ),
+                  selected: _groupFilter == g,
+                  selectedColor: kPrimary,
+                  labelStyle: TextStyle(
+                    color: _groupFilter == g ? kOnPrimary : kPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  backgroundColor: kSurface,
+                  side: BorderSide(color: kBorder),
+                  onSelected: (_) => setState(() => _groupFilter = g),
+                ),
+              ],
+            ],
+          ),
+        ),
+        () => const SizedBox(height: 8),
+      ],
       // eo Admission category entry: বিজ্ঞান/ব্যবসায় শিক্ষায়
       // পরীক্ষার ধরন অনুযায়ী chip; 'সব ক্যাটাগরি' আগের তাকই।
       if (admissionCats.isNotEmpty) ...<Widget Function()>[
@@ -15065,11 +15119,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
               ],
             ),
             actions: <Widget>[
-              // পরিচালনা শুধু প্রশ্ন বানানোতে (edit যেখানে হয়)।
-              if (widget.makeMode) managementButton(context),
-              // Author edit mode toggle (pencil): tap = প্রতি প্রশ্নে
-              // pencil দেখাও/লুকাও।
-              if (widget.makeMode) authorEditToggleButton(context),
+              // gv: Practice/Make সব subject-এই পরিচালনা icon
+              // (সূত্রের মতো), শুধু real author; click-এ edit
+              // enable, তারপর edit/delete/select-delete।
+              managementButton(context),
+              authorEditToggleButton(context),
               themeModeTopButton(),
               fontSizeTopButton(),
               IconButton(
@@ -30290,7 +30344,16 @@ bool liveShowBoard(Map<String, dynamic> data) => data['show_board'] != false;
 Future<List<dynamic>> _loadNotifications() async {
   try {
     final dynamic r = await _liveRpcPatient('examelia_notifications_list');
-    if (r is List) return r;
+    if (r is List) {
+      final String uid = AuthController.instance.user?.id ?? '';
+      // gv leak defense: server/RPC যাই দিক, অন্য account-এর
+      // Live notification এই account-এ কখনো দেখাবে না।
+      return r.where((dynamic e) {
+        if (e is! Map) return false;
+        final String owner = '${e['user_id'] ?? ''}';
+        return owner.isEmpty || owner == uid;
+      }).toList();
+    }
   } catch (_) {}
   final String? uid = AuthController.instance.user?.id;
   if (uid == null || uid.isEmpty) {
@@ -34637,37 +34700,74 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
                       );
                     }
                     final dynamic raw = rows[rawI - 1];
+                    // gv formatting: ListTile trailing button
+                    // সরু phone-এ title-কে এক অক্ষর করে লম্বা
+                    // করে দিত। এখন নাম/নম্বর Expanded, বাটন
+                    // নিজের জায়গায় — কখনো vertical নয়।
                     return Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: kPrimary.withValues(alpha: 0.08),
-                          child: Icon(Icons.person, color: kPrimary2),
-                        ),
-                        title: Text(
-                          (raw['student_name'] ?? '').toString().isEmpty
-                              ? tr('ছাত্র', 'Student')
-                              : raw['student_name'].toString(),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: kInk,
-                          ),
-                        ),
-                        subtitle: Text(
-                          tr(
-                            'নম্বর ${liveScoreStr(_asNum(raw['score'])?.toDouble() ?? 0)}/${numStr(_asNum(raw['total'])?.toInt() ?? 0)}',
-                            'Score ${_asNum(raw['score'])?.toDouble() ?? 0}/${_asNum(raw['total'])?.toInt() ?? 0}',
-                          ),
-                        ),
-                        trailing: FilledButton.tonal(
-                          onPressed: () => _openAnswerSheet(
-                            data,
-                            raw as Map<dynamic, dynamic>,
-                          ),
-                          child: Text(tr('উত্তরপত্র', 'Answer sheet')),
-                        ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
                         onTap: () => _openAnswerSheet(
                           data,
                           raw as Map<dynamic, dynamic>,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              CircleAvatar(
+                                backgroundColor: kPrimary.withValues(
+                                  alpha: 0.08,
+                                ),
+                                child: Icon(Icons.person, color: kPrimary2),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      (raw['student_name'] ?? '')
+                                              .toString()
+                                              .isEmpty
+                                          ? tr('ছাত্র', 'Student')
+                                          : raw['student_name'].toString(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: kInk,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      tr(
+                                        'নম্বর ${liveScoreStr(_asNum(raw['score'])?.toDouble() ?? 0)}/${numStr(_asNum(raw['total'])?.toInt() ?? 0)}',
+                                        'Score ${_asNum(raw['score'])?.toDouble() ?? 0}/${_asNum(raw['total'])?.toInt() ?? 0}',
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: kMuted),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.tonal(
+                                onPressed: () => _openAnswerSheet(
+                                  data,
+                                  raw as Map<dynamic, dynamic>,
+                                ),
+                                child: Text(
+                                  tr('উত্তরপত্র', 'Answer sheet'),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     );

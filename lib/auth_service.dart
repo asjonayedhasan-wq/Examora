@@ -801,6 +801,16 @@ class AuthController extends ChangeNotifier {
     return null;
   }
 
+  static String? _uidOf(String json) {
+    try {
+      final dynamic m = jsonDecode(json);
+      if (m is Map && m['user'] is Map) {
+        return (m['user'] as Map)['id']?.toString();
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static String? _refreshOf(String json) {
     try {
       final dynamic m = jsonDecode(json);
@@ -835,16 +845,24 @@ class AuthController extends ChangeNotifier {
       add(await asyncPrefs.getString(kPersistSessionKey));
       add(await asyncPrefs.getString(_sessionBackupKey));
     } catch (_) {}
-    out.sort((String a, String b) =>
-        (_expiresOf(b) ?? 0).compareTo(_expiresOf(a) ?? 0));
+    // gv leak root: expiry দিয়ে সাজালে আগের account-এর
+    // session (পরে refresh হওয়া) নতুন account-এর আগে
+    // এসে author-এর notification/উত্তরপত্র খুলে দিত।
+    // Store-এর ক্রমই আসল (সর্বশেষ login আগে লেখা হয়);
+    // expiry sort আর নয়।
     return out;
   }
 
   static Future<void> writeStoredSession(String encoded) async {
     final int? newExp = _expiresOf(encoded);
     final List<String> existing = await readStoredSessions();
+    // gv: অন্য account login হলে expiry যাই হোক নতুন
+    // session-ই বসবে — পুরনো author session থেকে যাবে না।
+    // একই account-এ শুধু পুরনো token নতুনটাকে overwrite
+    // করতে পারবে না।
     if (existing.isNotEmpty &&
         newExp != null &&
+        _uidOf(existing.first) == _uidOf(encoded) &&
         (_expiresOf(existing.first) ?? 0) > newExp) {
       return;
     }
