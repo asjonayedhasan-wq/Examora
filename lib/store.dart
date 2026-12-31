@@ -382,6 +382,63 @@ class Question {
   }
 }
 
+// ---- চিত্র-ত্রুটিপূর্ণ প্রশ্ন (gb, akter ২০২৬-১২-৩১) ----
+// "যেগুলো ঠিক না, publish নয়": stem/option-এ [চিত্র: …] /
+// [চিত্রের বর্ণনা …] জাতীয় placeholder আছে কিন্তু আসল
+// [figure:…] নেই, অথবা figure-missing marker আছে — এমন
+// প্রশ্ন ত্রুটিপূর্ণ। একটাই helper: Live/Auto/Self Test
+// বাছাই, import split, publish guard, author red-alert
+// category — সব জায়গায় একই criteria। Supabase SQL
+// (examelia-hide-defective-figure-gb-run-once.sql) হুবহু
+// একই নিয়মে পুরনো published গুলো unpublished করে।
+// শুধু "চিত্র" শব্দ বা "চিত্র আঁকো/সম্পাদ্য" নির্দেশ থাকলেই
+// ত্রুটিপূর্ণ নয়: self-contained আঁকার প্রশ্নে placeholder
+// থাকে না, তাই সেগুলো কখনো বাদ পড়ে না। সম্পাদ্য/চিত্র
+// আঁকো প্রশ্নে placeholder থাকলেও, দেওয়া চিত্রের দিকে
+// ইঙ্গিত (চিত্রে/নিচের চিত্র…) না থাকলে বাদ নয়।
+final RegExp _figureMissingRe = RegExp(
+    r'figure missing|missing figure|চিত্র[^\]\n]{0,40}পাওয়া যায়নি|\[[^\]]*(পাওয়া যায়নি|missing[,\]]|—\s*missing)|চিত্র নেই|চিত্রটি নেই',
+    caseSensitive: false);
+final RegExp _givenFigureRefRe = RegExp(
+    r'চিত্রে|চিত্রটি|চিত্র হতে|চিত্র থেকে|চিত্র অনুযায়ী|চিত্র অনুসারে|নিচের চিত্র|উপরের চিত্র|পাশের চিত্র|চিত্রের আলোকে|in the figure|figure shows|given figure',
+    caseSensitive: false);
+
+bool _defectiveFigureField(String text, {bool isStem = false}) {
+  if (text.isEmpty) return false;
+  // আসল figure থাকলে placeholder লেখা থাকলেও চিত্র দেখায়।
+  if (text.contains('[figure:')) return false;
+  if (_figureMissingRe.hasMatch(text)) return true;
+  if (!text.contains('[চিত্র')) return false;
+  // সম্পাদ্য/চিত্র আঁকো: নিজে আঁকতে বলা, দেওয়া চিত্রের
+  // দিকে ইঙ্গিত নেই — self-contained, hide নয়।
+  if (isStem &&
+      (text.contains('সম্পাদ্য') || text.contains('চিত্র আঁকো')) &&
+      !_givenFigureRefRe.hasMatch(text)) {
+    return false;
+  }
+  return true;
+}
+
+/// Stem/options লেখা দেখে চিত্র-ত্রুটিপূর্ণ কিনা (raw import
+/// entry-র জন্যও একই নিয়ম)।
+bool defectiveFigureInText(String stem, List<String> options) {
+  if (_defectiveFigureField(stem, isStem: true)) return true;
+  for (final String o in options) {
+    if (_defectiveFigureField(o)) return true;
+  }
+  return false;
+}
+
+bool questionHasDefectiveFigure(Question q) =>
+    q.type != 'passage' && defectiveFigureInText(q.stem, q.options);
+
+/// পরীক্ষার (Live/Auto/Self Test) জন্য ব্যবহারযোগ্য প্রশ্ন:
+/// চিত্র-ত্রুটিপূর্ণ বাদ, বাকি ক্রম অক্ষত।
+List<Question> examUsableQuestions(Iterable<Question> qs) => <Question>[
+      for (final Question q in qs)
+        if (!questionHasDefectiveFigure(q)) q,
+    ];
+
 // ---- উদ্দীপকভিত্তিক MCQ grouping (akter, ২০২৬-১২-২৫) ----
 // Data-তে আলাদা stimulus field নেই: প্রতিটা linked MCQ-র
 // stem-এই heading + উদ্দীপক + নিজের প্রশ্ন থাকে। একই

@@ -5029,8 +5029,9 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
               'As a guest, Self Test is free only for ${guestSelfTestSubjectKey(widget.classNo)} in this class. Log in/sign up for ${widget.subject}.');
       return;
     }
+    // gb: Board Self Test-এও চিত্র-ত্রুটিপূর্ণ MCQ নয়।
     final List<Question> mcqs =
-        qs.where((Question q) => q.type == 'mcq').toList();
+        examUsableQuestions(qs.where((Question q) => q.type == 'mcq'));
     if (mcqs.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('এই বোর্ডের MCQ প্রশ্ন নেই',
@@ -8577,6 +8578,11 @@ class _AuthorHiddenCategoryScreenState
     final List<String> options = opts is List
         ? opts.map((dynamic e) => e.toString().trim()).toList()
         : <String>[];
+    // gb: চিত্র-ত্রুটিপূর্ণ আলাদা category — SQL-এ unpublished
+    // হওয়া প্রশ্নগুলো author এখানেই দেখে ঠিক করবে।
+    if (defectiveFigureInText(stem, options)) {
+      return 'চিত্র নেই / ত্রুটিপূর্ণ';
+    }
     if (stem.length < 3 ||
         stem.contains('�') ||
         stem.contains('[চিত্র') ||
@@ -8723,6 +8729,17 @@ class _AuthorHiddenCategoryScreenState
                                       icon: Icon(Icons.publish,
                                           color: kBad),
                                       onPressed: () async {
+                                        // gb: চিত্র-ত্রুটিপূর্ণ সরাসরি
+                                        // publish নয় — আগে edit করে
+                                        // আসল চিত্র বসাতে হবে।
+                                        if (questionHasDefectiveFigure(q)) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(SnackBar(
+                                                  content: Text(tr(
+                                                      'চিত্র-ত্রুটিপূর্ণ প্রশ্ন publish হবে না — আগে edit করে আসল চিত্র বসাও',
+                                                      'A figure-defective question cannot be published — edit it and add the real figure first'))));
+                                          return;
+                                        }
                                         try {
                                           await AuthController.instance
                                               .authorSetPublished(
@@ -21321,6 +21338,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     required Random rnd,
   }) async {
     bool accept(Question q) =>
+        !questionHasDefectiveFigure(q) &&
         admissionCategoryOk(widget.presetAdmissionCategoryId, q) &&
         questionMatchesSubject(q, classNo, subject) &&
         autoSourcesMatch(sources, q.source) &&
@@ -21603,6 +21621,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         }
         for (final Question q in qs) {
           // একই প্রশ্ন দুই slot-এ নয় (আগে id#Q clone হতো)।
+          // gb: passage-pack থেকে এলেও চিত্র-ত্রুটিপূর্ণ নয়।
+          if (questionHasDefectiveFigure(q)) continue;
           if (usedIds.add(q.id)) out.add(q);
         }
       }
@@ -21728,6 +21748,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         final Map<String, Set<String>> stemsByType = <String, Set<String>>{};
         for (final Question q
             in Store.instance.questionsForSubject(classNo, subject)) {
+          if (questionHasDefectiveFigure(q)) continue;
           if (!autoSourcesMatch(sources, q.source)) continue;
           if (!chapterMatches(q.chapter, chapter)) continue;
           if (!subChapterMatches(q.subChapter, subChapter)) continue;
@@ -21776,6 +21797,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         pool: pool,
         counts: counts,
         accept: (Question q) {
+          // gb: চিত্র-ত্রুটিপূর্ণ Auto-তে কখনো নয় (cache copy হলেও)।
+          if (questionHasDefectiveFigure(q)) return false;
           if (!admissionCategoryOk(widget.presetAdmissionCategoryId, q)) {
             return false;
           }
@@ -21979,6 +22002,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         : Store.instance.questionsForSubject(_classNo, _subject);
     for (final Question q in swapPool) {
       if (have.contains(q.id) || q.type != old.type) continue;
+      if (questionHasDefectiveFigure(q)) continue;
       if (!questionMatchesSubject(q, _classNo, _subject)) continue;
       if (!autoSourcesMatch(_sources, q.source)) continue;
       if (!chapterMatches(q.chapter, _chapter)) continue;
@@ -22448,6 +22472,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                   for (final Question q in Store.instance
                                       .questionsForSubject(
                                           _classNo, _subject)) {
+                                    if (questionHasDefectiveFigure(q)) {
+                                      continue;
+                                    }
                                     if (!questionMatchesSubject(
                                         q, _classNo, _subject)) {
                                       continue;
@@ -22882,6 +22909,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     if (!admissionCategoryOk(widget.presetAdmissionCategoryId, e)) {
       return false;
     }
+    if (questionHasDefectiveFigure(e)) return false;
     if (!selfTestTypeAllowed(e.type)) return false;
     if (_type.isNotEmpty && e.type != _type) return false;
     if (!autoSourcesMatch(_sources, e.source)) return false;
@@ -22954,7 +22982,8 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
       if (!admissionCategoryOk(widget.presetAdmissionCategoryId, e)) {
         return false;
       }
-      if (!selfTestTypeAllowed(e.type)) return false;
+      if (questionHasDefectiveFigure(e)) return false;
+    if (!selfTestTypeAllowed(e.type)) return false;
       if (snapType.isNotEmpty && e.type != snapType) return false;
       if (!autoSourcesMatch(snapSources, e.source)) return false;
       if (snapClassNo > 8 &&
@@ -25778,8 +25807,11 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
     final List<Question> raw = _rawQuestions;
     // উদ্দীপক group একসঙ্গে (akter, ২০২৬-১২-২৮): linked
     // MCQ গুলো serially পাশাপাশি, মাঝখানে অন্য প্রশ্ন নয়।
-    return stimulusGroupedQuestions(
-        raw.where((Question q) => q.type != 'passage').toList());
+    // gb: চিত্র-ত্রুটিপূর্ণ প্রশ্ন Live Exam-এ যাবে না —
+    // set/selected/auto সব পথেই বাদ (create-এ সংখ্যাসহ
+    // জানিয়ে আটকানো হয়, নীরবে কমে যাওয়া নয়)।
+    return stimulusGroupedQuestions(examUsableQuestions(
+        raw.where((Question q) => q.type != 'passage')));
   }
 
   @override
@@ -25867,6 +25899,19 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
     }
     if (!liveExamCodeValid(code)) {
       setState(() => _codeState = 'bad');
+      return;
+    }
+    // gb: চিত্র-ত্রুটিপূর্ণ প্রশ্ন থাকলে পরীক্ষা আটকানো হবে —
+    // ছাত্র চিত্র ছাড়া প্রশ্ন পেত। সংখ্যাসহ জানানো হয় যাতে
+    // শিক্ষক সেট থেকে বাদ দিয়ে/ঠিক করে আবার বানাতে পারে।
+    final int defectiveCount = _rawQuestions
+        .where((Question q) => questionHasDefectiveFigure(q))
+        .length;
+    if (defectiveCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'এই বাছাইয়ে ${numStr(defectiveCount)}টি চিত্র-ত্রুটিপূর্ণ প্রশ্ন আছে (চিত্র নেই) — সেগুলো বাদ দিয়ে আবার পরীক্ষা বানাও।',
+              'This selection has $defectiveCount figure-defective question(s) (figure missing) — remove them and create the exam again.'))));
       return;
     }
     // ef: passage block নীরবে ফেলে দিয়ে পরীক্ষা নয় — ছাত্র

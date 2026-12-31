@@ -5916,6 +5916,9 @@ class AuthController extends ChangeNotifier {
     bool usable(Question q) {
       // Screens-এর accept-এর server-side প্রতিরূপ: pool যথেষ্ট
       // কিনা এই হিসাবেই ঠিক হবে, শুধু raw row গুনে নয়।
+      // gb: চিত্র-ত্রুটিপূর্ণ প্রশ্ন Auto/Self Test pool-এ নয়
+      // (SQL চালানোর আগেও, cache/pack copy থাকলেও নয়)।
+      if (questionHasDefectiveFigure(q)) return false;
       if (!questionMatchesSubject(q, classNo, subject)) return false;
       if (!chapterMatches(q.chapter, chapter)) return false;
       if (!subChapterMatches(q.subChapter, subChapter)) return false;
@@ -6050,7 +6053,9 @@ class AuthController extends ChangeNotifier {
     return <Question>[
       for (final List<Question> part in parts)
         for (final Question q in part)
-          if (seenIds.add(q.id)) q,
+          // gb: pool ফেরতের আগেই চিত্র-ত্রুটিপূর্ণ বাদ — Auto
+          // আর Self Test দুটোই এই pool ব্যবহার করে।
+          if (!questionHasDefectiveFigure(q) && seenIds.add(q.id)) q,
     ];
   }
 
@@ -8095,6 +8100,24 @@ class AuthController extends ChangeNotifier {
     if ((j['reason'] ?? '').toString().trim().isNotEmpty &&
         j['stem_ocr'] != null) return true;
     if (j['is_published'] == false || j['is_deleted'] == true) return true;
+    // gb: চিত্র-ত্রুটিপূর্ণ import সরাসরি publish নয় —
+    // অনিশ্চিত file-এ যাবে, author red-alert/dashboard-এ
+    // দেখে ঠিক করে publish করবে (akter: ঠিক না হলে
+    // publish নয়)।
+    final dynamic rawOpts = j['options'];
+    final List<String> opts = rawOpts is List
+        ? rawOpts.map((dynamic e) => e.toString()).toList()
+        : <String>[(rawOpts ?? '').toString()];
+    // আলাদা figure/image field থাকলে সেটাই আসল চিত্র
+    // (Question.fromJson stem-এ [figure:…] হয়ে ঢোকে)।
+    final String figureField =
+        (j['figure'] ?? j['image'] ?? j['imageUrl'] ?? j['image_url'] ?? '')
+            .toString()
+            .trim();
+    if (figureField.isEmpty &&
+        defectiveFigureInText((j['stem'] ?? '').toString(), opts)) {
+      return true;
+    }
     return false;
   }
 
@@ -9632,6 +9655,13 @@ class AuthController extends ChangeNotifier {
   Question questionFromRowPublic(Map<String, dynamic> r) => _questionFromRow(r);
 
   Future<void> authorUpsertQuestion(Question q, bool published) async {
+    // gb: চিত্র-ত্রুটিপূর্ণ প্রশ্ন publish করা যাবে না — আগে
+    // আসল [figure:…] বসিয়ে ঠিক করতে হবে। Draft/unpublished
+    // সেভ আগের মতোই চলবে।
+    if (published && questionHasDefectiveFigure(q)) {
+      throw StateError(
+          'চিত্র-ত্রুটিপূর্ণ প্রশ্ন publish হবে না — আগে আসল চিত্র বসাও');
+    }
     // Unpublish = is_deleted-ও true: শুধু unpublished থাকলে
     // কিছু query-তে (pack/sync) খসড়া হিসেবে থেকে যেত।
     // লুকানো তালিকা (is_deleted OR unpublished) তবু দেখায়,
@@ -9678,6 +9708,28 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> authorSetPublished(String id, bool published) async {
+    // gb: চিত্র-ত্রুটিপূর্ণ প্রশ্ন কোনো পথেই publish নয়
+    // (red alert, পরিচালনা toggle — সব caller-এর জন্য
+    // root guard; publish বিরল, একটা ছোট query চলবে)।
+    if (published) {
+      final dynamic row = await _db
+          .from('questions')
+          .select('stem,options,type')
+          .eq('id', id)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 20));
+      if (row is Map) {
+        final dynamic rawOpts = row['options'];
+        final List<String> opts = rawOpts is List
+            ? rawOpts.map((dynamic e) => e.toString()).toList()
+            : const <String>[];
+        if ((row['type'] ?? '').toString() != 'passage' &&
+            defectiveFigureInText((row['stem'] ?? '').toString(), opts)) {
+          throw StateError(
+              'চিত্র-ত্রুটিপূর্ণ প্রশ্ন publish হবে না — আগে আসল চিত্র বসাও');
+        }
+      }
+    }
     // eg: republish-এ is_deleted=false-ও (tombstone view
     // is_deleted=true থেকে — শুধু publish করলে tombstone
     // থেকে গিয়ে প্রশ্ন আবার মুছে যেত)। Row সত্যিই বদলেছে
