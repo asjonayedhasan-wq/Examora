@@ -2633,7 +2633,9 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
     [VoidCallback? checkUpdate]) {
   final AuthController auth = AuthController.instance;
   auth.ensureAuthorRoleRefresh();
-  final UserProfile? p = auth.profile;
+  // gd: guest/logout-এ drawer-এ আগের user identity/menu নয়।
+  final bool guestDrawer = !auth.signedIn;
+  final UserProfile? p = guestDrawer ? null : auth.profile;
   void go(Widget screen) {
     Navigator.of(context).pop();
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
@@ -2657,7 +2659,11 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  (p?.name.isNotEmpty ?? false) ? p!.name : 'Examelia User',
+                  guestDrawer
+                      ? tr('অতিথি (Guest)', 'Guest')
+                      : (p?.name.isNotEmpty ?? false)
+                          ? p!.name
+                          : 'Examelia User',
                   style: TextStyle(
                       color: kOnPrimary,
                       fontSize: 17,
@@ -2687,11 +2693,13 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
                 openAuthor();
               },
             ),
+          if (!guestDrawer)
           ListTile(
             leading: const Icon(Icons.person_outline),
             title: Text(tr('আমার Profile', 'My Profile')),
             onTap: () => go(const ProfileScreen()),
           ),
+          if (!guestDrawer)
           ListTile(
             leading: const Icon(Icons.folder_special_outlined),
             title: Text(tr('আমার সেভ করা সেট', 'My saved sets')),
@@ -2700,6 +2708,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
               exameliaTab.value = kSavedTab;
             },
           ),
+          if (!guestDrawer)
           ListTile(
             leading: const Icon(Icons.trending_up),
             title: Text(tr('প্র্যাকটিসের অগ্রগতি', 'Practice progress')),
@@ -2721,6 +2730,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
             title: Text(tr('Terms (ব্যবহারের শর্ত)', 'Terms of Use')),
             onTap: () => go(const TermsScreen()),
           ),
+          if (!guestDrawer)
           ListTile(
             leading:
                 Icon(Icons.delete_forever_outlined, color: kBad),
@@ -2729,6 +2739,7 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
             onTap: () => go(const DeleteAccountScreen()),
           ),
           const Divider(),
+          if (!guestDrawer)
           ListTile(
             leading: const Icon(Icons.sync),
             title: Text(auth.syncing
@@ -2768,6 +2779,16 @@ Widget buildAppDrawer(BuildContext context, VoidCallback openAuthor,
               showAboutIntroDialog(context);
             },
           ),
+          if (guestDrawer)
+            ListTile(
+              leading: const Icon(Icons.login),
+              title: Text(tr('লগইন / signup', 'Log in / sign up')),
+              onTap: () {
+                Navigator.of(context).pop();
+                guestMode.value = false;
+              },
+            ),
+          if (!guestDrawer)
           ListTile(
             leading: const Icon(Icons.logout),
             title: const Text('Logout'),

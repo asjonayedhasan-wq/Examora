@@ -2676,6 +2676,9 @@ class AuthController extends ChangeNotifier {
       // Server signOut fail হলেও local logout হবেই: বাতিল
       // বাটন মৃত থাকবে না।
     } finally {
+      // gd: logout-এর সঙ্গে সঙ্গে saved set তালাবদ্ধ — guest
+      // Browse/reload-এ আগের user-এর কিছুই দেখা যাবে না।
+      Store.instance.lockSets();
       profile = null;
       isAuthor = false;
       _authorUid = '';
@@ -3714,7 +3717,7 @@ class AuthController extends ChangeNotifier {
       try {
         final (List<Question>, Set<String>, bool)? fs =
             await _firestoreScope(classNos, subjects)
-                .timeout(const Duration(seconds: 4),
+                .timeout(const Duration(milliseconds: 800),
                     onTimeout: () => null);
         if (fs != null) {
           for (final Question q in fs.$1) {
@@ -4091,7 +4094,7 @@ class AuthController extends ChangeNotifier {
           .toList();
       final (List<Question>, Set<String>, bool)? fs =
           await _firestoreScope(classNos, _subjectVariants(subject))
-              .timeout(const Duration(seconds: 4),
+              .timeout(const Duration(milliseconds: 800),
                   onTimeout: () => null);
       if (fs != null) {
         for (final Question q in fs.$1) {
@@ -4413,9 +4416,27 @@ class AuthController extends ChangeNotifier {
       supaError = e;
     }
 
+    // gd: প্রশ্ন থাকা সত্ত্বেও total=0 এলে (session/RLS/timeout
+    // পরের ফাঁকা ফল) 'প্রশ্ন নেই' নয় — taxonomy/local হিসাব
+    // বললে error, UI retry দেখাবে।
+    if (supa != null &&
+        supa.total == 0 &&
+        supa.questions.isEmpty &&
+        chapter.isNotEmpty) {
+      final Map<String, int> tax =
+          Store.instance.chapterTaxonomyCounts(normClass, subject);
+      final int known = tax.entries
+          .where((MapEntry<String, int> e) =>
+              chapterMatches(e.key, chapter))
+          .fold<int>(0, (int a, MapEntry<String, int> e) => a + e.value);
+      if (known > 0) {
+        supa = null;
+        supaError = const PackDownloadException('empty-but-exists');
+      }
+    }
     (List<Question>, Set<String>, bool)? fs;
     try {
-      fs = await fsFuture.timeout(const Duration(seconds: 4),
+      fs = await fsFuture.timeout(const Duration(milliseconds: 800),
           onTimeout: () => null);
     } catch (_) {
       fs = null;
@@ -4579,7 +4600,7 @@ class AuthController extends ChangeNotifier {
             'p_limit': limit,
             if (withSubChapter) 'p_sub_chapter': subChapter,
           },
-        ).timeout(const Duration(seconds: 12));
+        ).timeout(const Duration(seconds: 6));
       }
 
       try {
@@ -4722,7 +4743,7 @@ class AuthController extends ChangeNotifier {
           .order('id')
           .range(offset, offset + limit - 1),
       attempts: 2,
-      timeout: const Duration(seconds: 10),
+      timeout: const Duration(seconds: 6),
     );
     final int total;
     final List<dynamic> rows;
@@ -4730,7 +4751,7 @@ class AuthController extends ChangeNotifier {
       if (needTotal) {
         final Future<int> totalFuture =
             (buildQuery(countOnly: true) as Future<int>)
-                .timeout(const Duration(seconds: 10));
+                .timeout(const Duration(seconds: 6));
         final List<dynamic> both = await Future.wait<dynamic>(
             <Future<dynamic>>[totalFuture, rowsFuture]);
         total = both[0] as int;

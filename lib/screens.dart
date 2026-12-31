@@ -6711,6 +6711,11 @@ class _HomeTabState extends State<HomeTab> {
   (int, int, int)? _recentMemoKey;
   List<QuestionSet> _recentMemo = <QuestionSet>[];
   List<Map<String, dynamic>> _notices = <Map<String, dynamic>>[];
+  // gd Home slow root: Auth/Store-এর যেকোনো notify-তে পুরো
+  // Home আবার build হতো। দৃশ্যমান কিছু না বদলালে cached
+  // widget ফেরত — subtree rebuild হয় না।
+  String _homeSig = '';
+  Widget? _homeCached;
 
   @override
   void initState() {
@@ -6918,9 +6923,11 @@ class _HomeTabState extends State<HomeTab> {
         // শেষ (setsLoaded) বা file থেকে memory-তে এলেই আসল
         // সংখ্যা। পুরো question cache-এর cacheReady gate নয়:
         // ওটা fail/hang হলে সংখ্যা চিরকাল '…' থাকত।
-        final int? freshSets =
-            (store.setsLoaded || store.sets.isNotEmpty)
-                ? store.sets.length
+        // gd: guest/logout-এ আগের user-এর set count নয়।
+        final int? freshSets = !store.setsVisible
+            ? 0
+            : (store.setsLoaded || store.sets.isNotEmpty)
+                ? store.visibleSets.length
                 : null;
         _persistCounts(<String, int?>{
           'questions': freshQuestions,
@@ -6948,9 +6955,11 @@ class _HomeTabState extends State<HomeTab> {
         // ew: setsLoaded হলে আসল সংখ্যাই (০ হলেও) — cached
         // পুরনো সংখ্যা তাকে হারাবে না। Load-এর আগে প্রথম
         // frame-এ cached সংখ্যা, পেছনে refresh হয়ে বদলাবে।
-        final int? showSets = store.setsLoaded
-            ? store.sets.length
-            : homeCountToShow(
+        final int? showSets = !store.setsVisible
+            ? 0
+            : store.setsLoaded
+                ? store.visibleSets.length
+                : homeCountToShow(
                 fresh: freshSets,
                 cached: _cachedCounts['sets'] ??
                     store.cachedHomeCounts['sets'],
@@ -6967,7 +6976,7 @@ class _HomeTabState extends State<HomeTab> {
         );
         if (recentKey != _recentMemoKey) {
           _recentMemoKey = recentKey;
-          _recentMemo = List<QuestionSet>.of(store.sets)
+          _recentMemo = List<QuestionSet>.of(store.visibleSets)
             ..sort((QuestionSet a, QuestionSet b) =>
                 b.createdAt.compareTo(a.createdAt));
         }
@@ -7023,6 +7032,20 @@ class _HomeTabState extends State<HomeTab> {
         // ছোট cache-ই build হয়, scroll-এ rebuild আটকায় না।
         // Lazy itemBuilders: প্রতি card closure — ListView
         // শুধু visible item-ই build করে, সব একসঙ্গে নয়।
+        final String homeSig = <Object?>[
+          showQuestions, showSubjects, showChapters, showSets,
+          name, _notices.length,
+          for (final Map<String, dynamic> n in _notices) n['body'],
+          AuthController.instance.hasNewQuestions,
+          AuthController.instance.syncing,
+          store.appearanceVersion.value,
+          isGuest, AuthController.instance.signedIn,
+          for (final QuestionSet r in recent.take(3)) '${r.id}:${r.name}',
+        ].join('|');
+        if (homeSig == _homeSig && _homeCached != null) {
+          return _homeCached!;
+        }
+        _homeSig = homeSig;
         final List<Widget Function()> homeItemBuilders = <Widget Function()>[
           // Notification menu Welcome card-এর ঠিক ওপরে,
           // second line-এ (akter, ২০২৬-১২-২৯) — AppBar-এ নয়,
@@ -7411,7 +7434,7 @@ class _HomeTabState extends State<HomeTab> {
           // (akter, ২০২৬-১২-২৫) — Home হালকা থাকে,
           // ওর data খুললেই background-এ load হয়।,
         ];
-        return DottedPaper(
+        return _homeCached = DottedPaper(
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
@@ -15786,7 +15809,8 @@ class _SavedTabState extends State<SavedTab> {
   Widget build(BuildContext context) {
     // fq audit: guest Saved tab-এ পুরনো সেটও দেখবে না —
     // save যেমন বন্ধ, তালিকাও login-এর পর।
-    if (isGuest) {
+    // gd: signedIn না হলেই Saved বন্ধ (reload-guest সহ)।
+    if (isGuest || !AuthController.instance.signedIn) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -15823,7 +15847,7 @@ class _SavedTabState extends State<SavedTab> {
         );
         if (_sortMemoKey != sortKey) {
           _sortMemoKey = sortKey;
-          _sortMemo = List<QuestionSet>.of(Store.instance.sets)
+          _sortMemo = List<QuestionSet>.of(Store.instance.visibleSets)
             ..sort((QuestionSet a, QuestionSet b) {
               if (_sort == 'oldest') {
                 return a.createdAt.compareTo(b.createdAt);

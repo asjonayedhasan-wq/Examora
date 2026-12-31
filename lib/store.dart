@@ -3083,6 +3083,37 @@ class Store extends ChangeNotifier {
   String setsOwnerUid = '';
   static const String _setsOwnerKey = 'examelia_sets_owner_v1';
 
+  /// gd (live audit FAIL): logout→guest Browse-এ আগের user-এর
+  /// saved set/count/drawer দেখা যেত, reload-এর পর guest Saved
+  /// পুরো খুলে যেত। Root: set memory-তে থাকলেই সব screen
+  /// দেখাত, কে login আছে তা দেখত না। এখন একটাই gate:
+  /// activeUid (live login) owner-এর সঙ্গে মিললেই set দৃশ্যমান।
+  /// Guest/logout/reload-guest-এ activeUid ফাঁকা = কিছুই নয়।
+  String activeUid = '';
+  bool get setsVisible =>
+      activeUid.isNotEmpty && activeUid == setsOwnerUid;
+  List<QuestionSet> get visibleSets =>
+      setsVisible ? sets : const <QuestionSet>[];
+
+  /// Logout/guest-এ memory থেকে set/marks সরিয়ে তালা।
+  /// Disk copy মোছে না — owner ফিরে login করলে bindSetsOwner
+  /// আবার পড়ে নেবে (load job reset করা হলো বলে)।
+  void lockSets() {
+    activeUid = '';
+    sets = <QuestionSet>[];
+    deletedSetIds.clear();
+    reactions.clear();
+    priorities.clear();
+    ratings.clear();
+    _savedSetQuestions = <Question>[];
+    cachedHomeCounts.remove('sets');
+    setsLoaded = false;
+    _setsLoadJob = null;
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+  }
+
   Future<void> _persistSetsOwner() async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -3096,9 +3127,17 @@ class Store extends ChangeNotifier {
   Future<void> bindSetsOwner(String uid) async {
     if (uid.isEmpty) return;
     await loadSetsFast();
-    if (setsOwnerUid == uid) return;
+    if (setsOwnerUid == uid) {
+      if (activeUid != uid) {
+        activeUid = uid;
+        dataVersion.value++;
+        notifyListeners();
+      }
+      return;
+    }
     if (setsOwnerUid.isEmpty) {
       setsOwnerUid = uid;
+      activeUid = uid;
       await _persistSetsOwner();
       _persistSetsInBackground();
       return;
@@ -3114,6 +3153,7 @@ class Store extends ChangeNotifier {
     _savedSetQuestions = <Question>[];
     cachedHomeCounts.remove('sets');
     setsOwnerUid = uid;
+    activeUid = uid;
     _setsRawCorrupt = false;
     _setsFileCorrupt = false;
     await _persistSetsOwner();
