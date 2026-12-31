@@ -23,6 +23,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'firestore_service.dart';
+import 'pack_file_stub.dart'
+    if (dart.library.io) 'pack_file_io.dart';
 import 'store.dart' show Question;
 
 class QuestionTranslation {
@@ -138,6 +140,11 @@ class TranslationService {
       // Cache পড়া না গেলে পরের পথ।
     }
 
+    // ১খ) Download করা bundle file (gs) — offline-এও।
+    await _ensureBundleLoaded();
+    final QuestionTranslation? bundled = _memory[q.id];
+    if (bundled != null) return bundled;
+
     // ২) Firestore stored অনুবাদ।
     try {
       final Map<String, dynamic>? doc = await FirestoreService().getDocument(
@@ -217,20 +224,111 @@ class TranslationService {
   bool _downloadStop = false;
   void stopDownload() => _downloadStop = true;
 
+  // gs root fix: আগে প্রতি অনুবাদ আলাদা SharedPreferences
+  // key-তে লেখা হতো — ১০,৩৩৮টা অনুবাদে prefs-এর বিশাল
+  // XML/localStorage quota-তে লেখা ব্যর্থ হয়ে পুরো download
+  // 'Download failed — check internet' দেখাত (chapter pack-এ
+  // একই ভুল ২০২৬-১২-২৫-এ ধরা পড়েছিল)। এখন mobile-এ
+  // download করা অনুবাদ একটা bundle file-এ (page ধরে append),
+  // web-এ আগের key পথই কিন্তু একটা ব্যর্থ হলে বাকিগুলো থামে না।
+  static const String _bundleName = 'translations_bundle.jsonl';
+  Future<void>? _bundleLoad;
+
+  Future<void> _ensureBundleLoaded() {
+    if (!packFilesSupported) return Future<void>.value();
+    return _bundleLoad ??= () async {
+      try {
+        final String? text = await readPackFile(_bundleName);
+        if (text == null || text.isEmpty) return;
+        for (final String line in text.split('\n')) {
+          if (line.trim().isEmpty) continue;
+          try {
+            final Object? decoded = jsonDecode(line);
+            if (decoded is! Map) continue;
+            final String id = '${decoded['id'] ?? ''}'.trim();
+            if (id.isEmpty) continue;
+            final QuestionTranslation? t = QuestionTranslation.fromMap(
+                decoded,
+                stored: decoded['stored'] != false);
+            if (t == null) continue;
+            final QuestionTranslation? old = _memory[id];
+            if (old == null || !old.fromStored) _memory[id] = t;
+          } catch (_) {}
+        }
+      } catch (_) {
+        _bundleLoad = null;
+      }
+    }();
+  }
+
   Future<int> _cacheDocs(List<Map<String, dynamic>> docs) async {
-    int saved = 0;
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final List<(String, QuestionTranslation)> entries =
+        <(String, QuestionTranslation)>[];
     for (final Map<String, dynamic> doc in docs) {
       final String id = '${doc['id'] ?? doc['_docId'] ?? ''}'.trim();
       if (id.isEmpty || id == 'null') continue;
       final QuestionTranslation? t =
           QuestionTranslation.fromMap(doc, stored: true);
       if (t == null) continue;
-      await prefs.setString(_cacheKey(id), jsonEncode(t.toCacheJson()));
-      _memory[id] = t;
-      saved++;
+      entries.add((id, t));
     }
-    return saved;
+    if (entries.isEmpty) return 0;
+    if (packFilesSupported) {
+      final StringBuffer sb = StringBuffer();
+      for (final (String id, QuestionTranslation t) in entries) {
+        sb.writeln(jsonEncode(<String, dynamic>{
+          'id': id,
+          ...t.toCacheJson(),
+        }));
+      }
+      final (bool ok, String code) =
+          await appendPackFile(_bundleName, sb.toString());
+      if (!ok) {
+        throw TranslationException(
+            'অনুবাদ ফোনে save হয়নি ($code) — জায়গা দেখে আবার চেষ্টা করো।');
+      }
+    } else {
+      // Web: localStorage quota-তে একটা লেখা ব্যর্থ হলে
+      // পুরো download ফেল নয়; যেগুলো লেখা গেল সেগুলোই গোনা।
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      int written = 0;
+      for (final (String id, QuestionTranslation t) in entries) {
+        try {
+          if (await prefs.setString(
+              _cacheKey(id), jsonEncode(t.toCacheJson()))) {
+            written++;
+          }
+        } catch (_) {}
+      }
+      if (written == 0) {
+        throw TranslationException(
+            'Browser-এর জায়গা (localStorage) শেষ — সব অনুবাদ web-এ রাখা যাচ্ছে না, app-এ download করো।');
+      }
+      for (final (String id, QuestionTranslation t) in entries) {
+        _memory[id] = t;
+      }
+      return written;
+    }
+    for (final (String id, QuestionTranslation t) in entries) {
+      _memory[id] = t;
+    }
+    return entries.length;
+  }
+
+  /// gs: bundle-এ একই অনুবাদ বারবার জমলে file ফুলে যায় —
+  /// download শেষে একবার গুছিয়ে লেখা (memory-র সব entry)।
+  Future<void> _compactBundle() async {
+    if (!packFilesSupported) return;
+    await _ensureBundleLoaded();
+    if (_memory.isEmpty) return;
+    final StringBuffer sb = StringBuffer();
+    _memory.forEach((String id, QuestionTranslation t) {
+      sb.writeln(jsonEncode(<String, dynamic>{
+        'id': id,
+        ...t.toCacheJson(),
+      }));
+    });
+    await writePackFileAtomic(_bundleName, sb.toString());
   }
 
   Future<void> _recordDownload(String scope, int count) async {
@@ -246,17 +344,50 @@ class TranslationService {
   Future<int> downloadedCount(String scope) async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      return prefs.getInt('tr_dl_${scope}_count') ?? 0;
-    } catch (_) {
-      return 0;
+      final int recorded = prefs.getInt('tr_dl_${scope}_count') ?? 0;
+      if (recorded > 0) return recorded;
+    } catch (_) {}
+    if (scope == 'all' && packFilesSupported) {
+      await _ensureBundleLoaded();
+      return _memory.values.where((QuestionTranslation t) => t.fromStored).length;
     }
+    return 0;
+  }
+
+  // gs: মাঝপথে থামলে (internet/quota/Stop) যেখানে থেমেছিল
+  // সেখান থেকে resume — আগে প্রতিবার শুরু থেকে পুরো
+  // collection আবার পড়া হতো, Firestore read quota-ও পুড়ত।
+  Future<Map<String, dynamic>> _resumeState(String scope) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString('tr_dl_${scope}_resume');
+      if (raw != null && raw.isNotEmpty) {
+        final Object? decoded = jsonDecode(raw);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {}
+    return <String, dynamic>{};
+  }
+
+  Future<void> _saveResumeState(
+      String scope, Map<String, dynamic>? state) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (state == null) {
+        await prefs.remove('tr_dl_${scope}_resume');
+      } else {
+        await prefs.setString('tr_dl_${scope}_resume', jsonEncode(state));
+      }
+    } catch (_) {}
   }
 
   /// সব stored translation page ধরে download। ফেরত মোট saved।
   Future<int> downloadAll({void Function(int saved)? onProgress}) async {
     _downloadStop = false;
-    int saved = 0;
-    String? pageToken;
+    final Map<String, dynamic> resume = await _resumeState('all');
+    int saved = (resume['saved'] as num?)?.toInt() ?? 0;
+    String? pageToken = resume['token'] as String?;
+    if (saved > 0) onProgress?.call(saved);
     while (!_downloadStop) {
       final FirestorePage page = await FirestoreService().fetchDocumentsPage(
         collection: kFirestoreTranslationsCollection,
@@ -265,10 +396,16 @@ class TranslationService {
       );
       saved += await _cacheDocs(page.documents);
       onProgress?.call(saved);
-      if (!page.hasMore) break;
+      if (!page.hasMore) {
+        await _saveResumeState('all', null);
+        await _recordDownload('all', saved);
+        await _compactBundle();
+        return saved;
+      }
       pageToken = page.nextPageToken;
+      await _saveResumeState('all',
+          <String, dynamic>{'token': pageToken, 'saved': saved});
     }
-    if (!_downloadStop) await _recordDownload('all', saved);
     return saved;
   }
 
@@ -278,43 +415,69 @@ class TranslationService {
   Future<int> downloadClass(int classNo,
       {void Function(int saved)? onProgress}) async {
     _downloadStop = false;
-    int saved = 0;
-    int offset = 0;
-    while (!_downloadStop) {
-      final List<Map<String, dynamic>> docs =
-          await FirestoreService().queryTranslationsByClassPage(
-        classNo: classNo,
-        offset: offset,
-        limit: 300,
-      );
-      if (docs.isEmpty) break;
-      saved += await _cacheDocs(docs);
-      onProgress?.call(saved);
-      offset += docs.length;
-      if (docs.length < 300) break;
-    }
-    if (saved == 0 && !_downloadStop) {
-      final RegExp mark = RegExp(
-          '(^|[-_])c$classNo(tb|ex|math|mcq|cq|short|[-_])');
-      String? pageToken;
+    final String scope = 'class$classNo';
+    final Map<String, dynamic> resume = await _resumeState(scope);
+    int saved = (resume['saved'] as num?)?.toInt() ?? 0;
+    int offset = (resume['offset'] as num?)?.toInt() ?? 0;
+    bool scanning = resume['scan'] == true;
+    String? pageToken = resume['token'] as String?;
+    if (saved > 0) onProgress?.call(saved);
+    if (!scanning) {
       while (!_downloadStop) {
-        final FirestorePage page =
-            await FirestoreService().fetchDocumentsPage(
-          collection: kFirestoreTranslationsCollection,
+        final List<Map<String, dynamic>> docs =
+            await FirestoreService().queryTranslationsByClassPage(
+          classNo: classNo,
+          offset: offset,
           limit: 300,
-          pageToken: pageToken,
         );
-        saved += await _cacheDocs(<Map<String, dynamic>>[
-          for (final Map<String, dynamic> d in page.documents)
-            if (mark.hasMatch('${d['id'] ?? d['_docId'] ?? ''}')) d,
-        ]);
+        if (docs.isEmpty) break;
+        saved += await _cacheDocs(docs);
         onProgress?.call(saved);
-        if (!page.hasMore) break;
-        pageToken = page.nextPageToken;
+        offset += docs.length;
+        await _saveResumeState(scope, <String, dynamic>{
+          'offset': offset,
+          'saved': saved,
+        });
+        if (docs.length < 300) break;
       }
+      if (_downloadStop) return saved;
+      if (saved > 0) {
+        await _saveResumeState(scope, null);
+        await _recordDownload(scope, saved);
+        await _compactBundle();
+        return saved;
+      }
+      scanning = true;
+      pageToken = null;
     }
-    if (!_downloadStop && saved > 0) {
-      await _recordDownload('class$classNo', saved);
+    // classNo field নেই (import করা doc-এ ছিল না) — id মিলিয়ে scan।
+    final RegExp mark =
+        RegExp('(^|[-_])c$classNo(tb|ex|math|mcq|cq|short|miss|[-_])');
+    while (!_downloadStop) {
+      final FirestorePage page = await FirestoreService().fetchDocumentsPage(
+        collection: kFirestoreTranslationsCollection,
+        limit: 300,
+        pageToken: pageToken,
+      );
+      saved += await _cacheDocs(<Map<String, dynamic>>[
+        for (final Map<String, dynamic> d in page.documents)
+          if (mark.hasMatch('${d['id'] ?? d['_docId'] ?? ''}')) d,
+      ]);
+      onProgress?.call(saved);
+      if (!page.hasMore) {
+        await _saveResumeState(scope, null);
+        if (saved > 0) {
+          await _recordDownload(scope, saved);
+          await _compactBundle();
+        }
+        return saved;
+      }
+      pageToken = page.nextPageToken;
+      await _saveResumeState(scope, <String, dynamic>{
+        'scan': true,
+        'token': pageToken,
+        'saved': saved,
+      });
     }
     return saved;
   }

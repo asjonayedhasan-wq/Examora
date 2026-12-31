@@ -1589,6 +1589,14 @@ Widget emptyQuestionsView(
 /// save রাখার জায়গা নেই, browser বদলেই সীমা ফাঁকি হতো।
 /// সব save পথের একটাই gate; true = আটকানো হয়েছে
 /// (login/signup popup দেখানো শেষ)।
+/// gs (akter): উত্তর নেই এমন প্রশ্ন Make-এর সব section-এ
+/// automatic disabled — Customized-এ select হবে না,
+/// Auto/Self/Live pool-এও আসবে না। Heading/passage বাদ।
+bool questionHasAnswer(Question q) =>
+    q.type == 'heading' ||
+    q.type == 'passage' ||
+    q.answer.trim().isNotEmpty;
+
 Future<bool> guestSetSaveBlocked(BuildContext context) async {
   if (!isGuest) return false;
   await showGuestLoginPrompt(
@@ -9060,6 +9068,44 @@ class _SubjectScreenState extends State<SubjectScreen> {
 /// (class/division/subject যা জানা আছে) নিয়ে সেই screen।
 enum MakeQuestionMode { customized, makeAuto, self, live }
 
+/// gs (akter): Guest Auto শুধু access আছে এমন জায়গা থেকে —
+/// বই/বিষয়ের ভেতর থেকে (preset class+subject নিয়ে) preview
+/// চলবে; Home-এর সরাসরি card বা Live থেকে guest Auto নয়।
+/// সব entry point-এর একটাই gate, আলাদা patch নয়।
+/// true = খোলা হয়েছে।
+bool openAutoQuestion(
+  BuildContext context, {
+  int? presetClassNo,
+  String? presetDivision,
+  String? presetSubject,
+  String presetAdmissionCategoryId = '',
+  bool pickForExam = false,
+}) {
+  final bool fromAccessPlace =
+      presetSubject != null && presetSubject.trim().isNotEmpty;
+  if (isGuest && (pickForExam || !fromAccessPlace)) {
+    showGuestLoginPrompt(
+      context,
+      reasonBn:
+          'Auto প্রশ্ন বানাতে লগইন/signup করো। Guest হিসেবে বইয়ের ভেতর থেকে শুধু preview দেখা যাবে।',
+      reasonEn:
+          'Log in/sign up to make auto questions. As a guest you can only preview from inside a book.',
+    );
+    return false;
+  }
+  pushOnce(
+    context,
+    AutoQuestionScreen(
+      pickForExam: pickForExam,
+      presetClassNo: presetClassNo,
+      presetDivision: presetDivision,
+      presetSubject: presetSubject,
+      presetAdmissionCategoryId: presetAdmissionCategoryId,
+    ),
+  );
+  return true;
+}
+
 class MakeQuestionSwitch extends StatelessWidget {
   const MakeQuestionSwitch({
     super.key,
@@ -9082,13 +9128,11 @@ class MakeQuestionSwitch extends StatelessWidget {
       case MakeQuestionMode.customized:
         openBookshelf(context, ShelfMode.make);
       case MakeQuestionMode.makeAuto:
-        pushOnce(
+        openAutoQuestion(
           context,
-          AutoQuestionScreen(
-            presetClassNo: classNo,
-            presetDivision: division,
-            presetSubject: subject,
-          ),
+          presetClassNo: classNo,
+          presetDivision: division,
+          presetSubject: subject,
         );
       case MakeQuestionMode.self:
         pushOnce(
@@ -12018,9 +12062,11 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// ভাগ হয়, scroll/layout jump নয় — ওপরেরগুলো স্থির থাকে)।
   void _startReveal() {
     // Local/offline তালিকার উত্তরও পেছনে prefetch।
-    if (!widget.makeMode) {
-      unawaited(fillCqAnswersFromPack(_displayQuestions));
-    }
+    // gs: Make-এও CQ উত্তর pack থেকে ভরে আসবে — নাহলে
+    // উত্তর থাকা CQ-ও 'উত্তর নেই' disabled দেখাত।
+    unawaited(fillCqAnswersFromPack(_displayQuestions).then((int n) {
+      if (n > 0 && mounted) setState(() {});
+    }));
     _revealTimer?.cancel();
     _revealCount = 5;
     _revealTimer = Timer.periodic(const Duration(milliseconds: 50), (Timer t) {
@@ -15125,7 +15171,9 @@ class _QuestionCardState extends State<QuestionCard> {
   Widget build(BuildContext context) {
     if (_authorDeleted) return const SizedBox.shrink();
     final Question q = widget.question;
-    final bool selectable = widget.selectable;
+    // gs: উত্তর নেই = Make-এ automatic disabled।
+    final bool noAnswer = widget.selectable && !questionHasAnswer(q);
+    final bool selectable = widget.selectable && !noAnswer;
     final int number = widget.number;
     final List<String> letters = optionLettersForSubject(q.subject);
     // এক build-এ একবারই হিসাব (আগে option-প্রতি আবার হতো)।
@@ -15162,15 +15210,32 @@ class _QuestionCardState extends State<QuestionCard> {
       // Practice mode-এ selectable false, তাই আগের মতোই।
       child: InkWell(
         onTap: selectable ? toggleSelect : null,
-        child: Padding(
+        child: Opacity(
+          opacity: noAnswer ? 0.45 : 1,
+          child: Padding(
           padding: const EdgeInsets.all(13),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              if (noAnswer)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    tr(
+                      'উত্তর নেই — এই প্রশ্ন select করা যাবে না',
+                      'No answer — this question cannot be selected',
+                    ),
+                    style: TextStyle(
+                      color: kBad,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  if (selectable)
+                  if (widget.selectable)
                     // শুধু এই বক্সটাই select-এ বদলায়; কার্ড/তালিকা নয়।
                     // শুধু এই প্রশ্নের বক্স: অন্য প্রশ্ন select করলে
                     // এই কার্ড rebuild হয় না (instant select)।
@@ -15807,6 +15872,7 @@ class _QuestionCardState extends State<QuestionCard> {
           ),
         ),
       ),
+        ),
     );
   }
 }
@@ -21538,11 +21604,7 @@ class QuickActions extends StatelessWidget {
             tr('Auto প্রশ্ন', 'Auto questions'),
             tr('অটো প্রশ্ন বানাও', 'Generate automatically'),
             const Color(0xFF6B4FA1),
-            () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const AutoQuestionScreen(),
-              ),
-            ),
+            () => openAutoQuestion(context),
           ),
           const SizedBox(width: 12),
           big(
@@ -21942,12 +22004,14 @@ class _TranslationDownloadCardState extends State<_TranslationDownloadCard> {
                 'No stored translations found for this class yet. Download all to get everything available.',
               ),
       );
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
+      // gs: আসল কারণ লুকানো নয়; মাঝপথে থামলে আবার
+      // Download চাপলে যেখানে থেমেছিল সেখান থেকে শুরু।
       setState(
         () => _status = tr(
-          'download হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো।',
-          'Download failed — check internet and try again.',
+          'download মাঝপথে থেমেছে — $_savedটা নেমেছে। আবার Download চাপলে যেখানে থেমেছিল সেখান থেকে শুরু হবে। কারণ: $e',
+          'Download stopped midway — $_saved saved. Tap Download again to resume where it stopped. Reason: $e',
         ),
       );
     } finally {
@@ -24054,7 +24118,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   String _subject = 'গণিত';
   // বাংলা/English Version menu: default বাংলা (akter, ২০২৬-১২-২২)।
   bool _englishVersion = false;
-  String _chapter = '';
+  // gs: একাধিক অধ্যায় একসঙ্গে বাছা যায়; ফাঁকা = সব অধ্যায়।
+  final Set<String> _chapters = <String>{};
   String _subChapter = '';
   Set<String> _sources = <String>{''};
   final Map<String, int> _counts = <String, int>{
@@ -24102,7 +24167,72 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         _division = canonicalDivision(Store.instance.customizeDivision);
       }
     }
+    // gs root: অধ্যায় তালিকা database (taxonomy RPC) থেকে
+    // সরাসরি — আগে Auto screen taxonomy ডাকতই না, cache
+    // খালি থাকলে dropdown-এ শুধু 'সব অধ্যায়' আটকে থাকত।
+    // Taxonomy এলে dataVersion বাড়ে; listener-এ rebuild
+    // হয়ে অধ্যায়গুলো নিজে নিজে আসবে।
+    Store.instance.dataVersion.addListener(_onDataVersion);
+    // gs: শেষ class/subject selected থাকবে — preset না
+    // থাকলে আগের বাছাই ফিরে আসবে।
+    if (widget.presetClassNo == null && widget.presetSubject == null) {
+      unawaited(_restoreLastSelection());
+    } else {
+      _ensureChapters();
+    }
   }
+
+  Future<void> _restoreLastSelection() async {
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      final int? c = prefs.getInt('auto_last_class');
+      final String? sub = prefs.getString('auto_last_subject');
+      final String? div = prefs.getString('auto_last_division');
+      if (!mounted) return;
+      if (c != null && sub != null && sub.isNotEmpty) {
+        setState(() {
+          _classNo = c;
+          _subject = sub;
+          if (div != null && div.isNotEmpty) _division = div;
+        });
+      }
+    } catch (_) {}
+    if (mounted) _ensureChapters();
+  }
+
+  void _saveLastSelection() {
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs =
+            await SharedPreferences.getInstance();
+        await prefs.setInt('auto_last_class', _classNo);
+        await prefs.setString('auto_last_subject', _subject);
+        await prefs.setString('auto_last_division', _division);
+      } catch (_) {}
+    }());
+  }
+
+  void _onDataVersion() {
+    if (mounted) setState(() {});
+  }
+
+  void _ensureChapters() {
+    unawaited(
+      AuthController.instance.ensureChapterTaxonomy(_classNo, _subject),
+    );
+  }
+
+  /// Guest preview-তে class/subject বদলানো যাবে না — যেই
+  /// বই থেকে এসেছে সেটাই (access-এর জায়গা)।
+  bool _chapterOk(String qChapter) =>
+      _chapters.isEmpty ||
+      _chapters.any((String c) => chapterMatches(qChapter, c));
+
+  bool get _guestLocked =>
+      isGuest &&
+      widget.presetSubject != null &&
+      widget.presetSubject!.trim().isNotEmpty;
 
   bool _standard = false;
   // B1: কোন class+subject-এর জন্য _standard derive করা —
@@ -24421,6 +24551,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     required Random rnd,
   }) async {
     bool accept(Question q) =>
+        questionHasAnswer(q) &&
         !questionHasDefectiveFigure(q) &&
         admissionCategoryOk(widget.presetAdmissionCategoryId, q) &&
         questionMatchesSubject(q, classNo, subject) &&
@@ -24817,7 +24948,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
     final int classNo = _classNo;
     final String division = _division;
     final String subject = _subject;
-    final String chapter = _chapter;
+    final Set<String> chapters = Set<String>.of(_chapters);
     final String subChapter = _subChapter;
     final Set<String> sources = Set<String>.of(_sources);
     final Map<String, int> counts = Map<String, int>.of(_counts);
@@ -24827,8 +24958,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       // বাছা থাকলে শুধু ওই অধ্যায় download-এর প্রস্তাব
       // (percentসহ), নাহলে database থেকে পেজ ধরে pool আসবে।
       if (false &&
-          chapter.isNotEmpty &&
-          !Store.instance.isChapterDownloaded(classNo, subject, chapter)) {
+          chapters.length == 1 &&
+          !Store.instance.isChapterDownloaded(
+              classNo, subject, chapters.first)) {
         final bool? want = await showDialog<bool>(
           context: context,
           builder: (BuildContext c) => AlertDialog(
@@ -24869,11 +25001,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
               chapter,
               division: division,
             ),
-            chapter,
+            chapters.first,
             retry: () => AuthController.instance.downloadChapter(
               classNo,
               subject,
-              chapter,
+              chapters.first,
               division: division,
             ),
           );
@@ -24888,8 +25020,9 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       // cache-এ প্রতি type-এ যথেষ্ট প্রশ্ন থাকলে server-এর
       // অপেক্ষা নয় — সঙ্গে সঙ্গে cache থেকে বানাও। Partial
       // cache-এ নয় (bias/ঘাটতি হতো), তখন আগের server পথই।
-      final bool fullyDownloaded = chapter.isNotEmpty
-          ? Store.instance.isChapterDownloaded(classNo, subject, chapter)
+      final bool fullyDownloaded = chapters.isNotEmpty
+          ? chapters.every((String c) =>
+              Store.instance.isChapterDownloaded(classNo, subject, c))
           : Store.instance.isSubjectDownloaded(classNo, subject);
       bool cacheEnough = false;
       if (fullyDownloaded) {
@@ -24900,7 +25033,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         )) {
           if (questionHasDefectiveFigure(q)) continue;
           if (!autoSourcesMatch(sources, q.source)) continue;
-          if (!chapterMatches(q.chapter, chapter)) continue;
+          if (chapters.isNotEmpty &&
+              !chapters.any((String c) => chapterMatches(q.chapter, c))) {
+            continue;
+          }
           if (!subChapterMatches(q.subChapter, subChapter)) continue;
           stemsByType
               .putIfAbsent(q.type, () => <String>{})
@@ -24911,18 +25047,45 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
               e.value <= 0 || (stemsByType[e.key]?.length ?? 0) >= e.value,
         );
       }
-      final List<Question> fetched = cacheEnough
-          ? const <Question>[]
-          : await AuthController.instance.fetchAutoPool(
+      // gs: একাধিক অধ্যায় বাছলে প্রতি অধ্যায় ধরে database
+      // pool (parallel) — এক অধ্যায়ের প্রশ্ন অন্যের জায়গা
+      // নেবে না, duplicate id বাদ।
+      final List<Question> fetched;
+      if (cacheEnough) {
+        fetched = const <Question>[];
+      } else if (chapters.length <= 1) {
+        fetched = await AuthController.instance.fetchAutoPool(
+          classNo: classNo,
+          division: division,
+          subject: subject,
+          chapter: chapters.isEmpty ? '' : chapters.first,
+          sources: expandSourcesForServer(sources),
+          counts: counts,
+          subChapter: subChapter,
+          cancelled: () => token != _genToken,
+        );
+      } else {
+        final List<List<Question>> parts =
+            await Future.wait<List<Question>>(<Future<List<Question>>>[
+          for (final String c in chapters)
+            AuthController.instance.fetchAutoPool(
               classNo: classNo,
               division: division,
               subject: subject,
-              chapter: chapter,
+              chapter: c,
               sources: expandSourcesForServer(sources),
               counts: counts,
               subChapter: subChapter,
               cancelled: () => token != _genToken,
-            );
+            ),
+        ]);
+        final Set<String> seenIds = <String>{};
+        fetched = <Question>[
+          for (final List<Question> part in parts)
+            for (final Question q in part)
+              if (seenIds.add(q.id)) q,
+        ];
+      }
       if (!mounted || token != _genToken) return;
       await Future<void>.delayed(Duration.zero);
       final Map<String, bool> divisionOk = <String, bool>{};
@@ -24951,6 +25114,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         pool: pool,
         counts: counts,
         accept: (Question q) {
+          if (!questionHasAnswer(q)) return false;
           // gb: চিত্র-ত্রুটিপূর্ণ Auto-তে কখনো নয় (cache copy হলেও)।
           if (questionHasDefectiveFigure(q)) return false;
           if (!admissionCategoryOk(widget.presetAdmissionCategoryId, q)) {
@@ -24958,7 +25122,10 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
           }
           if (!questionMatchesSubject(q, classNo, subject)) return false;
           if (!autoSourcesMatch(sources, q.source)) return false;
-          if (!chapterMatches(q.chapter, chapter)) return false;
+          if (chapters.isNotEmpty &&
+              !chapters.any((String c) => chapterMatches(q.chapter, c))) {
+            return false;
+          }
           if (!subChapterMatches(q.subChapter, subChapter)) return false;
           if (classNo > 8) {
             final bool ok = divisionOk.putIfAbsent(
@@ -25233,10 +25400,11 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         : Store.instance.questionsForSubject(_classNo, _subject);
     for (final Question q in swapPool) {
       if (have.contains(q.id) || q.type != old.type) continue;
+      if (!questionHasAnswer(q)) continue;
       if (questionHasDefectiveFigure(q)) continue;
       if (!questionMatchesSubject(q, _classNo, _subject)) continue;
       if (!autoSourcesMatch(_sources, q.source)) continue;
-      if (!chapterMatches(q.chapter, _chapter)) continue;
+      if (!_chapterOk(q.chapter)) continue;
       if (!subChapterMatches(q.subChapter, _subChapter)) continue;
       if (stems.contains(q.stem.trim().toLowerCase())) continue;
       seenCount++;
@@ -25260,6 +25428,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   @override
   void dispose() {
+    Store.instance.dataVersion.removeListener(_onDataVersion);
     _name.dispose();
     _nameFocus.dispose();
     super.dispose();
@@ -25498,12 +25667,18 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                     ),
                                     backgroundColor: kSurface,
                                     side: BorderSide(color: kBorder),
-                                    onSelected: (_) => setState(() {
-                                      _classNo = c;
-                                      _chapter = '';
-                                      _subChapter = '';
-                                      _clearGenerated();
-                                    }),
+                                    onSelected: _guestLocked
+                                        ? null
+                                        : (_) {
+                                            setState(() {
+                                              _classNo = c;
+                                              _chapters.clear();
+                                              _subChapter = '';
+                                              _clearGenerated();
+                                            });
+                                            _saveLastSelection();
+                                            _ensureChapters();
+                                          },
                                   ),
                               ],
                             ),
@@ -25528,12 +25703,17 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                     ),
                                     backgroundColor: kSurface,
                                     side: BorderSide(color: kBorder),
-                                    onSelected: (_) => setState(() {
-                                      _division = d;
-                                      _chapter = '';
-                                      _subChapter = '';
-                                      _clearGenerated();
-                                    }),
+                                    onSelected: _guestLocked
+                                        ? null
+                                        : (_) {
+                                            setState(() {
+                                              _division = d;
+                                              _chapters.clear();
+                                              _subChapter = '';
+                                              _clearGenerated();
+                                            });
+                                            _saveLastSelection();
+                                          },
                                   );
                                 }).toList(),
                               ),
@@ -25543,18 +25723,22 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                             ),
                             VersionMenu(
                               englishVersion: _englishVersion,
-                              onChanged: (bool v) => setState(() {
-                                _englishVersion = v;
-                                _subject =
-                                    versionCounterpart(
-                                      _subject,
-                                      englishVersion: v,
-                                    ) ??
-                                    _subject;
-                                _chapter = '';
-                                _subChapter = '';
-                                _clearGenerated();
-                              }),
+                              onChanged: (bool v) {
+                                if (_guestLocked) return;
+                                setState(() {
+                                  _englishVersion = v;
+                                  _subject =
+                                      versionCounterpart(
+                                        _subject,
+                                        englishVersion: v,
+                                      ) ??
+                                      _subject;
+                                  _chapters.clear();
+                                  _subChapter = '';
+                                  _clearGenerated();
+                                });
+                                _ensureChapters();
+                              },
                             ),
                             const SizedBox(height: 10),
                             if (subjectValue == null)
@@ -25580,15 +25764,18 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                       ),
                                     )
                                     .toList(),
-                                onChanged: (String? v) {
-                                  setState(() {
-                                    _subject = v ?? _subject;
-                                    _chapter = '';
-                                    _subChapter = '';
-                                    _clearGenerated();
-                                  });
-                                  // download জিজ্ঞেস করে generate-এ হবে।
-                                },
+                                onChanged: _guestLocked
+                                    ? null
+                                    : (String? v) {
+                                        setState(() {
+                                          _subject = v ?? _subject;
+                                          _chapters.clear();
+                                          _subChapter = '';
+                                          _clearGenerated();
+                                        });
+                                        _saveLastSelection();
+                                        _ensureChapters();
+                                      },
                               ),
                             if (isStandardEnglishAuto(
                               _classNo,
@@ -25601,7 +25788,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                   value: _standard,
                                   onChanged: (bool v) => setState(() {
                                     _standard = v;
-                                    _chapter = '';
+                                    _chapters.clear();
                                     _clearGenerated();
                                   }),
                                   title: Text(
@@ -25625,48 +25812,102 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                             ],
                             if (!_standard) ...<Widget>[
                               const SizedBox(height: 10),
-                              DropdownButtonFormField<String>(
-                                isExpanded: true,
-                                key: ValueKey<String>('auto-chapter-$_chapter'),
-                                initialValue: chapters.contains(_chapter)
-                                    ? _chapter
-                                    : '',
-                                decoration: InputDecoration(
-                                  labelText: tr('অধ্যায়', 'Chapter'),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  tr(
+                                    'অধ্যায় (একাধিক বাছা যাবে)',
+                                    'Chapters (select multiple)',
+                                  ),
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: kInk,
+                                  ),
                                 ),
-                                items: <DropdownMenuItem<String>>[
-                                  DropdownMenuItem<String>(
-                                    value: '',
-                                    child: Text(
-                                      tr('সব অধ্যায়', 'All chapters'),
-                                    ),
-                                  ),
-                                  ...chapters.map(
-                                    (String ch) => DropdownMenuItem<String>(
-                                      value: ch,
-                                      child: Text(ch),
-                                    ),
-                                  ),
-                                ],
-                                onChanged: (String? v) => setState(() {
-                                  _chapter = v ?? '';
-                                  _subChapter = '';
-                                  _clearGenerated();
-                                }),
                               ),
-                              if (_chapter.isNotEmpty &&
+                              const SizedBox(height: 6),
+                              if (chapters.isEmpty)
+                                Row(
+                                  children: <Widget>[
+                                    const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      tr(
+                                        'database থেকে অধ্যায় আনছি…',
+                                        'Loading chapters from database…',
+                                      ),
+                                      style: TextStyle(color: kMuted),
+                                    ),
+                                  ],
+                                )
+                              else
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: <Widget>[
+                                    ChoiceChip(
+                                      label: Text(
+                                        tr('সব অধ্যায়', 'All chapters'),
+                                      ),
+                                      selected: _chapters.isEmpty,
+                                      selectedColor: kPrimary,
+                                      labelStyle: TextStyle(
+                                        color: _chapters.isEmpty
+                                            ? kOnPrimary
+                                            : kPrimary,
+                                      ),
+                                      backgroundColor: kSurface,
+                                      side: BorderSide(color: kBorder),
+                                      onSelected: (_) => setState(() {
+                                        _chapters.clear();
+                                        _subChapter = '';
+                                        _clearGenerated();
+                                      }),
+                                    ),
+                                    for (final String ch in chapters)
+                                      FilterChip(
+                                        label: Text(ch),
+                                        selected: _chapters.contains(ch),
+                                        selectedColor: kPrimary,
+                                        labelStyle: TextStyle(
+                                          color: _chapters.contains(ch)
+                                              ? kOnPrimary
+                                              : kPrimary,
+                                        ),
+                                        backgroundColor: kSurface,
+                                        side: BorderSide(color: kBorder),
+                                        onSelected: (bool on) =>
+                                            setState(() {
+                                          if (on) {
+                                            _chapters.add(ch);
+                                          } else {
+                                            _chapters.remove(ch);
+                                          }
+                                          _subChapter = '';
+                                          _clearGenerated();
+                                        }),
+                                      ),
+                                  ],
+                                ),
+                              if (_chapters.length == 1 &&
                                   Store.instance
                                       .subChaptersFor(
                                         _classNo,
                                         _subject,
-                                        _chapter,
+                                        _chapters.first,
                                       )
                                       .isNotEmpty)
                                 SubChapterChips(
                                   options: Store.instance.subChaptersFor(
                                     _classNo,
                                     _subject,
-                                    _chapter,
+                                    _chapters.first,
                                   ),
                                   selected: _subChapter,
                                   onSelected: (String v) => setState(() {
@@ -25806,7 +26047,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                               Builder(
                                 builder: (BuildContext context) {
                                   final String sig =
-                                      '$_classNo|$_division|$_subject|$_chapter|$_subChapter|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
+                                      '$_classNo|$_division|$_subject|${(_chapters.toList()..sort()).join(',')}|$_subChapter|${(_sources.toList()..sort()).join(',')}|${Store.instance.dataVersion.value}';
                                   if (sig != _poolSig) {
                                     _poolSig = sig;
                                     _poolCounts = <String, int>{};
@@ -25815,6 +26056,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                           _classNo,
                                           _subject,
                                         )) {
+                                      if (!questionHasAnswer(q)) continue;
                                       if (questionHasDefectiveFigure(q)) {
                                         continue;
                                       }
@@ -25827,12 +26069,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                       }
                                       if (!autoSourcesMatch(_sources, q.source))
                                         continue;
-                                      if (!chapterMatches(
-                                        q.chapter,
-                                        _chapter,
-                                      )) {
-                                        continue;
-                                      }
+                                      if (!_chapterOk(q.chapter)) continue;
                                       if (!subChapterMatches(
                                         q.subChapter,
                                         _subChapter,
@@ -26337,6 +26574,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     if (!admissionCategoryOk(widget.presetAdmissionCategoryId, e)) {
       return false;
     }
+    if (!questionHasAnswer(e)) return false;
     if (questionHasDefectiveFigure(e)) return false;
     if (!selfTestTypeAllowed(e.type)) return false;
     if (_type.isNotEmpty && e.type != _type) return false;
@@ -26429,6 +26667,7 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
       if (!admissionCategoryOk(widget.presetAdmissionCategoryId, e)) {
         return false;
       }
+      if (!questionHasAnswer(e)) return false;
       if (questionHasDefectiveFigure(e)) return false;
       if (!selfTestTypeAllowed(e.type)) return false;
       if (snapType.isNotEmpty && e.type != snapType) return false;
@@ -30408,7 +30647,11 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
     // set/selected/auto সব পথেই বাদ (create-এ সংখ্যাসহ
     // জানিয়ে আটকানো হয়, নীরবে কমে যাওয়া নয়)।
     return stimulusGroupedQuestions(
-      examUsableQuestions(raw.where((Question q) => q.type != 'passage')),
+      examUsableQuestions(
+        raw.where(
+          (Question q) => q.type != 'passage' && questionHasAnswer(q),
+        ),
+      ),
     );
   }
 
@@ -30441,6 +30684,14 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
   }
 
   Future<void> _pickAuto() async {
+    if (isGuest) {
+      await showGuestLoginPrompt(
+        context,
+        reasonBn: 'Live Exam-এর জন্য Auto প্রশ্ন বাছতে লগইন/signup করো।',
+        reasonEn: 'Log in/sign up to pick auto questions for a Live Exam.',
+      );
+      return;
+    }
     final List<Question>? picked = await Navigator.of(context)
         .push<List<Question>>(
           MaterialPageRoute<List<Question>>(
@@ -37996,6 +38247,12 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
         if (mine == null) return;
         screen = SetViewScreen(set: mine);
       } else if (name == 'auto') {
+        // gs: guest Auto শুধু access-এর জায়গা (preset subject)
+        // থেকে — preset ছাড়া restore-এও খুলবে না।
+        if (isGuest &&
+            ((args['presetSubject'] as String?)?.trim().isEmpty ?? true)) {
+          return;
+        }
         screen = AutoQuestionScreen(
           presetClassNo: ni('presetClassNo'),
           presetDivision: args['presetDivision'] as String?,
