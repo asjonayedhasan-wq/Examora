@@ -36,6 +36,7 @@ import 'data.dart';
 import 'download_engine.dart';
 import 'english_sample.dart';
 import 'feature_cards.dart';
+import 'firestore_service.dart';
 import 'visitor_count.dart';
 import 'guest.dart';
 import 'i18n.dart';
@@ -7781,13 +7782,7 @@ class _HomeTabState extends State<HomeTab> {
                             color: kInk,
                           ),
                         ),
-                        trailing: FilledButton.tonal(
-                          onPressed: () => _openAnswerSheet(
-                            data,
-                            raw as Map<dynamic, dynamic>,
-                          ),
-                          child: Text(tr('উত্তরপত্র', 'Answer sheet')),
-                        ),
+                        trailing: Icon(Icons.chevron_right, color: kMuted),
                         onTap: () {
                           Navigator.of(sheet).pop();
                           openSubjects(context, c, d);
@@ -28339,6 +28334,16 @@ Future<void> _liveRemovePhotos(
 /// লেখা flash হবে না।
 Future<void> _liveCleanupExpired() async {
   try {
+    final List<dynamic> mine = await _liveFsMyExams();
+    for (final dynamic e in mine) {
+      if (e is! Map) continue;
+      final DateTime? expires = DateTime.tryParse('${e['expires_at'] ?? ''}');
+      if (expires != null && expires.isBefore(DateTime.now().toUtc())) {
+        await _liveFsDeleteExam('${e['code']}');
+      }
+    }
+  } catch (_) {}
+  try {
     final dynamic res = await _liveRpc(
       'examelia_live_cleanup_expired',
       null,
@@ -28359,6 +28364,8 @@ Future<void> _liveCleanupExpired() async {
 /// শিক্ষকের নিজের পরীক্ষা delete: আগে CQ ছবি, তারপর database
 /// থেকে পরীক্ষা+attempt সঙ্গে সঙ্গে মুছে যায়।
 Future<void> _liveDeleteExam(String code) async {
+  // gq: Firestore পরীক্ষা Firestore থেকেই মুছবে।
+  if (await _liveFsDeleteExam(code)) return;
   try {
     final dynamic paths = await _liveRpc(
       'examelia_live_exam_photo_paths',
@@ -28378,6 +28385,453 @@ Future<void> _liveDeleteExam(String code) async {
   }
 }
 
+// ---------- gq: Live Exam Firestore-এ (akter) ----------
+// সামনের (নতুন) Live Exam-এর প্রশ্ন/উত্তর/attempt/ফলাফল
+// Firestore-এ থাকে (live_exams + live_attempts collection),
+// Supabase database-এ নয়। পুরনো Supabase পরীক্ষা আগের মতোই
+// RPC দিয়ে চলবে (Firestore-এ না পেলে fallback) — আগের
+// পরীক্ষা ভাঙবে না। শুধু teacher notification-এর ছোট row
+// Supabase-এ যায়, নাহলে app বন্ধ থাকলে push আসবে না।
+// সতর্কতা: Firebase Auth নেই বলে Firestore Rules-এ এই
+// collection খুলতে হয় — API key জানা যে কেউ পড়তে/লিখতে
+// পারে। Firebase Auth বসালে Rules বন্ধ করা যাবে।
+const String _liveFsExams = 'live_exams';
+const String _liveFsAttempts = 'live_attempts';
+final FirestoreService _liveFs = FirestoreService();
+const Object _liveFsMiss = Object();
+
+String get _liveUid => AuthController.instance.user?.id ?? '';
+
+Future<Map<String, dynamic>?> _liveFsExam(String code) =>
+    _liveFs.getDocument(_liveFsExams, liveExamNormalizeCode(code));
+
+String _liveFsAttemptId(String code, String studentId) =>
+    '${liveExamNormalizeCode(code)}__$studentId';
+
+int _liveFsTotal(List<dynamic> questions) {
+  int total = 0;
+  for (final dynamic q in questions) {
+    total += (q is Map && q['type'] == 'cq') ? 10 : 1;
+  }
+  return total;
+}
+
+double _liveFsScore(
+  Map<String, dynamic> exam,
+  Map<dynamic, dynamic> studentAnswers,
+  Map<dynamic, dynamic> selfMarks,
+  Map<dynamic, dynamic> teacherMarks,
+) {
+  double score = 0;
+  final List<dynamic> answers = _asList(exam['answers']);
+  final double negative = _asNum(exam['negative'])?.toDouble() ?? 0;
+  for (final dynamic rawQ in _asList(exam['questions'])) {
+    if (rawQ is! Map) continue;
+    final String i = '${rawQ['i']}';
+    Map<dynamic, dynamic>? answer;
+    for (final dynamic rawA in answers) {
+      if (rawA is Map && '${rawA['i']}' == i) {
+        answer = rawA;
+        break;
+      }
+    }
+    final Object? given = studentAnswers[i];
+    if (rawQ['type'] == 'mcq') {
+      if (given is num) {
+        final int correct =
+            _asNum(answer?['correct_index'])?.toInt() ?? -1;
+        score += given.toInt() == correct ? 1 : -negative;
+      }
+    } else if (teacherMarks.containsKey(i)) {
+      final double cap = rawQ['type'] == 'cq' ? 10 : 1;
+      final double mark = _asNum(teacherMarks[i])?.toDouble() ?? 0;
+      score += mark < 0 ? 0 : (mark > cap ? cap : mark);
+    } else if (rawQ['type'] != 'cq' && selfMarks[i] == true) {
+      score += 1;
+    }
+  }
+  return score;
+}
+
+Map<String, dynamic> _liveFsResult(
+  Map<String, dynamic> exam,
+  Map<String, dynamic> attempt,
+) =>
+    <String, dynamic>{
+      'status': 'submitted',
+      'code': exam['code'],
+      'title': exam['title'],
+      'tutor_name': exam['tutor_name'],
+      'minutes': exam['minutes'],
+      'negative': exam['negative'],
+      'questions': exam['questions'],
+      'show_board': exam['show_board'] ?? true,
+      'expires_at': exam['expires_at'],
+      'score': attempt['score'],
+      'total': attempt['total'],
+      'student_id': attempt['student_id'],
+      'student_answers': attempt['student_answers'] ?? <String, dynamic>{},
+      'self_marks': attempt['self_marks'] ?? <String, dynamic>{},
+      'teacher_marks': attempt['teacher_marks'] ?? <String, dynamic>{},
+      'correct': exam['answers'],
+      'submitted_at': attempt['submitted_at'],
+    };
+
+Future<void> _liveFsNotify(
+  Map<String, dynamic> exam,
+  String kind,
+  String studentName,
+) async {
+  // Notification row-ই শুধু Supabase-এ (push-এর জন্য)।
+  // SQL না চালানো থাকলে পরীক্ষা আটকাবে না।
+  try {
+    await Supabase.instance.client.rpc<dynamic>(
+      'examelia_live_firestore_notify',
+      params: <String, dynamic>{
+        'p_code': exam['code'],
+        'p_kind': kind,
+        'p_tutor_id': exam['tutor_id'],
+        'p_title': exam['title'] ?? '',
+        'p_student_name': studentName,
+      },
+    ).timeout(const Duration(seconds: 10));
+  } catch (_) {}
+}
+
+/// Firestore-এ থাকলে ফল, না থাকলে [_liveFsMiss] (পুরনো
+/// Supabase পরীক্ষার fallback-এর জন্য)।
+Future<Object?> _liveFsRpc(
+  String name,
+  Map<String, dynamic>? params,
+) async {
+  final Map<String, dynamic> p = params ?? <String, dynamic>{};
+  final String code = liveExamNormalizeCode('${p['p_code'] ?? ''}');
+  switch (name) {
+    case 'examelia_live_code_available':
+      if (!liveExamCodeValid(code)) return false;
+      return await _liveFsExam(code) == null ? _liveFsMiss : false;
+    case 'examelia_live_create':
+      if (_liveUid.isEmpty) throw StateError('not_signed_in');
+      if (!liveExamCodeValid(code)) throw StateError('bad_code');
+      final List<dynamic> questions = _asList(p['p_questions']);
+      if (questions.isEmpty || questions.length > 300) {
+        throw StateError('bad_questions');
+      }
+      final DateTime now = DateTime.now().toUtc();
+      try {
+        await _liveFs.putDocument(
+          collection: _liveFsExams,
+          docId: code,
+          createOnly: true,
+          fields: <String, dynamic>{
+            'code': code,
+            'title': p['p_title'] ?? '',
+            'tutor_id': _liveUid,
+            'tutor_name': p['p_tutor_name'] ?? '',
+            'minutes': _asNum(p['p_minutes'])?.toInt() ?? 30,
+            'negative': _asNum(p['p_negative'])?.toDouble() ?? 0,
+            'questions': questions,
+            'answers': _asList(p['p_answers']),
+            'show_board': p['p_show_board'] ?? true,
+            'expires_at': p['p_expires_at'] ??
+                now.add(const Duration(days: 15)).toIso8601String(),
+            'created_at': now.toIso8601String(),
+          },
+        );
+      } on FirestoreException catch (e) {
+        if (e.statusCode == 409 || e.status == 'ALREADY_EXISTS') {
+          throw StateError('code_taken');
+        }
+        rethrow;
+      }
+      return <String, dynamic>{
+        'ok': true,
+        'code': code,
+        'count': questions.length,
+      };
+    case 'examelia_live_start':
+      final Map<String, dynamic>? exam = await _liveFsExam(code);
+      if (exam == null) return _liveFsMiss;
+      final String attemptId = _liveFsAttemptId(code, _liveUid);
+      Map<String, dynamic>? attempt =
+          await _liveFs.getDocument(_liveFsAttempts, attemptId);
+      if (attempt == null) {
+        final DateTime? expires =
+            DateTime.tryParse('${exam['expires_at'] ?? ''}');
+        if (expires != null && expires.isBefore(DateTime.now().toUtc())) {
+          return <String, dynamic>{
+            'status': 'expired',
+            'code': code,
+            'title': exam['title'],
+            'expires_at': exam['expires_at'],
+          };
+        }
+        final DateTime now = DateTime.now().toUtc();
+        final int minutes = _asNum(exam['minutes'])?.toInt() ?? 30;
+        attempt = <String, dynamic>{
+          'code': code,
+          'student_id': _liveUid,
+          'student_name': p['p_student_name'] ?? '',
+          'tutor_id': exam['tutor_id'],
+          'title': exam['title'],
+          'tutor_name': exam['tutor_name'],
+          'started_at': now.toIso8601String(),
+          'end_at': now.add(Duration(minutes: minutes)).toIso8601String(),
+          'submitted_at': '',
+          'student_answers': <String, dynamic>{},
+          'self_marks': <String, dynamic>{},
+          'teacher_marks': <String, dynamic>{},
+          'score': 0,
+          'total': _liveFsTotal(_asList(exam['questions'])),
+        };
+        await _liveFs.putDocument(
+          collection: _liveFsAttempts,
+          docId: attemptId,
+          fields: attempt,
+          createOnly: true,
+        );
+        unawaited(
+            _liveFsNotify(exam, 'live_started', '${p['p_student_name'] ?? ''}'));
+      }
+      if ('${attempt['submitted_at'] ?? ''}'.isNotEmpty) {
+        return _liveFsResult(exam, attempt);
+      }
+      return <String, dynamic>{
+        'status': 'running',
+        'code': code,
+        'title': exam['title'],
+        'tutor_name': exam['tutor_name'],
+        'minutes': exam['minutes'],
+        'negative': exam['negative'],
+        'questions': exam['questions'],
+        'show_board': exam['show_board'] ?? true,
+        'expires_at': exam['expires_at'],
+        'end_at': attempt['end_at'],
+      };
+    case 'examelia_live_submit':
+      final Map<String, dynamic>? exam = await _liveFsExam(code);
+      if (exam == null) return _liveFsMiss;
+      final String attemptId = _liveFsAttemptId(code, _liveUid);
+      final Map<String, dynamic>? attempt =
+          await _liveFs.getDocument(_liveFsAttempts, attemptId);
+      if (attempt == null) throw StateError('not_started');
+      if ('${attempt['submitted_at'] ?? ''}'.isNotEmpty) {
+        return _liveFsResult(exam, attempt);
+      }
+      final Map<dynamic, dynamic> given = _asMap(p['p_student_answers']);
+      attempt['student_answers'] = Map<String, dynamic>.from(given);
+      attempt['score'] = _liveFsScore(
+          exam, given, const <dynamic, dynamic>{}, const <dynamic, dynamic>{});
+      attempt['total'] = _liveFsTotal(_asList(exam['questions']));
+      attempt['submitted_at'] = DateTime.now().toUtc().toIso8601String();
+      await _liveFs.putDocument(
+        collection: _liveFsAttempts,
+        docId: attemptId,
+        fields: attempt,
+      );
+      unawaited(_liveFsNotify(
+          exam, 'live_submitted', '${attempt['student_name'] ?? ''}'));
+      return _liveFsResult(exam, attempt);
+    case 'examelia_live_self_mark':
+    case 'examelia_live_teacher_mark':
+      final Map<String, dynamic>? exam = await _liveFsExam(code);
+      if (exam == null) return _liveFsMiss;
+      final bool teacher = name == 'examelia_live_teacher_mark';
+      if (teacher && exam['tutor_id'] != _liveUid) {
+        return <String, dynamic>{'status': 'not_found'};
+      }
+      final String studentId =
+          teacher ? '${p['p_student_id'] ?? ''}' : _liveUid;
+      final String attemptId = _liveFsAttemptId(code, studentId);
+      final Map<String, dynamic>? attempt =
+          await _liveFs.getDocument(_liveFsAttempts, attemptId);
+      if (attempt == null ||
+          '${attempt['submitted_at'] ?? ''}'.isEmpty) {
+        throw StateError('not_submitted');
+      }
+      if (teacher) {
+        attempt['teacher_marks'] =
+            Map<String, dynamic>.from(_asMap(p['p_teacher_marks']));
+      } else {
+        attempt['self_marks'] =
+            Map<String, dynamic>.from(_asMap(p['p_self_marks']));
+      }
+      attempt['score'] = _liveFsScore(
+        exam,
+        _asMap(attempt['student_answers']),
+        _asMap(attempt['self_marks']),
+        _asMap(attempt['teacher_marks']),
+      );
+      attempt['total'] = _liveFsTotal(_asList(exam['questions']));
+      await _liveFs.putDocument(
+        collection: _liveFsAttempts,
+        docId: attemptId,
+        fields: attempt,
+      );
+      return <String, dynamic>{
+        'status': 'submitted',
+        'code': code,
+        'score': attempt['score'],
+        'total': attempt['total'],
+        'self_marks': attempt['self_marks'],
+        'teacher_marks': attempt['teacher_marks'],
+      };
+    case 'examelia_live_results':
+      final Map<String, dynamic>? exam = await _liveFsExam(code);
+      if (exam == null) return _liveFsMiss;
+      if (exam['tutor_id'] != _liveUid) {
+        return <String, dynamic>{'status': 'not_found'};
+      }
+      final List<Map<String, dynamic>> attempts = await _liveFs.queryByField(
+        collection: _liveFsAttempts,
+        field: 'code',
+        value: code,
+        limit: 1000,
+      );
+      final List<Map<String, dynamic>> results = <Map<String, dynamic>>[
+        for (final Map<String, dynamic> a in attempts)
+          if ('${a['submitted_at'] ?? ''}'.isNotEmpty)
+            <String, dynamic>{
+              'student_id': a['student_id'],
+              'student_name': a['student_name'],
+              'score': a['score'],
+              'total': a['total'],
+              'started_at': a['started_at'],
+              'submitted_at': a['submitted_at'],
+              'student_answers': a['student_answers'],
+              'self_marks': a['self_marks'],
+              'teacher_marks': a['teacher_marks'],
+            },
+      ]..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+          final int byScore = (_asNum(b['score'])?.toDouble() ?? 0)
+              .compareTo(_asNum(a['score'])?.toDouble() ?? 0);
+          return byScore != 0
+              ? byScore
+              : '${a['submitted_at']}'.compareTo('${b['submitted_at']}');
+        });
+      return <String, dynamic>{
+        'status': 'ok',
+        'code': code,
+        'title': exam['title'],
+        'questions': exam['questions'],
+        'correct': exam['answers'],
+        'show_board': exam['show_board'] ?? true,
+        'results': results,
+      };
+    case 'examelia_live_rename':
+      final Map<String, dynamic>? exam = await _liveFsExam(code);
+      if (exam == null) return _liveFsMiss;
+      if (exam['tutor_id'] != _liveUid) {
+        return <String, dynamic>{'status': 'not_found'};
+      }
+      exam['title'] = p['p_title'] ?? exam['title'];
+      await _liveFs.putDocument(
+        collection: _liveFsExams,
+        docId: code,
+        fields: exam,
+      );
+      return <String, dynamic>{'ok': true, 'code': code};
+    case 'examelia_live_my_exams':
+    case 'examelia_live_my_results':
+      // তালিকা _liveRpc-তে Firestore + পুরনো Supabase মিলিয়ে।
+      return _liveFsMiss;
+    default:
+      return _liveFsMiss;
+  }
+}
+
+Future<List<dynamic>> _liveFsMyExams() async {
+  final List<Map<String, dynamic>> exams = await _liveFs.queryByField(
+    collection: _liveFsExams,
+    field: 'tutor_id',
+    value: _liveUid,
+    limit: 200,
+  );
+  if (exams.isEmpty) return <dynamic>[];
+  final List<Map<String, dynamic>> attempts = await _liveFs.queryByField(
+    collection: _liveFsAttempts,
+    field: 'tutor_id',
+    value: _liveUid,
+    limit: 1000,
+  );
+  final Map<String, int> attemptCount = <String, int>{};
+  final Map<String, int> submittedCount = <String, int>{};
+  for (final Map<String, dynamic> a in attempts) {
+    final String c = '${a['code']}';
+    attemptCount[c] = (attemptCount[c] ?? 0) + 1;
+    if ('${a['submitted_at'] ?? ''}'.isNotEmpty) {
+      submittedCount[c] = (submittedCount[c] ?? 0) + 1;
+    }
+  }
+  exams.sort((Map<String, dynamic> a, Map<String, dynamic> b) =>
+      '${b['created_at']}'.compareTo('${a['created_at']}'));
+  return <dynamic>[
+    for (final Map<String, dynamic> e in exams)
+      <String, dynamic>{
+        'code': e['code'],
+        'title': e['title'],
+        'minutes': e['minutes'],
+        'created_at': e['created_at'],
+        'expires_at': e['expires_at'],
+        'total': _asList(e['questions']).length,
+        'attempts': attemptCount['${e['code']}'] ?? 0,
+        'submitted': submittedCount['${e['code']}'] ?? 0,
+      },
+  ];
+}
+
+Future<List<dynamic>> _liveFsMyResults() async {
+  final List<Map<String, dynamic>> attempts = await _liveFs.queryByField(
+    collection: _liveFsAttempts,
+    field: 'student_id',
+    value: _liveUid,
+    limit: 200,
+  );
+  attempts.sort((Map<String, dynamic> a, Map<String, dynamic> b) =>
+      '${b['started_at']}'.compareTo('${a['started_at']}'));
+  return <dynamic>[
+    for (final Map<String, dynamic> a in attempts)
+      <String, dynamic>{
+        'code': a['code'],
+        'title': a['title'],
+        'tutor_name': a['tutor_name'],
+        'score': a['score'],
+        'total': a['total'],
+        'started_at': a['started_at'],
+        'submitted_at':
+            '${a['submitted_at'] ?? ''}'.isEmpty ? null : a['submitted_at'],
+        'end_at': a['end_at'],
+      },
+  ];
+}
+
+Future<bool> _liveFsDeleteExam(String code) async {
+  final Map<String, dynamic>? exam = await _liveFsExam(code);
+  if (exam == null) return false;
+  if (exam['tutor_id'] != _liveUid) {
+    throw StateError('not_found');
+  }
+  final List<Map<String, dynamic>> attempts = await _liveFs.queryByField(
+    collection: _liveFsAttempts,
+    field: 'code',
+    value: liveExamNormalizeCode(code),
+    limit: 1000,
+  );
+  await _liveFs.deleteDocuments(
+    collection: _liveFsAttempts,
+    docIds: <String>[
+      for (final Map<String, dynamic> a in attempts)
+        _liveFsAttemptId(code, '${a['student_id']}'),
+    ],
+  );
+  await _liveFs.deleteDocuments(
+    collection: _liveFsExams,
+    docIds: <String>[liveExamNormalizeCode(code)],
+  );
+  return true;
+}
+
+
 class _LiveSetupException implements Exception {}
 
 Future<dynamic> _liveRpc(
@@ -28388,6 +28842,40 @@ Future<dynamic> _liveRpc(
   if (!supabaseConfigured || AuthController.instance.user == null) {
     throw _LiveSetupException();
   }
+  // gq: নতুন Live Exam Firestore-এ; পুরনো Supabase পরীক্ষা
+  // Firestore-এ না পেলে আগের RPC-তেই যাবে।
+  if (name == 'examelia_live_my_exams' ||
+      name == 'examelia_live_my_results') {
+    List<dynamic> fs = <dynamic>[];
+    Object? fsError;
+    try {
+      fs = name == 'examelia_live_my_exams'
+          ? await _liveFsMyExams()
+          : await _liveFsMyResults();
+    } catch (e) {
+      fsError = e;
+    }
+    List<dynamic> old = <dynamic>[];
+    try {
+      final dynamic r = await Supabase.instance.client
+          .rpc<dynamic>(name, params: params)
+          .timeout(timeout);
+      if (r is List) old = r;
+    } catch (_) {
+      if (fs.isEmpty && fsError != null) throw fsError;
+    }
+    final Set<String> seen = <String>{
+      for (final dynamic e in fs)
+        if (e is Map) '${e['code']}',
+    };
+    return <dynamic>[
+      ...fs,
+      for (final dynamic e in old)
+        if (e is! Map || !seen.contains('${e['code']}')) e,
+    ];
+  }
+  final Object? fsResult = await _liveFsRpc(name, params);
+  if (!identical(fsResult, _liveFsMiss)) return fsResult;
   try {
     return await Supabase.instance.client
         .rpc<dynamic>(name, params: params)
@@ -28438,6 +28926,12 @@ String _liveErrorText(Object e) {
     );
   }
   final String msg = e.toString();
+  if (msg.contains('PERMISSION_DENIED') || msg.contains('Firestore error 403')) {
+    return tr(
+      'Firestore Rules-এ live_exams/live_attempts-এর অনুমতি নেই — Firebase Console → Firestore → Rules-এ gq-র rules বসাতে হবে।',
+      'Firestore Rules do not allow live_exams/live_attempts yet — add the gq rules in Firebase Console → Firestore → Rules.',
+    );
+  }
   if (msg.contains('code_taken')) {
     return tr(
       'এই code আগেই কেউ ব্যবহার করেছে — অন্য code দাও।',
@@ -30145,29 +30639,8 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
           });
         }
       }
-      // নতুন পরীক্ষার প্রশ্ন snapshot private file storage-এও
-      // (উত্তর নয়)। Fail হলেও পরীক্ষা তৈরি থাকবে — database
-      // snapshot-ই মূল ভরসা (akter-এর safeguard)।
-      try {
-        final String? uid = AuthController.instance.user?.id;
-        if (uid != null && supabaseConfigured) {
-          await Supabase.instance.client.storage
-              .from('examelia-live-exams')
-              .uploadBinary(
-                '$uid/$code.json',
-                Uint8List.fromList(
-                  utf8.encode(
-                    jsonEncode(<String, dynamic>{
-                      'code': code,
-                      'title': _title.text.trim(),
-                      'questions': questions,
-                    }),
-                  ),
-                ),
-                fileOptions: const FileOptions(contentType: 'application/json'),
-              );
-        }
-      } catch (_) {}
+      // gq: প্রশ্ন snapshot Firestore-এই আছে, Supabase
+      // file storage-এ আর নয়।
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -32767,7 +33240,13 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
                             'Score ${_asNum(raw['score'])?.toDouble() ?? 0}/${_asNum(raw['total'])?.toInt() ?? 0}',
                           ),
                         ),
-                        trailing: Icon(Icons.chevron_right, color: kMuted),
+                        trailing: FilledButton.tonal(
+                          onPressed: () => _openAnswerSheet(
+                            data,
+                            raw as Map<dynamic, dynamic>,
+                          ),
+                          child: Text(tr('উত্তরপত্র', 'Answer sheet')),
+                        ),
                         onTap: () => _openAnswerSheet(
                           data,
                           raw as Map<dynamic, dynamic>,
@@ -37119,25 +37598,172 @@ bool isShortcutEntry(Map<dynamic, dynamic> f) {
 bool isCorollaryEntry(Map<dynamic, dynamic> f) =>
     '${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary';
 
-/// Navigation restore (akter, ২০২৬-১২-২৯ regression):
-/// background-এ process মরে গেলে pushed screen হারিয়ে
-/// Home-এ ফিরত। Named route-এর stack ফোনে save থাকে;
-/// cold start-এ ২ ঘণ্টার মধ্যে হলে একই screen আবার খোলে।
-/// Tab restore Shell-এ আগেই ছিল, এটা তার ওপরের স্তর।
+/// Navigation restore (gp, akter ২০২৬-১২-৩১):
+/// আগের ব্যবস্থা শুধু সূত্র (formula-*) screen save করত —
+/// Practice/Board/Make/Saved/Live ইত্যাদি কোনো pushed
+/// screen-ই save হতো না, তাই background-এ process মরলেই
+/// (recent থেকে সরানো, ফোনের memory চাপ, update) app আবার
+/// Home/tab থেকে শুরু হতো, "সে জায়গায় থাকে না"। এখন
+/// observer প্রতিটা pushed screen চিনে তার পরিচয় (কোন
+/// screen + class/subject/chapter-এর মতো argument) ফোনে
+/// save রাখে; cold start-এ একই stack একই ক্রমে আবার
+/// খোলে। Tab restore Shell-এ আগের মতোই।
+/// নিরাপত্তা: author screen শুধু আসল author login থাকলেই
+/// restore হয়; saved set শুধু মালিকের visible set হলেই;
+/// logout/exit-এ save মুছে যায় (clearExameliaNavStack)।
+/// ৭ দিনের বেশি পুরনো হলে restore নয় (একদম বাসি জায়গা
+/// নয়)। পরীক্ষা চলমান screen (Self/Live take), প্রশ্নের
+/// তালিকা ধরে রাখা screen (Practice/Paper/Answer/Passage)
+/// restore হয় না — তার আগের screen পর্যন্ত ফেরে, সেখান
+/// থেকে আবার ঢোকা যায়; ভুল/অর্ধেক অবস্থা বানানো নয়।
+Map<String, dynamic>? _describeNavWidget(Widget w) {
+  Map<String, dynamic> d(String name, [Map<String, dynamic>? args]) =>
+      <String, dynamic>{'name': name, 'args': args ?? <String, dynamic>{}};
+  if (w is BookshelfScreen) {
+    if (w.embedded) return null;
+    return d('bookshelf', <String, dynamic>{'mode': w.mode.index});
+  }
+  if (w is SubjectScreen) {
+    return d('subject', <String, dynamic>{
+      'classNo': w.classNo,
+      'division': w.division,
+      'makeMode': w.makeMode,
+      'readMode': w.readMode,
+      'targetSetId': w.targetSetId,
+      'shelfMode': w.shelfMode?.index,
+    });
+  }
+  if (w is BookOptionsScreen) {
+    return d('book-options', <String, dynamic>{
+      'classNo': w.classNo,
+      'division': w.division,
+      'subject': w.subject,
+      'count': w.count,
+      'englishVersion': w.englishVersion,
+      'admissionCategoryId': w.admissionCategoryId,
+    });
+  }
+  if (w is ChapterShelfScreen) {
+    return d('chapter-shelf', <String, dynamic>{
+      'classNo': w.classNo,
+      'division': w.division,
+      'subject': w.subject,
+      'makeMode': w.makeMode,
+      'readMode': w.readMode,
+      'targetSetId': w.targetSetId,
+      'admissionCategoryId': w.admissionCategoryId,
+    });
+  }
+  if (w is ChapterSheetScreen) {
+    return d('chapter-sheet', <String, dynamic>{
+      'classNo': w.classNo,
+      'subject': w.subject,
+      'chapter': w.chapter,
+    });
+  }
+  if (w is QuestionScreen) {
+    return d('question', <String, dynamic>{
+      'classNo': w.classNo,
+      'division': w.division,
+      'subject': w.subject,
+      'chapter': w.chapter,
+      'makeMode': w.makeMode,
+      'targetSetId': w.targetSetId,
+      'admissionCategoryId': w.admissionCategoryId,
+    });
+  }
+  if (w is BoardPaperScreen) {
+    return d('board-paper', <String, dynamic>{
+      'classNo': w.classNo,
+      'subject': w.subject,
+      'board': w.board,
+      'year': w.year,
+      'part': w.part,
+      'division': w.division,
+    });
+  }
+  if (w is SetViewScreen) {
+    return d('set-view', <String, dynamic>{'setId': w.set.id});
+  }
+  if (w is AutoQuestionScreen) {
+    if (w.pickForExam) return null;
+    return d('auto', <String, dynamic>{
+      'presetClassNo': w.presetClassNo,
+      'presetDivision': w.presetDivision,
+      'presetSubject': w.presetSubject,
+      'presetAdmissionCategoryId': w.presetAdmissionCategoryId,
+    });
+  }
+  if (w is SelfTestSetupScreen) {
+    return d('self-setup', <String, dynamic>{
+      'presetClassNo': w.presetClassNo,
+      'presetDivision': w.presetDivision,
+      'presetSubject': w.presetSubject,
+      'presetEnglishVersion': w.presetEnglishVersion,
+      'presetAdmissionCategoryId': w.presetAdmissionCategoryId,
+    });
+  }
+  if (w is LiveExamHomeScreen) return d('live-home');
+  if (w is LiveExamCreateScreen) return d('live-create');
+  if (w is LiveExamResultsScreen) {
+    return d('live-results', <String, dynamic>{
+      'code': w.code,
+      'focusStudentId': w.focusStudentId,
+      'focusStudentName': w.focusStudentName,
+    });
+  }
+  if (w is NotificationScreen) {
+    return d('notification', <String, dynamic>{'liveOnly': w.liveOnly});
+  }
+  if (w is SearchScreen) return d('search');
+  if (w is DownloadCentreScreen) return d('downloads');
+  if (w is CustomizeScreen) return w.gate ? null : d('customize');
+  if (w is SortScreen) {
+    return d('sort', <String, dynamic>{
+      'classNo': w.classNo,
+      'subject': w.subject,
+      'targetSetId': w.targetSetId,
+    });
+  }
+  if (w is PrivacyScreen) return d('privacy');
+  if (w is HeaderEditorScreen) return d('header-editor');
+  if (w is AuthorDashboardScreen) return d('author-dashboard');
+  if (w is FormulaHomeScreen) {
+    return d('formula-home', <String, dynamic>{
+      'presetClassNo': w.presetClassNo,
+      'presetSubject': w.presetSubject,
+      'presetShortcutMode': w.presetShortcutMode,
+    });
+  }
+  if (w is FormulaPackScreen) {
+    return d('formula-pack', <String, dynamic>{
+      'classNo': w.classNo,
+      'subject': w.subject,
+      'shortcutMode': w.shortcutMode,
+    });
+  }
+  if (w is FormulaChapterScreen) {
+    return d('formula-chapter', <String, dynamic>{
+      'classNo': w.classNo,
+      'subject': w.subject,
+      'chapter': w.chapter,
+      'chapterIndex': w.chapterIndex,
+      'totalChapters': w.totalChapters,
+      'shortcutMode': w.shortcutMode,
+    });
+  }
+  return null;
+}
+
 class ExameliaNavObserver extends NavigatorObserver {
   final List<Route<dynamic>> _stack = <Route<dynamic>>[];
+  final Map<Route<dynamic>, Map<String, dynamic>?> _desc =
+      <Route<dynamic>, Map<String, dynamic>?>{};
+
   void _save() {
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[
       for (final Route<dynamic> r in _stack)
-        if (r.settings.name != null && r.settings.name!.startsWith('formula-'))
-          <String, dynamic>{
-            'name': r.settings.name,
-            'args': r.settings.arguments is Map
-                ? Map<String, dynamic>.from(
-                    r.settings.arguments! as Map<dynamic, dynamic>,
-                  )
-                : <String, dynamic>{},
-          },
+        if (_desc[r] != null) _desc[r]!,
     ];
     // co: প্রতি push/pop-এ prefs setString মানে বিশাল prefs
     // ফাইল পুরোটা আবার লেখা (OOM/slow) — nav stack ছোট
@@ -37154,36 +37780,93 @@ class ExameliaNavObserver extends NavigatorObserver {
     );
   }
 
+  /// Pushed route তৈরি হওয়ার পর তার ভেতরের আসল screen
+  /// widget চেনা হয় — push-এর প্রতিটা জায়গায় নাম বসানোর
+  /// দরকার নেই, নতুন screen যোগ হলেও এখানে চিনলেই হবে।
+  void _identify(Route<dynamic> route, int tries) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_stack.contains(route)) return;
+      final BuildContext? ctx =
+          route is ModalRoute<dynamic> ? route.subtreeContext : null;
+      if (ctx == null) {
+        if (tries > 0) _identify(route, tries - 1);
+        return;
+      }
+      Map<String, dynamic>? found;
+      void visit(Element e) {
+        if (found != null) return;
+        found = _describeNavWidget(e.widget);
+        if (found != null) return;
+        e.visitChildElements(visit);
+      }
+
+      (ctx as Element).visitChildElements(visit);
+      if (found != null && _desc[route] == null) {
+        _desc[route] = found;
+        _save();
+      }
+    });
+  }
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     SpeedMeter.instance.mark(route.settings.name ?? 'pushed-screen');
+    final bool isRoot = _stack.isEmpty;
     _stack.add(route);
+    // পুরনো named formula route: argument সঙ্গে সঙ্গেই
+    // save (screen চেনার আগেই process মরলেও সূত্র ফিরবে)।
+    final String? name = route.settings.name;
+    if (name != null && name.startsWith('formula-')) {
+      _desc[route] = <String, dynamic>{
+        'name': name,
+        'args': route.settings.arguments is Map
+            ? Map<String, dynamic>.from(
+                route.settings.arguments! as Map<dynamic, dynamic>,
+              )
+            : <String, dynamic>{},
+      };
+    }
     _save();
+    // Root (Shell/tab) আর dialog/sheet restore-এর অংশ নয়।
+    if (!isRoot && route is PageRoute<dynamic>) _identify(route, 3);
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     _stack.remove(route);
+    _desc.remove(route);
     _save();
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     _stack.remove(route);
+    _desc.remove(route);
     _save();
   }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    if (oldRoute != null) _stack.remove(oldRoute);
-    if (newRoute != null) _stack.add(newRoute);
+    final int i = oldRoute == null ? -1 : _stack.indexOf(oldRoute);
+    if (oldRoute != null) {
+      _stack.remove(oldRoute);
+      _desc.remove(oldRoute);
+    }
+    if (newRoute != null) {
+      if (i >= 0 && i <= _stack.length) {
+        _stack.insert(i, newRoute);
+      } else {
+        _stack.add(newRoute);
+      }
+      if (newRoute is PageRoute<dynamic>) _identify(newRoute, 3);
+    }
     _save();
   }
 }
 
-/// eb: exit/logout-এ formula nav stack পুরোপুরি মোছা
-/// (file + prefs key দুটোই) — নাহলে পরের খোলা/account-এ
-/// আগের সূত্র screen restore হতো।
+/// eb: exit/logout-এ nav stack পুরোপুরি মোছা (file + prefs
+/// key দুটোই) — নাহলে পরের খোলা/account-এ আগের screen
+/// restore হতো।
 Future<void> clearExameliaNavStack() async {
   // eh: exit/logout-এ shared page cache-ও পরিষ্কার — পরের
   // user/session আগের পেজ দেখবে না।
@@ -37200,8 +37883,17 @@ Future<void> clearExameliaNavStack() async {
 
 bool _navRestoredOnce = false;
 
-/// Cold start-এ একবার: save করা formula stack আবার push।
-/// Pack cache না থাকলে সেই স্তর বাদ — ভুল screen নয়।
+bool _navTargetSetOk(Map<dynamic, dynamic> args) {
+  final Object? id = args['targetSetId'];
+  if (id == null || '$id'.isEmpty) return true;
+  return Store.instance.visibleSets.any((QuestionSet s) => s.id == '$id');
+}
+
+/// Cold start-এ একবার: save করা stack একই ক্রমে আবার
+/// push (animation ছাড়া — সরাসরি আগের জায়গায়)। কোনো
+/// স্তর আর বৈধ না হলে (set অন্যের/মুছে গেছে, author নয়,
+/// সূত্র pack cache নেই) সেই স্তর থেকে থামে — ভুল screen
+/// বা অন্যের জিনিস কখনো নয়, আগের স্তর পর্যন্ত ফেরে।
 Future<void> restoreExameliaNavStack(NavigatorState nav) async {
   if (_navRestoredOnce) return;
   _navRestoredOnce = true;
@@ -37215,25 +37907,159 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
     if (m is! Map) return;
     final int at = _asNum(m['at'])?.toInt() ?? 0;
     final int age = DateTime.now().millisecondsSinceEpoch - at;
-    if (age < 0 || age > const Duration(hours: 2).inMilliseconds) return;
+    if (age < 0 || age > const Duration(days: 7).inMilliseconds) return;
     final List<dynamic> routes = _asList(m['routes']);
     for (final dynamic r in routes) {
       if (r is! Map) continue;
       final String name = '${r['name'] ?? ''}';
       final Map<dynamic, dynamic> args = _asMap(r['args']);
-      if (name == 'formula-home') {
-        unawaited(
-          nav.push(
-            MaterialPageRoute<void>(
-              settings: const RouteSettings(name: 'formula-home'),
-              builder: (_) => const FormulaHomeScreen(),
-            ),
-          ),
+      int i(String k, [int fallback = 0]) =>
+          _asNum(args[k])?.toInt() ?? fallback;
+      int? ni(String k) => _asNum(args[k])?.toInt();
+      String s(String k) => '${args[k] ?? ''}';
+      bool b(String k) => args[k] == true;
+      Widget? screen;
+      if (name == 'bookshelf') {
+        final int mode = i('mode').clamp(0, ShelfMode.values.length - 1);
+        screen = BookshelfScreen(mode: ShelfMode.values[mode]);
+      } else if (name == 'subject') {
+        if (!_navTargetSetOk(args)) return;
+        final int? sm = ni('shelfMode');
+        screen = SubjectScreen(
+          classNo: i('classNo', 9),
+          division: s('division'),
+          makeMode: b('makeMode'),
+          readMode: b('readMode'),
+          targetSetId: args['targetSetId'] as String?,
+          shelfMode: sm == null
+              ? null
+              : ShelfMode.values[sm.clamp(0, ShelfMode.values.length - 1)],
+        );
+      } else if (name == 'book-options') {
+        screen = BookOptionsScreen(
+          classNo: i('classNo', 9),
+          division: s('division'),
+          subject: s('subject'),
+          count: i('count'),
+          englishVersion: b('englishVersion'),
+          admissionCategoryId: s('admissionCategoryId'),
+        );
+      } else if (name == 'chapter-shelf') {
+        if (!_navTargetSetOk(args)) return;
+        screen = ChapterShelfScreen(
+          classNo: i('classNo', 9),
+          division: s('division'),
+          subject: s('subject'),
+          makeMode: b('makeMode'),
+          readMode: b('readMode'),
+          targetSetId: args['targetSetId'] as String?,
+          admissionCategoryId: s('admissionCategoryId'),
+        );
+      } else if (name == 'chapter-sheet') {
+        screen = ChapterSheetScreen(
+          classNo: i('classNo', 9),
+          subject: s('subject'),
+          chapter: s('chapter'),
+        );
+      } else if (name == 'question') {
+        if (!_navTargetSetOk(args)) return;
+        screen = QuestionScreen(
+          classNo: i('classNo', 9),
+          division: s('division'),
+          subject: s('subject'),
+          chapter: s('chapter'),
+          makeMode: b('makeMode'),
+          targetSetId: args['targetSetId'] as String?,
+          admissionCategoryId: s('admissionCategoryId'),
+        );
+      } else if (name == 'board-paper') {
+        screen = BoardPaperScreen(
+          classNo: i('classNo', 9),
+          subject: s('subject'),
+          board: s('board'),
+          year: s('year'),
+          part: s('part'),
+          division: s('division'),
+        );
+      } else if (name == 'set-view') {
+        // Store load শেষ হতে একটু দেরি হতে পারে — মালিকের
+        // set কিনা নিশ্চিত না হয়ে খোলা নয়, অল্প অপেক্ষা।
+        QuestionSet? mine;
+        for (int t = 0; t < 12 && mine == null; t++) {
+          for (final QuestionSet q in Store.instance.visibleSets) {
+            if (q.id == s('setId')) mine = q;
+          }
+          if (mine == null) {
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+          }
+        }
+        if (mine == null) return;
+        screen = SetViewScreen(set: mine);
+      } else if (name == 'auto') {
+        screen = AutoQuestionScreen(
+          presetClassNo: ni('presetClassNo'),
+          presetDivision: args['presetDivision'] as String?,
+          presetSubject: args['presetSubject'] as String?,
+          presetAdmissionCategoryId: s('presetAdmissionCategoryId'),
+        );
+      } else if (name == 'self-setup') {
+        screen = SelfTestSetupScreen(
+          presetClassNo: ni('presetClassNo'),
+          presetDivision: args['presetDivision'] as String?,
+          presetSubject: args['presetSubject'] as String?,
+          presetEnglishVersion: args['presetEnglishVersion'] as bool?,
+          presetAdmissionCategoryId: s('presetAdmissionCategoryId'),
+        );
+      } else if (name == 'live-home') {
+        screen = const LiveExamHomeScreen();
+      } else if (name == 'live-create') {
+        screen = const LiveExamCreateScreen();
+      } else if (name == 'live-results') {
+        if (s('code').isEmpty) return;
+        screen = LiveExamResultsScreen(
+          code: s('code'),
+          focusStudentId: s('focusStudentId'),
+          focusStudentName: s('focusStudentName'),
+        );
+      } else if (name == 'notification') {
+        screen = NotificationScreen(liveOnly: b('liveOnly'));
+      } else if (name == 'search') {
+        screen = const SearchScreen();
+      } else if (name == 'downloads') {
+        screen = const DownloadCentreScreen();
+      } else if (name == 'customize') {
+        screen = const CustomizeScreen();
+      } else if (name == 'sort') {
+        if (!_navTargetSetOk(args)) return;
+        screen = SortScreen(
+          classNo: ni('classNo'),
+          subject: args['subject'] as String?,
+          targetSetId: args['targetSetId'] as String?,
+        );
+      } else if (name == 'privacy') {
+        screen = const PrivacyScreen();
+      } else if (name == 'header-editor') {
+        screen = const HeaderEditorScreen();
+      } else if (name == 'author-dashboard') {
+        // Author যাচাই শেষ হতে দেরি হতে পারে — আসল author
+        // নিশ্চিত না হলে পরিচালনা কখনো restore নয়।
+        bool ok = AuthController.instance.isRealAuthor;
+        for (int t = 0; t < 12 && !ok; t++) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          ok = AuthController.instance.isRealAuthor;
+        }
+        if (!ok) return;
+        screen = const AuthorDashboardScreen();
+      } else if (name == 'formula-home') {
+        screen = FormulaHomeScreen(
+          presetClassNo: ni('presetClassNo'),
+          presetSubject: args['presetSubject'] as String?,
+          presetShortcutMode: b('presetShortcutMode'),
         );
       } else if (name == 'formula-pack' || name == 'formula-chapter') {
-        final int classNo = _asNum(args['classNo'])?.toInt() ?? 11;
-        final String subject = '${args['subject'] ?? ''}';
-        final bool shortcut = args['shortcutMode'] == true;
+        final int classNo = i('classNo', 11);
+        final String subject = s('subject');
+        final bool shortcut = b('shortcutMode');
         final String? json =
             _FormulaHomeScreenState
                 ._sessionPacks['formula_pack_${classNo}_$subject'] ??
@@ -37243,25 +38069,15 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
             );
         if (json == null || json.isEmpty) return;
         if (name == 'formula-pack') {
-          unawaited(
-            nav.push(
-              MaterialPageRoute<void>(
-                settings: RouteSettings(
-                  name: name,
-                  arguments: Map<String, dynamic>.from(args),
-                ),
-                builder: (_) => FormulaPackScreen(
-                  classNo: classNo,
-                  subject: subject,
-                  json: json,
-                  shortcutMode: shortcut,
-                ),
-              ),
-            ),
+          screen = FormulaPackScreen(
+            classNo: classNo,
+            subject: subject,
+            json: json,
+            shortcutMode: shortcut,
           );
         } else {
-          final String chapter = '${args['chapter'] ?? ''}';
-          final int idx = _asNum(args['chapterIndex'])?.toInt() ?? 0;
+          final String chapter = s('chapter');
+          final int idx = i('chapterIndex');
           final List<_FormulaChapter> chapters = await _formulaChaptersAsync(
             json,
             shortcutMode: shortcut,
@@ -37279,28 +38095,32 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
                   )) {
             return;
           }
-          final _FormulaChapter found = mine;
-          unawaited(
-            nav.push(
-              MaterialPageRoute<void>(
-                settings: RouteSettings(
-                  name: name,
-                  arguments: Map<String, dynamic>.from(args),
-                ),
-                builder: (_) => FormulaChapterScreen(
-                  classNo: classNo,
-                  subject: subject,
-                  chapter: chapter,
-                  chapterIndex: idx,
-                  totalChapters: chapters.length,
-                  formulas: found.formulas,
-                  shortcutMode: shortcut,
-                ),
-              ),
-            ),
+          screen = FormulaChapterScreen(
+            classNo: classNo,
+            subject: subject,
+            chapter: chapter,
+            chapterIndex: idx,
+            totalChapters: chapters.length,
+            formulas: mine.formulas,
+            shortcutMode: shortcut,
           );
         }
       }
+      if (screen == null) continue;
+      final Widget target = screen;
+      unawaited(
+        nav.push(
+          PageRouteBuilder<void>(
+            settings: RouteSettings(
+              name: name,
+              arguments: Map<String, dynamic>.from(args),
+            ),
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+            pageBuilder: (_, __, ___) => target,
+          ),
+        ),
+      );
     }
   } catch (_) {}
 }

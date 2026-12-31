@@ -1659,4 +1659,95 @@ class FirestoreService {
     _countCache[cacheKey] = (total, DateTime.now());
     return total;
   }
+
+  /// gq: একটা document নির্দিষ্ট id-তে লেখা (Live Exam)।
+  /// createOnly হলে একই id আগে থাকলে ব্যর্থ (code দখল
+  /// আটকাতে) — FirestoreException status ALREADY_EXISTS।
+  Future<void> putDocument({
+    required String collection,
+    required String docId,
+    required Map<String, dynamic> fields,
+    bool createOnly = false,
+  }) async {
+    _requireConfigured();
+    if (!_validCollection(collection) || docId.trim().isEmpty) {
+      throw FirestoreException('Firestore document ঠিক নয়: $collection/$docId',
+          status: 'INVALID_ARGUMENT');
+    }
+    await _sendWithRetry(() => _client
+        .patch(
+          _uri('/$collection/${Uri.encodeComponent(docId)}',
+              createOnly
+                  ? <String, String>{'currentDocument.exists': 'false'}
+                  : null),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{
+            'fields': <String, dynamic>{
+              for (final MapEntry<String, dynamic> e in fields.entries)
+                e.key: encodeValue(e.value),
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 60)));
+  }
+
+  /// gq: এক field-এর মান ধরে document খোঁজা (Live Exam:
+  /// tutor_id/student_id/code ধরে তালিকা)। পুরো collection
+  /// টানা নয়, limit পর্যন্তই।
+  Future<List<Map<String, dynamic>>> queryByField({
+    required String collection,
+    required String field,
+    required Object value,
+    int limit = 200,
+  }) async {
+    _requireConfigured();
+    if (!_validCollection(collection) || !_eoRe2.hasMatch(field)) {
+      throw FirestoreException('Firestore query ঠিক নয়: $collection.$field',
+          status: 'INVALID_ARGUMENT');
+    }
+    final http.Response res = await _sendWithRetry(() => _client
+        .post(
+          _uri(':runQuery'),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{
+            'structuredQuery': <String, dynamic>{
+              'from': <Map<String, dynamic>>[
+                <String, dynamic>{'collectionId': collection},
+              ],
+              'where': <String, dynamic>{
+                'fieldFilter': <String, dynamic>{
+                  'field': <String, dynamic>{'fieldPath': field},
+                  'op': 'EQUAL',
+                  'value': encodeValue(value),
+                },
+              },
+              'limit': limit,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 60)));
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } on FormatException {
+      throw FirestoreException('Firestore উত্তর পড়া যায়নি (ভাঙা JSON)।',
+          statusCode: res.statusCode, status: 'INTERNAL');
+    }
+    if (decoded is! List) {
+      throw FirestoreException('Firestore উত্তর ঠিক আকারে আসেনি।',
+          statusCode: res.statusCode, status: 'INTERNAL');
+    }
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    for (final dynamic row in decoded) {
+      if (row is! Map) continue;
+      if (row['error'] != null) {
+        throw _errorFrom(http.Response(
+            jsonEncode(<String, dynamic>{'error': row['error']}),
+            res.statusCode == 200 ? 400 : res.statusCode));
+      }
+      final Object? doc = row['document'];
+      if (doc is Map) out.add(_decodeDocument(doc));
+    }
+    return out;
+  }
 }

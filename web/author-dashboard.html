@@ -260,6 +260,7 @@ const KEY='sb_publishable_SMV_49C0pLQzrtgy_mjObw_rbotuyxm';
 const FS_PROJECT='examelia';
 const FS_KEY='AIzaSyD1jUSUGeg1WWOp9Gif8ZiFD2ipWopXQ9w';
 let token=sessionStorage.getItem('examelia_dash_token')||'';
+let refreshToken=sessionStorage.getItem('examelia_dash_refresh')||'';
 let killEnabled=null, hiddenCat='সব', hiddenRows=[];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -268,9 +269,22 @@ const className=c=>c==9?'SSC':c==11?'HSC / Intermediate':c==13?'Admission':'Clas
 function fillClasses(id,all){const s=$(id);if(!s)return;CLASSES.forEach(c=>{const o=document.createElement('option');o.value=c;o.textContent=className(c);s.appendChild(o);});}
 ['hClass','qClass','dClass','bClass'].forEach(id=>fillClasses(id,true));
 fillClasses('prClass',false);
-async function api(path,opt={}){
+async function refreshSession(){
+ if(!refreshToken)return false;
+ try{
+  const r=await fetch(SB+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:refreshToken})});
+  const d=await r.json();
+  if(!r.ok||!d.access_token)return false;
+  token=d.access_token;refreshToken=d.refresh_token||refreshToken;
+  sessionStorage.setItem('examelia_dash_token',token);
+  sessionStorage.setItem('examelia_dash_refresh',refreshToken);
+  return true;
+ }catch(e){return false;}
+}
+async function api(path,opt={},retried){
  const r=await fetch(SB+path,{...opt,headers:{apikey:KEY,Authorization:'Bearer '+(token||KEY),'Content-Type':'application/json',...(opt.headers||{})}});
- if(!r.ok){const t=await r.text();throw new Error(r.status+' '+t.slice(0,200));}
+ if(r.status===401&&!retried&&await refreshSession())return api(path,opt,true);
+ if(!r.ok){const t=await r.text();throw new Error(r.status+' '+t.slice(0,300));}
  return r;
 }
 async function rpc(name,body){const r=await api('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(body||{})});const t=await r.text();return t?JSON.parse(t):null;}
@@ -286,10 +300,10 @@ async function login(){
   if(!r.ok||!d.access_token)throw new Error('login');
   token=d.access_token;
   if(await rpc('is_author')!==true){token='';$('loginMsg').textContent='এই account author নয় — ঢোকা যাবে না।';return;}
-  sessionStorage.setItem('examelia_dash_token',token);show();
+  refreshToken=d.refresh_token||'';sessionStorage.setItem('examelia_dash_token',token);sessionStorage.setItem('examelia_dash_refresh',refreshToken);show();
  }catch(e){$('loginMsg').textContent='Login হয়নি — email/password যাচাই করুন।';}
 }
-function logout(){token='';sessionStorage.removeItem('examelia_dash_token');location.reload();}
+function logout(){token='';refreshToken='';sessionStorage.removeItem('examelia_dash_token');sessionStorage.removeItem('examelia_dash_refresh');location.reload();}
 function show(){$('loginBox').classList.add('hidden');$('dash').classList.remove('hidden');loadKill();loadStats();loadHiddenCount();}
 async function loadKill(){
  try{killEnabled=await rpc('examelia_app_author_control');
@@ -303,8 +317,16 @@ async function loadKill(){
 async function toggleKill(){
  const next=!killEnabled;
  if(!confirm(next?'App-এ author control চালু করবেন?':'App-এ author control বন্ধ করবেন? Management/mode/red alert/pencil সবার জন্য বন্ধ হয়ে যাবে।'))return;
- try{await rpc('examelia_set_app_author_control',{p_enabled:next});loadKill();}
- catch(e){alert('বদলানো যায়নি — আবার চেষ্টা করুন।');}
+ const b=$('killBtn');b.disabled=true;
+ try{
+  const res=await rpc('examelia_set_app_author_control',{p_enabled:next});
+  if(res!==next)throw new Error('server উত্তর মেলেনি: '+JSON.stringify(res));
+  await loadKill();
+  if(killEnabled!==next)throw new Error('বদলানোর পর অবস্থা মেলেনি');
+ }catch(e){
+  alert('বদলানো যায়নি। কারণ: '+(e&&e.message?e.message:e)+'\nLogin-এর মেয়াদ শেষ হলে Logout করে আবার Login করুন।');
+  loadKill();
+ }finally{b.disabled=false;}
 }
 async function fsCount(coll){
  const r=await fetch('https://firestore.googleapis.com/v1/projects/'+FS_PROJECT+'/databases/(default)/documents:runAggregationQuery?key='+FS_KEY,

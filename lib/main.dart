@@ -1194,7 +1194,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   /// Background-এ process মরে গেলেও (recent apps থেকে ফিরলে)
   /// যেখানে ছিল সেখানেই ফেরা: tab ফোনে save থাকে,
-  /// ২ ঘণ্টার মধ্যে ফিরলে restore হয়। পুরোপুরি exit (Home-এ
+  /// ৭ দিনের মধ্যে ফিরলে restore হয় (gp)। পুরোপুরি exit (Home-এ
   /// Back) বা logout-এ save মুছে যায় — তখন Home থেকে শুরু।
   static const String _navKey = 'examelia_shell_nav_v1';
 
@@ -1236,7 +1236,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       final Object? atRaw = m['at'];
       final int at = atRaw is num ? atRaw.toInt() : 0;
       final int ageMs = DateTime.now().millisecondsSinceEpoch - at;
-      if (ageMs < 0 || ageMs > const Duration(hours: 2).inMilliseconds) {
+      if (ageMs < 0 || ageMs > const Duration(days: 7).inMilliseconds) {
         return;
       }
       // Tab clamp + whereType: save করা data-তে ভুল type/
@@ -1305,7 +1305,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     exameliaTab.addListener(_onTabRequest);
     unawaited(_restoreNav());
-    // Pushed screen restore (formula stack) — প্রথম frame-এর
+    // Pushed screen restore (gp: সব প্রধান screen) — প্রথম frame-এর
     // পর, login shell তৈরি হলে।
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final NavigatorState? nav = exameliaNavKey.currentState;
