@@ -123,6 +123,28 @@ jobs:
                       "            </intent-filter>\n"
                   )
                   text = text.replace("        </activity>", intent + "        </activity>", 1)
+              # gj: Examelia link (WhatsApp/Messenger-এর মতো) —
+              # https://examelia.web.app/live/... click-এ app
+              # থাকলে সরাসরি app-এ খুলবে (App Links autoVerify;
+              # assetlinks.json build-web job বানায়), না থাকলে
+              # browser-এ web খুলবে। ভবিষ্যতের content link-এর
+              # জন্য এখানে pathPrefix যোগ করলেই হবে।
+              if 'android:host="examelia.web.app"' not in text:
+                  prefixes = "".join(
+                      f'                <data android:scheme="https" android:host="examelia.web.app" android:pathPrefix="{p}"/>\n'
+                      for p in ("/live/", "/exam/", "/set/", "/question/",
+                                "/subject/", "/chapter/", "/book/",
+                                "/formula/", "/notice/", "/result/")
+                  )
+                  applink = (
+                      '            <intent-filter android:autoVerify="true">\n'
+                      '                <action android:name="android.intent.action.VIEW"/>\n'
+                      '                <category android:name="android.intent.category.DEFAULT"/>\n'
+                      '                <category android:name="android.intent.category.BROWSABLE"/>\n'
+                      + prefixes +
+                      "            </intent-filter>\n"
+                  )
+                  text = text.replace("        </activity>", applink + "        </activity>", 1)
               # Google থেকে ফেরার deep link: singleTop + exported
               # না থাকলে browser থেকে app-এ ফিরে login হয় না।
               text = re.sub(r'android:launchMode="[^"]*"', 'android:launchMode="singleTask"', text)
@@ -190,6 +212,8 @@ jobs:
               print("Manifest label set to Examelia")
               assert 'android:scheme="examelia"' in text, "deep link missing"
               assert 'android:host="login-callback"' in text, "deep link host missing"
+              assert 'android:host="examelia.web.app"' in text, "app link host missing - link app-e khulbe na"
+              assert 'android:autoVerify="true"' in text, "app link autoVerify missing"
           # Downloads/Examelia folder-e sorasori PDF save-er MethodChannel
           _kotlin_lines = [
               'package __PKG__',
@@ -216,6 +240,7 @@ jobs:
               'import java.io.FileOutputStream',
               '',
               'class MainActivity : FlutterActivity() {',
+              '    private var appChannel: MethodChannel? = null',
               '    @Volatile private var updPct = -1',
               '    @Volatile private var updState = "idle"',
               '    @Volatile private var updCode = ""',
@@ -352,10 +377,21 @@ jobs:
               '                    result.notImplemented()',
               '                }',
               '            }',
-              '        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "examelia/app")',
-              '            .setMethodCallHandler { call, result ->',
+              '        appChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "examelia/app")',
+              '        appChannel!!.setMethodCallHandler { call, result ->',
               '                when (call.method) {',
               '                    "deviceSupport" -> result.success(mapOf("sdk" to Build.VERSION.SDK_INT, "abis" to Build.SUPPORTED_ABIS.toList()))',
+              '                    "getInitialLink" -> result.success(intent?.data?.toString())',
+              '                    "shareText" -> {',
+              '                        try {',
+              '                            val send = Intent(Intent.ACTION_SEND).apply {',
+              '                                type = "text/plain"',
+              '                                putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")',
+              '                            }',
+              '                            startActivity(Intent.createChooser(send, "Examelia"))',
+              '                            result.success(true)',
+              '                        } catch (e: Exception) { result.success(false) }',
+              '                    }',
               '                    "setSecureScreen" -> {',
               '                        val secure = call.argument<Boolean>("secure") ?: false',
               '                        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)',
@@ -386,6 +422,15 @@ jobs:
               '                    else -> result.notImplemented()',
               '                }',
               '            }',
+              '    }',
+              '',
+              '    override fun onNewIntent(intent: Intent) {',
+              '        super.onNewIntent(intent)',
+              '        setIntent(intent)',
+              '        val link = intent.data?.toString()',
+              '        if (link != null) {',
+              '            runOnUiThread { appChannel?.invokeMethod("onLink", link) }',
+              '        }',
               '    }',
               '',
               '    private fun savePdf(bytes: ByteArray, filename: String): String {',
@@ -423,6 +468,7 @@ jobs:
               _kt_text = kt.read_text(encoding="utf-8")
               assert "FLAG_SECURE" in _kt_text and "setSecureScreen" in _kt_text, "FLAG_SECURE handler missing in MainActivity"
               assert "requestNotificationPermission" in _kt_text and "showNotification" in _kt_text, "notification handler missing in MainActivity"
+              assert "shareText" in _kt_text and "getInitialLink" in _kt_text and "onNewIntent" in _kt_text, "deep link/share handler missing in MainActivity"
               print("FLAG_SECURE handler verified:", kt)
           # ga build fix: age ekhane for-else chilo — python-e for-er
           # else break na hole sobsomoy chole, tai handler thikmoto
@@ -1228,6 +1274,33 @@ jobs:
             exit 1
           fi
           echo "Shob APK upload sofol."
+
+      # gj: Android App Links verification — signing cert-er
+      # SHA-256 diye assetlinks.json; eta na thakle
+      # examelia.web.app link click-e app na khule browser
+      # khulbe. Keystore secret thekei fingerprint neowa hoy,
+      # haate lekha noy.
+      - name: assetlinks.json banano (App Links)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::KEYSTORE_BASE64 nai - assetlinks hobe na, link browser-e khulbe"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > /tmp/upload-keystore.p12
+          FP=$(keytool -list -v -keystore /tmp/upload-keystore.p12 -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E "SHA256:|SHA-256" | head -1 | sed 's/.*: //' | tr -d ' \r')
+          rm -f /tmp/upload-keystore.p12
+          if [ -z "$FP" ]; then
+            echo "::error::SHA-256 fingerprint paowa jay nai - App Links verify hobe na"
+            exit 1
+          fi
+          mkdir -p build/web/.well-known
+          printf '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.examelia.examelia","sha256_cert_fingerprints":["%s"]}}]' "$FP" > build/web/.well-known/assetlinks.json
+          echo "assetlinks.json toiri: $FP"
+          cat build/web/.well-known/assetlinks.json
 
       - name: firebase.json na thakle baniye nao
         run: |
