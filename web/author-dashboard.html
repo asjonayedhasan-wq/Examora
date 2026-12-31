@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Examelia — Author Dashboard</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#f4f1ea;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
+ .card{background:#fff;border-radius:16px;padding:28px;max-width:420px;width:92%;box-shadow:0 4px 24px rgba(0,0,0,.12)}
+ h1{font-size:20px;margin:0 0 4px} p{color:#555;font-size:14px;line-height:1.5}
+ input{width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border:1px solid #ccc;border-radius:10px;font-size:15px}
+ button{width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;font-weight:700;cursor:pointer;margin-top:10px}
+ .main{background:#14532d;color:#fff}.danger{background:#b91c1c;color:#fff}.ok{background:#15803d;color:#fff}.ghost{background:#eee;color:#333}
+ .status{font-size:17px;font-weight:700;padding:14px;border-radius:10px;text-align:center;margin:14px 0}
+ .on{background:#dcfce7;color:#14532d}.off{background:#fee2e2;color:#7f1d1d}
+ #msg{color:#b91c1c;font-size:14px;min-height:20px}
+ .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="card">
+ <h1>Examelia — Author Dashboard</h1>
+ <p>শুধু author login-এর জন্য। এখান থেকে app-এর author control
+ (Management, User/Author mode, red alert, pencil) চালু/বন্ধ করা যায়।
+ বন্ধ করলে app-এ কারো কাছেই author জিনিস থাকবে না — আবার চালু
+ করতে এখান থেকেই enable করতে হবে।</p>
+ <div id="loginBox">
+  <input id="email" type="email" placeholder="Author email" autocomplete="username">
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="main" onclick="login()">Login</button>
+ </div>
+ <div id="panel" class="hidden">
+  <div id="status" class="status">…</div>
+  <button id="toggle" class="danger" onclick="toggle()"></button>
+  <button class="ghost" onclick="loadStatus()">আবার যাচাই করুন</button>
+  <button class="ghost" onclick="logout()">Logout</button>
+ </div>
+ <p id="msg"></p>
+</div>
+<script>
+const URL_='https://dahivqabuhqnbxzjxzmp.supabase.co';
+const KEY='sb_publishable_SMV_49C0pLQzrtgy_mjObw_rbotuyxm';
+let token=sessionStorage.getItem('examelia_dash_token')||'';
+let enabled=null;
+const $=id=>document.getElementById(id);
+function msg(t){$('msg').textContent=t||'';}
+async function rpc(name,body){
+ const r=await fetch(URL_+'/rest/v1/rpc/'+name,{method:'POST',
+  headers:{apikey:KEY,Authorization:'Bearer '+(token||KEY),'Content-Type':'application/json'},
+  body:JSON.stringify(body||{})});
+ if(!r.ok) throw new Error(name+' '+r.status);
+ return r.json();
+}
+async function login(){
+ msg('Login হচ্ছে…');
+ try{
+  const r=await fetch(URL_+'/auth/v1/token?grant_type=password',{method:'POST',
+   headers:{apikey:KEY,'Content-Type':'application/json'},
+   body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value})});
+  const d=await r.json();
+  if(!r.ok||!d.access_token) throw new Error('login');
+  token=d.access_token;
+  const author=await rpc('is_author');
+  if(author!==true){token='';msg('এই account author নয় — ঢোকা যাবে না।');return;}
+  sessionStorage.setItem('examelia_dash_token',token);
+  msg('');show();
+ }catch(e){msg('Login হয়নি — email/password যাচাই করুন।');}
+}
+function show(){$('loginBox').classList.add('hidden');$('panel').classList.remove('hidden');loadStatus();}
+async function loadStatus(){
+ try{
+  enabled=await rpc('examelia_app_author_control');
+  const s=$('status'),b=$('toggle');
+  if(enabled===true){s.textContent='App-এ author control: চালু আছে';s.className='status on';
+   b.textContent='App-এ author control বন্ধ করুন';b.className='danger';}
+  else{s.textContent='App-এ author control: বন্ধ আছে';s.className='status off';
+   b.textContent='App-এ author control চালু করুন';b.className='ok';}
+  msg('');
+ }catch(e){msg('অবস্থা পড়া যায়নি — SQL Run করা আছে কিনা যাচাই করুন।');}
+}
+async function toggle(){
+ const next=!enabled;
+ if(!confirm(next?'App-এ author control চালু করবেন?':'App-এ author control বন্ধ করবেন? Management/mode/red alert/pencil সবার জন্য বন্ধ হয়ে যাবে।'))return;
+ try{await rpc('examelia_set_app_author_control',{p_enabled:next});await loadStatus();}
+ catch(e){msg('বদলানো যায়নি — আবার চেষ্টা করুন।');}
+}
+function logout(){token='';sessionStorage.removeItem('examelia_dash_token');location.reload();}
+if(token){rpc('is_author').then(a=>{if(a===true)show();else logout();}).catch(()=>logout());}
+</script>
+</body>
+</html>

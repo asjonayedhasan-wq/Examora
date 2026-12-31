@@ -663,10 +663,20 @@ class AuthController extends ChangeNotifier {
   // switch শুধু তখনই দেখায়। Server অধিকার বদলায় না।
   bool _isAuthorReal = false;
   bool authorModeEnabled = true;
+  // fz: Author web dashboard-এর kill switch (server flag)।
+  // Dashboard থেকে disable করলে app-এ author-এর সবকিছু
+  // (Management/mode/red alert/pencil) সবার জন্য বন্ধ —
+  // author নিজেও app থেকে ফেরাতে পারবে না, শুধু dashboard
+  // থেকে enable করতে হবে। SQL না চালানো পর্যন্ত RPC নেই,
+  // তখন আগের মতোই চালু (default true)।
+  bool appAuthorControlEnabled = true;
+  static const String _appAuthorControlKey =
+      'examelia_app_author_control_v1';
   // fv security: cached/stale role কখনো যথেষ্ট নয় — live
   // session-এর user-এর সঙ্গে মিললেই author। Guest/logout/
   // session-শেষে Management/mode/red alert/pencil সব বন্ধ।
   bool get isRealAuthor =>
+      appAuthorControlEnabled &&
       _isAuthorReal &&
       phase == AuthPhase.signedIn &&
       user != null &&
@@ -679,6 +689,8 @@ class AuthController extends ChangeNotifier {
       final SharedPreferences prefs =
           await SharedPreferences.getInstance();
       authorModeEnabled = prefs.getBool(_authorModeKey) ?? true;
+      appAuthorControlEnabled =
+          prefs.getBool(_appAuthorControlKey) ?? true;
     } catch (_) {}
   }
 
@@ -689,6 +701,25 @@ class AuthController extends ChangeNotifier {
       final SharedPreferences prefs =
           await SharedPreferences.getInstance();
       await prefs.setBool(_authorModeKey, authorMode);
+    } catch (_) {}
+  }
+
+  /// fz: dashboard kill switch server থেকে পড়া। Fail হলে
+  /// শেষ জানা মানই থাকে (disable জানা থাকলে বন্ধই থাকবে)।
+  Future<void> refreshAppAuthorControl() async {
+    try {
+      final dynamic v = await _db
+          .rpc<dynamic>('examelia_app_author_control')
+          .timeout(const Duration(seconds: 10));
+      if (v is bool && v != appAuthorControlEnabled) {
+        appAuthorControlEnabled = v;
+        notifyListeners();
+        try {
+          final SharedPreferences prefs =
+              await SharedPreferences.getInstance();
+          await prefs.setBool(_appAuthorControlKey, v);
+        } catch (_) {}
+      }
     } catch (_) {}
   }
 
@@ -1716,6 +1747,7 @@ class AuthController extends ChangeNotifier {
     final String uid = u.id;
     _roleAttemptUid = uid;
     _lastRoleAttemptAt = DateTime.now();
+    unawaited(refreshAppAuthorControl());
     await _loadCachedRole(uid);
     bool? serverAuthor;
     for (int attempt = 0; attempt < 3 && serverAuthor == null; attempt++) {
