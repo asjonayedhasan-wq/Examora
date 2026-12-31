@@ -3017,6 +3017,57 @@ class Store extends ChangeNotifier {
   void _appearanceChanged() => appearanceVersion.value++;
   List<QuestionSet> sets = <QuestionSet>[];
 
+  /// fy (akter, গুরুতর): saved set/marks কোন account-এর —
+  /// আগে owner ছিল না বলে একই ফোনে নতুন account খুললেই
+  /// আগের account-এর সব saved set দেখা যেত আর নতুন
+  /// account-এ push-ও হয়ে যেত। এখন owner মিললেই শুধু
+  /// দেখা/push; অন্য account এলে local copy সরে যায়
+  /// (আসল account-এর server copy অক্ষত থাকে)।
+  String setsOwnerUid = '';
+  static const String _setsOwnerKey = 'examelia_sets_owner_v1';
+
+  Future<void> _persistSetsOwner() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_setsOwnerKey, setsOwnerUid);
+    } catch (_) {}
+  }
+
+  /// Login-এর পর/sync-এর আগে ডাকতে হয়। Owner ফাঁকা হলে
+  /// (fy-র আগের local copy) এই account-ই owner ধরা হয় —
+  /// akter নিজের login-এ update পেলেই তাঁর সেট তাঁরই থাকে।
+  Future<void> bindSetsOwner(String uid) async {
+    if (uid.isEmpty) return;
+    await loadSetsFast();
+    if (setsOwnerUid == uid) return;
+    if (setsOwnerUid.isEmpty) {
+      setsOwnerUid = uid;
+      await _persistSetsOwner();
+      _persistSetsInBackground();
+      return;
+    }
+    // অন্য account: আগের account-এর saved কিছুই দেখা/
+    // push হবে না। Server-এ তাঁর copy আছেই, ফিরে login
+    // করলে pull হয়ে আসবে।
+    sets = <QuestionSet>[];
+    deletedSetIds.clear();
+    reactions.clear();
+    priorities.clear();
+    ratings.clear();
+    _savedSetQuestions = <Question>[];
+    cachedHomeCounts.remove('sets');
+    setsOwnerUid = uid;
+    _setsRawCorrupt = false;
+    _setsFileCorrupt = false;
+    await _persistSetsOwner();
+    await _saveSets();
+    await _saveMarks();
+    schedulePersistSavedSetQuestions();
+    dataVersion.value++;
+    marksVersion.value++;
+    notifyListeners();
+  }
+
   /// সেভ করা সেট ফোনের storage থেকে পড়া শেষ হয়েছে কিনা।
   /// আগে সেট পড়া হতো পুরো load()-এর একদম শেষে — বড় remote
   /// cache decode/pack index-এর পরে — তাই Saved tab/Home-এ
@@ -3102,6 +3153,10 @@ class Store extends ChangeNotifier {
             if (del is List) {
               deletedSetIds.addAll(del.map((dynamic e) => e.toString()));
             }
+            final Object? owner = decoded['owner'];
+            if (owner is String && owner.isNotEmpty) {
+              setsOwnerUid = owner;
+            }
           } else if (decoded is List) {
             fileRead = true;
             fromFile.addAll(_parseSetsRaw(raw) ?? <QuestionSet>[]);
@@ -3145,6 +3200,9 @@ class Store extends ChangeNotifier {
             prefs.getStringList('examelia_deleted_sets_v1');
         if (deleted != null) deletedSetIds.addAll(deleted);
       } catch (_) {}
+      if (setsOwnerUid.isEmpty) {
+        setsOwnerUid = prefs.getString(_setsOwnerKey) ?? '';
+      }
       final String? sRaw = prefs.getString(_setsKey);
       if (sRaw != null && sRaw.isNotEmpty) {
         final List<QuestionSet>? parsed = _parseSetsRaw(sRaw);
@@ -4854,6 +4912,7 @@ class Store extends ChangeNotifier {
       final String envelope = await compute(_encodeRemoteCache,
           <String, dynamic>{
             'v': 2,
+            'owner': setsOwnerUid,
             'sets': setMaps,
             'deleted': deletedSetIds.toList(),
           });

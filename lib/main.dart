@@ -10,7 +10,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_screens.dart';
+import 'feature_cards.dart';
+import 'guest.dart';
+import 'secure_screen.dart';
 import 'i18n.dart';
+import 'notification_service.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
 import 'screens.dart';
@@ -26,7 +30,10 @@ Future<void> main() async {
   // Crash screen দুই ভাষাতেই: settings load হওয়ার আগেই
   // crash হলে tr() default বাংলায় আটকে থাকত, English
   // user বুঝত না।
-  ErrorWidget.builder = (FlutterErrorDetails details) => const Material(
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    // ff L6: error-এর ধরন speed report-এ (লেখা/secret নয়)।
+    SpeedMeter.instance.recordError('${details.exception.runtimeType}');
+    return const Material(
         child: Center(
           child: Padding(
             padding: EdgeInsets.all(24),
@@ -38,6 +45,7 @@ Future<void> main() async {
           ),
         ),
       );
+  };
   // আগে login করা থাকলে প্রথম frame-এই Home: cached login flag
   // screen আঁকার আগেই পড়া হয়, তাই long loading বা login
   // interface-এর ঝলক (flash) আসবে না (akter, ২০২৬-১২-২১)।
@@ -84,7 +92,9 @@ Future<void> main() async {
     }(),
     // eo web check: web-এ ৪s blank সাদা পর্দা — local পড়া
     // ১.৫s-এ না এলে loading/Home frame-ই আসবে, blank নয়।
-  ]).timeout(Duration(milliseconds: kIsWeb ? 1500 : 4000),
+  // ff M1: blank/splash সর্বোচ্চ ২.৫s (আগে ৪s); settings
+  // তার মধ্যে এলে প্রথম frame-ই saved, না এলে পরে বদলায়।
+  ]).timeout(Duration(milliseconds: kIsWeb ? 1500 : 2500),
       onTimeout: () => <void>[]);
   if (kIsWeb) {
     // Browser pinch zoom বন্ধ, app-এর centre-anchored pinch
@@ -125,7 +135,8 @@ Future<void> _boot() async {
   try {
     await AuthController.instance.init();
   } catch (_) {
-    // একবার fail হলে আবার চেষ্টা; session থাকলে logout দেখাবে না।
+    // ff: সঙ্গে সঙ্গে দ্বিতীয় init নয়, ছোট backoff।
+    await Future<void>.delayed(const Duration(seconds: 2));
     try {
       await AuthController.instance.init();
     } catch (_) {
@@ -150,7 +161,8 @@ ThemeData _exameliaTheme(AppPalette pal) {
   final Color bad = dark ? const Color(0xFFF3B7B0) : const Color(0xFF8F3B32);
   final Color badBg = dark ? const Color(0xFF3A2428) : const Color(0xFFFBE9E7);
   final Color onBad = dark ? const Color(0xFF3A1410) : Colors.white;
-  final Color disabled = pal.muted.withValues(alpha: 0.75);
+  final Color disabled =
+      pal.muted.withValues(alpha: dark ? 0.75 : 0.95); // ff M7
   final ColorScheme scheme = ColorScheme(
     brightness: pal.brightness,
     primary: pal.primary,
@@ -549,6 +561,7 @@ class ExameliaApp extends StatefulWidget {
 
 class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   bool _shellMounted = false;
+  DateTime _lastResumeCheck = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastLanguage = Store.instance.language;
 
   // ভাষা বদলালে const tab/screen subtree Flutter নিজে rebuild
@@ -563,12 +576,52 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
     _lastLanguage = lang;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      void walk(Element e) {
+      // ff M2: দৃশ্যমান subtree এখনই, লুকানো tab/offstage
+      // পরের frame-গুলোতে chunk-এ — এক frame-এ পুরো tree
+      // rebuild-এর jank নয়, আবার লুকানো tab পুরনো ভাষায়
+      // আটকেও থাকে না।
+      final List<Element> deferred = <Element>[];
+      void walk(Element e, {bool defer = false}) {
+        if (defer) {
+          deferred.add(e);
+          return;
+        }
+        final Widget w = e.widget;
         e.markNeedsBuild();
+        if (w is Offstage && w.offstage) {
+          e.visitChildElements((Element c) => walk(c, defer: true));
+          return;
+        }
+        if (w is IndexedStack) {
+          int idx = 0;
+          e.visitChildElements((Element child) {
+            walk(child, defer: idx != (w.index ?? 0));
+            idx++;
+          });
+          return;
+        }
         e.visitChildElements(walk);
       }
 
+      void drainDeferred() {
+        int n = 0;
+        while (deferred.isNotEmpty && n < 300) {
+          final Element e = deferred.removeAt(0);
+          if (!e.mounted) continue;
+          e.markNeedsBuild();
+          e.visitChildElements((Element c) => deferred.add(c));
+          n++;
+        }
+        if (deferred.isNotEmpty && mounted) {
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => drainDeferred());
+        }
+      }
+
       (context as Element).visitChildElements(walk);
+      if (deferred.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => drainDeferred());
+      }
     });
   }
 
@@ -581,6 +634,13 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
       // Update check startup/login-এর পথে নয়, একটু পরে।
       unawaited(Future<void>.delayed(
           const Duration(seconds: 6), () => checkExameliaUpdate()));
+      // fy (akter): install/update-এর পর notification
+      // Allow/Deny popup নিজে আসবে (প্রতি build-এ একবার)।
+      if (!kIsWeb) {
+        unawaited(Future<void>.delayed(const Duration(seconds: 3),
+            () => ExameliaNotifications.instance
+                .autoAskOncePerBuild(kExameliaBuild)));
+      }
     });
   }
 
@@ -595,6 +655,13 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // ff: ঘন ঘন resume-এ session/update check spam নয়।
+      final DateTime now = DateTime.now();
+      if (now.difference(_lastResumeCheck) <
+          const Duration(seconds: 20)) {
+        return;
+      }
+      _lastResumeCheck = now;
       unawaited(checkExameliaUpdate());
       // ফিরে এলে session যাচাই/recover: weak internet-এও login
       // থাকবে, stored session থাকলে login page আসবে না।
@@ -638,10 +705,13 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
                 // accessibility বড় লেখা বাছাই থাকলেও থাকে।
                 // eo: fontScale NaN/অস্বাভাবিক হলে পুরো app-এর
                 // লেখা NaN মাপে crash — নিরাপদ সীমায় আটকাও।
-                textScaler: TextScaler.linear((Store.instance.fontScale.isFinite
-                        ? Store.instance.fontScale.clamp(0.5, 2.0)
-                        : 0.95) *
-                    (mq.textScaler.scale(10) / 10).clamp(0.5, 4.0)),
+                // ff L5: গুণফলের ওপরে 2.5× cap (আগে ৮× পর্যন্ত)।
+                textScaler: TextScaler.linear(((Store.instance.fontScale
+                                .isFinite
+                            ? Store.instance.fontScale.clamp(0.5, 2.0)
+                            : 0.95) *
+                        (mq.textScaler.scale(10) / 10).clamp(0.5, 4.0))
+                    .clamp(0.5, 2.5)),
               ),
               // Root: inherited/fallback হলুদ double underline
               // কোনো লেখায় আসবে না (akter 2026-12-29) —
@@ -660,14 +730,24 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
             );
           },
           home: AnimatedBuilder(
-            animation: AuthController.instance,
+            animation: Listenable.merge(<Listenable>[
+              AuthController.instance,
+              guestMode,
+            ]),
             builder: (BuildContext context, Widget? child) {
               final AuthController auth = AuthController.instance;
-              final bool showShell = auth.phase == AuthPhase.signedIn ||
+              // fi guest: signedOut-এ guest বাছলে Shell খোলে;
+              // login flow অপরিবর্তিত, guest বন্ধ হলেই login ফেরে।
+              final bool guestShell =
+                  guestMode.value && auth.phase == AuthPhase.signedOut;
+              final bool showShell = guestShell ||
+                  auth.phase == AuthPhase.signedIn ||
                   (auth.phase == AuthPhase.loading &&
                       auth.hasLocalLoginEvidence &&
                       !auth.setupPending);
+              auth.guestRead = guestShell;
               if (showShell) _shellMounted = true;
+              SecureScreenGuard.setGuestLock(guestShell);
               // Shell একবার mount হলে আর unmount হয় না (akter,
               // ২০২৬-১২-২১): background থেকে ফিরে session check-এ
               // phase সাময়িক বদলালেও tab/scroll/selection যেখানে
@@ -675,9 +755,27 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
               // হলে auth screen Shell-এর ওপরে overlay হয়ে আসে।
               // Explicit logout-এ shellEpoch বদলে Shell নতুন করে
               // শুরু হয় (আগের user-এর অবস্থা থাকে না)।
+              final bool overlayUp =
+                  !showShell || auth.pendingCustomizeGate;
               return Stack(
                 children: <Widget>[
-                  if (_shellMounted) Shell(key: ValueKey<int>(auth.shellEpoch)),
+                  if (_shellMounted)
+                    // ff H1: auth/Customize overlay-র নিচে Shell
+                    // semantics/focus/pointer-এ জীবিত নয় — আগের
+                    // user-এর Home screen reader/keyboard-এ
+                    // পৌঁছানো যাবে না। Shell mount/state আগের
+                    // মতোই থাকে, login flow বদলায় না।
+                    IgnorePointer(
+                      ignoring: overlayUp,
+                      child: ExcludeSemantics(
+                        excluding: overlayUp,
+                        child: FocusScope(
+                          canRequestFocus: !overlayUp,
+                          child:
+                              Shell(key: ValueKey<int>(auth.shellEpoch)),
+                        ),
+                      ),
+                    ),
                   if (showShell && auth.pendingCustomizeGate)
                     Positioned.fill(
                       child: CustomizeScreen(
@@ -820,18 +918,11 @@ class WebZoomCentreState extends State<WebZoomCentre> {
 
   void _move(PointerMoveEvent e) {
     if (!_pts.containsKey(e.pointer)) return;
-    final Offset prev = _pts[e.pointer]!;
     _pts[e.pointer] = e.position;
-    // Zoom করা অবস্থায় এক আঙুলে টানলে pan (সীমার ভেতরে),
-    // নিচের list scroll হয়ে content সরে যাবে না।
-    if (_pts.length == 1 && _pinchScale.value > 1.02) {
-      _pinchOffset.value = webPinchPanClamp(
-        offset: _pinchOffset.value + (e.position - prev),
-        scale: _pinchScale.value,
-        viewport: _viewport,
-      );
-      return;
-    }
+    // ff M15: zoom অবস্থায় এক আঙুল child-এরই — tap/link/
+    // selection/scroll চলবে (আগে পুরো content মৃত ছিল)।
+    // Pan দুই আঙুলের midpoint দিয়ে, নিচে।
+    if (_pts.length == 1) return;
     if (_pts.length != 2 || _startDistance <= 0) return;
     final double next = webPinchScale(
       startScale: _startScale,
@@ -888,6 +979,16 @@ class WebZoomCentreState extends State<WebZoomCentre> {
     }
   }
 
+  void _cancel(PointerCancelEvent e) {
+    _pts.remove(e.pointer);
+    _downPos = null;
+    _downAt = null;
+    if (_pts.length < 2) {
+      _pinching.value = false;
+      _startDistance = 0;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return widget.child;
@@ -900,7 +1001,8 @@ class WebZoomCentreState extends State<WebZoomCentre> {
           onPointerDown: _down,
           onPointerMove: _move,
           onPointerUp: _up,
-          onPointerCancel: _up,
+          // ff M15: cancel double-tap reset ঘটাবে না।
+          onPointerCancel: _cancel,
           child: ValueListenableBuilder<double>(
             valueListenable: _pinchScale,
             child: ValueListenableBuilder<bool>(
@@ -911,8 +1013,8 @@ class WebZoomCentreState extends State<WebZoomCentre> {
                 valueListenable: _pinchScale,
                 child: child,
                 builder: (BuildContext context, double scale, Widget? inner) =>
-                    IgnorePointer(
-                        ignoring: pinching || scale > 1.02, child: inner),
+                    // ff M15: শুধু pinch চলাকালীন ignore।
+                    IgnorePointer(ignoring: pinching, child: inner),
               ),
             ),
             builder: (BuildContext context, double scale, Widget? child) =>
@@ -954,6 +1056,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// ২ ঘণ্টার মধ্যে ফিরলে restore হয়। পুরোপুরি exit (Home-এ
   /// Back) বা logout-এ save মুছে যায় — তখন Home থেকে শুরু।
   static const String _navKey = 'examelia_shell_nav_v1';
+
+  Timer? _navSaveTimer;
+
+  // ff L3: প্রতি tab tap-এ prefs write নয়, debounce;
+  // lifecycle-এ সঙ্গে সঙ্গে flush।
+  void _saveNavDebounced() {
+    _navSaveTimer?.cancel();
+    _navSaveTimer =
+        Timer(const Duration(milliseconds: 800), () => unawaited(_saveNav()));
+  }
 
   Future<void> _saveNav() async {
     try {
@@ -1032,6 +1144,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
+      _navSaveTimer?.cancel();
       unawaited(_saveNav());
     }
   }
@@ -1063,6 +1176,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _navSaveTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     exameliaTab.removeListener(_onTabRequest);
     super.dispose();
@@ -1090,12 +1204,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _tab = i;
       _visitedTabs.add(i);
     });
+    shellTab.value = i; // fo: Home কার্ড ঘোরা শুধু Home tab-এ
     if (exameliaTab.value != i) {
       _syncingTab = true;
       exameliaTab.value = i;
       _syncingTab = false;
     }
-    unawaited(_saveNav());
+    _saveNavDebounced();
   }
 
   void _handleBack() {
@@ -1128,6 +1243,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         await clearExameliaNavStack();
       } catch (_) {}
       await SystemNavigator.pop();
+      // ff L5: pop no-op হলে (iOS/web) back চিরকাল মৃত নয়।
+      Timer(const Duration(seconds: 3), () => _exiting = false);
     }());
   }
 
@@ -1500,9 +1617,13 @@ bool _updateDownloadRunning = false;
 /// Cancel/timeout-এর পরেও native download শেষ না হওয়া পর্যন্ত
 /// retry আটকে রাখে — installer হঠাৎ এসে duplicate হবে না।
 Future<void> _watchUpdateDownloadEnd() async {
-  final DateTime deadline = DateTime.now().add(const Duration(minutes: 3));
-  while (DateTime.now().isBefore(deadline)) {
-    await Future<void>.delayed(const Duration(milliseconds: 700));
+  // ff M16: terminal state না পেলে retry বন্ধই থাকে
+  // (আগে ৩ মিনিট পর duplicate download হতে পারত)।
+  // ব্যবধান ধীরে বাড়ে, battery চাপ নয়।
+  int waitMs = 700;
+  while (true) {
+    await Future<void>.delayed(Duration(milliseconds: waitMs));
+    if (waitMs < 5000) waitMs += 700;
     try {
       final Map<String, Object?>? r = await _updateChannel
           .invokeMapMethod<String, Object?>('updateProgress');
@@ -1848,13 +1969,24 @@ Future<void> _downloadUpdate(
   // download আটকে গেলে app-ই আটকে থাকত)।
   bool cancelled = false;
   final DateTime deadline = DateTime.now().add(const Duration(minutes: 3));
-  StateSetter? setDlg;
+  // ff M16: progress ValueNotifier-এ — dialog অন্য পথে
+  // বন্ধ হলে defunct StateSetter-এ throw নয়।
+  final ValueNotifier<(int, String)> progress =
+      ValueNotifier<(int, String)>((pct, failed));
+  void pushProgress() {
+    try {
+      progress.value = (pct, failed);
+    } catch (_) {}
+  }
+
   unawaited(showDialog<void>(
     context: ctx,
     barrierDismissible: false,
-    builder: (BuildContext c) => StatefulBuilder(
-      builder: (BuildContext c, StateSetter setSt) {
-        setDlg = setSt;
+    builder: (BuildContext c) => ValueListenableBuilder<(int, String)>(
+      valueListenable: progress,
+      builder: (BuildContext c, (int, String) v, Widget? _) {
+        final int pct = v.$1;
+        final String failed = v.$2;
         return PopScope(
           canPop: failed.isNotEmpty || cancelled,
           child: AlertDialog(
@@ -1903,7 +2035,7 @@ Future<void> _downloadUpdate(
         );
       },
     ),
-  ));
+  ).whenComplete(progress.dispose));
   try {
     await _updateChannel.invokeMethod<void>(
       'downloadAndInstallApk',
@@ -1913,7 +2045,7 @@ Future<void> _downloadUpdate(
     if (cancelled) return;
     _updateDownloadRunning = false;
     failed = tr('Download শুরু হয়নি (UDL0)', 'Download did not start (UDL0)');
-    setDlg?.call(() {});
+    pushProgress();
     return;
   }
   while (true) {
@@ -1923,7 +2055,7 @@ Future<void> _downloadUpdate(
         'Download-এ অনেক সময় লাগছে (৩ মিনিট)। ইন্টারনেট দেখে আবার "এখনই আপডেট করো" চাপো।',
         'Download is taking too long (3 minutes). Check internet and tap "Update now" again.',
       );
-      setDlg?.call(() {});
+      pushProgress();
       // ef: native এখনো চলতে পারে — শেষ না হলে retry নয়।
       unawaited(_watchUpdateDownloadEnd());
       return;
@@ -1945,15 +2077,15 @@ Future<void> _downloadUpdate(
           'Download/install হয়নি (${r['code']})। আবার "এখনই আপডেট করো" চাপো।',
           'Download/install failed (${r['code']}). Tap "Update now" again.',
         );
-        setDlg?.call(() {});
+        pushProgress();
         return;
       }
-      setDlg?.call(() {});
+      pushProgress();
     } catch (_) {
       if (cancelled) return;
       _updateDownloadRunning = false;
       failed = tr('Download হয়নি (UDL1)', 'Download failed (UDL1)');
-      setDlg?.call(() {});
+      pushProgress();
       return;
     }
   }

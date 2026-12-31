@@ -1623,6 +1623,9 @@ class AuthController extends ChangeNotifier {
 
   Future<void> _afterLogin() async {
     final String uid = user?.id ?? '';
+    // fy: অন্য account-এর saved set এক মুহূর্তও দেখা নয় —
+    // sync-এর আগেই owner বাঁধা/সরানো।
+    if (uid.isNotEmpty) await Store.instance.bindSetsOwner(uid);
     // Role refresh কখনো sync-dedupe-এ আটকাবে না: web session
     // recover-এর প্রথম RPC fail/false হলে পরের session event-এই
     // আবার যাচাই হতে হবে, নইলে পরিচালনা সারাক্ষণ লুকিয়ে থাকে।
@@ -2721,6 +2724,9 @@ class AuthController extends ChangeNotifier {
   Future<bool> _pushSetsAndMarksOnce() async {
     final User? u = user;
     if (u == null || !signedIn) return false;
+    // fy: owner অন্য account হলে তার set এই account-এ
+    // push কখনো নয়।
+    await Store.instance.bindSetsOwner(u.id);
     final String hash = _localHash();
     if (hash == _lastPushedHash) {
       if (setPushPending || setPushFailed) {

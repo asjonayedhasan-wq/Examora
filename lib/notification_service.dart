@@ -33,6 +33,7 @@ class ExameliaNotifications extends ChangeNotifier {
   static const String _kInit = 'examelia_notif_init_v1';
   static const String _kAskUntil = 'examelia_notif_ask_until_v1';
   static const String _kDenied = 'examelia_notif_denied_v1';
+  static const String _kAskedBuild = 'examelia_notif_asked_build_v1';
   bool _deniedOnce = false;
 
   bool soundEnabled = true;
@@ -149,6 +150,23 @@ class ExameliaNotifications extends ChangeNotifier {
     }
     notifyListeners();
     return permission;
+  }
+
+  /// fy (akter): install/update-এর পর Allow/Deny popup
+  /// নিজে আসবে — প্রতি build-এ একবারই চাওয়া হয়, deny
+  /// হলে একই build-এ আর বিরক্ত নয়; পরের update-এ আবার।
+  Future<void> autoAskOncePerBuild(int build) async {
+    if (kIsWeb || build <= 0) return;
+    await load();
+    if (permission == 'granted' || permission == 'unsupported') return;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if ((prefs.getInt(_kAskedBuild) ?? 0) == build) return;
+      await prefs.setInt(_kAskedBuild, build);
+    } catch (_) {
+      return;
+    }
+    await requestPermission();
   }
 
   /// Class-target করা author notification: Customize চালু
@@ -298,7 +316,7 @@ class ExameliaNotifications extends ChangeNotifier {
   }
 
   Future<void> _flushPending() async {
-    if (_pendingFresh.isEmpty || !soundEnabled) return;
+    if (_pendingFresh.isEmpty) return;
     final DateTime now = DateTime.now();
     if (_lastAlertAt != null &&
         now.difference(_lastAlertAt!) < const Duration(seconds: 15)) {
@@ -319,10 +337,15 @@ class ExameliaNotifications extends ChangeNotifier {
     }
     await _saveSeen();
     final (String head, String body) = _headBody(fresh.first);
-    await _alert(head, body, fresh.length);
+    await refreshPermission();
+    // fy: notification bar-এ থাকবে; sound শুধু allow +
+    // Settings-এ sound চালু থাকলে।
+    await _alert(head, body, fresh.length,
+        sound: soundEnabled && permission == 'granted');
   }
 
-  Future<void> _alert(String head, String body, int count) async {
+  Future<void> _alert(String head, String body, int count,
+      {bool sound = true}) async {
     final String shownBody = count > 1
         ? tr('$body\nআরও ${count - 1}টি নতুন notification আছে।',
             '$body\n${count - 1} more new notifications.')
@@ -334,23 +357,26 @@ class ExameliaNotifications extends ChangeNotifier {
           showWebNotification('Examelia — $head', shownBody)) {
         return;
       }
-      playWebChime();
+      if (sound) playWebChime();
       return;
     }
     bool shown = false;
     try {
       shown = await _channel.invokeMethod<bool>('showNotification',
-              <String, dynamic>{'title': head, 'body': shownBody}) ??
+              <String, dynamic>{
+                'title': head,
+                'body': shownBody,
+                'sound': sound,
+              }) ??
           false;
     } catch (_) {
       shown = false;
     }
-    if (!shown) {
-      // Permission নেই/পুরনো APK: app-এর ভেতরেই system
-      // notification sound + হালকা vibration।
-      try {
-        await SystemSound.play(SystemSoundType.alert);
-      } catch (_) {}
+    // fy: allow না থাকলে sound/vibration নয় — notification
+    // app-এর ভেতরে (badge/তালিকা) থাকবেই। Android 13+-এ
+    // permission ছাড়া system bar-এ notification তোলা
+    // Android-ই দেয় না (সৎ সীমা)।
+    if (!shown && sound) {
       try {
         await HapticFeedback.lightImpact();
       } catch (_) {}

@@ -26234,6 +26234,115 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
   }
 }
 
+/// fy (akter): Live rules popup exam screen-এর পেছনে নয় —
+/// আগের screen-এই আসবে; সেখান থেকে back যাওয়া যাবে,
+/// OK চেপে exam start-এর পর back নয়।
+Future<bool> showLiveRulesDialog(BuildContext context) async {
+  final List<(IconData, String, String)> rules =
+      <(IconData, String, String)>[
+    (
+      Icons.arrow_back,
+      tr('Back button কাজ করবে না', 'Back button will not work'),
+      tr('পরীক্ষা শেষ না করে বেরোনো যাবে না।',
+          'You cannot leave before finishing.')
+    ),
+    (
+      Icons.timer_outlined,
+      tr('সময় চলতেই থাকবে', 'Time keeps running'),
+      tr('App বন্ধ করলেও ঘড়ি থামবে না, সময় শেষ হলে নিজে submit হবে।',
+          'The clock does not stop even if you close the app; it submits itself when time ends.')
+    ),
+    (
+      Icons.no_photography_outlined,
+      tr('Screenshot নেওয়া যাবে না', 'No screenshots'),
+      tr('প্রশ্নের screenshot বা screen-record করা যাবে না।',
+          'Screenshots and screen recording of the questions are blocked.')
+    ),
+    (
+      Icons.lock_outline,
+      tr('MCQ একবার বাছলেই lock', 'MCQ locks once chosen'),
+      tr('বাছা উত্তর পরে বদলানো যাবে না, ভেবেচিন্তে বাছো।',
+          'A chosen answer cannot be changed, so choose carefully.')
+    ),
+    (
+      Icons.send_outlined,
+      tr('আগে Submit নয়', 'No early submit'),
+      tr('মোট সময়ের ২০% পার না হলে Submit করা যাবে না।',
+          'You cannot submit before 20% of the total time has passed.')
+    ),
+  ];
+  final bool? ok = await showDialog<bool>(
+    context: context,
+    barrierDismissible: true,
+    builder: (BuildContext ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20)),
+      title: Row(
+        children: <Widget>[
+          Icon(Icons.rule_outlined, color: kPrimary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(tr('পরীক্ষার নিয়ম', 'Exam rules'),
+                style: const TextStyle(fontWeight: FontWeight.w900)),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (final (IconData icon, String head, String body) in rules)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: kSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(icon, size: 20, color: kPrimary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(head,
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: kInk)),
+                          const SizedBox(height: 2),
+                          Text(body,
+                              style: TextStyle(
+                                  color: kMuted, height: 1.35)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(tr('ফিরে যাও', 'Go back')),
+        ),
+        FilledButton.icon(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          icon: const Icon(Icons.play_arrow),
+          label: Text(tr('বুঝেছি, শুরু করো', 'Understood, start')),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
 class LiveExamTakeScreen extends StatefulWidget {
   const LiveExamTakeScreen({super.key, this.code = ''});
   final String code;
@@ -26274,10 +26383,18 @@ class _LiveExamTakeScreenState extends State<LiveExamTakeScreen> {
           'Enter the code correctly (4–24 characters).'));
       return;
     }
+    // fy: popup আগে, আগের screen-এ — back গেলে exam
+    // start-ই হবে না (সময়ও গুনবে না); OK-র পরই start।
     setState(() {
       _busy = true;
       _error = null;
     });
+    final bool go = await showLiveRulesDialog(context);
+    if (!mounted) return;
+    if (!go) {
+      setState(() => _busy = false);
+      return;
+    }
     try {
       final dynamic res = await _liveRpc('examelia_live_start',
           <String, dynamic>{'p_code': code, 'p_student_name': _liveMyName()});
@@ -26654,10 +26771,6 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_warmLiveMath());
     });
-    // fh: code দিয়ে ঢুকলেই rules popup একবার (akter)।
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_showLiveRules());
-    });
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted || _result != null) return;
       _secondsLeft.value = _remainingSeconds();
@@ -26670,108 +26783,6 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     });
   }
 
-
-  // fh: Live Exam rules popup — আসল নিয়মগুলোই, সুন্দর করে।
-  Future<void> _showLiveRules() async {
-    final List<(IconData, String, String)> rules =
-        <(IconData, String, String)>[
-      (
-        Icons.arrow_back,
-        tr('Back button কাজ করবে না', 'Back button will not work'),
-        tr('পরীক্ষা শেষ না করে বেরোনো যাবে না।',
-            'You cannot leave before finishing.')
-      ),
-      (
-        Icons.timer_outlined,
-        tr('সময় চলতেই থাকবে', 'Time keeps running'),
-        tr('App বন্ধ করলেও ঘড়ি থামবে না, সময় শেষ হলে নিজে submit হবে।',
-            'The clock does not stop even if you close the app; it submits itself when time ends.')
-      ),
-      (
-        Icons.no_photography_outlined,
-        tr('Screenshot নেওয়া যাবে না', 'No screenshots'),
-        tr('প্রশ্নের screenshot বা screen-record করা যাবে না।',
-            'Screenshots and screen recording of the questions are blocked.')
-      ),
-      (
-        Icons.lock_outline,
-        tr('MCQ একবার বাছলেই lock', 'MCQ locks once chosen'),
-        tr('বাছা উত্তর পরে বদলানো যাবে না, ভেবেচিন্তে বাছো।',
-            'A chosen answer cannot be changed, so choose carefully.')
-      ),
-      (
-        Icons.send_outlined,
-        tr('আগে Submit নয়', 'No early submit'),
-        tr('মোট সময়ের ২০% পার না হলে Submit করা যাবে না।',
-            'You cannot submit before 20% of the total time has passed.')
-      ),
-    ];
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: <Widget>[
-            Icon(Icons.rule_outlined, color: kPrimary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(tr('পরীক্ষার নিয়ম', 'Exam rules'),
-                  style: const TextStyle(fontWeight: FontWeight.w900)),
-            ),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              for (final (IconData icon, String head, String body) in rules)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: kSoft,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(icon, size: 20, color: kPrimary),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(head,
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    color: kInk)),
-                            const SizedBox(height: 2),
-                            Text(body,
-                                style: TextStyle(
-                                    color: kMuted, height: 1.35)),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-        actions: <Widget>[
-          FilledButton.icon(
-            onPressed: () => Navigator.of(ctx).pop(),
-            icon: const Icon(Icons.play_arrow),
-            label: Text(tr('বুঝেছি, শুরু করো', 'Understood, start')),
-          ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _restore() async {
     bool restoreOk = false;
