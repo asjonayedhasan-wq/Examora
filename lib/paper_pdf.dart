@@ -137,6 +137,9 @@ class PaperFormat {
   int lineLevel = 1; // 0 ঘন 1 স্বাভাবিক 2 ফাঁকা 3 Custom (সংখ্যা)
   double lineSpacingCustom = 1.42;
   int columns = 2; // default ২ কলাম (১/২/৩/৪ বাছাই করা যায়)
+  // fj audit: user নিজে column বেছেছে কিনা — font/margin
+  // save থাকলেই English ১-কলাম default বন্ধ হবে না।
+  bool columnsChosen = false;
   bool columnLine = true; // কলামের মাঝখানে খাড়া দাগ (Word-এর মতো on/off)
   String pageSize = 'A4'; // A4 (default) / A5 / Letter / Legal
   int optionsPerRow = 2;
@@ -203,6 +206,7 @@ class PaperFormat {
     ..lineLevel = lineLevel
     ..lineSpacingCustom = lineSpacingCustom
     ..columns = columns
+    ..columnsChosen = columnsChosen
     ..columnLine = columnLine
     ..pageSize = pageSize
     ..optionsPerRow = optionsPerRow
@@ -240,6 +244,7 @@ class PaperFormat {
         f.columns = (j['columnsV2'] == true ? numOf(j['columns'], 2) : 2)
             .toInt()
             .clamp(1, 4); // পুরনো সেভ থাকলেও default ২ কলাম
+        f.columnsChosen = j['columnsChosen'] == true;
         f.columnLine = j['columnLine'] != false;
         final String savedPage = '${j['pageSize'] ?? 'A4'}';
         f.pageSize =
@@ -272,6 +277,7 @@ class PaperFormat {
         'lineSpacingCustom': lineSpacingCustom,
         'columns': columns,
         'columnsV2': true,
+        'columnsChosen': columnsChosen,
         'columnLine': columnLine,
         'pageSize': pageSize,
         'optionsPerRow': optionsPerRow,
@@ -5537,9 +5543,11 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
       // আসল download সফল — তবেই quota record (ea)। একই
       // preview থেকে বারবার download-এ একবারই।
       if (!_downloadNotified && widget.onDownloaded != null) {
-        _downloadNotified = true;
         try {
           await widget.onDownloaded!();
+          // fj audit: record সফল হলেই notified — ব্যর্থ হলে
+          // পরের download-এ আবার চেষ্টা হবে।
+          _downloadNotified = true;
         } catch (_) {}
       }
     } catch (_) {
@@ -5920,14 +5928,10 @@ Future<void> downloadPaperPdf(
   // Preview ছাড়া সরাসরি PDF-তেও English default ১ কলাম —
   // eh: user-এর সেভ করা column বাছাই overwrite নয়; সেভ
   // করা format থাকলে সেটাই থাকবে।
-  if (formatOverride == null && paperDefaultColumns(questions) == 1) {
-    bool hasSaved = false;
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance()
-          .timeout(const Duration(seconds: 2));
-      hasSaved = (prefs.getString('examelia_paper_format_v1') ?? '').isNotEmpty;
-    } catch (_) {}
-    if (!hasSaved) loaded.columns = 1;
+  if (formatOverride == null &&
+      paperDefaultColumns(questions) == 1 &&
+      !loaded.columnsChosen) {
+    loaded.columns = 1;
   }
   // উত্তরমালায় margin সবদিকে কমপক্ষে 0.5 inch (default-ও
   // তাই) — paper-এর ছোট বাছাই উত্তরমালায় কাটবে না।

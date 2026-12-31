@@ -4739,14 +4739,22 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
             : '${u['name']}';
         final String featureLabel = feature == 'grammar'
             ? tr('Grammar Note (সব অধ্যায়)', 'Grammar Note (all chapters)')
-            : tr('সূত্র (পুরো বিষয়)', 'Formulas (whole subject)');
+            : feature == 'screenshot'
+                ? tr('Screenshot access', 'Screenshot access')
+                : tr('সূত্র (পুরো বিষয়)', 'Formulas (whole subject)');
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(premium
-                ? tr('$who-এর $featureLabel Premium চালু — download সীমা ছাড়া',
-                    '$featureLabel Premium on for $who — unlimited downloads')
-                : tr(
-                    '$who-এর $featureLabel Premium সরানো হয়েছে — আগের free সীমা চলবে',
-                    '$featureLabel Premium removed for $who — free limits apply again'))));
+            content: Text(feature == 'screenshot'
+                ? (premium
+                    ? tr('$who এখন screenshot নিতে পারবে',
+                        '$who can now take screenshots')
+                    : tr('$who-এর screenshot access সরানো হয়েছে',
+                        'Screenshot access removed for $who'))
+                : premium
+                    ? tr('$who-এর $featureLabel Premium চালু — download সীমা ছাড়া',
+                        '$featureLabel Premium on for $who — unlimited downloads')
+                    : tr(
+                        '$who-এর $featureLabel Premium সরানো হয়েছে — আগের free সীমা চলবে',
+                        '$featureLabel Premium removed for $who — free limits apply again'))));
       }
     } catch (e) {
       for (final Map<String, dynamic> cur in _users) {
@@ -5161,7 +5169,7 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
     }
     // ef: snapshot — save চলাকালে edit করলে নতুন লেখা
     // success-এ clear হবে না।
-    final String snapBody = _body.text;
+    final String snapBody = _body.text.trim();
     final String? snapEditId = _editId;
     final DateTime snapStart = _start;
     final DateTime snapEnd = _end;
@@ -5888,6 +5896,8 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
 
   @override
   void dispose() {
+    // fj audit: screen ছাড়লে move থামবে, background-এ নয়।
+    _cancel = true;
     _customSubject.dispose();
     super.dispose();
   }

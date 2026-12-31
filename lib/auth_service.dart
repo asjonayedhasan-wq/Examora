@@ -658,6 +658,9 @@ class AuthController extends ChangeNotifier {
   bool isAuthor = false;
   /// fi: Author Settings থেকে দেওয়া screenshot access।
   bool screenshotAllowed = false;
+  /// fk guest: login ছাড়া published প্রশ্ন পড়া (anon key)।
+  /// main guest shell খুললে true বসায়; login flow অপরিবর্তিত।
+  bool guestRead = false;
   String _authorUid = '';
   Future<void>? _roleRefreshJob;
   DateTime? _lastRoleAttemptAt;
@@ -2761,7 +2764,11 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> syncAll() async {
-    if (user == null) return;
+    if (user == null) {
+      // fk guest: শুধু প্রশ্ন sync, sets/marks নয়।
+      if (guestRead) await refreshQuestions();
+      return;
+    }
     // প্রশ্ন আগে ও আলাদাভাবে: sets/marks fail হলেও প্রশ্ন আসবে
     // (আগে একটা fail হলে প্রশ্ন sync-ই চলত না — web-এ zero, মোবাইলে পুরনো cache)।
     await refreshQuestions();
@@ -2839,10 +2846,10 @@ class AuthController extends ChangeNotifier {
     } catch (_) {}
     // Session তৈরি হতে একটু সময় লাগতে পারে (app সবে খুলেছে):
     // সঙ্গে সঙ্গে fail না করে সর্বোচ্চ ৫ সেকেন্ড অপেক্ষা।
-    for (int i = 0; user == null && i < 10; i++) {
+    for (int i = 0; user == null && !guestRead && i < 10; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
-    if (user == null) {
+    if (user == null && !guestRead) {
       // Session এখনো তৈরি হয়নি/offline: cache-এর প্রশ্ন থাকলে
       // সেটাই চলবে, error banner নয়।
       if (Store.instance.questions.isNotEmpty) {
@@ -6044,6 +6051,12 @@ class AuthController extends ChangeNotifier {
 
   Future<bool> _ensurePackSessionInner({bool forceRefresh = false}) async {
     if (!supabaseConfigured) return false;
+    // fk guest root fix: আগে session না থাকলেই সব data load
+    // (shelf/taxonomy/question page/pack) বন্ধ হয়ে যেত —
+    // guest-এর session থাকেই না, তাই বইয়ে কিছুই আসত না।
+    // Guest-এ anon key দিয়ে published প্রশ্ন পড়া চলবে
+    // (SQL: examelia-guest-read-run-once.sql)।
+    if (guestRead) return true; // fl: stale/expired session থাকলেও guest anon read আটকাবে না
     try {
       Session? session = _db.auth.currentSession;
       if (session == null) {
@@ -6401,6 +6414,10 @@ class AuthController extends ChangeNotifier {
   Future<List<String>> generateQuestionPacks({
     void Function(int done, int total, String label)? onProgress,
   }) async {
+    // fl: pack generation শুধু author — guest bypass-এ চলবে না।
+    if (!isAuthor) {
+      throw StateError('শুধু পরিচালনা (author) pack বানাতে পারবে।');
+    }
     if (!await _ensurePackSession(forceRefresh: true)) {
       throw StateError(
           'Login session ঠিক নেই — Logout করে আবার Login করে চেষ্টা করো।');
@@ -7049,10 +7066,10 @@ class AuthController extends ChangeNotifier {
     // খুলেছে): সঙ্গে সঙ্গে হাল না ছেড়ে সর্বোচ্চ ৫ সেকেন্ড
     // অপেক্ষা — local-এ সব থাকলে এখানে আসেই না, তাই
     // offline সেট খোলা আটকায় না।
-    for (int i = 0; user == null && i < 10; i++) {
+    for (int i = 0; user == null && !guestRead && i < 10; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
-    if (user == null) {
+    if (user == null && !guestRead) {
       // eq: session না থাকলেও Firestore প্রশ্ন আসতে পারে।
       await _ensureFirestoreByIds(missing);
       return want
@@ -7115,7 +7132,7 @@ class AuthController extends ChangeNotifier {
   /// stem-এ ilike, সর্বোচ্চ ২০০টা, cache-এ merge হয়ে তালিকায় আসে।
   Future<int> searchServer(String query) async {
     final String q = query.trim();
-    if (user == null || q.length < 2) return 0;
+    if ((user == null && !guestRead) || q.length < 2) return 0;
     final String safe = q.replaceAll('%', '').replaceAll('_', '');
     if (safe.length < 2) return 0;
     final List<dynamic> rows = await _fetchPage(

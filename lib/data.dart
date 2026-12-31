@@ -520,11 +520,16 @@ AdmissionCategory? admissionCategoryById(String id) {
 bool admissionSubjectInCategory(String subject, AdmissionCategory category) =>
     category.subjects.contains(canonicalSubject(subject).trim());
 
+// fj audit P23: regex একবারই, term normalize cache।
+final RegExp _admissionNormRe = RegExp(r'[^a-z0-9\u0980-\u09ff]+');
+final Map<String, String> _admissionTermCache = <String, String>{};
+
 String _admissionMatchText(String raw) =>
-    ' ${raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0980-\u09ff]+'), ' ').trim()} ';
+    ' ${raw.toLowerCase().replaceAll(_admissionNormRe, ' ').trim()} ';
 
 bool _admissionTermHit(String paddedText, String term) {
-  final String t = _admissionMatchText(term).trim();
+  final String t = _admissionTermCache.putIfAbsent(
+      term, () => _admissionMatchText(term).trim());
   return t.isNotEmpty && paddedText.contains(' $t ');
 }
 
@@ -2085,16 +2090,27 @@ String _boardBase(String board) {
   return s;
 }
 
+// fj audit P21: variant→canonical map একবারই; ফল cache।
+Map<String, String>? _boardCanonMap;
+final Map<String, String> _boardCanonCache = <String, String>{};
+
 String canonicalBoard(String board) {
+  final String? hit = _boardCanonCache[board];
+  if (hit != null) return hit;
   final String base = _boardBase(board);
-  if (base.isEmpty) return board.trim();
-  final String key = base.toLowerCase();
-  for (final MapEntry<String, List<String>> e in boardVariants.entries) {
-    for (final String v in e.value) {
-      if (_boardBase(v).toLowerCase() == key) return e.key;
-    }
+  String result;
+  if (base.isEmpty) {
+    result = board.trim();
+  } else {
+    _boardCanonMap ??= <String, String>{
+      for (final MapEntry<String, List<String>> e in boardVariants.entries)
+        for (final String v in e.value) _boardBase(v).toLowerCase(): e.key,
+    };
+    result = _boardCanonMap![base.toLowerCase()] ?? base;
   }
-  return base;
+  if (_boardCanonCache.length > 512) _boardCanonCache.clear();
+  _boardCanonCache[board] = result;
+  return result;
 }
 
 bool boardMatches(Set<String> selected, String stored) =>

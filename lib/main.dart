@@ -736,6 +736,7 @@ class _ExameliaAppState extends State<ExameliaApp> with WidgetsBindingObserver {
                   (auth.phase == AuthPhase.loading &&
                       auth.hasLocalLoginEvidence &&
                       !auth.setupPending);
+              auth.guestRead = guestShell;
               if (showShell) _shellMounted = true;
               SecureScreenGuard.setGuestLock(guestShell);
               // Shell একবার mount হলে আর unmount হয় না (akter,

@@ -42,6 +42,7 @@ import 'secure_screen.dart';
 import 'speed_meter.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'translation_service.dart';
 
 // ff audit ১: server/session data-র type ভুল হলে `as List?`
 // জাতীয় nullable cast-ও TypeError ছোড়ে (?? বাঁচায় না) —
@@ -785,6 +786,10 @@ final ValueNotifier<bool> authorEditMode = ValueNotifier<bool>(false);
 /// confirmation-এর পর সব একসঙ্গে delete। শুধু author।
 final ValueNotifier<Set<String>> authorQuestionDeleteSelection =
     ValueNotifier<Set<String>>(<String>{});
+// fj audit: আসলেই delete হওয়া id — selection খালি হওয়া
+// (uncheck/Clear) delete-এর প্রমাণ নয়, card উধাও হবে না।
+final ValueNotifier<Set<String>> authorDeletedQuestionIds =
+    ValueNotifier<Set<String>>(<String>{});
 OverlayEntry? _authorDeleteBarEntry;
 // ef: delete চলাকালে আবার tap-এ double dialog/delete নয়।
 bool _authorDeleting = false;
@@ -890,6 +895,8 @@ void _refreshAuthorDeleteBar(BuildContext context) {
                         try {
                           await AuthController.instance
                               .authorDeleteQuestions(ids);
+                          authorDeletedQuestionIds.value =
+                              <String>{...authorDeletedQuestionIds.value, ...ids};
                           // ef: শুধু delete হওয়া id সরবে — মাঝে নতুন
                           // selection যোগ হলে সেটা মুছবে না।
                           authorQuestionDeleteSelection.value =
@@ -1379,6 +1386,20 @@ Widget emptyQuestionsView(
   );
 }
 
+/// fj audit: guest set সীমা (৫টা) সব save পথের একটাই gate।
+/// true = আটকানো হয়েছে (popup দেখানো শেষ)।
+Future<bool> guestSetLimitBlocked(BuildContext context,
+    {int adding = 1}) async {
+  if (!isGuest) return false;
+  if (Store.instance.sets.length + adding <= 5) return false;
+  await showGuestLoginPrompt(context,
+      reasonBn:
+          'Guest হিসেবে ৫টা set save করা যাবে। আরও save করতে লগইন/signup করো।',
+      reasonEn:
+          'As a guest you can save 5 sets. Log in/sign up to save more.');
+  return true;
+}
+
 /// প্রশ্নপত্র PDF download (web-এ download, mobile-এ share/save)।
 Future<void> downloadPaper(
   BuildContext context, {
@@ -1406,8 +1427,14 @@ Future<void> downloadPaper(
   // নতুন download শুরু হবে।
   if (_paperDownloadBusy &&
       DateTime.now().difference(_paperDownloadStarted).inSeconds < 90) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('একটা PDF তৈরি হচ্ছে — শেষ হলে আবার চাপ দাও',
+              'A PDF is already being prepared — try again when it finishes'))));
+    }
     return;
   }
+  final int generation = ++_paperDownloadGeneration;
   _paperDownloadBusy = true;
   _paperDownloadStarted = DateTime.now();
   try {
@@ -1423,11 +1450,16 @@ Future<void> downloadPaper(
         formatOverride: formatOverride,
         boardPaper: boardPaper);
   } finally {
-    _paperDownloadBusy = false;
+    // fj: ৯০ সেকেন্ড পর নতুন download শুরু হলে পুরনোটার
+    // finally নতুন guard মুছে দেবে না।
+    if (generation == _paperDownloadGeneration) {
+      _paperDownloadBusy = false;
+    }
   }
 }
 
 bool _paperDownloadBusy = false;
+int _paperDownloadGeneration = 0;
 DateTime _paperDownloadStarted = DateTime.fromMillisecondsSinceEpoch(0);
 bool _duplicateBusy = false;
 
@@ -1615,8 +1647,9 @@ int? parseCountInput(String raw, {required int min, required int max}) {
   };
   String t = raw.trim();
   bn.forEach((String k, String v) => t = t.replaceAll(k, v));
-  t = t.replaceAll(_eoRe6, '');
-  if (t.isEmpty) return null;
+  t = t.replaceAll(RegExp(r'[\s,]'), '');
+  // fj: 1.5 -> 15 বা -5 -> 5 নয়; ভুল লেখা আগের মানই রাখবে।
+  if (!RegExp(r'^\d+$').hasMatch(t)) return null;
   final int? n = int.tryParse(t);
   if (n == null) return null;
   // B-audit: min>max এলে clamp throw করত — সীমা উল্টো
@@ -4823,12 +4856,22 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
     SpeedMeter.instance.mark('Board paper');
     final String title =
         '${cleanBoardName(widget.board)} ${tr('বোর্ড', 'Board')} ${numStr(int.tryParse(canonicalYear(widget.year)) ?? 0)}';
-    // fi guest: Board sample — প্রথম ১০টা প্রশ্ন।
-    final List<Question>? qs = _questions == null
-        ? null
-        : (isGuest && _questions!.length > 10
-            ? _questions!.sublist(0, 10)
-            : _questions);
+    // fi/fj guest: Board sample — heading/passage বাদে
+    // প্রথম ১০টা আসল প্রশ্ন; আগের heading/passage সঙ্গে থাকবে।
+    List<Question>? guestSample() {
+      if (_questions == null) return null;
+      if (!isGuest) return _questions;
+      final List<Question> out = <Question>[];
+      int actual = 0;
+      for (final Question q in _questions!) {
+        out.add(q);
+        if (q.type != 'heading' && q.type != 'passage') actual++;
+        if (actual >= 10) break;
+      }
+      return out;
+    }
+
+    final List<Question>? qs = guestSample();
     return Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
@@ -4976,6 +5019,16 @@ class _BoardPaperScreenState extends State<BoardPaperScreen> {
   }
 
   void _startSelfTest(List<Question> qs, String title) {
+    // fl: Board থেকেও guest Self Test শুধু free বিষয়ে।
+    if (isGuest && !guestSelfTestAllowed(widget.classNo, widget.subject)) {
+      showGuestLoginPrompt(context,
+          showLater: false,
+          reasonBn:
+              'Guest হিসেবে এই class-এ শুধু ${guestSelfTestSubjectKey(widget.classNo)} বিষয়ে Self Test free পাবে। ${widget.subject} বিষয়ে Self Test পেতে login/signup করো।',
+          reasonEn:
+              'As a guest, Self Test is free only for ${guestSelfTestSubjectKey(widget.classNo)} in this class. Log in/sign up for ${widget.subject}.');
+      return;
+    }
     final List<Question> mcqs =
         qs.where((Question q) => q.type == 'mcq').toList();
     if (mcqs.isEmpty) {
@@ -6679,9 +6732,24 @@ class _HomeTabState extends State<HomeTab> {
     // না থাকলে কিছুই নয়। প্রশ্ন টানা হয় pill/pull-down-এ।
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       AuthController.instance.checkNewQuestions();
+      // fj: guest/মেয়াদ-শেষ/অন্য user-এর Live session Home
+      // থেকে নিজে নিজে খুলবে না।
+      if (isGuest || !AuthController.instance.signedIn) return;
       final Map<String, dynamic>? session = await _loadLiveSession();
       final Object? data = session?['data'];
-      if (mounted && data is Map && session?['endAtMs'] is num) {
+      final Object? endAt = session?['endAtMs'];
+      final String ownerUid = '${session?['uid'] ?? ''}';
+      final String myUid = AuthController.instance.user?.id ?? '';
+      if (endAt is num &&
+          endAt.toInt() <= DateTime.now().millisecondsSinceEpoch) {
+        await _clearLiveSession();
+        return;
+      }
+      if (ownerUid.isNotEmpty && ownerUid != myUid) {
+        await _clearLiveSession();
+        return;
+      }
+      if (mounted && data is Map && endAt is num) {
         final Map<String, dynamic> examData = Map<String, dynamic>.from(data);
         // ea: end_at ভাঙা থাকলেও session-এর endAtMs fallback।
         examData['endAtMs'] ??= session!['endAtMs'];
@@ -8520,9 +8588,11 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
             .where((String ch) => !isAdmissionUniversityChapter(ch))
             .toList()
         : chapters;
+    // fk crash fix: Admission নয় এমন বইয়ে const list-এ
+    // sort চলত — 'Something went wrong' crash-এর root।
     final List<String> uniTabChapters = isAdmissionShelf
         ? chapters.where(isAdmissionUniversityChapter).toList()
-        : const <String>[];
+        : <String>[];
     // বিশ্ববিদ্যালয় group অনুযায়ী, group-এর ভেতরে সাল
     // নতুন থেকে পুরনো।
     uniTabChapters.sort((String a, String b) {
@@ -9346,9 +9416,15 @@ class _GrammarRulesCardState extends State<GrammarRulesCard> {
   /// শুধু এই অধ্যায়ের Grammar Note PDF — chapter-এর ভেতরেই,
   /// কোনো সীমা/permission নেই (akter, ২০২৬-১২-৩০)। সব-অধ্যায়
   /// note chapter list-এ (GrammarNotePdfButton), সেখানে সীমা।
-  void _downloadChapterNote() {
+  Future<void> _downloadChapterNote() async {
     final Map<dynamic, dynamic>? topic = _topic;
     if (topic == null) return;
+    if (isGuest) {
+      await showGuestLoginPrompt(context,
+          reasonBn: 'Grammar Note PDF download লগইন/signup করলেই পাবে।',
+          reasonEn: 'Grammar Note PDF download needs login/sign up.');
+      return;
+    }
     final String title = '${topic['title'] ?? 'Grammar Rules'}';
     final String cls = classLabel(widget.classNo);
     pushNotePdf(
@@ -9505,17 +9581,30 @@ Future<(bool, bool)> checkWholeDownloadPermission(
   String status = 'none';
   bool isPremium = false;
   List<dynamic> subjects = <dynamic>[];
+  bool statusLoaded = false;
   try {
     // er: Premium অবস্থা প্রতিবার server থেকেই — পরিচালনা
     // toggle বদলালে পরের check-এই কার্যকর, cache ধরে নয়।
     final dynamic r = await _liveRpc('examelia_formula_download_status');
     if (r is Map) {
+      statusLoaded = true;
       status = '${r['status'] ?? 'none'}';
       isPremium = r['is_premium'] == true;
       if (r['subjects'] is List) subjects = r['subjects'] as List<dynamic>;
     }
   } catch (_) {
     status = 'none';
+  }
+  // fj: server অবস্থা জানা না গেলে fail-open নয় — quota
+  // bypass হবে না; আবার চেষ্টা করতে বলবে।
+  if (!statusLoaded) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(
+              'Download-এর অনুমতি যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+              'Could not verify download permission — check internet and retry'))));
+    }
+    return (false, false);
   }
   // Premium: সূত্র পুরো-বিষয় (free ২) + Grammar সব-অধ্যায়
   // (free ৩) — দুই সীমাই bypass, quota-ও কাটে না।
@@ -9640,6 +9729,12 @@ class _GrammarNotePdfButtonState extends State<GrammarNotePdfButton> {
 
   Future<void> _download() async {
     if (_busy) return;
+    if (isGuest) {
+      await showGuestLoginPrompt(context,
+          reasonBn: 'Grammar Note PDF download লগইন/signup করলেই পাবে।',
+          reasonEn: 'Grammar Note PDF download needs login/sign up.');
+      return;
+    }
     setState(() => _busy = true);
     try {
       String? json;
@@ -9970,6 +10065,23 @@ class _QuestionScreenState extends State<QuestionScreen> {
   bool get _marksFilterActive =>
       _reaction.isNotEmpty || _priority.isNotEmpty || _minRating > 0;
 
+  // fj audit: guest Practice প্রতি অধ্যায়ে fixed প্রথম ২৫টা
+  // আসল প্রশ্ন (heading/passage গোনা নয়)। Make mode-এ এই
+  // cap নয় — guest প্রশ্ন বানিয়ে preview দেখতে পারবে।
+  bool get _guestPracticeCap => isGuest && !widget.makeMode;
+
+  List<Question> _capGuestPractice(List<Question> list) {
+    if (!_guestPracticeCap) return list;
+    final List<Question> out = <Question>[];
+    int actual = 0;
+    for (final Question q in list) {
+      out.add(q);
+      if (q.type != 'heading' && q.type != 'passage') actual++;
+      if (actual >= 25) break;
+    }
+    return out;
+  }
+
   /// Local cache থেকে তালিকা: marks filter থাকলে, অথবা
   /// উপ-অধ্যায় filter আছে কিন্তু server-এ column এখনো নেই
   /// (SQL চালানো হয়নি) — তখন ভুল unfiltered তালিকা নয়,
@@ -10044,18 +10156,22 @@ class _QuestionScreenState extends State<QuestionScreen> {
         admissionCategoryOk(widget.admissionCategoryId, q);
     if (_localFilterActive || _localDisplay) {
       final List<Question> local = _filtered.where(writingOk).toList();
-      final int page = clampQuestionPage(_page, local.length);
+      final int page =
+          _guestPracticeCap ? 1 : clampQuestionPage(_page, local.length);
       final int start = (page - 1) * kQuestionsPerPage;
       if (start >= local.length) return <Question>[];
       final int end = start + kQuestionsPerPage > local.length
           ? local.length
           : start + kQuestionsPerPage;
-      final List<Question> slice = local.sublist(start, end);
+      final List<Question> slice =
+          _capGuestPractice(local.sublist(start, end));
       return truncate && slice.length > _revealCount
           ? slice.sublist(0, _revealCount)
           : slice;
     }
-    final List<Question> page = _pageQuestions.where(writingOk).toList();
+    if (_guestPracticeCap && _page > 1) return <Question>[];
+    final List<Question> page =
+        _capGuestPractice(_pageQuestions.where(writingOk).toList());
     return truncate && page.length > _revealCount
         ? page.sublist(0, _revealCount)
         : page;
@@ -10091,6 +10207,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   Timer? _prefetchTimer;
 
   void _prefetchNextPage(String sig, int page, int total) {
+    if (_guestPracticeCap) return;
     final int pages = questionPageCount(total);
     if (page >= pages) return;
     final String key = '$sig|${page + 1}';
@@ -10115,10 +10232,10 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 
   int get _displayTotal {
-    if (_localFilterActive || _localDisplay) return _localFilteredCount;
-    // B-audit: count-ছাড়া fetch-এর total=-1 (অজানা) UI-তে
-    // "মোট -১টি"/negative page হিসাব হয়ে যাবে না।
-    return _total < 0 ? 0 : _total;
+    final int total = (_localFilterActive || _localDisplay)
+        ? _localFilteredCount
+        : (_total < 0 ? 0 : _total);
+    return _guestPracticeCap && total > 25 ? 25 : total;
   }
 
   Future<QuestionPageResult> _fetchPageFromServer(int page,
@@ -10393,6 +10510,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
   }
 
   Future<void> _loadPage(int page, {bool force = false}) async {
+    if (_guestPracticeCap) page = 1;
     // ef: token শুরুতেই — pack/cache await-এর মধ্যে নতুন
     // filter/page এলে পুরনো result বসবে না।
     final int token = ++_loadToken;
@@ -10647,6 +10765,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// শুধু এই অধ্যায় নামে, পুরো বিষয় নয়।
   Future<void> _downloadChapter() async {
     if (_chapter.isEmpty || _downloadingChapter) return;
+    // fl: guest পুরো অধ্যায় offline download পাবে না।
+    if (isGuest) {
+      await showGuestLoginPrompt(context,
+          reasonBn: 'অধ্যায় download করে offline পড়তে লগইন/signup করো।',
+          reasonEn: 'Log in/sign up to download chapters for offline use.');
+      return;
+    }
     setState(() => _downloadingChapter = true);
     try {
       final int n = await AuthController.instance.downloadChapter(
@@ -12326,7 +12451,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             builder: (_) => PracticeScreen(
                               title: tr('$_subject · প্র্যাকটিস',
                                   '${subjectLabel(_subject)} · Practice'),
-                              questions: _untruncatedPageQuestions,
+                              questions: isGuest ? _capGuestPractice(_untruncatedPageQuestions) : _untruncatedPageQuestions,
                             ),
                           ),
                         );
@@ -12709,16 +12834,20 @@ class QuestionCard extends StatefulWidget {
 class _QuestionCardState extends State<QuestionCard> {
   int? _picked;
   bool _authorDeleted = false;
-  bool _wasDeleteSelected = false;
+  // fj: per-question Translate (English Version)।
+  QuestionTranslation? _translation;
+  bool _trBusy = false;
+  bool _trShown = false;
+  String _trError = '';
   @override
   void initState() {
     super.initState();
-    authorQuestionDeleteSelection.addListener(_onDeleteSelection);
+    authorDeletedQuestionIds.addListener(_onDeleteSelection);
   }
 
   @override
   void dispose() {
-    authorQuestionDeleteSelection.removeListener(_onDeleteSelection);
+    authorDeletedQuestionIds.removeListener(_onDeleteSelection);
     super.dispose();
   }
 
@@ -12735,19 +12864,20 @@ class _QuestionCardState extends State<QuestionCard> {
         (oldWidget.showAnswer && !widget.showAnswer)) {
       _picked = null;
     }
+    if (oldWidget.question.id != widget.question.id ||
+        oldWidget.question.stem != widget.question.stem) {
+      _translation = null;
+      _trShown = false;
+      _trBusy = false;
+      _trError = '';
+    }
   }
 
   void _onDeleteSelection() {
-    final bool now =
-        authorQuestionDeleteSelection.value.contains(widget.question.id);
-    // বাছাই করা ছিল, এখন তালিকা খালি = batch delete শেষ।
-    if (_wasDeleteSelected &&
-        !now &&
-        authorQuestionDeleteSelection.value.isEmpty &&
+    if (authorDeletedQuestionIds.value.contains(widget.question.id) &&
         mounted) {
       setState(() => _authorDeleted = true);
     }
-    _wasDeleteSelected = now;
   }
 
   @override
@@ -13202,6 +13332,116 @@ class _QuestionCardState extends State<QuestionCard> {
                   (q.answer.isNotEmpty || q.type == 'cq' || q.type == 'short'))
                 AnswerToggle(
                     answer: q.answer, explanation: q.explanation, question: q),
+              // fj: Translate — stored অনুবাদ আগে, না থাকলে
+              // auto-translate হয়ে save, পরে offline-এও।
+              if (!selectable && TranslationService.canTranslate(q)) ...<Widget>[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: _trBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.translate, size: 18),
+                    label: Text(_trBusy
+                        ? tr('অনুবাদ হচ্ছে…', 'Translating…')
+                        : _trShown
+                            ? tr('অনুবাদ লুকাও', 'Hide translation')
+                            : 'Translate'),
+                    onPressed: _trBusy
+                        ? null
+                        : () async {
+                            if (_translation != null) {
+                              setState(() => _trShown = !_trShown);
+                              return;
+                            }
+                            setState(() {
+                              _trBusy = true;
+                              _trError = '';
+                            });
+                            final String trQid = q.id;
+                            final String trStem = q.stem;
+                            try {
+                              final QuestionTranslation t =
+                                  await TranslationService.instance
+                                      .translate(q);
+                              if (!mounted ||
+                                  widget.question.id != trQid ||
+                                  widget.question.stem != trStem) {
+                                return;
+                              }
+                              setState(() {
+                                _translation = t;
+                                _trShown = true;
+                                _trBusy = false;
+                              });
+                            } catch (e) {
+                              if (!mounted ||
+                                  widget.question.id != trQid ||
+                                  widget.question.stem != trStem) {
+                                return;
+                              }
+                              setState(() {
+                                _trBusy = false;
+                                _trError = '$e';
+                              });
+                            }
+                          },
+                  ),
+                ),
+                if (_trError.isNotEmpty)
+                  Text(_trError,
+                      style: TextStyle(color: kBad, fontSize: 13)),
+                if (_trShown && _translation != null)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: kSoft,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: kBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        MathText(_translation!.stemEn,
+                            compactFigure: q.type == 'mcq',
+                            style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w600,
+                                color: kInk,
+                                height: 1.55)),
+                        for (int i = 0;
+                            i < _translation!.optionsEn.length;
+                            i++) ...<Widget>[
+                          const SizedBox(height: 4),
+                          MathText(
+                              '${String.fromCharCode(97 + i)}. ${_translation!.optionsEn[i]}',
+                              compactFigure: q.type == 'mcq',
+                              style:
+                                  TextStyle(fontSize: 14.5, color: kInk)),
+                        ],
+                        if (widget.showAnswer && _translation!.answerEn.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 6),
+                          MathText('Answer: ${_translation!.answerEn}',
+                              compactFigure: q.type == 'mcq',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: kGood)),
+                        ],
+                        if (widget.showAnswer && _translation!.explanationEn.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 6),
+                          MathText(
+                              'Explanation: ${_translation!.explanationEn}',
+                              compactFigure: q.type == 'mcq',
+                              style:
+                                  TextStyle(color: kInk, height: 1.55)),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
               QuestionMarks(question: q),
             ],
           ),
@@ -13476,6 +13716,14 @@ class _QuestionFormScreenState extends State<QuestionFormScreen> {
       } else {
         await Store.instance.updateQuestion(q);
       }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr(
+                'প্রশ্ন সেভ হয়নি — আবার চেষ্টা করো',
+                'Question could not be saved — please try again'))));
+      }
+      return;
     } finally {
       _savingForm = false;
     }
@@ -14399,6 +14647,10 @@ class _SortScreenState extends State<SortScreen> {
       _makingSets = false;
       return;
     }
+    if (await guestSetLimitBlocked(context, adding: count)) {
+      _makingSets = false;
+      return;
+    }
     final List<(String, List<Question>)> made = <(String, List<Question>)>[];
     // ef: কোন set সেভ হলো/হলো না আলাদা হিসাব — একটা fail
     // হলেও success sheet সব সেভ বলবে না।
@@ -14589,6 +14841,7 @@ class _SortScreenState extends State<SortScreen> {
 
   Future<void> _save() async {
     if (_saving) return;
+    if (await guestSetLimitBlocked(context)) return;
     final String name = _name.text.trim();
     if (name.isEmpty) {
       _warnName();
@@ -15339,6 +15592,16 @@ class _SavedTabState extends State<SavedTab> {
                             icon: Icon(Icons.copy, color: kMuted, size: 20),
                             onPressed: () async {
                               if (_duplicateBusy) return;
+                              // fj: guest set সীমা duplicate পথেও।
+                              if (isGuest &&
+                                  Store.instance.sets.length >= 5) {
+                                await showGuestLoginPrompt(context,
+                                    reasonBn:
+                                        'Guest হিসেবে ৫টা set save করা যাবে। আরও save করতে লগইন/signup করো।',
+                                    reasonEn:
+                                        'As a guest you can save 5 sets. Log in/sign up to save more.');
+                                return;
+                              }
                               _duplicateBusy = true;
                               bool savedOk = false;
                               try {
@@ -16932,6 +17195,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                 _columnsChosen = true;
                                 _savedColumns = v;
                                 _fmt.columns = v;
+                                _fmt.columnsChosen = true;
                               }),
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -17714,6 +17978,28 @@ class _AnswerKeyScreenState extends State<AnswerKeyScreen> {
   @override
   Widget build(BuildContext context) {
     SpeedMeter.instance.mark('Answer key');
+    // fl: guest উত্তরমালা screen-এও দেখবে না, শুধু preview।
+    if (isGuest) {
+      return Scaffold(
+        appBar: AppBar(title: Text(tr('উত্তরমালা', 'Answer key'))),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+              const Icon(Icons.lock_outline, size: 40),
+              const SizedBox(height: 12),
+              Text(tr('উত্তরমালা লগইন/signup করলেই পাবে।',
+                  'Log in/sign up to see the answer key.')),
+              const SizedBox(height: 16),
+              FilledButton(
+                  onPressed: () =>
+                      showGuestLoginPrompt(context, showLater: false),
+                  child: Text(tr('লগইন / signup', 'Log in / sign up'))),
+            ]),
+          ),
+        ),
+      );
+    }
     final String title = widget.title;
     final List<Question> questions = widget.questions;
     final List<Question> withAnswers =
@@ -18712,6 +18998,12 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
   }
 
   Future<void> _save() async {
+    if (isGuest) {
+      await showGuestLoginPrompt(context,
+          reasonBn: 'Password বদলাতে লগইন/signup করো।',
+          reasonEn: 'Log in/sign up to change your password.');
+      return;
+    }
     if (_current.text.isEmpty) {
       _msg(tr('বর্তমান password দাও', 'Enter your current password'));
       return;
@@ -18763,7 +19055,29 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
           leading: exameliaBackButton(context),
           title: Text(tr('Privacy (গোপনীয়তা)', 'Privacy')),
           actions: <Widget>[fontSizeTopButton()]),
-      body: Center(
+      body: isGuest
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(Icons.lock_outline, size: 42),
+                    const SizedBox(height: 12),
+                    Text(
+                        tr('Password বদলানো লগইন করা user-দের জন্য।',
+                            'Changing password is for signed-in users.'),
+                        textAlign: TextAlign.center),
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      onPressed: () => showGuestLoginPrompt(context),
+                      child: Text(tr('লগইন / signup', 'Log in / sign up')),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: ListView(
@@ -18844,11 +19158,16 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
   // ef: load শেষ হওয়ার আগে save-এ default overwrite নয়।
   bool _loaded = false;
 
+  void _onHeaderTextChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     for (final String k in _labels.keys) {
-      _ctrls[k] = TextEditingController(text: _defaults[k]);
+      _ctrls[k] = TextEditingController(text: _defaults[k])
+        ..addListener(_onHeaderTextChanged);
     }
     _load();
   }
@@ -18892,6 +19211,7 @@ class _HeaderEditorScreenState extends State<HeaderEditorScreen> {
   @override
   void dispose() {
     for (final TextEditingController c in _ctrls.values) {
+      c.removeListener(_onHeaderTextChanged);
       c.dispose();
     }
     super.dispose();
@@ -21739,6 +22059,19 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     }
     _englishVersion = widget.presetEnglishVersion ?? shelfEnglishVersion.value;
     _loadResume();
+    // fk: guest বন্ধ বিষয়ের Self Test-এ ঢুকলেই জানবে কোন
+    // বিষয় free, এই বিষয় login/signup-এ পাবে; 'পরে' নয়।
+    if (isGuest && !guestSelfTestAllowed(_classNo, _subject)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !isGuest) return;
+        showGuestLoginPrompt(context,
+            showLater: false,
+            reasonBn:
+                'Guest হিসেবে এই class-এ শুধু ${guestSelfTestSubjectKey(_classNo)} বিষয়ে Self Test free পাবে। $_subject বিষয়ে Self Test পেতে login/signup করো।',
+            reasonEn:
+                'As a guest, Self Test in this class is free only for ${guestSelfTestSubjectKey(_classNo)}. Log in/sign up to get Self Test for $_subject.');
+      });
+    }
   }
 
   Future<void> _loadResume() async {
@@ -21885,10 +22218,11 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
     // fi guest: প্রতি class-এ fixed এক subject-এই Self Test।
     if (isGuest && !guestSelfTestAllowed(_classNo, _subject)) {
       await showGuestLoginPrompt(context,
+          showLater: false,
           reasonBn:
-              'Guest হিসেবে এই class-এ শুধু ${guestSelfTestSubjectKey(_classNo)}-এ Self Test দেওয়া যাবে। বাকি subject লগইন/signup-এর পর।',
+              'Guest হিসেবে এই class-এ শুধু ${guestSelfTestSubjectKey(_classNo)} বিষয়ে Self Test free পাবে। $_subject বিষয়ে Self Test পেতে login/signup করো।',
           reasonEn:
-              'As a guest, Self Test in this class is only for ${guestSelfTestSubjectKey(_classNo)}. Other subjects need login/sign up.');
+              'As a guest, Self Test in this class is free only for ${guestSelfTestSubjectKey(_classNo)}. Log in/sign up to get Self Test for $_subject.');
       return;
     }
     // ef: filter snapshot — load চলাকালে chip বদলালেও এই
@@ -23667,6 +24001,7 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (isGuest) return;
     _loadUnread();
     _poll = Timer.periodic(const Duration(seconds: 90), (_) => _loadUnread());
   }
@@ -23684,7 +24019,7 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton>
   }
 
   Future<void> _loadUnread() async {
-    if (_loadingUnread) return;
+    if (isGuest || _loadingUnread) return;
     _loadingUnread = true;
     try {
       final dynamic r = await _liveRpc(
@@ -23712,6 +24047,7 @@ class _NotificationMenuButtonState extends State<NotificationMenuButton>
 
   @override
   Widget build(BuildContext context) {
+    if (isGuest) return const SizedBox.shrink();
     return IconButton(
       tooltip: tr('Notification', 'Notifications'),
       onPressed: () async {
@@ -25527,6 +25863,7 @@ class _LiveExamScreenState extends State<LiveExamScreen>
     // একবারই — MCQ tap-এর পরের persist হালকা, lock-এর
     // পর আটকাবে না (akter, ২০২৬-১২-২৫)।
     final String payload = '{'
+        '"uid":${jsonEncode(AuthController.instance.user?.id ?? '')},'
         '"code":${jsonEncode(_code)},'
         '"endAtMs":$_endAtMs,'
         '"answers":${jsonEncode(<String, int>{
@@ -25546,8 +25883,9 @@ class _LiveExamScreenState extends State<LiveExamScreen>
       try {
         final SharedPreferences prefs = await SharedPreferences.getInstance();
         if (!_dataPersisted) {
-          _dataPersisted = true;
-          await prefs.setString(liveExamSessionDataKey, _dataJson);
+          final bool saved =
+              await prefs.setString(liveExamSessionDataKey, _dataJson);
+          if (saved) _dataPersisted = true;
         }
         await prefs.setString(liveExamSessionKey, payload);
       } catch (_) {}
@@ -31011,6 +31349,12 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
             if (ch.name == chapter) mine = ch;
           }
           if (mine == null) return;
+          if (isGuest &&
+              idx >=
+                  guestFixedCount(chapters.length,
+                      isGroupSubject(subject) ? 0.5 : 0.6)) {
+            return;
+          }
           final _FormulaChapter found = mine;
           unawaited(nav.push(MaterialPageRoute<void>(
               settings: RouteSettings(
@@ -31020,6 +31364,7 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
                   subject: subject,
                   chapter: chapter,
                   chapterIndex: idx,
+                  totalChapters: chapters.length,
                   formulas: found.formulas,
                   shortcutMode: shortcut))));
         }
@@ -32147,6 +32492,17 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
               'As a guest you can download the first 30% of chapters. The rest need login/sign up.');
       return;
     }
+    // fl: guest পুরো বিষয়ের সূত্র download পাবে না (শুধু
+    // প্রথম ৩০% অধ্যায় আলাদা করে) — আগে ২টা free subject
+    // পথে guest সব অধ্যায় পেয়ে যেত।
+    if (isGuest && !widget.chapterOnly) {
+      await showGuestLoginPrompt(context,
+          reasonBn:
+              'Guest হিসেবে প্রথম ৩০% অধ্যায়ের সূত্র download করা যাবে। পুরো বিষয় একসঙ্গে লগইন/signup-এর পর।',
+          reasonEn:
+              'As a guest you can download the first 30% of chapters. Whole-subject download needs login/sign up.');
+      return;
+    }
     // পুরো বিষয়: পরিচালনা unlimited; সাধারণ user সর্বোচ্চ
     // ২টা subject, তারপর পরিচালনার অনুমতি (akter,
     // ২০২৬-১২-২৮)। অধ্যায় download-এ কোনো limit নেই।
@@ -33192,6 +33548,19 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                             onTap: current
                                 ? null
                                 : () {
+                                    final int viewN = guestFixedCount(
+                                        chapters.length,
+                                        isGroupSubject(pickedSubject)
+                                            ? 0.5
+                                            : 0.6);
+                                    if (isGuest && i >= viewN) {
+                                      showGuestLoginPrompt(sheetContext,
+                                          reasonBn:
+                                              'Guest হিসেবে প্রথম ${numStr(viewN)}টা অধ্যায়ের সূত্র দেখা যাবে। বাকিগুলো লগইন/signup-এর পর।',
+                                          reasonEn:
+                                              'As a guest you can view the first $viewN chapters. The rest need login/sign up.');
+                                      return;
+                                    }
                                     Navigator.of(sheetContext).pop();
                                     Navigator.of(context).pushReplacement(
                                       MaterialPageRoute<void>(
@@ -33210,6 +33579,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
                                           subject: pickedSubject,
                                           chapter: ch.name,
                                           chapterIndex: i,
+                                          totalChapters: chapters.length,
                                           formulas: ch.formulas,
                                           shortcutMode: widget.shortcutMode,
                                         ),
@@ -33563,7 +33933,7 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
               // ej: 0 ছিল — প্রতিটা card পর্দায় ঢোকার মুহূর্তেই
               // তৈরি হতো, scroll-এ ধাক্কা লাগত। ৫০০px আগে
               // তৈরি থাকলে scroll মসৃণ, lazy-ই থাকে।
-              scrollCacheExtent: const ScrollCacheExtent.pixels(500),
+              cacheExtent: 500,
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
               itemCount: 1 + displayItems.length,
               itemBuilder: (BuildContext context, int i) {

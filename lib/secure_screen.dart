@@ -62,12 +62,18 @@ class SecureScreenGuard {
     final bool want = _guestLock ||
         (_count > 0 && !auth.isAuthor && !auth.screenshotAllowed);
     if (want == _applied) return;
-    _applied = want;
-    // Native অংশ workflow-র MainActivity-তে (setSecureScreen)।
-    // পুরনো build-এ method না থাকলে চুপচাপ ignore — app
-    // আটকাবে না, শুধু screenshot বন্ধ হবে না।
+    // fj audit: _applied শুধু native call সফল হলেই বসবে।
+    // আগে ব্যর্থ হলেও applied ধরা হতো, আর retry হতো না —
+    // screenshot বন্ধ/খোলা অবস্থা মিথ্যা থেকে যেত।
     _channel
         .invokeMethod<void>('setSecureScreen', <String, bool>{'secure': want})
-        .catchError((Object _) {});
+        .then((_) {
+      _applied = want;
+      // মাঝখানে want বদলে গেলে আবার মিলিয়ে নাও।
+      _sync();
+    }).catchError((Object _) {
+      // পুরনো build-এ method না থাকলে app আটকাবে না;
+      // _applied আগের মানেই থাকে, পরের _sync-তে retry।
+    });
   }
 }

@@ -47,6 +47,8 @@ String guestSelfTestSubjectKey(int classNo) {
 
 bool guestSelfTestAllowed(int classNo, String subject) {
   final String key = guestSelfTestSubjectKey(classNo);
+  // fl: SSC-তে free শুধু গণিত, উচ্চতর গণিত নয়।
+  if (key == 'গণিত' && subject.contains('উচ্চতর')) return false;
   return subject.contains(key) ||
       (key == 'গণিত' && subject.toLowerCase().contains('math')) ||
       (key == 'উচ্চতর গণিত' &&
@@ -57,10 +59,11 @@ bool guestSelfTestAllowed(int classNo, String subject) {
 /// লগইন চাওয়ার সুন্দর popup। "লগইন করো" চাপলে guest বন্ধ
 /// হয়ে login screen ফিরে আসে (login flow অপরিবর্তিত)।
 Future<void> showGuestLoginPrompt(BuildContext context,
-    {String? reasonBn, String? reasonEn}) async {
+    {String? reasonBn, String? reasonEn, bool showLater = true}) async {
   if (!context.mounted) return;
   final bool? go = await showDialog<bool>(
     context: context,
+    barrierDismissible: showLater,
     builder: (BuildContext ctx) => AlertDialog(
       icon: const Icon(Icons.lock_outline, size: 34),
       title: Text(tr('লগইন করলেই পাবে', 'Log in to unlock')),
@@ -70,10 +73,11 @@ Future<void> showGuestLoginPrompt(BuildContext context,
               'This is for signed-in users. Log in to unlock everything.')
           : tr(reasonBn, reasonEn ?? reasonBn)),
       actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(false),
-          child: Text(tr('পরে', 'Later')),
-        ),
+        if (showLater)
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(tr('পরে', 'Later')),
+          ),
         FilledButton(
           onPressed: () => Navigator.of(ctx).pop(true),
           child: Text(tr('লগইন / signup', 'Log in / sign up')),

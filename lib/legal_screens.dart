@@ -517,11 +517,11 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
 
   Future<void> _confirmAndDelete() async {
     if (_busy || _confirming) return;
-    _confirming = true;
+    setState(() => _confirming = true);
     try {
       await _confirmAndDeleteInner();
     } finally {
-      _confirming = false;
+      if (mounted) setState(() => _confirming = false);
     }
   }
 

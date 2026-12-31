@@ -444,7 +444,7 @@ Future<List<int>> buildPeriodicTablePdfBytes(
     // দুই কোণার সংখ্যা PDF-এও হুবহু এক font size (akter,
     // ২০২৬-১২-২৬): লম্বা decimal ভরে দুটোই একসঙ্গে ছোট।
     final String pdfMassLabel = periodicCellMassLabel(e.sym, e.mass,
-        edited: cleanOverrides.containsKey(e.z));
+        edited: cleanOverrides[e.z]?.containsKey('mass') ?? false);
     final pw.TextStyle corner = pw.TextStyle(
         fontSize: periodicPdfCornerFontSize(
             zLabel: '${e.z}', massLabel: pdfMassLabel),
@@ -837,7 +837,8 @@ class _PeriodicTableScreenState extends State<PeriodicTableScreen> {
   /// Override বসানো মৌল (না থাকলে built-in-ই)।
   _El _eff(_El e) => _applyPeriodicOverride(e, _overrides);
 
-  bool _isEdited(_El e) => _overrides[e.z]?.isNotEmpty ?? false;
+  // fj audit: শুধু ভর edit হলেই decimal label; নাম edit-এ নয়।
+  bool _isEdited(_El e) => _overrides[e.z]?.containsKey('mass') ?? false;
 
   Future<void> _editElement(_El raw) async {
     final _El e = _eff(raw);

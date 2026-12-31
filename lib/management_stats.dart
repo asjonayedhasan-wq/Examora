@@ -288,6 +288,15 @@ class ManagementStatsService {
         },
       );
 
+  // fj audit P57: author-only Rules হলেও হিসাব চলবে —
+  // FirestoreService-এর auth token এখানেও যাবে।
+  Map<String, String> get _fsHeaders => <String, String>{
+        'Content-Type': 'application/json',
+        if (FirestoreService.authToken != null &&
+            FirestoreService.authToken!.trim().isNotEmpty)
+          'Authorization': 'Bearer ${FirestoreService.authToken!.trim()}',
+      };
+
   /// Aggregation count — document আসে না, শুধু সংখ্যা।
   /// [equals] field == bool filter (খালি হলে পুরো collection)।
   Future<int> _fsCount(
@@ -307,7 +316,7 @@ class ManagementStatsService {
     final http.Response res = await _client
         .post(
           _fsUri(':runAggregationQuery'),
-          headers: const <String, String>{'Content-Type': 'application/json'},
+          headers: _fsHeaders,
           body: jsonEncode(<String, dynamic>{
             'structuredAggregationQuery': <String, dynamic>{
               'structuredQuery': <String, dynamic>{
@@ -481,6 +490,7 @@ class ManagementStatsService {
               'pageSize': '$pageSize',
               if (descending) 'orderBy': '__name__ desc',
             }),
+            headers: _fsHeaders,
           )
           .timeout(const Duration(seconds: 15));
       final dynamic decoded = _fsDecode(res);

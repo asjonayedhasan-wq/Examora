@@ -124,17 +124,21 @@ String rearrangeOrderOnly(String chapter, String stem, String answer) {
 /// duplicate label আর আসবে না। Punctuation ছাড়া শুরু
 /// (বহুপদী "i, ii ও iii", "a cat") ছোঁয়া হয় না; prefix বাদে
 /// কিছু না থাকলে আসল লেখাই থাকে।
+// fj audit P07: regex একবারই compile, প্রতি option-এ নয়।
+final RegExp _mcqLabelRe = RegExp(
+    r'^(?:\*\*)?\(?\s*([কখগঘঙ]|[a-eA-E]|i{1,3}|iv|v)\s*(?:[.)।:;]|\s[-–—])\s*(?:\*\*)?\s+',
+    caseSensitive: false);
+
 String cleanMcqOptionText(String raw,
     {int index = -1, bool englishSubject = false}) {
-  String s = raw.trim();
+  // fj data audit: option-এ ● চিহ্ন সঠিক উত্তর ফাঁস করে
+  // (8টা পাওয়া গেছে) — root-এই বাদ, সব surface-এ।
+  String s = raw.replaceAll('●', '').trim();
   const List<String> bn = <String>['ক', 'খ', 'গ', 'ঘ', 'ঙ'];
   const List<String> en = <String>['a', 'b', 'c', 'd', 'e'];
   const List<String> roman = <String>['i', 'ii', 'iii', 'iv', 'v'];
   for (int pass = 0; pass < 2; pass++) {
-    final RegExpMatch? m = RegExp(
-            r'^(?:\*\*)?\(?\s*([কখগঘঙ]|[a-eA-E]|i{1,3}|iv|v)\s*(?:[.)।:;]|\s[-–—])\s*(?:\*\*)?\s+',
-            caseSensitive: false)
-        .firstMatch(s);
+    final RegExpMatch? m = _mcqLabelRe.firstMatch(s);
     if (m == null) break;
     final String letter = m.group(1)!.toLowerCase();
     final bool isBn = bn.contains(letter);
