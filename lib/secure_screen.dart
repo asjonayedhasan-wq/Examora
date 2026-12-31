@@ -59,8 +59,10 @@ class SecureScreenGuard {
 
   static void _sync() {
     final AuthController auth = AuthController.instance;
-    final bool want = _guestLock ||
-        (_count > 0 && !auth.isAuthor && !auth.screenshotAllowed);
+    // fr: author সব জায়গায় পারবে; guest সব জায়গায় বন্ধ;
+    // logged-in user শুধু restricted screen-এ বন্ধ।
+    final bool want = !auth.isAuthor &&
+        (_guestLock || (_count > 0 && !auth.screenshotAllowed));
     if (want == _applied) return;
     // fj audit: _applied শুধু native call সফল হলেই বসবে।
     // আগে ব্যর্থ হলেও applied ধরা হতো, আর retry হতো না —
@@ -72,8 +74,9 @@ class SecureScreenGuard {
       // মাঝখানে want বদলে গেলে আবার মিলিয়ে নাও।
       _sync();
     }).catchError((Object _) {
-      // পুরনো build-এ method না থাকলে app আটকাবে না;
-      // _applied আগের মানেই থাকে, পরের _sync-তে retry।
+      // fr: native call fail হলে চুপচাপ ছেড়ে নয় — ২ সেকেন্ড
+      // পরে আবার চেষ্টা, যতক্ষণ want আর applied মিলছে না।
+      Future<void>.delayed(const Duration(seconds: 2), _sync);
     });
   }
 }
