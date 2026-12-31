@@ -1,92 +1,702 @@
-<!DOCTYPE html>
-<html lang="bn">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Examelia — Author Dashboard</title>
 <style>
- body{font-family:system-ui,sans-serif;background:#f4f1ea;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
- .card{background:#fff;border-radius:16px;padding:28px;max-width:420px;width:92%;box-shadow:0 4px 24px rgba(0,0,0,.12)}
- h1{font-size:20px;margin:0 0 4px} p{color:#555;font-size:14px;line-height:1.5}
- input{width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border:1px solid #ccc;border-radius:10px;font-size:15px}
- button{width:100%;padding:13px;border:0;border-radius:10px;font-size:16px;font-weight:700;cursor:pointer;margin-top:10px}
- .main{background:#14532d;color:#fff}.danger{background:#b91c1c;color:#fff}.ok{background:#15803d;color:#fff}.ghost{background:#eee;color:#333}
- .status{font-size:17px;font-weight:700;padding:14px;border-radius:10px;text-align:center;margin:14px 0}
- .on{background:#dcfce7;color:#14532d}.off{background:#fee2e2;color:#7f1d1d}
- #msg{color:#b91c1c;font-size:14px;min-height:20px}
- .hidden{display:none}
-</style>
-</head>
-<body>
-<div class="card">
- <h1>Examelia — Author Dashboard</h1>
- <p>শুধু author login-এর জন্য। এখান থেকে app-এর author control
- (Management, User/Author mode, red alert, pencil) চালু/বন্ধ করা যায়।
- বন্ধ করলে app-এ কারো কাছেই author জিনিস থাকবে না — আবার চালু
- করতে এখান থেকেই enable করতে হবে।</p>
- <div id="loginBox">
-  <input id="email" type="email" placeholder="Author email" autocomplete="username">
-  <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
-  <button class="main" onclick="login()">Login</button>
- </div>
- <div id="panel" class="hidden">
-  <div id="status" class="status">…</div>
-  <button id="toggle" class="danger" onclick="toggle()"></button>
-  <button class="ghost" onclick="loadStatus()">আবার যাচাই করুন</button>
-  <button class="ghost" onclick="logout()">Logout</button>
- </div>
- <p id="msg"></p>
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;background:#f4f1ea;margin:0;color:#1c1917}
+.wrap{max-width:1080px;margin:0 auto;padding:22px 16px 56px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:6px}
+h1{font-size:23px;margin:4px 0}
+.sub{color:#57534e;font-size:13.5px;line-height:1.7;max-width:720px}
+.out{background:#e7e5e4;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}
+.layout{display:grid;grid-template-columns:190px 1fr;gap:22px;align-items:start;margin-top:18px}
+@media(max-width:760px){.layout{grid-template-columns:1fr}.index{position:static!important}}
+.index{position:sticky;top:16px;background:#fff;border-radius:16px;padding:16px 12px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.index b{display:block;font-size:13px;color:#57534e;margin:0 6px 10px}
+.index a{display:flex;gap:9px;align-items:center;text-decoration:none;color:#1c1917;font-size:14px;font-weight:600;padding:10px 8px;border-radius:10px}
+.index a:hover{background:#f0fdf4}
+.index .no{flex:0 0 auto;background:#14532d;color:#fff;border-radius:99px;width:24px;height:24px;line-height:24px;text-align:center;font-size:13px}
+.shelf{background:#fff;border-radius:18px;padding:26px 26px 30px;box-shadow:0 2px 12px rgba(0,0,0,.06);margin-bottom:30px}
+.shelf-head{display:flex;gap:14px;align-items:flex-start;margin-bottom:6px}
+.shelf-head .no{flex:0 0 auto;background:#14532d;color:#fff;border-radius:99px;width:34px;height:34px;line-height:34px;text-align:center;font-size:16px;font-weight:800}
+.shelf h2{font-size:19px;margin:5px 0 0}
+.hsub{color:#57534e;font-size:13.5px;line-height:1.75;margin:0 0 20px 48px}
+.board{height:6px;border-radius:99px;background:linear-gradient(90deg,#d6c7ae,#e9dfc9);margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+@media(max-width:620px){.grid{grid-template-columns:1fr}.shelf{padding:20px 16px 24px}.hsub{margin-left:0}}
+.tile{border:1.5px solid #e7e5e4;border-radius:14px;padding:20px;cursor:pointer;background:#fffdf9;text-align:left;width:100%;font:inherit}
+.tile:hover{border-color:#14532d}
+.tile b{display:block;font-size:16px;margin-bottom:6px}
+.tile span{color:#57534e;font-size:13.5px;line-height:1.75;display:block}
+.tag{display:inline-block;font-size:11.5px;font-weight:700;border-radius:99px;padding:3px 10px;margin-top:12px;font-style:normal}
+.web{background:#dcfce7;color:#14532d}.app{background:#fef3c7;color:#92400e}
+.kill{border-radius:14px;padding:22px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.kill.on{background:#dcfce7;border:1px solid #86efac}.kill.off{background:#fee2e2;border:1px solid #fca5a5}
+.kill b{font-size:17px}.kill.on b{color:#14532d}.kill.off b{color:#7f1d1d}
+.kill span{font-size:13.5px;flex:1;min-width:220px;line-height:1.7}
+.kill button{color:#fff;border:0;border-radius:11px;padding:13px 20px;font-weight:700;font-size:15px;cursor:pointer}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+@media(max-width:620px){.stats{grid-template-columns:1fr}}
+.stat{border:1.5px solid #e7e5e4;border-radius:14px;padding:20px;background:#fffdf9}
+.stat .n{font-size:27px;font-weight:800;margin-bottom:4px}
+.stat .l{color:#57534e;font-size:13.5px;line-height:1.7}
+.stat.warn{border-color:#f87171;background:#fff7f7}.stat.warn .n{color:#991b1b}
+.alert{background:#fef2f2;border:1.5px solid #f87171;color:#991b1b;border-radius:13px;padding:16px 18px;font-weight:800;font-size:15.5px;margin-bottom:16px;cursor:pointer;width:100%;text-align:left;font:inherit}
+.chips{margin-bottom:18px}
+.chips button{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:99px;padding:6px 13px;font-size:13px;font-weight:700;margin:0 7px 9px 0;cursor:pointer}
+.chips button.sel{background:#991b1b;color:#fff}
+.flow{border:1.5px solid #e7e5e4;border-radius:14px;padding:20px;background:#fffdf9;font-size:14.5px;line-height:2.2;margin-bottom:16px}
+.flow b{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:4px 11px;white-space:nowrap}
+.flow small{color:#57534e;font-size:13px;line-height:1.7;display:block;margin-top:6px}
+.note{background:#fff7ed;border:1px solid #fed7aa;border-radius:14px;padding:20px 22px;font-size:14px;line-height:1.85;margin-top:30px}
+.panel{display:none;border:1.5px solid #bbf7d0;border-radius:14px;padding:20px;margin-top:16px;background:#fffefb}
+.panel.open{display:block}
+.panel h3{margin:0 0 12px;font-size:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+input,select,textarea{padding:10px 12px;border:1px solid #d6d3d1;border-radius:10px;font-size:14px;font-family:inherit}
+textarea{width:100%;min-height:80px;line-height:1.6}
+.btn{background:#14532d;color:#fff;border:0;border-radius:10px;padding:11px 18px;font-weight:700;cursor:pointer}
+.btn.ghost{background:#e7e5e4;color:#1c1917}.btn.danger{background:#b91c1c}.btn.small{padding:6px 12px;font-size:13px}
+.q{border:1px solid #e7e5e4;border-radius:12px;padding:14px;margin-bottom:10px;background:#fff}
+.q .meta{color:#78716c;font-size:12.5px;margin-bottom:6px}
+.q .stem{line-height:1.7;white-space:pre-wrap}
+.q .acts{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+.msg{font-size:14px;line-height:1.7;margin:10px 0;white-space:pre-wrap}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td,th{border-bottom:1px solid #e7e5e4;padding:8px;text-align:left}
+.login{max-width:420px;margin:60px auto;background:#fff;border-radius:16px;padding:28px;box-shadow:0 4px 24px rgba(0,0,0,.12)}
+.login input{width:100%;margin:6px 0}
+.hidden{display:none!important}
+label{font-size:13px;color:#57534e;display:block;margin:8px 0 4px}
+</style></head><body>
+
+<div id="loginBox" class="login">
+<h1>Examelia — Author Dashboard</h1>
+<p class="sub">শুধু author login-এর জন্য। Server-এ যাচাই হয় — author না হলে ঢোকা যাবে না।</p>
+<input id="email" type="email" placeholder="Author email" autocomplete="username">
+<input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+<button class="btn" style="width:100%" onclick="login()">Login</button>
+<p class="msg" id="loginMsg"></p>
+</div>
+
+<div id="dash" class="wrap hidden">
+<div class="top"><div>
+<h1>Examelia — Author Dashboard</h1>
+<div class="sub">আলমারির মতো সাজানো: উপর থেকে নিচে একটা একটা তাক, প্রতিটি তাকে নিজের জিনিস। সংখ্যাগুলো live server থেকে।</div>
+</div><button class="out" onclick="logout()">Logout</button></div>
+<p class="msg" id="topMsg"></p>
+
+<div class="layout">
+<nav class="index"><b>তাকের তালিকা</b>
+<a href="#s1"><span class="no">১</span>নিরাপত্তা</a>
+<a href="#s2"><span class="no">২</span>আজকের অবস্থা</a>
+<a href="#s3"><span class="no">৩</span>প্রশ্ন ঠিক করা</a>
+<a href="#s4"><span class="no">৪</span>নতুন যোগ (import)</a>
+<a href="#s5"><span class="no">৫</span>সূত্র</a>
+<a href="#s6"><span class="no">৬</span>মানুষ</a>
+<a href="#s7"><span class="no">৭</span>ডাটাবেস</a>
+</nav>
+<main>
+
+<section class="shelf" id="s1">
+<div class="shelf-head"><span class="no">১</span><h2>নিরাপত্তা — সবার উপরের তাক</h2></div>
+<p class="hsub">কিছু ফাঁস হয়েছে শুনলেই প্রথম কাজ এটা। এক চাপে app-এর সব author জিনিস বন্ধ, আবার চালু শুধু এখান থেকে।</p>
+<div class="board"></div>
+<div class="kill on" id="killBox"><b id="killState">যাচাই হচ্ছে…</b>
+<span>বন্ধ করলে app-এ Management / User-Author mode / red alert / pencil — সব বন্ধ, কারো কাছেই থাকবে না।</span>
+<button id="killBtn" style="background:#b91c1c" onclick="toggleKill()">…</button></div>
+</section>
+
+<section class="shelf" id="s2">
+<div class="shelf-head"><span class="no">২</span><h2>আজকের অবস্থা — এক নজরে</h2></div>
+<p class="hsub">ঢুকেই বুঝব আজ সব ঠিক আছে কিনা। সমস্যা থাকলে কার্ড লাল হয়ে চোখে পড়বে।</p>
+<div class="board"></div>
+<div class="stats">
+<div class="stat"><div class="n" id="stQ">…</div><div class="l" id="stQl">মোট প্রশ্ন</div></div>
+<div class="stat"><div class="n" id="stU">…</div><div class="l" id="stUl">মোট User</div></div>
+<div class="stat" id="stDbCard"><div class="n" id="stDb">…</div><div class="l" id="stDbl">Supabase জায়গা</div></div>
+<div class="stat"><div class="n" id="stT">…</div><div class="l">অনুবাদ তৈরি (Firestore)</div></div>
+<div class="stat"><div class="n">তালিকা</div><div class="l">Class / বিষয় / উৎস অনুযায়ী সংখ্যা
+<br><button class="btn small ghost" onclick="togglePanel('pCounts');loadCounts()">দেখো</button></div></div>
+</div>
+<div class="panel" id="pCounts"><h3>Class / বিষয় / উৎস অনুযায়ী</h3><div id="countsOut" class="msg">…</div></div>
+</section>
+
+<section class="shelf" id="s3">
+<div class="shelf-head"><span class="no">৩</span><h2>প্রশ্ন ঠিক করা — রোজকার কাজ</h2></div>
+<p class="hsub">ভুল প্রশ্ন খুঁজে ঠিক করা, hidden পরিষ্কার করা — এটাই সবচেয়ে বেশি করব, তাই উপরের দিকে, বড় করে।</p>
+<div class="board"></div>
+<button class="alert" id="hiddenAlert" onclick="togglePanel('pHidden');loadHidden()">⚠ Hidden / unpublished প্রশ্ন: যাচাই হচ্ছে…</button>
+<div class="chips" id="hiddenChips"></div>
+<div class="panel" id="pHidden"><h3>Hidden প্রশ্ন</h3>
+<div class="row"><select id="hClass"><option value="">সব Class</option></select>
+<input id="hSubject" placeholder="বিষয় (যেমন: গণিত)">
+<button class="btn" onclick="loadHidden()">খোঁজো</button>
+<button class="btn ghost" onclick="downloadHidden()">লুকানো JSON download</button></div>
+<div class="msg" id="hiddenMsg"></div><div id="hiddenList"></div></div>
+<div class="flow"><b>বইয়ের তাক</b> → <b>Class</b> → <b>বই / বিষয়</b> → <b>অধ্যায়</b> → <b>প্রশ্নের তালিকা</b>
+<small>Practice mini — বিষয়ের উপরে red alert, প্রশ্ন দেখা, pencil edit/hide/publish; প্রশ্ন বানানো/Self Test/Live/PDF/OMR এখানে নয়।
+<br><button class="btn small" onclick="togglePanel('pPractice')">Practice mini খোলো</button></small></div>
+<div class="panel" id="pPractice"><h3>Practice mini</h3>
+<div class="row"><select id="prClass"></select>
+<button class="btn" onclick="practiceSubjects()">বিষয় দেখো</button></div>
+<div class="msg" id="prMsg"></div><div id="prSubjects"></div><div id="prList"></div></div>
+<div class="grid">
+<button class="tile" onclick="togglePanel('pSearch')"><b>প্রশ্ন দেখো / বদলাও</b><span>প্রশ্ন, উত্তর, ব্যাখ্যা, অধ্যায়/উৎস/বোর্ড/সাল label — সব বদলানো, hide/publish, delete</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pNew');newQuestionForm()"><b>নতুন প্রশ্ন যোগ</b><span>একটা করে লিখে যোগ, publish/খসড়া বেছে</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pDownload')"><b>ডাউনলোড</b><span>Class / filter-এর প্রশ্ন JSON download — backup হিসেবে</span><i class="tag web">Dashboard-এই হবে</i></button>
+</div>
+<div class="panel" id="pSearch"><h3>প্রশ্ন খোঁজো</h3>
+<div class="row"><select id="qClass"><option value="">সব Class</option></select>
+<input id="qSubject" placeholder="বিষয়"><input id="qText" placeholder="প্রশ্নের লেখা খোঁজো" style="flex:1;min-width:180px">
+<button class="btn" onclick="searchQuestions()">খোঁজো</button></div>
+<div class="msg" id="qMsg"></div><div id="qList"></div></div>
+<div class="panel" id="pNew"><h3>নতুন প্রশ্ন</h3><div id="newForm"></div></div>
+<div class="panel" id="pDownload"><h3>প্রশ্ন JSON download</h3>
+<div class="row"><select id="dClass"><option value="">সব Class (বড় file)</option></select>
+<input id="dSubject" placeholder="বিষয় (খালি = সব)">
+<button class="btn" onclick="downloadQuestions()">Download</button></div>
+<div class="msg" id="dMsg"></div></div>
+<div class="panel" id="pEdit"><h3>প্রশ্ন edit</h3><div id="editForm"></div></div>
+</section>
+
+<section class="shelf" id="s4">
+<div class="shelf-head"><span class="no">৪</span><h2>নতুন যোগ করা — import</h2></div>
+<p class="hsub">বই থেকে তোলা প্রশ্ন, অনুবাদ, সূত্র — যা যা বাইরে থেকে ঢোকাই।</p>
+<div class="board"></div>
+<div class="row"><b>কোথায় রাখব:</b>
+<label style="display:inline"><input type="radio" name="dbtab" value="firestore" checked> Firestore</label>
+<label style="display:inline"><input type="radio" name="dbtab" value="supabase"> Supabase</label></div>
+<div class="grid">
+<button class="tile" onclick="togglePanel('pImpQ')"><b>প্রশ্ন import (JSON)</b><span>একসাথে অনেক প্রশ্ন, tab অনুযায়ী Firestore/Supabase-এ</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pImpT')"><b>অনুবাদ import</b><span>Translation JSON Firestore translations-এ, কতটি উঠল সংখ্যাসহ</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pFiles');loadFiles('examelia-formulas','formulaFiles')"><b>সূত্র import</b><span>সূত্রের JSON bucket-এ, Merge ON/OFF বেছে</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pFiles');loadFiles('examelia-formulas','formulaFiles')"><b>Passage / Grammar pack</b><span>English passage, word meaning, grammar pack আপলোড ও বদলানো</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pFiles');loadFiles('examelia-formulas','formulaFiles');loadFiles('examelia-uncertain','uncertainFiles')"><b>File storage</b><span>সব file দেখা, আপলোড, মুছে ফেলা — Merge ON/OFF</span><i class="tag web">Dashboard-এই হবে</i></button>
+</div>
+<div class="panel" id="pImpQ"><h3>প্রশ্ন import</h3>
+<div class="row"><input type="file" id="impQFile" accept=".json,application/json">
+<button class="btn" onclick="importQuestions()">Import করো</button></div>
+<div class="msg" id="impQMsg">JSON array file বাছো। id থাকলে সেই id-তেই উঠবে (আবার import-এ duplicate নয়)।</div></div>
+<div class="panel" id="pImpT"><h3>অনুবাদ import</h3>
+<div class="row"><input type="file" id="impTFile" accept=".json,application/json">
+<button class="btn" onclick="importTranslations()">Import করো</button></div>
+<div class="msg" id="impTMsg"></div></div>
+<div class="panel" id="pFiles"><h3>File storage</h3>
+<div class="row"><select id="upBucket"><option>examelia-formulas</option><option>examelia-uncertain</option></select>
+<input type="file" id="upFile">
+<label style="display:inline"><input type="checkbox" id="upMerge" checked> Merge ON (একই নামে থাকলে বদলে যাবে)</label>
+<button class="btn" onclick="uploadFile()">আপলোড</button></div>
+<div class="msg" id="fileMsg"></div>
+<h4>examelia-formulas</h4><div id="formulaFiles" class="msg">…</div>
+<h4>examelia-uncertain</h4><div id="uncertainFiles" class="msg">…</div></div>
+</section>
+
+<section class="shelf" id="s5">
+<div class="shelf-head"><span class="no">৫</span><h2>সূত্র — পুরো নিয়ন্ত্রণ</h2></div>
+<p class="hsub">App-এ সূত্রে যা যা করা যায় সব এখানে, বড় screen-এ আরও সহজে।</p>
+<div class="board"></div>
+<div class="grid">
+<button class="tile" onclick="togglePanel('pFormula');loadFiles('examelia-formulas','formulaList')"><b>সূত্র দেখা ও edit</b><span>File বেছে ভেতরের সূত্র দেখা, নাম/সূত্র/পরিচয় বদলানো</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pFormula');loadFiles('examelia-formulas','formulaList')"><b>Delete ও Recycle Bin</b><span>সূত্র delete confirmation-সহ; Recycle Bin app-এ</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pFiles');loadFiles('examelia-formulas','formulaFiles')"><b>নতুন সূত্র যোগ</b><span>সূত্রের JSON file আপলোড করে যোগ</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="document.getElementById('s6').scrollIntoView({behavior:'smooth'});togglePanel('pUsers');loadUsers()"><b>Download অনুমতি</b><span>কে whole-subject সূত্র download-এর অনুমতি পাবে — Premium সূত্র toggle</span><i class="tag web">Dashboard-এই হবে</i></button>
+</div>
+<div class="panel" id="pFormula"><h3>সূত্রের file</h3><div id="formulaList" class="msg">…</div>
+<div class="msg" id="formulaMsg"></div><div id="formulaEntries"></div></div>
+</section>
+
+<section class="shelf" id="s6">
+<div class="shelf-head"><span class="no">৬</span><h2>মানুষ — User ও যোগাযোগ</h2></div>
+<p class="hsub">কারা app ব্যবহার করছে, কাকে কী দেব, সবাইকে কী জানাব।</p>
+<div class="board"></div>
+<div class="grid">
+<button class="tile" onclick="togglePanel('pUsers');loadUsers()"><b>User তালিকা</b><span>নাম, email, খুঁজে বের করা</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pUsers');loadUsers()"><b>Premium ও পরিচালক</b><span>Premium সূত্র/Grammar toggle, পরিচালক করা/সরানো</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pUsers');loadUsers()"><b>Screenshot অনুমতি</b><span>কোন user screenshot নিতে পারবে, কে পারবে না</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pNotice');loadNotices()"><b>নোটিশ</b><span>Home-এ সবার জন্য, শুরু-শেষ সময় বেঁধে, মুছেও ফেলা যাবে</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pBroadcast')"><b>Broadcast notification</b><span>সব user-কে notification পাঠানো</span><i class="tag web">Dashboard-এই হবে</i></button>
+</div>
+<div class="panel" id="pUsers"><h3>User তালিকা</h3>
+<div class="row"><input id="uSearch" placeholder="নাম / email / username খোঁজো" style="flex:1">
+<button class="btn" onclick="loadUsers()">খোঁজো</button></div>
+<div class="msg" id="uMsg"></div><div id="uList"></div></div>
+<div class="panel" id="pNotice"><h3>নোটিশ</h3>
+<label>লেখা</label><textarea id="nBody"></textarea>
+<div class="row"><span>শুরু <input type="datetime-local" id="nStart"></span>
+<span>শেষ <input type="datetime-local" id="nEnd"></span>
+<button class="btn" onclick="saveNotice()">নোটিশ দাও</button></div>
+<div class="msg" id="nMsg"></div><div id="nList"></div></div>
+<div class="panel" id="pBroadcast"><h3>Broadcast notification</h3>
+<label>শিরোনাম</label><input id="bTitle" style="width:100%">
+<label>লেখা</label><textarea id="bBody"></textarea>
+<div class="row"><select id="bClass"><option value="">সব Class</option></select>
+<button class="btn" onclick="sendBroadcast()">পাঠাও</button></div>
+<div class="msg" id="bMsg"></div></div>
+</section>
+
+<section class="shelf" id="s7">
+<div class="shelf-head"><span class="no">৭</span><h2>ডাটাবেস — জায়গা ও সরানো</h2></div>
+<p class="hsub">রোজ লাগে না, তাই সবার নিচের তাকে। জায়গা ভরলে উপরের হিসাবেই লাল দেখাবে।</p>
+<div class="board"></div>
+<div class="grid">
+<button class="tile" onclick="togglePanel('pDb');loadDb()"><b>জায়গার হিসাব</b><span>Supabase + Firestore এক ছোট কার্ডে</span><i class="tag web">Dashboard-এই হবে</i></button>
+<button class="tile" onclick="togglePanel('pDb');loadDb()"><b>সংযোগ পরীক্ষা</b><span>Firestore/Supabase ঠিকমতো যুক্ত আছে কিনা</span><i class="tag web">Dashboard-এই হবে</i></button>
+<div class="tile"><b>ডাটাবেস সরানো</b><span>Supabase ⇄ Firestore, class/subject বেছে batch-এ</span><i class="tag app">App থেকে চালু, অবস্থা এখানে</i></div>
+<div class="tile"><b>প্রশ্ন copy (~35MB)</b><span>Supabase → Firestore পরীক্ষামূলক</span><i class="tag app">App থেকে চালু, অবস্থা এখানে</i></div>
+<div class="tile"><b>Pack migration</b><span>Supabase file → Firestore, প্রতিদিন quota — একদম শেষে</span><i class="tag app">App থেকে চালু, অবস্থা এখানে</i></div>
+</div>
+<div class="panel" id="pDb"><h3>ডাটাবেস</h3><div class="msg" id="dbOut">…</div></div>
+</section>
+
+<div class="note"><b>সৎ সীমা:</b> Pack migration, প্রশ্ন copy আর ডাটাবেস সরানো app-এর engine চালায় — dashboard-এ অবস্থা দেখা যায়, চালু/থামানো app থেকে। বাকি সব dashboard-এই কাজ করে।</div>
+</main>
+</div>
 </div>
 <script>
-const URL_='https://dahivqabuhqnbxzjxzmp.supabase.co';
+const SB='https://dahivqabuhqnbxzjxzmp.supabase.co';
 const KEY='sb_publishable_SMV_49C0pLQzrtgy_mjObw_rbotuyxm';
+const FS_PROJECT='examelia';
+const FS_KEY='AIzaSyD1jUSUGeg1WWOp9Gif8ZiFD2ipWopXQ9w';
 let token=sessionStorage.getItem('examelia_dash_token')||'';
-let enabled=null;
+let killEnabled=null, hiddenCat='সব', hiddenRows=[];
 const $=id=>document.getElementById(id);
-function msg(t){$('msg').textContent=t||'';}
-async function rpc(name,body){
- const r=await fetch(URL_+'/rest/v1/rpc/'+name,{method:'POST',
-  headers:{apikey:KEY,Authorization:'Bearer '+(token||KEY),'Content-Type':'application/json'},
-  body:JSON.stringify(body||{})});
- if(!r.ok) throw new Error(name+' '+r.status);
- return r.json();
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const CLASSES=[1,2,3,4,5,6,7,8,9,11,13];
+const className=c=>c==9?'SSC':c==11?'HSC / Intermediate':c==13?'Admission':'Class '+c;
+function fillClasses(id,all){const s=$(id);if(!s)return;CLASSES.forEach(c=>{const o=document.createElement('option');o.value=c;o.textContent=className(c);s.appendChild(o);});}
+['hClass','qClass','dClass','bClass'].forEach(id=>fillClasses(id,true));
+fillClasses('prClass',false);
+async function api(path,opt={}){
+ const r=await fetch(SB+path,{...opt,headers:{apikey:KEY,Authorization:'Bearer '+(token||KEY),'Content-Type':'application/json',...(opt.headers||{})}});
+ if(!r.ok){const t=await r.text();throw new Error(r.status+' '+t.slice(0,200));}
+ return r;
 }
+async function rpc(name,body){const r=await api('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(body||{})});const t=await r.text();return t?JSON.parse(t):null;}
+async function rest(path,opt){const r=await api('/rest/v1/'+path,opt);const t=await r.text();return t?JSON.parse(t):null;}
+async function countOf(path){const r=await api('/rest/v1/'+path,{headers:{Prefer:'count=exact',Range:'0-0'}});const cr=r.headers.get('content-range')||'';return parseInt(cr.split('/')[1])||0;}
+function togglePanel(id){$(id).classList.toggle('open');}
+function openPanel(id){$(id).classList.add('open');$(id).scrollIntoView({behavior:'smooth',block:'start'});}
 async function login(){
- msg('Login হচ্ছে…');
+ $('loginMsg').textContent='Login হচ্ছে…';
  try{
-  const r=await fetch(URL_+'/auth/v1/token?grant_type=password',{method:'POST',
-   headers:{apikey:KEY,'Content-Type':'application/json'},
-   body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value})});
+  const r=await fetch(SB+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value})});
   const d=await r.json();
-  if(!r.ok||!d.access_token) throw new Error('login');
+  if(!r.ok||!d.access_token)throw new Error('login');
   token=d.access_token;
-  const author=await rpc('is_author');
-  if(author!==true){token='';msg('এই account author নয় — ঢোকা যাবে না।');return;}
-  sessionStorage.setItem('examelia_dash_token',token);
-  msg('');show();
- }catch(e){msg('Login হয়নি — email/password যাচাই করুন।');}
-}
-function show(){$('loginBox').classList.add('hidden');$('panel').classList.remove('hidden');loadStatus();}
-async function loadStatus(){
- try{
-  enabled=await rpc('examelia_app_author_control');
-  const s=$('status'),b=$('toggle');
-  if(enabled===true){s.textContent='App-এ author control: চালু আছে';s.className='status on';
-   b.textContent='App-এ author control বন্ধ করুন';b.className='danger';}
-  else{s.textContent='App-এ author control: বন্ধ আছে';s.className='status off';
-   b.textContent='App-এ author control চালু করুন';b.className='ok';}
-  msg('');
- }catch(e){msg('অবস্থা পড়া যায়নি — SQL Run করা আছে কিনা যাচাই করুন।');}
-}
-async function toggle(){
- const next=!enabled;
- if(!confirm(next?'App-এ author control চালু করবেন?':'App-এ author control বন্ধ করবেন? Management/mode/red alert/pencil সবার জন্য বন্ধ হয়ে যাবে।'))return;
- try{await rpc('examelia_set_app_author_control',{p_enabled:next});await loadStatus();}
- catch(e){msg('বদলানো যায়নি — আবার চেষ্টা করুন।');}
+  if(await rpc('is_author')!==true){token='';$('loginMsg').textContent='এই account author নয় — ঢোকা যাবে না।';return;}
+  sessionStorage.setItem('examelia_dash_token',token);show();
+ }catch(e){$('loginMsg').textContent='Login হয়নি — email/password যাচাই করুন।';}
 }
 function logout(){token='';sessionStorage.removeItem('examelia_dash_token');location.reload();}
+function show(){$('loginBox').classList.add('hidden');$('dash').classList.remove('hidden');loadKill();loadStats();loadHiddenCount();}
+async function loadKill(){
+ try{killEnabled=await rpc('examelia_app_author_control');
+  const on=killEnabled===true;
+  $('killBox').className='kill '+(on?'on':'off');
+  $('killState').textContent='App-এ author control: '+(on?'চালু আছে':'বন্ধ আছে');
+  const b=$('killBtn');b.textContent=on?'App-এ author control বন্ধ করুন':'App-এ author control চালু করুন';
+  b.style.background=on?'#b91c1c':'#15803d';
+ }catch(e){$('killState').textContent='অবস্থা পড়া যায়নি — SQL Run করা আছে কিনা যাচাই করুন।';}
+}
+async function toggleKill(){
+ const next=!killEnabled;
+ if(!confirm(next?'App-এ author control চালু করবেন?':'App-এ author control বন্ধ করবেন? Management/mode/red alert/pencil সবার জন্য বন্ধ হয়ে যাবে।'))return;
+ try{await rpc('examelia_set_app_author_control',{p_enabled:next});loadKill();}
+ catch(e){alert('বদলানো যায়নি — আবার চেষ্টা করুন।');}
+}
+async function fsCount(coll){
+ const r=await fetch('https://firestore.googleapis.com/v1/projects/'+FS_PROJECT+'/databases/(default)/documents:runAggregationQuery?key='+FS_KEY,
+ {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({structuredAggregationQuery:{structuredQuery:{from:[{collectionId:coll}]},aggregations:[{alias:'n',count:{}}]}})});
+ if(!r.ok)throw new Error('firestore '+r.status);
+ const d=await r.json();return parseInt(d[0]?.result?.aggregateFields?.n?.integerValue||'0');
+}
+async function loadStats(){
+ try{const[pub,hid,users]=await Promise.all([countOf('questions?published=eq.true'),countOf('questions?published=eq.false'),countOf('profiles')]);
+  $('stQ').textContent=(pub+hid).toLocaleString('bn-BD');
+  $('stQl').innerHTML='মোট প্রশ্ন<br>লুকানো: '+hid.toLocaleString('bn-BD');
+  $('stU').textContent=users.toLocaleString('bn-BD');
+ }catch(e){$('stQ').textContent='—';}
+ try{const u=await rpc('examelia_storage_usage');const row=Array.isArray(u)?u[0]:u;
+  const used=row?.db_bytes||row?.database_bytes||row?.total_bytes;
+  if(used){const mb=used/1048576;$('stDb').textContent=Math.round(mb)+'/৫০০ MB';
+   $('stDbl').textContent='Supabase জায়গা'+(mb>425?' — ভরে আসছে':'');
+   if(mb>425)$('stDbCard').classList.add('warn');}
+  else{$('stDb').textContent='—';$('stDbl').textContent='Supabase জায়গা (RPC থেকে সংখ্যা আসেনি)';}
+ }catch(e){$('stDb').textContent='—';}
+ try{$('stT').textContent=(await fsCount('translations')).toLocaleString('bn-BD');}
+ catch(e){$('stT').textContent='—';}
+}
+async function loadCounts(){
+ $('countsOut').textContent='আসছে…';
+ try{const rows=await rpc('examelia_dashboard_counts');
+  if(!Array.isArray(rows)||!rows.length){$('countsOut').textContent='সংখ্যা আসেনি (RPC/SQL যাচাই করুন)।';return;}
+  let h='<table><tr><th>Class</th><th>বিভাগ</th><th>বিষয়</th><th>উৎস</th><th>মোট</th><th>লুকানো</th></tr>';
+  rows.slice(0,300).forEach(r=>{const tot=(r.mcq||0)+(r.cq||0)+(r.short||0)+(r.other||0)+(r.total||0);
+   h+='<tr><td>'+esc(className(r.class_no??r.classNo))+'</td><td>'+esc(r.division)+'</td><td>'+esc(r.subject)+'</td><td>'+esc(r.source)+'</td><td>'+tot+'</td><td>'+(r.hidden||0)+'</td></tr>';});
+  $('countsOut').innerHTML=h+'</table>'+(rows.length>300?'<p>প্রথম ৩০০ সারি দেখানো হলো।</p>':'');
+ }catch(e){$('countsOut').textContent='আসেনি: '+e.message;}
+}
+const CATS=['সব','চিত্র নেই','লেখা ভাঙা / অসম্পূর্ণ','অধ্যায় ফাঁকা','MCQ option সমস্যা','উত্তর ফাঁকা','উত্তর option-এ নেই','বোর্ড নাম/সাল নেই','অন্যান্য unpublished'];
+function classify(q){
+ const stem=String(q.stem||''),opts=Array.isArray(q.options)?q.options:[];
+ if(/\[চিত্র|চিত্র:|figure/i.test(stem)&&!/https?:\/\//.test(stem))return'চিত্র নেই';
+ if(!stem.trim()||stem.trim().length<3)return'লেখা ভাঙা / অসম্পূর্ণ';
+ if(!String(q.chapter||'').trim())return'অধ্যায় ফাঁকা';
+ if(q.type==='mcq'&&(opts.length<2||opts.some(o=>!String(o).trim())))return'MCQ option সমস্যা';
+ if(!String(q.answer||'').trim())return'উত্তর ফাঁকা';
+ if(q.type==='mcq'&&opts.length&&!opts.some(o=>String(o).trim()===String(q.answer).trim()))return'উত্তর option-এ নেই';
+ if(q.source==='board'&&(!q.board||!q.year))return'বোর্ড নাম/সাল নেই';
+ return'অন্যান্য unpublished';
+}
+function renderChips(){
+ $('hiddenChips').innerHTML=CATS.map(c=>'<button class="'+(c===hiddenCat?'sel':'')+'" onclick="hiddenCat=\''+c+'\';renderChips();renderHidden()">'+c+'</button>').join('');
+}
+async function loadHiddenCount(){
+ try{const n=await countOf('questions?published=eq.false');
+  $('hiddenAlert').textContent='⚠ Hidden / unpublished প্রশ্ন: '+n.toLocaleString('bn-BD')+'টি — দেখতে চাপ দাও';
+ }catch(e){}
+ renderChips();
+}
+async function loadHidden(){
+ $('hiddenMsg').textContent='আসছে…';
+ let p='questions?published=eq.false&select=*&limit=200&order=class_no,subject';
+ if($('hClass').value)p+='&class_no=eq.'+$('hClass').value;
+ if($('hSubject').value.trim())p+='&subject=ilike.*'+encodeURIComponent($('hSubject').value.trim())+'*';
+ try{hiddenRows=await rest(p);renderHidden();
+  $('hiddenMsg').textContent=hiddenRows.length+'টি আনা হলো (সর্বোচ্চ ২০০)। Category chip দিয়ে ভাগ করো।';
+ }catch(e){$('hiddenMsg').textContent='আসেনি: '+e.message;}
+}
+function qCard(q){
+ return '<div class="q"><div class="meta">'+esc(className(q.class_no))+' · '+esc(q.subject)+' · '+esc(q.chapter||'অধ্যায় নেই')+' · '+esc(q.source)+' · '+esc(q.type)+(q.board?' · '+esc(q.board)+' '+esc(q.year):'')+' · '+(q.published?'published':'hidden')+'</div>'
+ +'<div class="stem">'+esc(q.stem)+'</div>'
+ +(Array.isArray(q.options)&&q.options.length?'<div class="stem">'+q.options.map((o,i)=>'('+'কখগঘ'[i]+') '+esc(o)).join('  ')+'</div>':'')
+ +'<div class="meta">উত্তর: '+esc(q.answer||'—')+'</div>'
+ +'<div class="acts"><button class="btn small" onclick="editQuestion(\''+esc(q.id)+'\')">✎ Edit</button>'
+ +(q.published?'<button class="btn small ghost" onclick="setPublished(\''+esc(q.id)+'\',false)">Hide</button>'
+   :'<button class="btn small" onclick="setPublished(\''+esc(q.id)+'\',true)">Publish</button>')
+ +'<button class="btn small danger" onclick="deleteQuestion(\''+esc(q.id)+'\')">Delete</button></div></div>';
+}
+let rowCache={};
+function cacheRows(rows){rows.forEach(q=>rowCache[q.id]=q);}
+function renderHidden(){
+ const rows=hiddenRows.filter(q=>hiddenCat==='সব'||classify(q)===hiddenCat);
+ cacheRows(rows);
+ $('hiddenList').innerHTML=rows.length?rows.map(qCard).join(''):'<p class="msg">এই category-তে কিছু নেই।</p>';
+}
+async function setPublished(id,val){
+ try{await rest('questions?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({published:val})});
+  if(rowCache[id])rowCache[id].published=val;
+  hiddenRows=hiddenRows.filter(q=>q.id!==id||!val);renderHidden();loadHiddenCount();loadStats();
+  alert(val?'Publish হয়ে গেছে ✓':'Hide হয়ে গেছে ✓');
+ }catch(e){alert('হয়নি: '+e.message);}
+}
+async function deleteQuestion(id){
+ if(!confirm('প্রশ্নটা স্থায়ীভাবে মুছে ফেলবেন?'))return;
+ try{await rest('questions?id=eq.'+encodeURIComponent(id),{method:'DELETE',headers:{Prefer:'return=minimal'}});
+  hiddenRows=hiddenRows.filter(q=>q.id!==id);renderHidden();loadHiddenCount();
+  document.querySelectorAll('.q').forEach(el=>{if(el.innerHTML.includes(id))el.remove();});
+ }catch(e){alert('মোছা যায়নি: '+e.message);}
+}
+function qForm(q,isNew){
+ const v=(k,d='')=>esc(q?.[k]??d);
+ return '<label>Class</label><select id="fClass">'+CLASSES.map(c=>'<option value="'+c+'"'+(q&&q.class_no==c?' selected':'')+'>'+className(c)+'</option>').join('')+'</select>'
+ +'<label>বিভাগ</label><input id="fDivision" value="'+v('division')+'" style="width:100%">'
+ +'<label>বিষয়</label><input id="fSubject" value="'+v('subject')+'" style="width:100%">'
+ +'<label>অধ্যায়</label><input id="fChapter" value="'+v('chapter')+'" style="width:100%">'
+ +'<label>উৎস</label><input id="fSource" value="'+v('source','general')+'" style="width:100%">'
+ +'<label>ধরন (mcq/cq/short)</label><input id="fType" value="'+v('type','mcq')+'" style="width:100%">'
+ +'<label>প্রশ্ন</label><textarea id="fStem">'+v('stem')+'</textarea>'
+ +'<label>Option (প্রতি লাইনে একটা)</label><textarea id="fOptions">'+esc((q?.options||[]).join('\n'))+'</textarea>'
+ +'<label>উত্তর</label><textarea id="fAnswer">'+v('answer')+'</textarea>'
+ +'<label>ব্যাখ্যা</label><textarea id="fExpl">'+v('explanation')+'</textarea>'
+ +'<div class="row"><span>বোর্ড <input id="fBoard" value="'+v('board')+'"></span><span>সাল <input id="fYear" value="'+v('year')+'"></span>'
+ +'<label style="display:inline"><input type="checkbox" id="fPublished"'+(!q||q.published?' checked':'')+'> Published</label></div>'
+ +'<button class="btn" onclick="saveQuestion('+(isNew?'null':"'"+esc(q.id)+"'")+')">'+(isNew?'যোগ করো':'Save করো')+'</button>'
+ +'<p class="msg" id="fMsg"></p>';
+}
+function newQuestionForm(){$('newForm').innerHTML=qForm(null,true);}
+function editQuestion(id){
+ const q=rowCache[id];if(!q){alert('আগে তালিকা থেকে প্রশ্নটা আনো।');return;}
+ $('editForm').innerHTML=qForm(q,false);openPanel('pEdit');
+}
+async function saveQuestion(id){
+ const row={class_no:parseInt($('fClass').value),division:$('fDivision').value.trim(),subject:$('fSubject').value.trim(),
+  chapter:$('fChapter').value.trim(),source:$('fSource').value.trim()||'general',type:$('fType').value.trim()||'mcq',
+  stem:$('fStem').value,options:$('fOptions').value.split('\n').map(s=>s.trim()).filter(Boolean),
+  answer:$('fAnswer').value,explanation:$('fExpl').value,board:$('fBoard').value.trim(),year:$('fYear').value.trim(),
+  published:$('fPublished').checked};
+ try{
+  if(id){await rest('questions?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify(row)});}
+  else{row.id='dash-'+Date.now();await rest('questions',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify(row)});}
+  $('fMsg').textContent='Save হয়ে গেছে ✓';loadHiddenCount();loadStats();
+ }catch(e){$('fMsg').textContent='Save হয়নি: '+e.message;}
+}
+async function searchQuestions(){
+ $('qMsg').textContent='খুঁজছি…';
+ let p='questions?select=*&limit=100&order=class_no,subject';
+ if($('qClass').value)p+='&class_no=eq.'+$('qClass').value;
+ if($('qSubject').value.trim())p+='&subject=ilike.*'+encodeURIComponent($('qSubject').value.trim())+'*';
+ if($('qText').value.trim())p+='&stem=ilike.*'+encodeURIComponent($('qText').value.trim())+'*';
+ try{const rows=await rest(p);cacheRows(rows);
+  $('qMsg').textContent=rows.length+'টি পাওয়া গেছে (সর্বোচ্চ ১০০)।';
+  $('qList').innerHTML=rows.map(qCard).join('');
+ }catch(e){$('qMsg').textContent='হয়নি: '+e.message;}
+}
+async function practiceSubjects(){
+ $('prMsg').textContent='আসছে…';$('prList').innerHTML='';
+ try{const rows=await rpc('examelia_dashboard_counts');
+  const c=parseInt($('prClass').value);
+  const subs={};
+  (rows||[]).filter(r=>(r.class_no??r.classNo)==c).forEach(r=>{subs[r.subject]=(subs[r.subject]||0)+(r.mcq||0)+(r.cq||0)+(r.short||0)+(r.other||0)+(r.total||0);});
+  const names=Object.keys(subs);
+  $('prMsg').textContent=names.length?className(c)+' — বিষয় বাছো:':'এই class-এ বিষয় পাওয়া যায়নি।';
+  $('prSubjects').innerHTML=names.map(s=>'<button class="btn small ghost" style="margin:0 6px 8px 0" onclick="practiceQuestions(\''+esc(s).replace(/'/g,"\\'")+'\')">'+esc(s)+' ('+subs[s]+')</button>').join('');
+ }catch(e){$('prMsg').textContent='আসেনি: '+e.message;}
+}
+async function practiceQuestions(subject){
+ $('prMsg').textContent=subject+' — প্রশ্ন আসছে…';
+ try{const rows=await rest('questions?select=*&limit=100&class_no=eq.'+$('prClass').value+'&subject=eq.'+encodeURIComponent(subject)+'&order=chapter');
+  cacheRows(rows);
+  const hid=rows.filter(q=>!q.published).length;
+  $('prMsg').innerHTML=esc(subject)+': '+rows.length+'টি দেখানো হলো'+(hid?' · <b style="color:#991b1b">⚠ hidden '+hid+'টি</b>':'');
+  $('prList').innerHTML=rows.map(qCard).join('');
+ }catch(e){$('prMsg').textContent='আসেনি: '+e.message;}
+}
+function saveJson(name,data){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
+ a.download=name;a.click();URL.revokeObjectURL(a.href);
+}
+async function downloadHidden(){
+ try{const rows=await rest('questions?published=eq.false&select=*&limit=5000');
+  saveJson('hidden-questions.json',rows);
+ }catch(e){alert('হয়নি: '+e.message);}
+}
+async function downloadQuestions(){
+ $('dMsg').textContent='আনছি… (বড় class হলে সময় লাগবে)';
+ let base='questions?select=*&order=class_no,subject';
+ if($('dClass').value)base+='&class_no=eq.'+$('dClass').value;
+ if($('dSubject').value.trim())base+='&subject=ilike.*'+encodeURIComponent($('dSubject').value.trim())+'*';
+ try{let all=[],from=0;
+  while(true){const rows=await rest(base+'&limit=1000&offset='+from);all=all.concat(rows);
+   $('dMsg').textContent=all.length+'টি আনা হলো…';
+   if(rows.length<1000)break;from+=1000;}
+  saveJson('examelia-questions.json',all);
+  $('dMsg').textContent=all.length+'টি download হয়ে গেছে ✓';
+ }catch(e){$('dMsg').textContent='হয়নি: '+e.message;}
+}
+function mapRow(q){
+ return{id:String(q.id||('imp-'+Math.random().toString(36).slice(2)+Date.now())),
+  class_no:parseInt(q.class_no??q.classNo??1),division:q.division||'',subject:q.subject||'',chapter:q.chapter||'',
+  source:q.source||'general',source_label:q.source_label||q.sourceLabel||'',type:q.type||'mcq',stem:q.stem||q.question||'',
+  options:Array.isArray(q.options)?q.options.map(String):[],board:q.board||'',year:String(q.year||''),
+  institution:q.institution||'',answer:String(q.answer??''),explanation:q.explanation||'',
+  sub_chapter:q.sub_chapter||q.subChapter||'',published:q.published!==false};
+}
+function fsValue(v){
+ if(v===null||v===undefined)return{nullValue:null};
+ if(typeof v==='boolean')return{booleanValue:v};
+ if(typeof v==='number')return Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};
+ if(Array.isArray(v))return{arrayValue:{values:v.map(fsValue)}};
+ if(typeof v==='object')return{mapValue:{fields:Object.fromEntries(Object.entries(v).map(([k,x])=>[k,fsValue(x)]))}};
+ return{stringValue:String(v)};
+}
+async function fsCommit(coll,docs,msgEl){
+ let done=0;
+ for(let i=0;i<docs.length;i+=400){
+  const batch=docs.slice(i,i+400);
+  const writes=batch.map(d=>({update:{name:'projects/'+FS_PROJECT+'/databases/(default)/documents/'+coll+'/'+encodeURIComponent(d.id),
+   fields:Object.fromEntries(Object.entries(d).map(([k,v])=>[k,fsValue(v)]))}}));
+  const r=await fetch('https://firestore.googleapis.com/v1/projects/'+FS_PROJECT+'/databases/(default)/documents:commit?key='+FS_KEY,
+   {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({writes})});
+  if(!r.ok)throw new Error('Firestore '+r.status+' '+(await r.text()).slice(0,200));
+  done+=batch.length;if(msgEl)msgEl.textContent=done+'/'+docs.length+' উঠেছে…';
+ }
+ return done;
+}
+async function readJsonFile(input){
+ const f=input.files[0];if(!f)throw new Error('আগে file বাছো');
+ const d=JSON.parse(await f.text());
+ const arr=Array.isArray(d)?d:(d.questions||d.translations||d.items||[]);
+ if(!arr.length)throw new Error('file-এ কোনো item পাওয়া যায়নি');
+ return arr;
+}
+async function importQuestions(){
+ const m=$('impQMsg');
+ try{const arr=await readJsonFile($('impQFile'));const rows=arr.map(mapRow);
+  const target=document.querySelector('input[name=dbtab]:checked').value;
+  m.textContent=rows.length+'টি '+target+'-এ উঠছে…';
+  if(target==='firestore'){const n=await fsCommit('questions_new',rows,m);m.textContent=n+'টি Firestore-এ উঠেছে ✓';}
+  else{let done=0;
+   for(let i=0;i<rows.length;i+=500){
+    await rest('questions?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows.slice(i,i+500))});
+    done+=Math.min(500,rows.length-i);m.textContent=done+'/'+rows.length+' উঠেছে…';}
+   m.textContent=done+'টি Supabase-এ উঠেছে ✓';}
+  loadStats();loadHiddenCount();
+ }catch(e){m.textContent='Import হয়নি: '+e.message;}
+}
+async function importTranslations(){
+ const m=$('impTMsg');
+ try{const arr=await readJsonFile($('impTFile'));
+  const docs=arr.map(t=>({id:String(t.id||t.key||''),...t})).filter(t=>t.id);
+  if(!docs.length)throw new Error('id-ওয়ালা অনুবাদ পাওয়া যায়নি');
+  const n=await fsCommit('translations',docs,m);
+  m.textContent=n+'টি অনুবাদ Firestore-এ উঠেছে ✓';loadStats();
+ }catch(e){m.textContent='Import হয়নি: '+e.message;}
+}
+async function storageList(bucket){
+ const r=await api('/storage/v1/object/list/'+bucket,{method:'POST',body:JSON.stringify({prefix:'',limit:1000,sortBy:{column:'name',order:'asc'}})});
+ return r.json();
+}
+async function loadFiles(bucket,elId){
+ const el=$(elId);if(!el)return;el.textContent='আসছে…';
+ try{const files=(await storageList(bucket)).filter(f=>f.name&&f.id);
+  el.innerHTML=files.length?'<table><tr><th>File</th><th>Size</th><th></th></tr>'+files.map(f=>
+   '<tr><td>'+esc(f.name)+'</td><td>'+Math.round((f.metadata?.size||0)/1024)+' KB</td><td>'
+   +'<button class="btn small ghost" onclick="downloadFile(\''+bucket+'\',\''+esc(f.name)+'\')">Download</button> '
+   +(bucket==='examelia-formulas'?'<button class="btn small ghost" onclick="openFormula(\''+esc(f.name)+'\')">সূত্র edit</button> ':'')
+   +'<button class="btn small danger" onclick="deleteFile(\''+bucket+'\',\''+esc(f.name)+'\',\''+elId+'\')">Delete</button></td></tr>').join('')+'</table>'
+   :'কোনো file নেই।';
+ }catch(e){el.textContent='আসেনি: '+e.message;}
+}
+async function downloadFile(bucket,name){
+ try{const r=await api('/storage/v1/object/'+bucket+'/'+encodeURIComponent(name));
+  const blob=await r.blob();const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name;a.click();URL.revokeObjectURL(a.href);
+ }catch(e){alert('হয়নি: '+e.message);}
+}
+async function deleteFile(bucket,name,elId){
+ if(!confirm(name+' মুছে ফেলবেন?'))return;
+ try{await api('/storage/v1/object/'+bucket,{method:'DELETE',body:JSON.stringify({prefixes:[name]})});
+  loadFiles(bucket,elId);
+ }catch(e){alert('মোছা যায়নি: '+e.message);}
+}
+async function uploadFile(){
+ const f=$('upFile').files[0];const m=$('fileMsg');
+ if(!f){m.textContent='আগে file বাছো।';return;}
+ const bucket=$('upBucket').value;
+ try{m.textContent='উঠছে…';
+  const r=await fetch(SB+'/storage/v1/object/'+bucket+'/'+encodeURIComponent(f.name),
+   {method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+token,'x-upsert':$('upMerge').checked?'true':'false','Content-Type':f.type||'application/json'},body:f});
+  if(!r.ok)throw new Error(r.status+' '+(await r.text()).slice(0,200));
+  m.textContent=f.name+' উঠেছে ✓';
+  loadFiles('examelia-formulas','formulaFiles');loadFiles('examelia-uncertain','uncertainFiles');
+ }catch(e){m.textContent='ওঠেনি: '+e.message;}
+}
+let formulaFile='',formulaData=null;
+async function openFormula(name){
+ openPanel('pFormula');$('formulaMsg').textContent=name+' আসছে…';$('formulaEntries').innerHTML='';
+ try{const r=await api('/storage/v1/object/examelia-formulas/'+encodeURIComponent(name));
+  formulaData=await r.json();formulaFile=name;
+  const arr=Array.isArray(formulaData)?formulaData:(formulaData.formulas||formulaData.items||[]);
+  $('formulaMsg').textContent=name+': '+arr.length+'টি সূত্র। বদলে Save চাপলে file-এই ফিরে যাবে।';
+  $('formulaEntries').innerHTML=arr.slice(0,200).map((f,i)=>{
+   const title=f.title||f.name||f.topic||('সূত্র '+(i+1));
+   const body=f.formula||f.body||f.text||'';
+   const meaning=f.meaning||f.description||f.note||'';
+   return '<div class="q"><label>নাম</label><input id="ft'+i+'" value="'+esc(title)+'" style="width:100%">'
+   +'<label>সূত্র</label><textarea id="fb'+i+'">'+esc(body)+'</textarea>'
+   +'<label>পরিচয়</label><textarea id="fm'+i+'">'+esc(meaning)+'</textarea>'
+   +'<div class="acts"><button class="btn small danger" onclick="deleteFormulaEntry('+i+')">Delete</button></div></div>';
+  }).join('')+(arr.length>200?'<p class="msg">প্রথম ২০০টি দেখানো হলো।</p>':'')
+  +'<button class="btn" onclick="saveFormula()">Save করো</button>';
+ }catch(e){$('formulaMsg').textContent='খোলা যায়নি (JSON নয়?): '+e.message;}
+}
+function formulaArray(){return Array.isArray(formulaData)?formulaData:(formulaData.formulas||formulaData.items||[]);}
+function collectFormula(){
+ const arr=formulaArray();
+ arr.slice(0,200).forEach((f,i)=>{
+  if($('ft'+i)){if('title'in f||!('name'in f))f.title=$('ft'+i).value;else f.name=$('ft'+i).value;}
+  if($('fb'+i)){if('formula'in f||!('body'in f))f.formula=$('fb'+i).value;else f.body=$('fb'+i).value;}
+  if($('fm'+i)){if('meaning'in f||!('description'in f))f.meaning=$('fm'+i).value;else f.description=$('fm'+i).value;}
+ });
+}
+async function saveFormula(){
+ collectFormula();
+ try{const r=await fetch(SB+'/storage/v1/object/examelia-formulas/'+encodeURIComponent(formulaFile),
+   {method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+token,'x-upsert':'true','Content-Type':'application/json'},body:JSON.stringify(formulaData)});
+  if(!r.ok)throw new Error(r.status);
+  $('formulaMsg').textContent='Save হয়ে গেছে ✓';
+ }catch(e){$('formulaMsg').textContent='Save হয়নি: '+e.message;}
+}
+async function deleteFormulaEntry(i){
+ if(!confirm('এই সূত্রটা মুছে ফেলবেন?'))return;
+ collectFormula();formulaArray().splice(i,1);await saveFormula();openFormula(formulaFile);
+}
+async function loadUsers(){
+ $('uMsg').textContent='আসছে…';
+ try{
+  let p='profiles?select=id,email,name,username&limit=200&order=name';
+  const s=$('uSearch').value.trim();
+  if(s)p+='&or=(name.ilike.*'+encodeURIComponent(s)+'*,email.ilike.*'+encodeURIComponent(s)+'*,username.ilike.*'+encodeURIComponent(s)+'*)';
+  const[users,authors,premium]=await Promise.all([rest(p),rest('authors?select=user_id&limit=1000'),
+   rest('examelia_premium_users?select=user_id,is_premium,premium_formula,premium_grammar,premium_screenshot&limit=1000').catch(()=>[])]);
+  const aIds=new Set(authors.map(a=>a.user_id));
+  const pMap={};premium.forEach(x=>pMap[x.user_id]=x);
+  $('uMsg').textContent=users.length+' জন user দেখানো হলো।';
+  $('uList').innerHTML='<table><tr><th>User</th><th>Premium সূত্র</th><th>Premium Grammar</th><th>Screenshot</th><th>পরিচালক</th></tr>'
+   +users.map(u=>{const pr=pMap[u.id]||{};
+    const pf=pr.is_premium||pr.premium_formula,pg=pr.is_premium||pr.premium_grammar,ps=pr.premium_screenshot;
+    return '<tr><td><b>'+esc(u.name||u.username||'—')+'</b><br>'+esc(u.email||'')+'</td>'
+    +'<td><button class="btn small '+(pf?'':'ghost')+'" onclick="setPremium(\''+u.id+'\',\'formula\','+(!pf)+')">'+(pf?'চালু':'বন্ধ')+'</button></td>'
+    +'<td><button class="btn small '+(pg?'':'ghost')+'" onclick="setPremium(\''+u.id+'\',\'grammar\','+(!pg)+')">'+(pg?'চালু':'বন্ধ')+'</button></td>'
+    +'<td><button class="btn small '+(ps?'':'ghost')+'" onclick="setPremium(\''+u.id+'\',\'screenshot\','+(!ps)+')">'+(ps?'চালু':'বন্ধ')+'</button></td>'
+    +'<td><button class="btn small '+(aIds.has(u.id)?'danger':'ghost')+'" onclick="setAuthor(\''+u.id+'\','+(!aIds.has(u.id))+')">'+(aIds.has(u.id)?'পরিচালক ✓':'করো')+'</button></td></tr>';}).join('')+'</table>';
+ }catch(e){$('uMsg').textContent='আসেনি: '+e.message;}
+}
+async function setPremium(uid,feature,val){
+ try{await rpc('examelia_author_set_premium',{p_user_id:uid,p_premium:val,p_feature:feature});loadUsers();}
+ catch(e){alert('হয়নি: '+e.message);}
+}
+async function setAuthor(uid,val){
+ if(!confirm(val?'এই user-কে পরিচালক করবেন?':'পরিচালক থেকে সরাবেন?'))return;
+ try{await rpc('set_author',{target_user:uid,make_author:val});loadUsers();}
+ catch(e){alert('হয়নি: '+e.message);}
+}
+async function loadNotices(){
+ try{const rows=await rest('app_notices?select=id,body,starts_at,ends_at&order=starts_at.desc&limit=50');
+  $('nList').innerHTML=rows.length?rows.map(n=>'<div class="q"><div class="stem">'+esc(n.body)+'</div><div class="meta">'
+   +esc((n.starts_at||'').slice(0,16))+' → '+esc((n.ends_at||'').slice(0,16))+'</div>'
+   +'<div class="acts"><button class="btn small danger" onclick="deleteNotice(\''+n.id+'\')">মুছে ফেলো</button></div></div>').join('')
+   :'<p class="msg">কোনো নোটিশ নেই।</p>';
+ }catch(e){$('nMsg').textContent='আসেনি: '+e.message;}
+}
+async function saveNotice(){
+ const body=$('nBody').value.trim();
+ if(!body){$('nMsg').textContent='আগে লেখা দাও।';return;}
+ const now=new Date(),week=new Date(Date.now()+7*864e5);
+ const row={body,starts_at:$('nStart').value?new Date($('nStart').value).toISOString():now.toISOString(),
+  ends_at:$('nEnd').value?new Date($('nEnd').value).toISOString():week.toISOString()};
+ try{await rest('app_notices',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify(row)});
+  $('nBody').value='';$('nMsg').textContent='নোটিশ দেওয়া হয়েছে ✓';loadNotices();
+ }catch(e){$('nMsg').textContent='হয়নি: '+e.message;}
+}
+async function deleteNotice(id){
+ if(!confirm('নোটিশটা মুছে ফেলবেন?'))return;
+ try{await rest('app_notices?id=eq.'+id,{method:'DELETE',headers:{Prefer:'return=minimal'}});loadNotices();}
+ catch(e){alert('হয়নি: '+e.message);}
+}
+async function sendBroadcast(){
+ const title=$('bTitle').value.trim(),body=$('bBody').value.trim();
+ if(!title||!body){$('bMsg').textContent='শিরোনাম আর লেখা দুটোই দাও।';return;}
+ if(!confirm('সব user-কে এই notification পাঠাবেন?'))return;
+ try{const r=await rpc('examelia_author_broadcast',{p_title:title,p_body:body,
+   p_target_class:$('bClass').value?parseInt($('bClass').value):null});
+  $('bMsg').textContent='পাঠানো হয়েছে ✓ '+(r?.sent??'')+' জন user-এর Notification-এ গেছে।';
+ }catch(e){$('bMsg').textContent='পাঠানো যায়নি: '+e.message;}
+}
+async function loadDb(){
+ $('dbOut').textContent='যাচাই হচ্ছে…';
+ let lines=[];
+ try{const u=await rpc('examelia_storage_usage');lines.push('Supabase: যুক্ত ✓ · '+JSON.stringify(Array.isArray(u)?u[0]:u));}
+ catch(e){lines.push('Supabase জায়গা: আসেনি ('+e.message+')');}
+ try{const n=await fsCount('questions_new');lines.push('Firestore: যুক্ত ✓ · questions_new-এ '+n.toLocaleString('bn-BD')+'টি');}
+ catch(e){lines.push('Firestore: যুক্ত হয়নি ('+e.message+')');}
+ try{const t=await fsCount('translations');lines.push('Firestore translations: '+t.toLocaleString('bn-BD')+'টি');}catch(e){}
+ lines.push('ডাটাবেস সরানো / প্রশ্ন copy / Pack migration: app থেকে চালু হয়, অবস্থা app-এর পরিচালনায়।');
+ $('dbOut').textContent=lines.join('\n');
+}
 if(token){rpc('is_author').then(a=>{if(a===true)show();else logout();}).catch(()=>logout());}
 </script>
-</body>
-</html>
+</body></html>

@@ -21,7 +21,6 @@ import 'math_text.dart';
 import 'screens.dart' show DownloadCentreScreen;
 import 'store.dart';
 import 'theme.dart';
-import 'translation_service.dart';
 import 'visitor_count.dart';
 
 // eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
@@ -149,10 +148,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   String? _supaStatsError;
   String? _fsStatsError;
   bool _supaStatsLoading = true;
-  // ft: translation fill batch (class by class)।
-  bool _trFillRunning = false;
-  bool _trFillStop = false;
-  String _trFillStatus = '';
   bool _fsStatsLoading = true;
   int _statsGen = 0;
 
@@ -341,7 +336,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         _fsStatsLoading = true;
       });
     }
-    final Future<void> supaJob = _statsService.fetchSupabase().then((ManagementDbStats v) {
+    final Future<void> supaJob =
+        _statsService.fetchSupabase().then((ManagementDbStats v) {
       if (mounted && gen == _statsGen) {
         setState(() {
           _supaStats = v;
@@ -437,13 +433,13 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Text(
-        numStr(value),
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
-          color: value == 0 ? kMuted : kInk,
-        ),
+          numStr(value),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+            color: value == 0 ? kMuted : kInk,
+          ),
         ),
       ),
     );
@@ -787,220 +783,84 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     return _bnDigits('${v.toInt()} B');
   }
 
-  /// ez: দুই database-এর হিসাব এক কার্ডে পাশাপাশি — tab
-  /// যেটাই থাকুক ওপরেই দেখাবে। Cache থাকলে সঙ্গে সঙ্গে,
-  /// না থাকলে skeleton (ফাঁকা নয়); প্রতিটির error আলাদা।
+  /// gk: দুই database-এর খালি জায়গা এক ছোট কার্ডে —
+  /// আলাদা tab অনুযায়ী নয়, শুধু ছোট করে।
   Widget _statsCard() {
-    Widget half({
-      required String title,
-      required IconData icon,
-      required ManagementDbStats? stats,
-      required bool loading,
-      required String? error,
-      required bool isFirestore,
-    }) {
-      Widget row(String label, String value, {bool bold = false}) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2.5),
-          child: Row(children: <Widget>[
-            Expanded(
-              child: Text(label,
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: bold ? kInk : kMuted,
-                      fontWeight: bold ? FontWeight.w900 : FontWeight.w600)),
-            ),
-            Text(value,
-                style: TextStyle(
-                    fontSize: bold ? 16 : 14.5,
-                    fontWeight: FontWeight.w900)),
-          ]),
-        );
-      }
-
-      Widget skeletonRow() => Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            child: Row(children: <Widget>[
-              Expanded(
-                child: Container(
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: kSoft,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 40),
-              Container(
-                width: 56,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: kSoft,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-            ]),
-          );
-
-      Widget storageBar(ManagementDbStats st) {
-        final num? used = st.usedBytes;
-        if (used == null) {
-          return Text(
-            st.storageSetupMissing
-                ? tr(
-                    'জায়গা দেখতে একবার supabase/hidden_filter_storage_setup.sql Supabase SQL Editor-এ Run করো।',
-                    'Run supabase/hidden_filter_storage_setup.sql once in the Supabase SQL Editor to see storage.')
-                : tr('জায়গার হিসাব এখন পাওয়া যায়নি।',
-                    'Storage size is not available right now.'),
-            style: TextStyle(fontSize: 12, color: kAmber, height: 1.4),
-          );
-        }
-        final double pctRaw = (used / st.limitBytes).toDouble();
-        final double pct = pctRaw.isFinite ? pctRaw.clamp(0, 1).toDouble() : 0;
+    Widget line(String name, IconData icon, ManagementDbStats? st, bool loading,
+        String? error, bool fs) {
+      String text;
+      double? pct;
+      Color barColor = kPrimary;
+      if (st == null && loading) {
+        text = tr('হিসাব আসছে…', 'Loading…');
+      } else if (st == null) {
+        text = error ?? tr('হিসাব পাওয়া যায়নি।', 'Unavailable.');
+      } else if (st.usedBytes == null) {
+        text = st.storageSetupMissing
+            ? tr(
+                'জায়গা দেখতে একবার supabase/hidden_filter_storage_setup.sql Run করো।',
+                'Run supabase/hidden_filter_storage_setup.sql once.')
+            : tr('জায়গার হিসাব পাওয়া যায়নি।', 'Storage unavailable.');
+      } else {
+        final num used = st.usedBytes!;
         final num free = st.limitBytes - used;
+        final double pctRaw = (used / st.limitBytes).toDouble();
+        pct = pctRaw.isFinite ? pctRaw.clamp(0, 1).toDouble() : 0;
+        barColor = pctRaw > 0.9
+            ? kBad
+            : pctRaw > 0.75
+                ? kAmber
+                : kPrimary;
         final String approx = st.estimated ? '~' : '';
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              '${tr('জায়গা', 'Storage')}: $approx${_fmtBytes(used)} / '
-              '${_fmtBytes(st.limitBytes)} '
-              '($approx${_bnDigits((pctRaw * 100).toStringAsFixed(1))}%)',
-              style:
-                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 4),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: pct,
-                minHeight: 9,
-                color: pctRaw > 0.9
-                    ? kBad
-                    : pctRaw > 0.75
-                        ? kAmber
-                        : kPrimary,
-                backgroundColor: kSoft,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              free > 0
-                  ? tr('বাকি আছে $approx${_fmtBytes(free)}',
-                      '$approx${_fmtBytes(free)} remaining')
-                  : tr('⚠ সীমা পার হয়ে গেছে (${_fmtBytes(-free)} বেশি)',
-                      '⚠ Over the limit (${_fmtBytes(-free)} over)'),
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: free > 0 ? kMuted : kBad),
-            ),
-          ],
-        );
+        text = free > 0
+            ? tr(
+                'খালি $approx${_fmtBytes(free)} · $approx${_fmtBytes(used)}/${_fmtBytes(st.limitBytes)} · প্রশ্ন ${numStr(st.total)}${fs && st.translations != null ? ' · অনুবাদ ${numStr(st.translations!)}' : ''}${!fs && st.users != null ? ' · User ${numStr(st.users!)}' : ''}',
+                'Free $approx${_fmtBytes(free)} · $approx${_fmtBytes(used)}/${_fmtBytes(st.limitBytes)} · questions ${numStr(st.total)}${fs && st.translations != null ? ' · translations ${numStr(st.translations!)}' : ''}${!fs && st.users != null ? ' · users ${numStr(st.users!)}' : ''}')
+            : tr('⚠ সীমা পার (${_fmtBytes(-free)} বেশি)',
+                '⚠ Over limit (${_fmtBytes(-free)} over)');
       }
-
-      final ManagementDbStats? st = stats;
-      return Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          border: Border.all(color: kBorder),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(children: <Widget>[
-              Icon(icon, color: kPrimary, size: 21),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(title,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w900)),
+            Icon(icon, color: kPrimary, size: 17),
+            const SizedBox(width: 7),
+            SizedBox(
+              width: 78,
+              child: Text(name,
+                  style: const TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w900)),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(text,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: st == null && !loading ? kBad : kInk)),
+                  if (pct != null) ...<Widget>[
+                    const SizedBox(height: 3),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: pct,
+                        minHeight: 5,
+                        color: barColor,
+                        backgroundColor: kSoft,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              if (loading)
-                const SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
-            ]),
-            const SizedBox(height: 8),
-            if (st == null && loading) ...<Widget>[
-              for (int i = 0; i < 5; i++) skeletonRow(),
-              const SizedBox(height: 8),
-              const LinearProgressIndicator(minHeight: 9),
-              const SizedBox(height: 6),
-              Text(tr('হিসাব আসছে…', 'Loading counts…'),
-                  style: TextStyle(fontSize: 12, color: kMuted)),
-            ] else if (st == null) ...<Widget>[
-              Text(error ?? tr('হিসাব পাওয়া যায়নি।', 'Counts unavailable.'),
-                  style: TextStyle(fontSize: 12.5, color: kBad, height: 1.4)),
-              TextButton.icon(
-                onPressed: () => _loadStats(forceSample: true),
-                icon: const Icon(Icons.refresh, size: 17),
-                label: Text(tr('আবার চেষ্টা করো', 'Retry')),
-              ),
-            ] else ...<Widget>[
-              row(tr('মোট প্রশ্ন', 'Total questions'), numStr(st.total),
-                  bold: true),
-              row(tr('প্রকাশিত', 'Published'), numStr(st.published)),
-              row(tr('খসড়া', 'Draft'), numStr(st.draft)),
-              row(tr('লুকানো', 'Hidden'), numStr(st.hidden)),
-              row(
-                tr('মোট User', 'Total users'),
-                st.users == null ? '—' : numStr(st.users!),
-              ),
-              if (isFirestore && st.translations != null)
-                row(tr('অনুবাদ (translations)', 'Translations'),
-                    numStr(st.translations!)),
-              const SizedBox(height: 8),
-              storageBar(st),
-              if (!isFirestore && st.questionsBytes != null) ...<Widget>[
-                const SizedBox(height: 5),
-                Text(
-                  tr('শুধু questions table: ${_fmtBytes(st.questionsBytes)}'
-                      '${st.fileUsedBytes == null ? '' : ' · File storage: ${_fmtBytes(st.fileUsedBytes)} / ${_fmtBytes(ManagementStatsService.supabaseFileLimitBytes)}'}',
-                      'Questions table only: ${_fmtBytes(st.questionsBytes)}'
-                      '${st.fileUsedBytes == null ? '' : ' · File storage: ${_fmtBytes(st.fileUsedBytes)} / ${_fmtBytes(ManagementStatsService.supabaseFileLimitBytes)}'}'),
-                  style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.4),
-                ),
-              ],
-              const SizedBox(height: 6),
-              Text(
-                isFirestore
-                    ? tr(
-                        'User Supabase-এই থাকে, Firestore-এ user নেই। জায়গা আনুমানিক'
-                            '${st.sampleDocs > 0 ? ' (${numStr(st.sampleDocs)}টি নমুনা থেকে)' : ''}'
-                            ' — আসলটা Firebase Console-এ। সীমা Spark Free 1 GiB।'
-                            '${st.unmarked > 0 ? ' চিহ্ন-ছাড়া ${numStr(st.unmarked)}টি প্রকাশিত ধরা।' : ''}'
-                            '${st.countsMismatch ? ' ⚠ আলাদা হিসাবের যোগফল মোটের সঙ্গে মেলেনি (হিসাব চলাকালে data বদলেছে?) — refresh করে দেখো।' : ''}',
-                        'Users stay in Supabase; Firestore has no users. Storage is an estimate'
-                            '${st.sampleDocs > 0 ? ' (from ${numStr(st.sampleDocs)} sampled documents)' : ''}'
-                            ' — the real figure is in the Firebase Console. Limit: Spark Free 1 GiB.'
-                            '${st.unmarked > 0 ? ' ${numStr(st.unmarked)} unmarked counted as published.' : ''}'
-                            '${st.countsMismatch ? ' ⚠ Separate counts do not add up to the total (data changed while counting?) — refresh to check.' : ''}')
-                    : tr(
-                        'সীমা Supabase Free ধরে (database 500 MB)। ব্যবহৃত জায়গাটা আসল (RPC)।',
-                        'Limit assumes Supabase Free (database 500 MB). Used space is real (RPC).'),
-                style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.4),
-              ),
-              if (error != null) ...<Widget>[
-                const SizedBox(height: 5),
-                Text(
-                  tr('নতুন হিসাব আসেনি — আগেরটাই দেখাচ্ছে। $error',
-                      'Refresh failed — showing the last counts. $error'),
-                  style: TextStyle(fontSize: 11.5, color: kAmber, height: 1.4),
-                ),
-              ] else if (st.fetchedAt.millisecondsSinceEpoch > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 5),
-                  child: Text(
-                    tr(
-                        'হিসাব: ${numStr(st.fetchedAt.day)}/${numStr(st.fetchedAt.month)}/${numStr(st.fetchedAt.year)} ${_bnDigits(st.fetchedAt.hour.toString().padLeft(2, '0'))}:${_bnDigits(st.fetchedAt.minute.toString().padLeft(2, '0'))}',
-                        'Updated ${st.fetchedAt.day}/${st.fetchedAt.month}/${st.fetchedAt.year} ${st.fetchedAt.hour.toString().padLeft(2, '0')}:${st.fetchedAt.minute.toString().padLeft(2, '0')}'),
-                    style: TextStyle(fontSize: 11.5, color: kMuted),
-                  ),
-                ),
-            ],
+            ),
+            if (loading)
+              const SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(strokeWidth: 2)),
           ],
         ),
       );
@@ -1008,59 +868,25 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(children: <Widget>[
-              Icon(Icons.bar_chart_outlined, color: kPrimary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(tr('দুই database-এর হিসাব', 'Both databases'),
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w900)),
+            Expanded(
+              child: Column(
+                children: <Widget>[
+                  line('Firestore', Icons.cloud_outlined, _fsStats,
+                      _fsStatsLoading, _fsStatsError, true),
+                  line('Supabase', Icons.storage_outlined, _supaStats,
+                      _supaStatsLoading, _supaStatsError, false),
+                ],
               ),
-              IconButton(
-                tooltip: tr('আবার লোড করো', 'Reload'),
-                icon: const Icon(Icons.refresh),
-                onPressed: () => _loadStats(forceSample: true),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints c) {
-                final Widget fs = half(
-                  title: 'Firestore',
-                  icon: Icons.cloud_outlined,
-                  stats: _fsStats,
-                  loading: _fsStatsLoading,
-                  error: _fsStatsError,
-                  isFirestore: true,
-                );
-                final Widget sb = half(
-                  title: 'Supabase',
-                  icon: Icons.storage_outlined,
-                  stats: _supaStats,
-                  loading: _supaStatsLoading,
-                  error: _supaStatsError,
-                  isFirestore: false,
-                );
-                if (c.maxWidth >= 640) {
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Expanded(child: fs),
-                      const SizedBox(width: 12),
-                      Expanded(child: sb),
-                    ],
-                  );
-                }
-                return Column(children: <Widget>[
-                  fs,
-                  const SizedBox(height: 12),
-                  sb,
-                ]);
-              },
+            ),
+            IconButton(
+              tooltip: tr('আবার লোড করো', 'Reload'),
+              icon: const Icon(Icons.refresh, size: 18),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _loadStats(forceSample: true),
             ),
           ],
         ),
@@ -1207,27 +1033,28 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                   children: !_dashExpanded.contains(classNo)
                       ? const <Widget>[]
                       : <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: Text(tr('বিষয় · উৎস', 'Subject · Source'),
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w900,
-                                    color: kMuted)),
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: Text(
+                                      tr('বিষয় · উৎস', 'Subject · Source'),
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w900,
+                                          color: kMuted)),
+                                ),
+                              ),
+                              headerCell('MCQ'),
+                              headerCell(tr('সৃজনশীল', 'CQ')),
+                              headerCell(tr('সংক্ষিপ্ত', 'Short')),
+                              headerCell(tr('মোট', 'Total')),
+                            ],
                           ),
-                        ),
-                        headerCell('MCQ'),
-                        headerCell(tr('সৃজনশীল', 'CQ')),
-                        headerCell(tr('সংক্ষিপ্ত', 'Short')),
-                        headerCell(tr('মোট', 'Total')),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    ..._dashClassChildren(classNo),
-                  ],
+                          const SizedBox(height: 4),
+                          ..._dashClassChildren(classNo),
+                        ],
                 ),
           ],
         ),
@@ -1284,7 +1111,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     );
   }
 
-
   /// fe: pack migration অগ্রগতি — মোট/গেছে/বাকি/আজ, status,
   /// শেষ run, error কারণ। Live update (ValueNotifier)।
   Widget _packMigrationProgressCard() {
@@ -1292,19 +1118,29 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       valueListenable: PackMigration.progress,
       builder: (BuildContext context, PackMigrationProgress? v, Widget? _) {
         final bool running = PackMigration.isRunning || v?.status == 'running';
-        final String status = running
-            ? 'running'
-            : (v?.status ?? 'never');
+        final String status = running ? 'running' : (v?.status ?? 'never');
         final (String label, Color color, IconData icon) = switch (status) {
           'running' => (tr('চলছে…', 'Running…'), kAmber, Icons.sync),
-          'done' => (tr('শেষ ✓ সব গেছে', 'Done ✓ all migrated'), kGood,
-              Icons.cloud_done_outlined),
-          'error' => (tr('থেমেছে — error', 'Stopped — error'), kBad,
-              Icons.error_outline),
-          'remaining' => (tr('বাকি আছে, আবার চলবে', 'Remaining, will resume'),
-              kAmber, Icons.schedule),
-          _ => (tr('এখনো শুরু হয়নি', 'Not started yet'), kMuted,
-              Icons.cloud_upload_outlined),
+          'done' => (
+              tr('শেষ ✓ সব গেছে', 'Done ✓ all migrated'),
+              kGood,
+              Icons.cloud_done_outlined
+            ),
+          'error' => (
+              tr('থেমেছে — error', 'Stopped — error'),
+              kBad,
+              Icons.error_outline
+            ),
+          'remaining' => (
+              tr('বাকি আছে, আবার চলবে', 'Remaining, will resume'),
+              kAmber,
+              Icons.schedule
+            ),
+          _ => (
+              tr('এখনো শুরু হয়নি', 'Not started yet'),
+              kMuted,
+              Icons.cloud_upload_outlined
+            ),
         };
         Widget cell(String title, String value) => Expanded(
               child: Column(
@@ -1384,23 +1220,22 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: <Widget>[
-                    cell(tr('মোট pack', 'Total packs'),
+                    cell(
+                        tr('মোট pack', 'Total packs'),
                         v == null || v.totalFiles == 0
                             ? '—'
                             : numStr(v.totalFiles)),
-                    cell(tr('গেছে', 'Migrated'),
-                        numStr(v?.doneFiles ?? 0)),
-                    cell(tr('বাকি', 'Remaining'),
+                    cell(tr('গেছে', 'Migrated'), numStr(v?.doneFiles ?? 0)),
+                    cell(
+                        tr('বাকি', 'Remaining'),
                         v == null || v.totalFiles == 0
                             ? '—'
                             : numStr(v.remainingFiles)),
-                    cell(tr('আজ গেছে', 'Today'),
-                        numStr(v?.todayFiles ?? 0)),
+                    cell(tr('আজ গেছে', 'Today'), numStr(v?.todayFiles ?? 0)),
                   ],
                 ),
                 const SizedBox(height: 10),
-                Text(lastRun,
-                    style: TextStyle(fontSize: 12, color: kMuted)),
+                Text(lastRun, style: TextStyle(fontSize: 12, color: kMuted)),
                 if (v != null && v.message.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 6),
                   Text(v.message,
@@ -1416,7 +1251,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       },
     );
   }
-
 
   /// fp: প্রশ্ন copy — Supabase ~400MB রেখে উপরের ~35MB
   /// (HSC উচ্চতর গণিত ১ম+২য়, রসায়ন ২য়) Firestore-এ copy+
@@ -1525,8 +1359,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         onPressed: running
                             ? () => QuestionCopyMigration.requestStop()
                             : null,
-                        icon: const Icon(Icons.stop_circle_outlined,
-                            size: 18),
+                        icon: const Icon(Icons.stop_circle_outlined, size: 18),
                         label: Text(tr('থামাও', 'Stop')),
                       ),
                     ),
@@ -1537,142 +1370,6 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           ),
         );
       },
-    );
-  }
-
-
-  /// ft (akter): click করলে class by class (1→5→…→SSC→HSC→
-  /// Admission) যেসব প্রশ্নের translation database-এ নেই,
-  /// online translate হয়ে Firestore translations-এ store
-  /// হবে। Stored থাকলে online ডাকা হয় না। বাংলা/English
-  /// subject বাদ। থামানো যায়, আবার চালালে stored গুলো
-  /// পেরিয়ে যেখানে ছিল সেখান থেকে এগোয়।
-  Future<void> _runTranslationFill() async {
-    if (_trFillRunning) return;
-    setState(() {
-      _trFillRunning = true;
-      _trFillStop = false;
-      _trFillStatus = tr('শুরু হচ্ছে…', 'Starting…');
-    });
-    int checked = 0, newly = 0, already = 0, failed = 0;
-    try {
-      for (final int classNo in <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13]) {
-        int offset = 0;
-        while (!_trFillStop) {
-          final List<Map<String, dynamic>> rows =
-              await AuthController.instance.authorQuestionsFiltered(
-                  classNo: classNo, offset: offset, limit: 100);
-          if (rows.isEmpty) break;
-          for (final Map<String, dynamic> row in rows) {
-            if (_trFillStop) break;
-            final Question q =
-                AuthController.instance.questionFromRowPublic(row);
-            if (!TranslationService.canTranslate(q)) continue;
-            checked++;
-            try {
-              final bool isNew =
-                  await TranslationService.instance.ensureStored(q);
-              if (isNew) {
-                newly++;
-              } else {
-                already++;
-              }
-            } catch (_) {
-              failed++;
-            }
-            if (mounted && checked % 5 == 0) {
-              setState(() => _trFillStatus = tr(
-                  'Class $classNo চলছে — দেখা ${numStr(checked)} · নতুন store ${numStr(newly)} · আগেই ছিল ${numStr(already)} · ব্যর্থ ${numStr(failed)}',
-                  'Class $classNo — checked $checked · newly stored $newly · already $already · failed $failed'));
-            }
-          }
-          offset += rows.length;
-          if (rows.length < 100) break;
-        }
-        if (_trFillStop) break;
-      }
-      if (mounted) {
-        setState(() => _trFillStatus = _trFillStop
-            ? tr('থামানো হয়েছে — দেখা ${numStr(checked)} · নতুন store ${numStr(newly)} · আগেই ছিল ${numStr(already)} · ব্যর্থ ${numStr(failed)}। আবার চালালে এগিয়ে যাবে।',
-                'Stopped — checked $checked · newly stored $newly · already $already · failed $failed. Run again to continue.')
-            : tr('শেষ ✓ — দেখা ${numStr(checked)} · নতুন store ${numStr(newly)} · আগেই ছিল ${numStr(already)} · ব্যর্থ ${numStr(failed)}',
-                'Done ✓ — checked $checked · newly stored $newly · already $already · failed $failed'));
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _trFillStatus = tr(
-            'আটকে গেছে: ${_friendlyAuthorError(e)} — আবার চালালে এগিয়ে যাবে।',
-            'Stopped: ${_friendlyAuthorError(e)} — run again to continue.'));
-      }
-    } finally {
-      if (mounted) setState(() => _trFillRunning = false);
-    }
-  }
-
-  Widget _translationFillCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(Icons.translate, color: kPrimary, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                      tr('Translation fill — class by class database-এ store',
-                          'Translation fill — store class by class'),
-                      style: const TextStyle(
-                          fontSize: 14.5, fontWeight: FontWeight.w900)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              tr('Click করলে Class 1 থেকে ধারাবাহিক যেসব প্রশ্নের translation database-এ নেই, online translate হয়ে store হবে। Stored থাকলে online ডাকা হবে না। বাংলা/English subject বাদ।',
-                  'Tap to go class by class from Class 1: questions without a stored translation are translated online and stored. Stored ones are skipped. Bangla/English subjects excluded.'),
-              style: TextStyle(fontSize: 12.5, height: 1.4, color: kMuted),
-            ),
-            if (_trFillStatus.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(_trFillStatus,
-                  style: const TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w700)),
-            ],
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 50)),
-                    onPressed: _trFillRunning
-                        ? null
-                        : () => unawaited(_runTranslationFill()),
-                    icon: const Icon(Icons.play_arrow, size: 18),
-                    label: Text(tr('শুরু করো', 'Start')),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 50)),
-                    onPressed: _trFillRunning
-                        ? () => setState(() => _trFillStop = true)
-                        : null,
-                    icon:
-                        const Icon(Icons.stop_circle_outlined, size: 18),
-                    label: Text(tr('থামাও', 'Stop')),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1688,35 +1385,20 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   ) {
     final bool configured = FirestoreService.isConfigured;
     return <Widget>[
-      Card(
-        child: ListTile(
-          leading: Icon(
-              configured ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
-              color: configured ? kGood : kAmber),
-          title: Text(tr(
-              'Firestore: $kFirestoreProjectId / $kFirestoreDatabaseId',
-              'Firestore: $kFirestoreProjectId / $kFirestoreDatabaseId')),
-          subtitle: Text(
-            configured
-                ? tr(
-                    'প্রশ্ন যাবে "$kFirestoreQuestionsCollection" collection-এ, '
-                        'translation "$kFirestoreTranslationsCollection"-এ।',
-                    'Questions go to the "$kFirestoreQuestionsCollection" '
-                        'collection, translations to '
-                        '"$kFirestoreTranslationsCollection".')
-                : tr(FirestoreService.missingApiKeyBn,
-                    FirestoreService.missingApiKeyEn),
-            style: TextStyle(height: 1.4, color: configured ? kMuted : kBad),
+      if (!configured) ...<Widget>[
+        Card(
+          child: ListTile(
+            leading: Icon(Icons.cloud_off_outlined, color: kAmber),
+            title: const Text('Firestore'),
+            subtitle: Text(
+              tr(FirestoreService.missingApiKeyBn,
+                  FirestoreService.missingApiKeyEn),
+              style: TextStyle(height: 1.4, color: kBad),
+            ),
           ),
         ),
-      ),
-      const SizedBox(height: 12),
-      _packMigrationProgressCard(),
-      const SizedBox(height: 12),
-      _questionCopyCard(),
-      const SizedBox(height: 12),
-      _translationFillCard(),
-      const SizedBox(height: 12),
+        const SizedBox(height: 12),
+      ],
       GridView.count(
         crossAxisCount: cols,
         shrinkWrap: true,
@@ -1728,59 +1410,25 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
           action(
               Icons.file_upload,
               tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
-              tr('Firestore "$kFirestoreQuestionsCollection"-এ',
-                  'To Firestore "$kFirestoreQuestionsCollection"'),
+              tr('Firestore-এ', 'To Firestore'),
               kPrimary,
               () =>
                   push(const AuthorFirestoreImportScreen(translations: false))),
           action(
               Icons.translate,
               tr('অনুবাদ', 'Translation'),
-              tr('Firestore "$kFirestoreTranslationsCollection" — import / দেখো',
-                  'Firestore "$kFirestoreTranslationsCollection" — import / view'),
+              tr('import / দেখো', 'Import / view'),
               kSky,
               () =>
                   push(const AuthorFirestoreImportScreen(translations: true))),
           action(
               Icons.swap_horiz,
               tr('ডাটাবেস সরানো', 'Database move'),
-              tr('Firestore ⇄ Supabase — class/subject বেছে batch-এ',
-                  'Firestore ⇄ Supabase — by class/subject, in batches'),
+              'Firestore ⇄ Supabase',
               modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
               () => push(const AuthorDatabaseMoveScreen(toFirestore: false))),
-          action(
-              Icons.cloud_upload_outlined,
-              tr('Pack migration (auto চলছে)', 'Pack migration (auto)'),
-              tr('Author login-এ background-এ নিজে চলে, প্রতিদিন quota-র মধ্যে; চাইলে এখনই manual চালাও',
-                  'Runs automatically in background on author login, daily within quota; tap to run now'),
-              kAmber, () async {
-            String msg;
-            try {
-              final PackMigrationResult r = await PackMigration(
-                      supabaseUrl: kSupabaseUrl, anonKey: kSupabaseAnonKey)
-                  .runDailyBatch();
-              msg = r.remainingFiles < 0
-                  ? tr('Migration ইতিমধ্যে background-এ চলছে',
-                      'Migration already running in background')
-                  : r.allDone
-                  ? tr('সব pack Firestore-এ গেছে ✓ (${numStr(r.totalFiles)}টি file)',
-                      'All packs migrated ✓ (${r.totalFiles} files)')
-                  : tr('আজ ${numStr(r.migratedFiles)}টি file গেছে, বাকি ${numStr(r.remainingFiles)}/${numStr(r.totalFiles)}। ${r.stoppedReason}',
-                      'Today ${r.migratedFiles} files, remaining ${r.remainingFiles}/${r.totalFiles}. ${r.stoppedReason}');
-            } catch (e) {
-              msg = _friendlyAuthorError(e);
-            }
-            if (mounted) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(SnackBar(content: Text(msg)));
-            }
-          }),
-          action(
-              Icons.wifi_tethering,
-              tr('সংযোগ পরীক্ষা', 'Test connection'),
-              tr('Firestore-এ পড়া যায় কিনা দেখো',
-                  'Check Firestore can be read'),
-              kAmber, () async {
+          action(Icons.wifi_tethering, tr('সংযোগ পরীক্ষা', 'Test connection'),
+              tr('সংযোগ দেখো', 'Check connection'), kAmber, () async {
             String msg;
             try {
               final int n = await FirestoreService().testConnection();
@@ -1798,22 +1446,9 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
         ],
       ),
       const SizedBox(height: 12),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: Text(tr('File storage শুধু Supabase tab-এ',
-              'File storage is only in the Supabase tab')),
-          subtitle: Text(
-            tr(
-                'সূত্র / Passage / file storage আপলোড Supabase tab থেকে হবে। '
-                    'Firestore tab-এ শুধু প্রশ্ন import আর translation।',
-                'Formula / passage / file-storage upload stays in the '
-                    'Supabase tab. The Firestore tab has question import and '
-                    'translation only.'),
-            style: TextStyle(height: 1.4, color: kMuted),
-          ),
-        ),
-      ),
+      _statsCard(),
+      const SizedBox(height: 12),
+      _questionCopyCard(),
     ];
   }
 
@@ -1911,12 +1546,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: <Widget>[
-                _peopleCard(),
-                const SizedBox(height: 12),
                 _backendTabBar(),
-                const SizedBox(height: 12),
-                // ez: দুই database-এর হিসাব সবসময় (tab যেটাই হোক)।
-                _statsCard(),
                 const SizedBox(height: 12),
                 // ej: শুধু database/file-storage অংশ tab অনুযায়ী
                 // বদলায়; নিচের common management (নতুন প্রশ্ন,
@@ -1936,31 +1566,32 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                       action(
                           Icons.file_upload,
                           tr('প্রশ্ন import (JSON)', 'Import questions (JSON)'),
-                          tr('Supabase database-এ একসাথে অনেক প্রশ্ন',
-                              'Many questions into Supabase'),
+                          tr('Supabase-এ', 'To Supabase'),
                           kPrimary,
                           () => push(const AuthorBulkImportScreen())),
                       action(
                           Icons.functions,
                           tr('সূত্র / Passage / File storage',
                               'Formulas / Passage / file storage'),
-                          tr('সূত্র/Passage JSON bucket-এ আপলোড',
-                              'Upload formula JSON'),
+                          tr('JSON আপলোড', 'Upload JSON'),
                           modeColor(
                               const Color(0xFF6E6390), const Color(0xFFC4B8E8)),
                           () => push(const AuthorFileStorageUploadScreen())),
                       action(
                           Icons.swap_horiz,
                           tr('ডাটাবেস সরানো', 'Database move'),
-                          tr('Supabase ⇄ Firestore — class/subject বেছে batch-এ',
-                              'Supabase ⇄ Firestore — by class/subject, in batches'),
+                          'Supabase ⇄ Firestore',
                           modeColor(
                               const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
                           () => push(const AuthorDatabaseMoveScreen(
                               toFirestore: true))),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  _statsCard(),
                 ],
+                const SizedBox(height: 12),
+                _peopleCard(),
                 const SizedBox(height: 12),
                 // Common management — দুই tab-এর নিচেই normal।
                 GridView.count(
@@ -2022,6 +1653,44 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                 if (_backendTab == 1) ...<Widget>[
                   const SizedBox(height: 12),
                   _dashboardCard(),
+                ],
+                // gk: Pack migration একদম শেষে।
+                if (_backendTab == 0) ...<Widget>[
+                  const SizedBox(height: 12),
+                  _packMigrationProgressCard(),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 48)),
+                    onPressed: () async {
+                      String msg;
+                      try {
+                        final PackMigrationResult r = await PackMigration(
+                                supabaseUrl: kSupabaseUrl,
+                                anonKey: kSupabaseAnonKey)
+                            .runDailyBatch();
+                        msg = r.remainingFiles < 0
+                            ? tr('Migration ইতিমধ্যে background-এ চলছে',
+                                'Migration already running in background')
+                            : r.allDone
+                                ? tr(
+                                    'সব pack Firestore-এ গেছে ✓ (${numStr(r.totalFiles)}টি file)',
+                                    'All packs migrated ✓ (${r.totalFiles} files)')
+                                : tr(
+                                    'আজ ${numStr(r.migratedFiles)}টি file গেছে, বাকি ${numStr(r.remainingFiles)}/${numStr(r.totalFiles)}। ${r.stoppedReason}',
+                                    'Today ${r.migratedFiles} files, remaining ${r.remainingFiles}/${r.totalFiles}. ${r.stoppedReason}');
+                      } catch (e) {
+                        msg = _friendlyAuthorError(e);
+                      }
+                      if (mounted) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(SnackBar(content: Text(msg)));
+                      }
+                    },
+                    icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                    label: Text(tr(
+                        'Pack migration এখন চালাও', 'Run pack migration now')),
+                  ),
                 ],
               ],
             );
@@ -5160,7 +4829,8 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                     : tr('$who-এর screenshot access সরানো হয়েছে',
                         'Screenshot access removed for $who'))
                 : premium
-                    ? tr('$who-এর $featureLabel Premium চালু — download সীমা ছাড়া',
+                    ? tr(
+                        '$who-এর $featureLabel Premium চালু — download সীমা ছাড়া',
                         '$featureLabel Premium on for $who — unlimited downloads')
                     : tr(
                         '$who-এর $featureLabel Premium সরানো হয়েছে — আগের free সীমা চলবে',
@@ -5568,8 +5238,8 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
   Future<void> _save() async {
     if (_busy) return;
     if (_body.text.trim().isEmpty) {
-      setState(() => _error =
-          tr('নোটিশের লেখা দাও।', 'Write the notice text first.'));
+      setState(() =>
+          _error = tr('নোটিশের লেখা দাও।', 'Write the notice text first.'));
       return;
     }
     if (!_end.isAfter(_start)) {
@@ -5762,9 +5432,9 @@ class _AuthorNoticeScreenState extends State<AuthorNoticeScreen> {
                           onPressed: _busy
                               ? null
                               : () {
-                                  final DateTime? st = DateTime.tryParse(
-                                          '${r['starts_at']}')
-                                      ?.toLocal();
+                                  final DateTime? st =
+                                      DateTime.tryParse('${r['starts_at']}')
+                                          ?.toLocal();
                                   final DateTime? en =
                                       DateTime.tryParse('${r['ends_at']}')
                                           ?.toLocal();
