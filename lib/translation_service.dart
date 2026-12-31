@@ -90,6 +90,8 @@ class TranslationService {
   static bool canTranslate(Question q) {
     final String s = q.subject;
     if (s.contains('বাংলা') ||
+        s.contains('সহপাঠ') ||
+        s.toLowerCase().contains('bangla') ||
         s.toLowerCase().contains('english') ||
         s.contains('ইংরেজি')) {
       return false;

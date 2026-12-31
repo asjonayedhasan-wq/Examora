@@ -10,11 +10,13 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
+import 'feature_cards.dart';
 import 'guest.dart';
 import 'i18n.dart';
 import 'legal_screens.dart';
 import 'screens.dart' show exameliaTab, kSavedTab;
 import 'store.dart';
+import 'visitor_count.dart';
 import 'theme.dart';
 
 // ---------------------------------------------------------------------------
@@ -858,6 +860,8 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
   bool _isSignup = false;
+  // fo: প্রথম screen আগে, login/signup চাপলেই আগের form।
+  bool _showForm = false;
   bool _busy = false;
   bool _showPassword = false;
   bool _success = false;
@@ -900,6 +904,8 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     AuthController.instance.loadSavedAccount().then((_) {
       if (mounted) setState(() {});
     });
+    // fo: visitor শুধু সংখ্যা, দিনে একবার।
+    recordAppVisitOnce(isGuest: true);
   }
 
   /// Saved account-এ tap: password save/Google হলে সরাসরি
@@ -910,6 +916,7 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     if (account == null || _busy) return;
     if (!account.oneClick) {
       setState(() {
+        _showForm = true;
         _isSignup = false;
         _step = 0;
         _uiStep = 1;
@@ -1260,11 +1267,13 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         _uiStep = 0;
       } else if (_uiStep > 0) {
         _uiStep--;
+      } else {
+        _showForm = false; // fo: প্রথম screen-এ ফেরা
       }
     });
   }
 
-  bool get _showBack => !_busy && !_success && (_step == 1 || _uiStep > 0);
+  bool get _showBack => !_busy && !_success && _showForm;
 
   /// ধাপের হিসাব: login ২টা, signup ৫টা (email, code, username,
   /// নতুন password, আবার password)।
@@ -1406,8 +1415,175 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// fo প্রথম screen (preview v6): ওপরে বাংলা/English,
+  /// cartoon feature কার্ড, "অ্যাপ ঘুরে দেখুন" guest, নিচে
+  /// শুধু এক লাইন + login/signup এক লাইনে পাশাপাশি।
+  /// চাপলেই আগের login/signup form — auth logic অপরিবর্তিত।
+  Widget _firstScreen(BuildContext context) {
+    Widget langBtn(String value, String label) {
+      final bool on = Store.instance.language == value;
+      return GestureDetector(
+        onTap: () async {
+          await Store.instance.setLanguage(value);
+          if (mounted) setState(() {});
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: on ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(label,
+              style: _bn(13, FontWeight.w800,
+                  on ? _kTealDeep : _neuMuted)),
+        ),
+      );
+    }
+
+    Widget authBtn(String label, bool signup, bool filled) {
+      return Expanded(
+        child: SizedBox(
+          height: 52,
+          child: filled
+              ? FilledButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                            _isSignup = signup;
+                            _step = 0;
+                            _uiStep = 0;
+                            _hint = null;
+                            _showForm = true;
+                          }),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _kTealDeep,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999)),
+                  ),
+                  child: Text(label,
+                      style: _bn(15.5, FontWeight.w900, Colors.white)),
+                )
+              : OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                            _isSignup = signup;
+                            _step = 0;
+                            _uiStep = 0;
+                            _hint = null;
+                            _showForm = true;
+                          }),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _kTealDeep,
+                    side: const BorderSide(color: _kTealDeep, width: 1.6),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999)),
+                  ),
+                  child: Text(label,
+                      style: _bn(15.5, FontWeight.w900, _kTealDeep)),
+                ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: _neuScreen,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(colors: <Color>[
+                            Color(0xFFB45309),
+                            Color(0xFFF59E0B),
+                          ]),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(Icons.school_rounded,
+                            color: Colors.white, size: 22),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text('Examelia',
+                            overflow: TextOverflow.ellipsis,
+                            style: _bn(20, FontWeight.w900, _neuInk)),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: _neuCard,
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: _neuRaised(blur: 10, offset: 4),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            langBtn('bn', 'বাংলা'),
+                            langBtn('en', 'English'),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  const FeatureCardCarousel(cards: kFirstScreenCards),
+                  const SizedBox(height: 14),
+                  _savedAccountCard(),
+                  SizedBox(
+                    height: 50,
+                    child: OutlinedButton.icon(
+                      onPressed:
+                          _busy ? null : () => guestMode.value = true,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _kTealDeep,
+                        side:
+                            const BorderSide(color: _kTeal, width: 1.4),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999)),
+                      ),
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: Text(
+                          tr('অ্যাপ ঘুরে দেখুন', 'Browse the app'),
+                          style: _bn(15.5, FontWeight.w900, _kTealDeep)),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    tr('সব সুবিধা পেতে লগইন বা সাইন আপ করুন',
+                        'Login or Sign up to get everything'),
+                    textAlign: TextAlign.center,
+                    style: _bn(14.5, FontWeight.w800, _neuInk),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      authBtn(tr('লগইন করুন', 'Log in'), false, true),
+                      const SizedBox(width: 10),
+                      authBtn(tr('সাইন আপ করুন', 'Sign up'), true, false),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!_showForm && !_success) return _firstScreen(context);
     final String heading = _success
         ? tr('হয়ে গেছে!', 'Done!')
         : (_isSignup

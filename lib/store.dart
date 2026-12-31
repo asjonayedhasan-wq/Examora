@@ -2716,6 +2716,9 @@ class Store extends ChangeNotifier {
   // app বন্ধ/খুললেও সেভ থাকে (akter, ২০২৬-১২-২৬)।
   double readingFontSize = 19;
   String language = 'bn'; // নতুন user/first open: বাংলা default
+  // fo: English Version Translate Settings থেকে চালু
+  // করলেই প্রশ্নে Translate বাটন আসবে (akter)।
+  bool translateEnabled = false;
   // eg customize: নিজের class/group-এর বাইরে কিছু দেখাবে না।
   bool customizeEnabled = false;
   int customizeClass = 0;
@@ -2758,6 +2761,7 @@ class Store extends ChangeNotifier {
     customizeClass = (j['customizeClass'] as num?)?.toInt() ?? 0;
     customizeDivision = (j['customizeDivision'] ?? '').toString();
     customizeCardDismissed = j['customizeCardDismissed'] == true;
+    translateEnabled = j['translateEnabled'] == true;
   }
 
   Future<void> loadSettingsFast() {
@@ -2831,6 +2835,7 @@ class Store extends ChangeNotifier {
         customizeClass = (j['customizeClass'] as num?)?.toInt() ?? 0;
         customizeDivision = (j['customizeDivision'] ?? '').toString();
         customizeCardDismissed = j['customizeCardDismissed'] == true;
+        translateEnabled = j['translateEnabled'] == true;
       }
       final String? lang = prefs.getString('examelia_language_v1');
       if (lang != null) language = lang == 'en' ? 'en' : 'bn';
@@ -2895,6 +2900,7 @@ class Store extends ChangeNotifier {
           'customizeClass': customizeClass,
           'customizeDivision': customizeDivision,
           'customizeCardDismissed': customizeCardDismissed,
+          'translateEnabled': translateEnabled,
         }),
       );
     } catch (_) {}
@@ -4480,6 +4486,7 @@ class Store extends ChangeNotifier {
           customizeClass = (j['customizeClass'] as num?)?.toInt() ?? 0;
           customizeDivision = (j['customizeDivision'] ?? '').toString();
           customizeCardDismissed = j['customizeCardDismissed'] == true;
+        translateEnabled = j['translateEnabled'] == true;
         }
       } catch (_) {}
     }
@@ -5523,6 +5530,7 @@ class Store extends ChangeNotifier {
             'customizeClass': customizeClass,
             'customizeDivision': customizeDivision,
             'customizeCardDismissed': customizeCardDismissed,
+            'translateEnabled': translateEnabled,
           }),
         );
       } catch (_) {}
@@ -5558,6 +5566,13 @@ class Store extends ChangeNotifier {
     // eo: 'EN'/'English' এলে বাংলা হয়ে যেত।
     final String l = lang.trim().toLowerCase();
     language = (l == 'en' || l == 'english') ? 'en' : 'bn';
+    _appearanceChanged();
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<void> setTranslateEnabled(bool v) async {
+    translateEnabled = v;
     _appearanceChanged();
     notifyListeners();
     await _saveSettings();

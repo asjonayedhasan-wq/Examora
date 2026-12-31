@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_screens.dart';
+import 'feature_cards.dart';
 import 'guest.dart';
 import 'secure_screen.dart';
 import 'i18n.dart';
@@ -1195,6 +1196,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _tab = i;
       _visitedTabs.add(i);
     });
+    shellTab.value = i; // fo: Home কার্ড ঘোরা শুধু Home tab-এ
     if (exameliaTab.value != i) {
       _syncingTab = true;
       exameliaTab.value = i;

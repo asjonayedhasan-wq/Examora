@@ -30,6 +30,7 @@ flutter:
   assets:
     - assets/logo.png
     - assets/covers/
+    - assets/cartoon/
     - assets/assets/covers/
   fonts:
     - family: SolaimanLipi

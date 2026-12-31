@@ -32,6 +32,8 @@ import 'cover_data.dart';
 import 'data.dart';
 import 'download_engine.dart';
 import 'english_sample.dart';
+import 'feature_cards.dart';
+import 'visitor_count.dart';
 import 'guest.dart';
 import 'i18n.dart';
 import 'math_text.dart';
@@ -1386,17 +1388,15 @@ Widget emptyQuestionsView(
   );
 }
 
-/// fj audit: guest set সীমা (৫টা) সব save পথের একটাই gate।
-/// true = আটকানো হয়েছে (popup দেখানো শেষ)।
-Future<bool> guestSetLimitBlocked(BuildContext context,
-    {int adding = 1}) async {
+/// fn (akter): guest set save পুরোপুরি বন্ধ — account ছাড়া
+/// save রাখার জায়গা নেই, browser বদলেই সীমা ফাঁকি হতো।
+/// সব save পথের একটাই gate; true = আটকানো হয়েছে
+/// (login/signup popup দেখানো শেষ)।
+Future<bool> guestSetSaveBlocked(BuildContext context) async {
   if (!isGuest) return false;
-  if (Store.instance.sets.length + adding <= 5) return false;
   await showGuestLoginPrompt(context,
-      reasonBn:
-          'Guest হিসেবে ৫টা set save করা যাবে। আরও save করতে লগইন/signup করো।',
-      reasonEn:
-          'As a guest you can save 5 sets. Log in/sign up to save more.');
+      reasonBn: 'Set save করতে লগইন/signup করো। Guest হিসেবে save করা যাবে না।',
+      reasonEn: 'Log in/sign up to save sets. Guests cannot save.');
   return true;
 }
 
@@ -6715,6 +6715,8 @@ class _HomeTabState extends State<HomeTab> {
   void initState() {
     SpeedMeter.instance.mark('Home');
     super.initState();
+    // fo: visitor শুধু সংখ্যা, দিনে একবার।
+    recordAppVisitOnce(isGuest: isGuest);
     unawaited(_loadCachedCounts());
     unawaited(_loadNotices());
     // ew: আমার সেটের সংখ্যা সবার আগে — local file/prefs থেকে
@@ -7069,6 +7071,36 @@ class _HomeTabState extends State<HomeTab> {
                 ),
             () => const SizedBox(height: 10),
           ],
+          // fo (akter): notice-এর জায়গাতেই cartoon feature
+          // কার্ড ঘুরবে — ছোট আকার, লেখা কম ও বড়, ভিড় নয়।
+          // Notice এলে ওপরে notice, তার নিচেই কার্ড।
+          () => FeatureCardCarousel(
+                cards: kHomeFeatureCards,
+                compact: true,
+                homeTabOnly: true,
+                onTapCard: (FeatureCard c) {
+                  switch (c.keyName) {
+                    case 'translate':
+                      Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => _SettingsCategoryScreen(
+                          title: tr('সাধারণ', 'General'),
+                          children: _generalSettings,
+                        ),
+                      ));
+                    case 'auto':
+                      exameliaTab.value = 3;
+                    case 'live':
+                      Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => const LiveExamHomeScreen()));
+                    case 'formula':
+                      Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => const FormulaHomeScreen()));
+                    case 'omr':
+                      showOmrGenerate(context);
+                  }
+                },
+              ),
+          () => const SizedBox(height: 12),
           // স্বাগতম কার্ড (cr): amber top-rule, গভীর teal,
           // বইয়ের badge — Home প্রথম দেখাতেই নতুন।
           () => Container(
@@ -10073,19 +10105,32 @@ class _QuestionScreenState extends State<QuestionScreen> {
   bool get _marksFilterActive =>
       _reaction.isNotEmpty || _priority.isNotEmpty || _minRating > 0;
 
-  // fj audit: guest Practice প্রতি অধ্যায়ে fixed প্রথম ২৫টা
-  // আসল প্রশ্ন (heading/passage গোনা নয়)। Make mode-এ এই
-  // cap নয় — guest প্রশ্ন বানিয়ে preview দেখতে পারবে।
+  // fj/fn: guest Practice প্রতি অধ্যায়ে মোটের ২৫% আসল
+  // প্রশ্ন (কমপক্ষে ১০, সর্বোচ্চ ২৫; heading/passage গোনা
+  // নয়)। Make mode-এ এই cap নয় — guest প্রশ্ন বানিয়ে
+  // preview দেখতে পারবে।
   bool get _guestPracticeCap => isGuest && !widget.makeMode;
+
+  /// অধ্যায়ের (filter-সহ) মোট থেকে guest limit। মোট এখনো
+  /// জানা না থাকলে সর্বোচ্চ ২৫ — page এলে মোটসহ আবার
+  /// হিসাব হবে।
+  int get _guestPracticeLimit {
+    final int total = (_localFilterActive || _localDisplay)
+        ? _localFilteredCount
+        : (_total < 0 ? 0 : _total);
+    if (total <= 0) return 25;
+    return guestChapterLimit(total);
+  }
 
   List<Question> _capGuestPractice(List<Question> list) {
     if (!_guestPracticeCap) return list;
+    final int limit = _guestPracticeLimit;
     final List<Question> out = <Question>[];
     int actual = 0;
     for (final Question q in list) {
       out.add(q);
       if (q.type != 'heading' && q.type != 'passage') actual++;
-      if (actual >= 25) break;
+      if (actual >= limit) break;
     }
     return out;
   }
@@ -10243,7 +10288,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
     final int total = (_localFilterActive || _localDisplay)
         ? _localFilteredCount
         : (_total < 0 ? 0 : _total);
-    return _guestPracticeCap && total > 25 ? 25 : total;
+    if (!_guestPracticeCap) return total;
+    final int limit = guestChapterLimit(total);
+    return total > limit ? limit : total;
   }
 
   Future<QuestionPageResult> _fetchPageFromServer(int page,
@@ -10773,13 +10820,8 @@ class _QuestionScreenState extends State<QuestionScreen> {
   /// শুধু এই অধ্যায় নামে, পুরো বিষয় নয়।
   Future<void> _downloadChapter() async {
     if (_chapter.isEmpty || _downloadingChapter) return;
-    // fl: guest পুরো অধ্যায় offline download পাবে না।
-    if (isGuest) {
-      await showGuestLoginPrompt(context,
-          reasonBn: 'অধ্যায় download করে offline পড়তে লগইন/signup করো।',
-          reasonEn: 'Log in/sign up to download chapters for offline use.');
-      return;
-    }
+    // fn (akter): guest-ও অধ্যায় offline download করতে
+    // পারবে — সমস্যা নেই, বন্ধ নয়।
     setState(() => _downloadingChapter = true);
     try {
       final int n = await AuthController.instance.downloadChapter(
@@ -13342,7 +13384,9 @@ class _QuestionCardState extends State<QuestionCard> {
                     answer: q.answer, explanation: q.explanation, question: q),
               // fj: Translate — stored অনুবাদ আগে, না থাকলে
               // auto-translate হয়ে save, পরে offline-এও।
-              if (!selectable && TranslationService.canTranslate(q)) ...<Widget>[
+              if (!selectable &&
+                  Store.instance.translateEnabled &&
+                  TranslationService.canTranslate(q)) ...<Widget>[
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
@@ -13360,6 +13404,16 @@ class _QuestionCardState extends State<QuestionCard> {
                     onPressed: _trBusy
                         ? null
                         : () async {
+                            // fn audit: Translate guest-এর জন্য
+                            // অনুমোদিত তালিকায় ছিল না — বন্ধ।
+                            if (isGuest) {
+                              await showGuestLoginPrompt(context,
+                                  reasonBn:
+                                      'Translate লগইন/signup করলেই পাবে।',
+                                  reasonEn:
+                                      'Translate needs login/sign up.');
+                              return;
+                            }
                             if (_translation != null) {
                               setState(() => _trShown = !_trShown);
                               return;
@@ -14609,6 +14663,8 @@ class _SortScreenState extends State<SortScreen> {
 
   Future<void> _makeSets() async {
     if (_makingSets) return;
+    // fn: guest save বন্ধ — dialog-এর আগেই popup।
+    if (await guestSetSaveBlocked(context)) return;
     if (_name.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(tr('আগে সেটের নাম লেখো', 'Write a set name first'))));
@@ -14652,10 +14708,6 @@ class _SortScreenState extends State<SortScreen> {
       ok = null;
     }
     if (ok != true || !mounted) {
-      _makingSets = false;
-      return;
-    }
-    if (await guestSetLimitBlocked(context, adding: count)) {
       _makingSets = false;
       return;
     }
@@ -14849,7 +14901,7 @@ class _SortScreenState extends State<SortScreen> {
 
   Future<void> _save() async {
     if (_saving) return;
-    if (await guestSetLimitBlocked(context)) return;
+    if (await guestSetSaveBlocked(context)) return;
     final String name = _name.text.trim();
     if (name.isEmpty) {
       _warnName();
@@ -14904,6 +14956,8 @@ class _SortScreenState extends State<SortScreen> {
   /// সিলেক্ট করা প্রশ্ন আগের সেভ করা সেটে যোগ (নতুন সেট নয়)।
   Future<void> _addToExistingSet() async {
     if (_saving) return;
+    // fn: আগের সেটে যোগও save — guest-এর জন্য বন্ধ।
+    if (await guestSetSaveBlocked(context)) return;
     if (_list.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
@@ -15557,6 +15611,10 @@ class _SavedTabState extends State<SavedTab> {
                             icon:
                                 Icon(Icons.call_merge, color: kMuted, size: 20),
                             onPressed: () async {
+                              // fn: merge-ও save — guest বন্ধ।
+                              if (await guestSetSaveBlocked(context)) {
+                                return;
+                              }
                               final QuestionSet? other = await pickSavedSet(
                                 context,
                                 title: tr(
@@ -15600,14 +15658,8 @@ class _SavedTabState extends State<SavedTab> {
                             icon: Icon(Icons.copy, color: kMuted, size: 20),
                             onPressed: () async {
                               if (_duplicateBusy) return;
-                              // fj: guest set সীমা duplicate পথেও।
-                              if (isGuest &&
-                                  Store.instance.sets.length >= 5) {
-                                await showGuestLoginPrompt(context,
-                                    reasonBn:
-                                        'Guest হিসেবে ৫টা set save করা যাবে। আরও save করতে লগইন/signup করো।',
-                                    reasonEn:
-                                        'As a guest you can save 5 sets. Log in/sign up to save more.');
+                              // fn: guest duplicate-ও save — বন্ধ।
+                              if (await guestSetSaveBlocked(context)) {
                                 return;
                               }
                               _duplicateBusy = true;
@@ -16200,7 +16252,8 @@ class PracticeScreen extends StatefulWidget {
 }
 
 class _PracticeScreenState extends State<PracticeScreen> {
-  // fi guest: প্রতি অধ্যায়ে প্রথম ২৫টা, উত্তরসহ।
+  // fi/fn guest: অধ্যায়ের limit (২৫%, ১০–২৫) আগেই
+  // বসানো থাকে; এখানে সর্বোচ্চ ২৫-এর safety cap।
   late final List<Question> _qs = isGuest && widget.questions.length > 25
       ? widget.questions.sublist(0, 25)
       : widget.questions;
@@ -18664,6 +18717,24 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
         'bn', 'বাংলা', tr('অ্যাপের লেখা বাংলায়', 'App text in Bengali')),
     languageTile(
         'en', 'English', tr('অ্যাপের লেখা English-এ', 'App text in English')),
+    SectionTitle(tr('English Version Translate', 'English Version Translate')),
+    Card(
+      child: SwitchListTile(
+        secondary: CircleAvatar(
+          backgroundColor: store.translateEnabled ? kAmberSoft : kSoft,
+          child: Icon(Icons.translate,
+              color: store.translateEnabled ? kAmber : kPrimary),
+        ),
+        title: Text(
+            tr('প্রশ্নে Translate বাটন', 'Translate button on questions'),
+            style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+        subtitle: Text(tr(
+            'চালু করলেই বাংলা প্রশ্ন এক চাপে English হবে। বাংলা আর English বিষয়ে আসবে না।',
+            'Turn on to translate Bangla questions to English in one tap. Not for Bangla or English subjects.')),
+        value: store.translateEnabled,
+        onChanged: (bool v) => store.setTranslateEnabled(v),
+      ),
+    ),
     SectionTitle(tr('Theme (রঙের mode)', 'Theme')),
     themeTile(
         'white',
@@ -18781,6 +18852,16 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
               trailing: perm == 'granted' || perm == 'unsupported'
                   ? Icon(Icons.check_circle, color: kPrimary)
                   : FilledButton(
+                      // fn: theme-এর minimumSize width infinite
+                      // (Size.fromHeight) — ListTile trailing-এ
+                      // title এক অক্ষর করে ভেঙে যেত। এখানে
+                      // button নিজের মাপেই থাকবে।
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                      ),
                       onPressed: () async {
                         final String r = await svc.requestPermission();
                         if (!context.mounted) return;
@@ -18797,18 +18878,6 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
                       },
                       child: Text(tr('অনুমতি দাও', 'Allow')),
                     ),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: kSoft,
-                child: Icon(Icons.music_note_outlined, color: kPrimary),
-              ),
-              title: Text(tr('শব্দটা শুনে দেখো', 'Hear the sound'),
-                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-              trailing: Icon(Icons.play_arrow, color: kMuted),
-              onTap: svc.previewSound,
             ),
           ),
         ]);
@@ -19535,6 +19604,33 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     SpeedMeter.instance.mark('Search');
+    // fn audit: global Search guest-এর অনুমোদিত তালিকায়
+    // ছিল না, আর অধ্যায়ের limit ফাঁকি দিয়ে ২০০টা পর্যন্ত
+    // প্রশ্ন পাওয়া যেত — guest-এ বন্ধ।
+    if (isGuest) {
+      return Scaffold(
+        appBar: AppBar(
+            leading: exameliaBackButton(context),
+            title: Text(tr('প্রশ্ন খুঁজো', 'Search questions'))),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+              const Icon(Icons.lock_outline, size: 40),
+              const SizedBox(height: 12),
+              Text(tr('প্রশ্ন খোঁজা লগইন/signup করলেই পাবে।',
+                  'Search needs login/sign up.')),
+              const SizedBox(height: 16),
+              FilledButton(
+                  onPressed: () => showGuestLoginPrompt(context,
+                      reasonBn: 'প্রশ্ন খোঁজা লগইন/signup করলেই পাবে।',
+                      reasonEn: 'Search needs login/sign up.'),
+                  child: Text(tr('লগইন / signup', 'Log in / sign up'))),
+            ]),
+          ),
+        ),
+      );
+    }
     return ValueListenableBuilder<int>(
       valueListenable: Store.instance.dataVersion,
       builder: (BuildContext context, int _, Widget? child) {
@@ -21145,15 +21241,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
 
   Future<void> _saveSet() async {
     if (_savingSet) return;
-    // fi guest: set save সর্বোচ্চ ৫টা।
-    if (isGuest && Store.instance.sets.length >= 5) {
-      await showGuestLoginPrompt(context,
-          reasonBn:
-              'Guest হিসেবে ৫টা set save করা যাবে। আরও save করতে লগইন/signup করো।',
-          reasonEn:
-              'As a guest you can save 5 sets. Log in/sign up to save more.');
-      return;
-    }
+    // fn: guest set save পুরোপুরি বন্ধ।
+    if (await guestSetSaveBlocked(context)) return;
     final String name = _name.text.trim();
     if (name.isEmpty) {
       _warnName();
@@ -21216,6 +21305,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
   /// সেটে ৪.২-এর প্রশ্ন — মোট বাড়বে, duplicate নয়)।
   Future<void> _addToExistingSet() async {
     if (_savingSet) return;
+    // fn: আগের সেটে যোগও save — guest-এর জন্য বন্ধ।
+    if (await guestSetSaveBlocked(context)) return;
     if (_generated.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
@@ -32491,8 +32582,9 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
     // fi guest: সূত্র download প্রথম ৩০% অধ্যায়েই।
     if (isGuest &&
         widget.chapterOnly &&
-        widget.totalChapters > 0 &&
-        widget.chapterIndex >= guestFixedCount(widget.totalChapters, 0.3)) {
+        (widget.totalChapters <= 0 ||
+            widget.chapterIndex >=
+                guestFixedCount(widget.totalChapters, 0.3))) {
       await showGuestLoginPrompt(context,
           reasonBn:
               'Guest হিসেবে প্রথম ৩০% অধ্যায়ের সূত্র download করা যাবে। বাকিগুলো লগইন/signup-এর পর।',
@@ -33611,8 +33703,9 @@ class _FormulaChapterScreenState extends State<FormulaChapterScreen> {
   Future<void> _downloadChapter() async {
     if (_downloading || _downloaded) return;
     if (isGuest &&
-        widget.totalChapters > 0 &&
-        widget.chapterIndex >= guestFixedCount(widget.totalChapters, 0.3)) {
+        (widget.totalChapters <= 0 ||
+            widget.chapterIndex >=
+                guestFixedCount(widget.totalChapters, 0.3))) {
       await showGuestLoginPrompt(context,
           reasonBn:
               'Guest হিসেবে প্রথম ৩০% অধ্যায় download করা যাবে। বাকিগুলো লগইন/signup-এর পর।',

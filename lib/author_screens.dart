@@ -16,10 +16,12 @@ import 'firestore_service.dart';
 import 'i18n.dart';
 import 'management_stats.dart';
 import 'pack_migration.dart';
+import 'question_copy_migration.dart';
 import 'math_text.dart';
 import 'screens.dart' show DownloadCentreScreen;
 import 'store.dart';
 import 'theme.dart';
+import 'visitor_count.dart';
 
 // eo slow: RegExp compile একবারই (প্রতি build/card/PDF-এ নয়)।
 final RegExp _eoRe1 = RegExp(r'[0-9]');
@@ -166,11 +168,31 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   int _dashAutoRetries = 0;
   final Set<int> _dashExpanded = <int>{};
   Future<void>? _statsInFlight;
+  // fo: আজকের + মোট visitor (শুধু সংখ্যা)।
+  ({int today, int total})? _visitors;
+  bool _visitorsLoaded = false;
 
   @override
   void initState() {
     super.initState();
     PackMigration.loadProgress();
+    QuestionCopyMigration.loadProgress().then((_) {
+      // fp: switch চালু থাকলে পরিচালনা খুললেই আজকের
+      // quota পর্যন্ত copy নিজে resume হবে।
+      if ((QuestionCopyMigration.progress.value?.enabled ?? false) &&
+          QuestionCopyMigration.progress.value?.status != 'done' &&
+          !QuestionCopyMigration.isRunning) {
+        unawaited(QuestionCopyMigration(
+          fetchPage: (QuestionCopyScope scope, int offset, int limit) =>
+              AuthController.instance.authorQuestionsFiltered(
+            classNo: scope.classNo,
+            subject: scope.subject,
+            offset: offset,
+            limit: limit,
+          ),
+        ).runDailyBatch());
+      }
+    });
     _load();
   }
 
@@ -178,6 +200,107 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     _dashAutoRetries = 0;
     _loadDashboard();
     _loadStats(forceSample: forceStats);
+    fetchVisitorStats().then((({int today, int total})? v) {
+      if (mounted) {
+        setState(() {
+          _visitors = v;
+          _visitorsLoaded = true;
+        });
+      }
+    });
+  }
+
+  /// fo: পরিচালনায় ঢুকলেই সবার ওপরে বড় করে মোট User
+  /// (ক্লিকে user তালিকা) + আজকের/মোট visitor সংখ্যা।
+  Widget _peopleCard() {
+    Widget big(String label, String value, IconData icon,
+        {VoidCallback? onTap, String? hint}) {
+      return Expanded(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+            decoration: BoxDecoration(
+              color: kSoft,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: kBorder),
+            ),
+            child: Column(
+              children: <Widget>[
+                Icon(icon, color: kPrimary, size: 24),
+                const SizedBox(height: 4),
+                Text(value,
+                    style: TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w900,
+                        color: kInk)),
+                Text(label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: kMuted)),
+                if (hint != null)
+                  Text(hint,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11, color: kPrimary)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final int? users = _supaStats?.users;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                big(
+                  tr('মোট User', 'Total users'),
+                  users == null ? '…' : numStr(users),
+                  Icons.groups,
+                  hint: tr('ক্লিক করলে তালিকা', 'Tap for the list'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => const AuthorUsersScreen()),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                big(
+                  tr('আজকের visitor', "Today's visitors"),
+                  _visitors == null
+                      ? (_visitorsLoaded ? '—' : '…')
+                      : numStr(_visitors!.today),
+                  Icons.visibility_outlined,
+                ),
+                const SizedBox(width: 10),
+                big(
+                  tr('মোট visitor', 'Total visitors'),
+                  _visitors == null
+                      ? (_visitorsLoaded ? '—' : '…')
+                      : numStr(_visitors!.total),
+                  Icons.people_outline,
+                ),
+              ],
+            ),
+            if (_visitorsLoaded && _visitors == null) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                tr('Visitor সংখ্যা দেখতে একবার examelia-visitor-count-run-once.sql Supabase SQL Editor-এ Run করো।',
+                    'Run examelia-visitor-count-run-once.sql once in the Supabase SQL Editor to see visitor counts.'),
+                style: TextStyle(fontSize: 12, color: kAmber, height: 1.4),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   /// দুই database-এর হিসাব: cache আগে (instant), তারপর দুটোই
@@ -1288,6 +1411,114 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
     );
   }
 
+
+  /// fp: প্রশ্ন copy — Supabase ~400MB রেখে উপরের ~35MB
+  /// (HSC উচ্চতর গণিত ১ম+২য়, রসায়ন ২য়) Firestore-এ copy+
+  /// verify। Source মোছা হয় না। Switch চালু থাকলে এই
+  /// tab-এ এলেই আজকের quota পর্যন্ত নিজে চলে (resumable)।
+  Widget _questionCopyCard() {
+    QuestionCopyMigration runner() => QuestionCopyMigration(
+          fetchPage: (QuestionCopyScope scope, int offset, int limit) =>
+              AuthController.instance.authorQuestionsFiltered(
+            classNo: scope.classNo,
+            subject: scope.subject,
+            offset: offset,
+            limit: limit,
+          ),
+        );
+    return ValueListenableBuilder<QuestionCopyProgress?>(
+      valueListenable: QuestionCopyMigration.progress,
+      builder: (BuildContext context, QuestionCopyProgress? v, Widget? _) {
+        final bool running =
+            QuestionCopyMigration.isRunning || v?.status == 'running';
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Icon(Icons.copy_all_outlined, color: kPrimary, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          tr('প্রশ্ন copy — Supabase → Firestore (~35MB পরীক্ষামূলক)',
+                              'Question copy — Supabase → Firestore (~35MB trial)'),
+                          style: const TextStyle(
+                              fontSize: 14.5, fontWeight: FontWeight.w900)),
+                    ),
+                    Switch(
+                      value: v?.enabled ?? false,
+                      onChanged: (bool on) async {
+                        await QuestionCopyMigration.setEnabled(on);
+                        if (on && !QuestionCopyMigration.isRunning) {
+                          unawaited(runner().runDailyBatch());
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                Text(
+                  tr('HSC উচ্চতর গণিত ১ম+২য় ও রসায়ন ২য় (আনুমানিক ${numStr(kQuestionCopyEstimatedTotal)}টি)। শুধু copy+verify — Supabase source মোছা হবে না, সিদ্ধান্ত পরে। প্রতিদিন Firestore quota-র মধ্যে resumable।',
+                      'HSC Higher Math 1st+2nd and Chemistry 2nd (~$kQuestionCopyEstimatedTotal). Copy+verify only — Supabase source is never deleted here. Resumable within daily Firestore quota.'),
+                  style: TextStyle(fontSize: 12.5, height: 1.4, color: kMuted),
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: running && (v?.copied ?? 0) == 0
+                        ? null
+                        : (v?.fraction ?? 0),
+                    minHeight: 10,
+                    color: kPrimary,
+                    backgroundColor: kSoft,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  tr('copy হয়েছে ${numStr(v?.copied ?? 0)} · verify ${numStr(v?.verified ?? 0)} · বাদ ${numStr(v?.skipped ?? 0)} · আজকের write ${numStr(v?.todayWrites ?? 0)}/$kSharedDailyWriteCap',
+                      'copied ${v?.copied ?? 0} · verified ${v?.verified ?? 0} · skipped ${v?.skipped ?? 0} · today writes ${v?.todayWrites ?? 0}/$kSharedDailyWriteCap'),
+                  style: const TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                if (v != null && v.message.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(v.message,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          color: v.status == 'error' ? kBad : kAmber)),
+                ],
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    FilledButton.icon(
+                      onPressed: running
+                          ? null
+                          : () => unawaited(runner().runDailyBatch()),
+                      icon: const Icon(Icons.play_arrow, size: 18),
+                      label: Text(tr('এখন চালাও', 'Run now')),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      onPressed: running
+                          ? () => QuestionCopyMigration.requestStop()
+                          : null,
+                      icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                      label: Text(tr('থামাও', 'Stop')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   /// Firestore tab: প্রশ্ন import JSON + translation। File storage
   /// এখানে নেই — ওটা শুধু Supabase tab-এ।
   List<Widget> _firestoreTabChildren(
@@ -1324,6 +1555,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
       ),
       const SizedBox(height: 12),
       _packMigrationProgressCard(),
+      const SizedBox(height: 12),
+      _questionCopyCard(),
       const SizedBox(height: 12),
       GridView.count(
         crossAxisCount: cols,
@@ -1503,6 +1736,8 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: <Widget>[
+                _peopleCard(),
+                const SizedBox(height: 12),
                 _backendTabBar(),
                 const SizedBox(height: 12),
                 // ez: দুই database-এর হিসাব সবসময় (tab যেটাই হোক)।

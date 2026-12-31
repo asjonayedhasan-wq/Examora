@@ -1,10 +1,11 @@
 // fi: Guest mode (akter, 2026-12-30 রাত)। লগইন ছাড়া
-// Home/bookshelf, Practice প্রতি অধ্যায়ে প্রথম ২৫ উত্তরসহ,
+// Home/bookshelf, Practice প্রতি অধ্যায়ে মোটের ২৫%
+// (কমপক্ষে ১০, সর্বোচ্চ ২৫) উত্তরসহ,
 // Board sample, সূত্র সাধারণ ৬০% অধ্যায় দেখা / group ৫০% /
 // download প্রথম ৩০% (সব fixed — browser বদলালেও একই অংশ),
-// প্রশ্ন বানানো preview, OMR download, set save ৫টা, Self
+// প্রশ্ন বানানো preview, OMR download, Self
 // Test প্রতি class-এ fixed এক subject। লগইন ছাড়া নয়:
-// PDF/উত্তরমালা download, Live, screenshot কোথাও নয়।
+// PDF/উত্তরমালা download, Live, set save, screenshot নয়।
 import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
@@ -21,6 +22,16 @@ int guestFixedCount(int total, double pct) {
   if (total <= 0) return 0;
   final int n = (total * pct).ceil();
   return n < 1 ? 1 : (n > total ? total : n);
+}
+
+/// fn (akter): guest Practice প্রতি অধ্যায়ে মোট প্রশ্নের
+/// ২৫%, সর্বনিম্ন ১০, সর্বোচ্চ ২৫। অধ্যায়ে ১০-এর কম
+/// থাকলে সবকটাই (যেমন ৪০টা থাকলে ১০টা, ২০০টা থাকলে ২৫টা)।
+int guestChapterLimit(int total) {
+  if (total <= 10) return total < 0 ? 0 : total;
+  final int quarter = (total / 4).ceil();
+  if (quarter < 10) return 10;
+  return quarter > 25 ? 25 : quarter;
 }
 
 /// Group subject কিনা (সূত্র দেখা ৫০%, সাধারণ ৬০%)।
