@@ -3509,9 +3509,15 @@ class BookshelfScreen extends StatefulWidget {
     super.key,
     this.mode = ShelfMode.browse,
     this.embedded = false,
+    this.pickForLiveExam = false,
   });
   final ShelfMode mode;
   final bool embedded;
+
+  /// gt (akter): Live Exam-এর ভেতরে Customized প্রশ্ন বাছাই —
+  /// একই Make/Customized তাক, শুধু শেষে সিলেক্ট করা প্রশ্ন
+  /// Live Exam বানানোর screen-এ ফেরত যাবে, সেট তৈরি নয়।
+  final bool pickForLiveExam;
 
   @override
   State<BookshelfScreen> createState() => _BookshelfScreenState();
@@ -3552,6 +3558,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         division,
         makeMode: mode == ShelfMode.make,
         shelfMode: mode,
+        pickForLiveExam: widget.pickForLiveExam,
       );
     }
 
@@ -3871,11 +3878,15 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
       backgroundColor: kBg,
       appBar: AppBar(
         leading: exameliaBackButton(context),
-        title: Text(shelfModeTitle(mode)),
+        title: Text(
+          widget.pickForLiveExam
+              ? tr('Live Exam · Customized প্রশ্ন', 'Live Exam · Customized')
+              : shelfModeTitle(mode),
+        ),
         actions: <Widget>[fontSizeTopButton()],
       ),
       body: DottedPaper(
-        child: mode == ShelfMode.make
+        child: mode == ShelfMode.make && !widget.pickForLiveExam
             ? Column(
                 children: <Widget>[
                   const MakeQuestionSwitch(),
@@ -6520,6 +6531,7 @@ void openSubjects(
   bool readMode = false,
   String? targetSetId,
   ShelfMode? shelfMode,
+  bool pickForLiveExam = false,
 }) {
   // বিষয়ের তাক খোলার আগেই ওই ক্লাসের pack লোড শুরু।
   AuthController.instance.prefetchClass(classNo, division);
@@ -6532,6 +6544,7 @@ void openSubjects(
       readMode: readMode,
       targetSetId: targetSetId,
       shelfMode: shelfMode,
+      pickForLiveExam: pickForLiveExam,
     ),
   );
 }
@@ -6593,8 +6606,19 @@ class ShelfHome extends StatelessWidget {
         onTap: onTap,
         child: Ink(
           decoration: BoxDecoration(
-            color: gradient.first,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: gradient,
+            ),
             borderRadius: BorderRadius.circular(20),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: gradient.last.withValues(alpha: 0.35),
+                blurRadius: 12,
+                offset: const Offset(0, 5),
+              ),
+            ],
           ),
           child: Stack(
             children: <Widget>[
@@ -6613,12 +6637,44 @@ class ShelfHome extends StatelessWidget {
                 ),
               ),
               Positioned(
+                right: -18,
+                top: -18,
+                child: Container(
+                  width: 84,
+                  height: 84,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.10),
+                  ),
+                ),
+              ),
+              Positioned(
                 right: 0,
                 bottom: 0,
                 child: Icon(
                   icon,
                   size: 92,
                   color: Colors.white.withValues(alpha: 0.14),
+                ),
+              ),
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.22),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.arrow_forward_rounded,
+                    color: Colors.white,
+                    size: 17,
+                  ),
                 ),
               ),
               Padding(
@@ -8218,7 +8274,7 @@ class _HomeTabState extends State<HomeTab> {
           ),
           // বড় 3D কার্ড: প্র্যাকটিস / প্রশ্ন বানানো / সূত্র
           () => const ShelfHome(),
-          // বড় বাটন: Search / Auto / Self Test
+          // বড় বাটন: শুধু Auto (Self Test mode card-এই একবার)
           () => const QuickActions(),
           // Live Exam — Home-এই সুন্দর বড় card (ভেতরে নয়)
           () => Padding(
@@ -8511,6 +8567,67 @@ class SetTab extends StatelessWidget {
   }
 }
 
+/// gt (akter): বাংলা ১ম পত্র তাকে একটা বই নয় — সাহিত্য আর
+/// সহপাঠ দুই বই পাশাপাশি একসঙ্গে। দুটোই একই subject-এর
+/// প্রশ্ন, শুধু অধ্যায়ের অংশ আলাদা: সাহিত্যে গদ্য আগে পদ্য
+/// পরে, সহপাঠে উপন্যাস আগে নাটক পরে।
+bool isBanglaFirstPaperSubject(String subject) =>
+    subject.contains('বাংলা ১ম');
+
+bool isSahopathChapter(String chapter) =>
+    !chapter.startsWith('সাহিত্য') &&
+    (chapter.contains('সহপাঠ') ||
+        chapter.contains('উপন্যাস') ||
+        chapter.contains('নাটক'));
+
+String banglaPartLabel(String part) => part == 'sahitya'
+    ? tr('সাহিত্য', 'Sahitya')
+    : part == 'sahopath'
+    ? tr('সহপাঠ', 'Sahopath')
+    : '';
+
+/// অংশ অনুযায়ী অধ্যায় ছাঁকা + ক্রম: সাহিত্য গদ্য→পদ্য,
+/// সহপাঠ উপন্যাস→নাটক; group-এর ভেতরে বইয়ের ক্রমই থাকে।
+List<String> banglaPartChapters(List<String> chapters, String part) {
+  if (part.isEmpty) return chapters;
+  final List<String> filtered = chapters
+      .where(
+        (String ch) =>
+            part == 'sahopath' ? isSahopathChapter(ch) : !isSahopathChapter(ch),
+      )
+      .toList();
+  int rank(String ch) {
+    if (part == 'sahitya') {
+      if (ch.contains('গদ্য')) return 0;
+      if (ch.contains('পদ্য')) return 1;
+      return 2;
+    }
+    if (ch.contains('উপন্যাস')) return 0;
+    if (ch.contains('নাটক')) return 1;
+    return 2;
+  }
+
+  final List<(int, String)> indexed = <(int, String)>[
+    for (int i = 0; i < filtered.length; i++) (i, filtered[i]),
+  ];
+  indexed.sort(((int, String) a, (int, String) b) {
+    final int r = rank(a.$2).compareTo(rank(b.$2));
+    return r != 0 ? r : a.$1.compareTo(b.$1);
+  });
+  return <String>[for (final (int, String) e in indexed) e.$2];
+}
+
+String banglaChapterGroup(String part, String chapter) {
+  if (part == 'sahitya') {
+    if (chapter.contains('গদ্য')) return tr('গদ্য', 'Prose');
+    if (chapter.contains('পদ্য')) return tr('পদ্য', 'Poetry');
+    return tr('অন্যান্য', 'Other');
+  }
+  if (chapter.contains('উপন্যাস')) return tr('উপন্যাস', 'Novel');
+  if (chapter.contains('নাটক')) return tr('নাটক', 'Drama');
+  return tr('অন্যান্য', 'Other');
+}
+
 /// বিষয় = বইয়ের তাক: থাকে থাকে নিচে নিচে বই সাজানো।
 /// বইতে ট্যাপ করলে অধ্যায়গুলো পাশাপাশি থাকে আসে।
 class SubjectScreen extends StatefulWidget {
@@ -8522,11 +8639,15 @@ class SubjectScreen extends StatefulWidget {
     this.readMode = false,
     this.targetSetId,
     this.shelfMode,
+    this.pickForLiveExam = false,
   });
   final int classNo;
   final String division;
   final bool makeMode;
   final bool readMode;
+
+  /// gt: Live Exam-এর জন্য Customized বাছাই (BookshelfScreen দেখো)।
+  final bool pickForLiveExam;
 
   /// সেভ করা সেটের ভেতর থেকে প্রশ্ন যোগ হলে সেই সেটের id।
   final String? targetSetId;
@@ -8761,7 +8882,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
     }
     final List<(String, List<String>)> sections = _sections;
 
-    Future<void> openSubject(String sub, int count) async {
+    Future<void> openSubject(String sub, int count, {String banglaPart = ''}) async {
       if (widget.shelfMode == ShelfMode.selfTest) {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -8807,6 +8928,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
               count: count,
               englishVersion: _englishVersion,
               admissionCategoryId: admissionCat?.id ?? '',
+              banglaPart: banglaPart,
             ),
           ),
         );
@@ -8825,12 +8947,24 @@ class _SubjectScreenState extends State<SubjectScreen> {
             readMode: readMode,
             targetSetId: widget.targetSetId,
             admissionCategoryId: admissionCat?.id ?? '',
+            pickForLiveExam: widget.pickForLiveExam,
+            banglaPart: banglaPart,
           ),
         ),
       );
     }
 
-    Widget tile(String sub) {
+    Widget tile(String entry) {
+      // gt: বাংলা ১ম পত্রের দুই বই — entry 'বাংলা ১ম পত্র|সাহিত্য'
+      // / 'বাংলা ১ম পত্র|সহপাঠ', আসল subject একই।
+      final List<String> parts = entry.split('|');
+      final String sub = parts.first;
+      final String banglaPart = parts.length > 1
+          ? (parts[1] == 'সাহিত্য' ? 'sahitya' : 'sahopath')
+          : '';
+      final String display = banglaPart.isEmpty
+          ? sub
+          : '$sub · ${banglaPartLabel(banglaPart)}';
       final int count = _counts[sub] ?? 0;
       final String? banglaOfEv = banglaSubjectForEnglishVersion(sub);
       const bool gap = false;
@@ -8840,17 +8974,17 @@ class _SubjectScreenState extends State<SubjectScreen> {
             height: 228,
             child: bookCover(
               subject: banglaOfEv ?? sub,
-              title: sub,
+              title: display,
               classNo: classNo,
               count: count,
               gap: gap,
               englishVersion: _englishVersion,
-              onTap: () => openSubject(sub, count),
+              onTap: () => openSubject(sub, count, banglaPart: banglaPart),
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            sub,
+            display,
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -8860,6 +8994,26 @@ class _SubjectScreenState extends State<SubjectScreen> {
               fontWeight: FontWeight.w900,
             ),
           ),
+          if (banglaPart.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5A400),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                banglaPart == 'sahitya'
+                    ? tr('গদ্য · পদ্য', 'Prose · Poetry')
+                    : tr('উপন্যাস · নাটক', 'Novel · Drama'),
+                style: const TextStyle(
+                  color: Color(0xFF1F1A14),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+          ],
         ],
       );
     }
@@ -8996,8 +9150,18 @@ class _SubjectScreenState extends State<SubjectScreen> {
           : screenW > 760
           ? 4
           : 2;
-      for (int i = 0; i < vis.length; i += cols) {
-        final List<String> rowSubs = vis.skip(i).take(cols).toList();
+      // gt: বাংলা ১ম পত্র = সাহিত্য + সহপাঠ দুই বই একসঙ্গে
+      // পাশাপাশি (একই সারিতে জোড়া হিসেবে থাকে)।
+      final List<String> expanded = <String>[
+        for (final String sub in vis)
+          if (isBanglaFirstPaperSubject(sub)) ...<String>[
+            '$sub|সাহিত্য',
+            '$sub|সহপাঠ',
+          ] else
+            sub,
+      ];
+      for (int i = 0; i < expanded.length; i += cols) {
+        final List<String> rowSubs = expanded.skip(i).take(cols).toList();
         itemBuilders.add(() => coverRow(rowSubs));
       }
     }
@@ -9044,7 +9208,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
       ),
       // Make-এ ওপরে sticky switch, নিচে Customized-এর বইয়ের
       // তাক। Practice/Self/সূত্র shelf আগের মতোই।
-      body: makeMode
+      body: makeMode && !widget.pickForLiveExam
           ? Column(
               children: <Widget>[
                 MakeQuestionSwitch(classNo: classNo, division: division),
@@ -9235,11 +9399,35 @@ class MakeQuestionSwitch extends StatelessWidget {
 /// অধ্যায়ের তালিকা: ছোট icon + নামের row (আগের filter ধরন)।
 /// সিলেক্ট করা থাকলে যেকোনো screen থেকে সেট বানানো যাবে —
 /// passage/chapter screen-এ সিলেকশন আটকে থাকবে না।
+/// gt (akter): Live Exam-এর ভেতরে Customized বাছাই শেষ হলে
+/// সিলেক্ট করা প্রশ্ন এখানে রেখে Live Exam বানানোর screen-এ
+/// ফেরত — Auto pickForExam-এর মতোই, শুধু Customized flow
+/// অনেক screen গভীর বলে result holder দিয়ে ফেরে।
+List<Question>? _liveCustomPick;
+
+void finishLiveCustomPick(
+  BuildContext context, {
+  required int classNo,
+  required String subject,
+}) {
+  final List<Question> picked = <Question>[
+    for (final String id in Store.instance.selectedIdsFor(classNo, subject))
+      if (Store.instance.questionById(id) != null)
+        Store.instance.questionById(id)!,
+  ];
+  if (picked.isEmpty) return;
+  _liveCustomPick = picked;
+  Navigator.of(context).popUntil(
+    (Route<dynamic> r) => r.settings.name == 'live-create' || r.isFirst,
+  );
+}
+
 Widget selectionCreateBar(
   BuildContext context, {
   int? classNo,
   String? subject,
   String? targetSetId,
+  bool pickForLiveExam = false,
 }) {
   return ValueListenableBuilder<int>(
     valueListenable: Store.instance.selectionVersion,
@@ -9277,17 +9465,25 @@ Widget selectionCreateBar(
                   foregroundColor: kOnPrimary,
                   minimumSize: const Size(0, 44),
                 ),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SortScreen(
-                      classNo: classNo,
-                      subject: subject,
-                      targetSetId: targetSetId,
-                    ),
-                  ),
-                ),
+                onPressed: pickForLiveExam
+                    ? () => finishLiveCustomPick(
+                        context,
+                        classNo: classNo!,
+                        subject: subject!,
+                      )
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SortScreen(
+                            classNo: classNo,
+                            subject: subject,
+                            targetSetId: targetSetId,
+                          ),
+                        ),
+                      ),
                 child: Text(
-                  targetSetId == null
+                  pickForLiveExam
+                      ? tr('Live Exam-এ নাও →', 'Use in Live Exam →')
+                      : targetSetId == null
                       ? tr('সেট তৈরি করুন →', 'Create set →')
                       : tr('এই সেটে যোগ করো →', 'Add to this set →'),
                 ),
@@ -9386,7 +9582,11 @@ class BookOptionsScreen extends StatelessWidget {
     required this.count,
     required this.englishVersion,
     this.admissionCategoryId = '',
+    this.banglaPart = '',
   });
+
+  /// gt: বাংলা ১ম পত্রের সাহিত্য/সহপাঠ বই ('' = পুরো বিষয়)।
+  final String banglaPart;
   final int classNo;
   final String division;
   final String subject;
@@ -9497,7 +9697,9 @@ class BookOptionsScreen extends StatelessWidget {
         elevation: 0,
         foregroundColor: kInk,
         title: Text(
-          subject,
+          banglaPart.isEmpty
+              ? subject
+              : '$subject · ${banglaPartLabel(banglaPart)}',
           style: const TextStyle(fontWeight: FontWeight.w900),
         ),
       ),
@@ -9510,7 +9712,9 @@ class BookOptionsScreen extends StatelessWidget {
               height: 213,
               child: bookCover(
                 subject: subject,
-                title: subject,
+                title: banglaPart.isEmpty
+                    ? subject
+                    : '$subject · ${banglaPartLabel(banglaPart)}',
                 classNo: classNo,
                 count: count,
                 onTap: null,
@@ -9521,7 +9725,9 @@ class BookOptionsScreen extends StatelessWidget {
           const SizedBox(height: 14),
           Center(
             child: Text(
-              subject,
+              banglaPart.isEmpty
+                  ? subject
+                  : '$subject · ${banglaPartLabel(banglaPart)}',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 22,
@@ -9564,6 +9770,7 @@ class BookOptionsScreen extends StatelessWidget {
                 division: division,
                 subject: subject,
                 admissionCategoryId: admissionCategoryId,
+                banglaPart: banglaPart,
               ),
             ),
           ),
@@ -9583,6 +9790,7 @@ class BookOptionsScreen extends StatelessWidget {
                 subject: subject,
                 makeMode: true,
                 admissionCategoryId: admissionCategoryId,
+                banglaPart: banglaPart,
               ),
             ),
           ),
@@ -10020,6 +10228,8 @@ class ChapterShelfScreen extends StatefulWidget {
     this.readMode = false,
     this.targetSetId,
     this.admissionCategoryId = '',
+    this.pickForLiveExam = false,
+    this.banglaPart = '',
   });
   final int classNo;
   final String division;
@@ -10027,6 +10237,13 @@ class ChapterShelfScreen extends StatefulWidget {
   final bool makeMode;
   final bool readMode;
   final String? targetSetId;
+
+  /// gt: Live Exam-এর জন্য Customized বাছাই।
+  final bool pickForLiveExam;
+
+  /// gt: বাংলা ১ম পত্রের অংশ — 'sahitya' (গদ্য→পদ্য) /
+  /// 'sahopath' (উপন্যাস→নাটক) / '' পুরো বিষয়।
+  final String banglaPart;
 
   /// ev: Admission category scope — অধ্যায়ের প্রশ্ন, Auto,
   /// Self সব ওই category-র প্রশ্নেই থাকবে।
@@ -10136,6 +10353,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
           makeMode: makeMode,
           targetSetId: widget.targetSetId,
           admissionCategoryId: widget.admissionCategoryId,
+          pickForLiveExam: widget.pickForLiveExam,
         ),
       );
     }
@@ -10155,9 +10373,9 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
 
   Widget _buildShelf(BuildContext context) {
     _refreshCounts();
-    final List<String> chapters = Store.instance.chaptersWithRemote(
-      subject,
-      classNo,
+    final List<String> chapters = banglaPartChapters(
+      Store.instance.chaptersWithRemote(subject, classNo),
+      widget.banglaPart,
     );
     final int c = normalizeClassNo(classNo);
     final bool englishSubject =
@@ -10266,7 +10484,9 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        subjectLabel(subject),
+                        widget.banglaPart.isEmpty
+                            ? subjectLabel(subject)
+                            : '${subjectLabel(subject)} · ${banglaPartLabel(widget.banglaPart)}',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w900,
@@ -10483,7 +10703,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
           ),
         ),
       );
-      if (!uniTab)
+      if (!uniTab && widget.banglaPart.isEmpty)
         items.add(
           _ShelfWidget(
             Card(
@@ -10532,6 +10752,14 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
       for (final String ch in shownChapters) {
         if (uniTab) {
           final String group = admissionUniversityGroup(ch);
+          if (group != lastGroup) {
+            lastGroup = group;
+            items.add(_ShelfSectionTitle(group, false));
+          }
+        } else if (widget.banglaPart.isNotEmpty) {
+          // gt: সাহিত্যে গদ্য আগে পদ্য পরে, সহপাঠে উপন্যাস
+          // আগে নাটক পরে — headingসহ।
+          final String group = banglaChapterGroup(widget.banglaPart, ch);
           if (group != lastGroup) {
             lastGroup = group;
             items.add(_ShelfSectionTitle(group, false));
@@ -10755,16 +10983,21 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
               classNo: classNo,
               subject: subject,
               targetSetId: widget.targetSetId,
+              pickForLiveExam: widget.pickForLiveExam,
             )
           : null,
       appBar: AppBar(
         leading: exameliaBackButton(context),
-        title: Text(subjectLabel(subject)),
+        title: Text(
+          widget.banglaPart.isEmpty
+              ? subjectLabel(subject)
+              : '${subjectLabel(subject)} · ${banglaPartLabel(widget.banglaPart)}',
+        ),
         actions: <Widget>[fontSizeTopButton()],
       ),
       body: Column(
         children: <Widget>[
-          if (makeMode)
+          if (makeMode && !widget.pickForLiveExam)
             MakeQuestionSwitch(
               classNo: classNo,
               division: division,
@@ -11806,6 +12039,7 @@ class QuestionScreen extends StatefulWidget {
     this.makeMode = false,
     this.targetSetId,
     this.admissionCategoryId = '',
+    this.pickForLiveExam = false,
   });
   final int classNo;
   final String division;
@@ -11821,6 +12055,10 @@ class QuestionScreen extends StatefulWidget {
   /// false = প্র্যাকটিস/পড়ার মোড: শুধু প্রশ্ন, নিচে উত্তর (সিলেক্ট নেই)।
   final bool makeMode;
   final String? targetSetId;
+
+  /// gt: Live Exam-এর জন্য Customized বাছাই — নিচের বাটনে
+  /// সেট তৈরি নয়, সিলেক্ট করা প্রশ্ন Live Exam-এ ফেরত।
+  final bool pickForLiveExam;
 
   @override
   State<QuestionScreen> createState() => _QuestionScreenState();
@@ -12185,12 +12423,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
           if (item is StimulusMcqGroup)
             for (final Question q in item.questions) q.id,
       };
-      // Cap note (eh): পেজপ্রতি সর্বোচ্চ ৩টা একক উদ্দীপকের
+      // Cap note (eh/gt): পেজপ্রতি সর্বোচ্চ ৬টা একক উদ্দীপকের
       // sibling খোঁজা হয় (প্রতিটা limit 10) — first paint
       // আটকানো নয়; বাকি একক পরের পেজ/load-এ সম্পূর্ণ হবে।
       final List<Question> singles = qs
           .where((Question q) => isStimulusMcq(q) && !groupedIds.contains(q.id))
-          .take(3)
+          .take(6)
           .toList();
       if (singles.isEmpty) return result;
       // dc: sibling fetch গুলো parallel — আগে একটার পর একটা
@@ -14323,23 +14561,26 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                   MaterialTapTargetSize.shrinkWrap,
                               // selected সংখ্যা তালিকার চেয়ে কম হলে পুরো
                               // তালিকা scan না করেই false (instant)।
+                              // gt: উত্তর-ছাড়া প্রশ্ন select-all-এও নয়।
                               value:
-                                  Store.instance.selectedCountFor(
-                                        _classNo,
-                                        _subject,
-                                      ) >=
-                                      _untruncatedPageQuestions.length &&
-                                  _untruncatedPageQuestions.every(
-                                    (Question q) => Store.instance.selectedIds
-                                        .contains(q.id),
-                                  ),
+                                  _untruncatedPageQuestions
+                                      .where(questionHasAnswer)
+                                      .isNotEmpty &&
+                                  _untruncatedPageQuestions
+                                      .where(questionHasAnswer)
+                                      .every(
+                                        (Question q) => Store
+                                            .instance
+                                            .selectedIds
+                                            .contains(q.id),
+                                      ),
                               activeColor: kPrimary,
                               onChanged: (bool? v) {
                                 if (v == true) {
                                   Store.instance.selectAll(
-                                    _untruncatedPageQuestions.map(
-                                      (Question q) => q.id,
-                                    ),
+                                    _untruncatedPageQuestions
+                                        .where(questionHasAnswer)
+                                        .map((Question q) => q.id),
                                     classNo: _classNo,
                                     subject: _subject,
                                   );
@@ -14371,7 +14612,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
         );
         final Widget mainColumn = Column(
           children: <Widget>[
-            if (widget.makeMode)
+            if (widget.makeMode && !widget.pickForLiveExam)
               MakeQuestionSwitch(
                 classNo: _classNo,
                 division: _division,
@@ -14605,6 +14846,12 @@ class _QuestionScreenState extends State<QuestionScreen> {
                           ),
                           onPressed: selectedCount == 0
                               ? null
+                              : widget.pickForLiveExam
+                              ? () => finishLiveCustomPick(
+                                  context,
+                                  classNo: _classNo,
+                                  subject: _subject,
+                                )
                               : () {
                                   Navigator.of(context).push(
                                     MaterialPageRoute<void>(
@@ -14617,9 +14864,14 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                   );
                                 },
                           child: Text(
-                            widget.targetSetId == null
+                            widget.pickForLiveExam
+                                ? tr('Live Exam-এ নাও →', 'Use in Live Exam →')
+                                : widget.targetSetId == null
                                 ? tr('সেট তৈরি করুন →', 'Create set →')
-                                : tr('এই সেটে যোগ করো →', 'Add to this set →'),
+                                : tr(
+                                    'এই সেটে যোগ করো →',
+                                    'Add to this set →',
+                                  ),
                           ),
                         ),
                       ],
@@ -15181,14 +15433,19 @@ class _QuestionCardState extends State<QuestionCard> {
     final int? correctIndex = correctOptionIndex(q);
     void toggleSelect() {
       if (widget.groupIds.length > 1) {
-        final bool all = widget.groupIds.every(
+        // gt: উদ্দীপক group-এও উত্তর-ছাড়া সদস্য select নয়।
+        final List<String> answerableIds = widget.groupIds.where((String id) {
+          final Question? member = Store.instance.questionById(id);
+          return member == null || questionHasAnswer(member);
+        }).toList();
+        final bool all = answerableIds.every(
           (String id) => Store.instance.selectedIds.contains(id),
         );
         if (all) {
           Store.instance.deselectAll(widget.groupIds);
         } else {
           Store.instance.selectAll(
-            widget.groupIds,
+            answerableIds,
             classNo: widget.selectionClassNo ?? q.classNo,
             subject: widget.selectionSubject ?? q.subject,
           );
@@ -15244,7 +15501,8 @@ class _QuestionCardState extends State<QuestionCard> {
                       builder:
                           (BuildContext context, bool selected, Widget? child) {
                             return InkWell(
-                              onTap: toggleSelect,
+                              // gt: উত্তর নেই = বক্সেও tap নয়।
+                              onTap: selectable ? toggleSelect : null,
                               child: Container(
                                 width: 24,
                                 height: 24,
@@ -15556,7 +15814,10 @@ class _QuestionCardState extends State<QuestionCard> {
                       // option tap-এ সঠিক/ভুল reveal নয়।
                       final bool answered =
                           widget.showAnswer && _picked != null;
-                      final bool isCorrectOpt = answered && correct == i;
+                      // gt (akter): Customized select-এ উত্তর
+                      // সরাসরি দেখা যাবে — সঠিক option-এ টিক।
+                      final bool isCorrectOpt =
+                          (answered || widget.selectable) && correct == i;
                       final bool isWrongPick =
                           widget.showAnswer &&
                           _picked == i &&
@@ -15646,6 +15907,26 @@ class _QuestionCardState extends State<QuestionCard> {
                     }),
                   ),
                 ),
+              ],
+              // gt (akter): Customized select-এ উত্তর দেখাও —
+              // MCQ-তে সরাসরি উত্তর লাইন, CQ/Short-এ উত্তর
+              // বাটন (লম্বা সমাধান)। ব্যাখ্যা Practice-only-ই
+              // থাকে। উত্তর নেই হলে ওপরে disabled লেখাই আছে।
+              if (widget.selectable && !noAnswer) ...<Widget>[
+                if (q.type == 'mcq' && correctIndex != null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Text(
+                    '${tr('উত্তর', 'Answer')}: '
+                    '${correctIndex < letters.length ? letters[correctIndex] : numStr(correctIndex + 1)}. '
+                    '${q.options[correctIndex]}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: kGood,
+                      fontSize: 14,
+                    ),
+                  ),
+                ] else if (q.type == 'cq' || q.type == 'short')
+                  AnswerToggle(answer: q.answer, question: q),
               ],
               if (!selectable &&
                   widget.showAnswer &&
@@ -16689,7 +16970,12 @@ class _SortScreenState extends State<SortScreen> {
   String _dedupeKey(Question q) =>
       '${q.type}|${q.passageId}|${q.stem.trim().toLowerCase().replaceAll(_wsRe, ' ')}|${q.options.map((String o) => o.trim().toLowerCase()).join('\u0001')}';
 
-  void _addQuestions(List<Question> qs) {
+  void _addQuestions(List<Question> rawQs) {
+    // gt: একক উদ্দীপক সদস্য যোগ হলে বাকি সদস্যও একসঙ্গে —
+    // group ভাগ নয়। একক না থাকলে বাড়তি scan নয়।
+    final List<Question> qs = _hasSingleStimulus(rawQs)
+        ? expandStimulusGroups(rawQs, _pool())
+        : stimulusGroupedQuestions(rawQs);
     // একই প্রশ্ন (একই লেখা, আলাদা id) দুইবার ঢুকবে না।
     final Set<String> stems = _list.map(_dedupeKey).toSet();
     final List<Question> fresh = qs
@@ -16975,6 +17261,20 @@ class _SortScreenState extends State<SortScreen> {
 
   Future<void> _moreAdd() async {
     final List<Question> pool = _pool();
+    // gt: উদ্দীপক group একসঙ্গে select/deselect; উত্তরহীন
+    // select নয় (group-এর উত্তরহীন সদস্য বাদ)।
+    final Map<String, List<String>> groupIdsById = <String, List<String>>{};
+    for (final Object item in groupStimulusItems(pool)) {
+      if (item is StimulusMcqGroup) {
+        final List<String> ids = <String>[
+          for (final Question q in item.questions)
+            if (questionHasAnswer(q)) q.id,
+        ];
+        for (final Question q in item.questions) {
+          groupIdsById[q.id] = ids;
+        }
+      }
+    }
     final Set<String> picked = <String>{};
     String query = '';
     Timer? searchTimer;
@@ -17053,6 +17353,7 @@ class _SortScreenState extends State<SortScreen> {
                             itemCount: shown.length,
                             itemBuilder: (BuildContext c, int i) {
                               final Question q = shown[i];
+                              final bool noAnswer = !questionHasAnswer(q);
                               return CheckboxListTile(
                                 value: picked.contains(q.id),
                                 title: MathText(
@@ -17063,18 +17364,30 @@ class _SortScreenState extends State<SortScreen> {
                                 subtitle: Text(
                                   <String>[
                                     typeLabel(q.type),
+                                    if ((groupIdsById[q.id]?.length ?? 0) > 1)
+                                      tr(
+                                        'উদ্দীপক group — একসঙ্গে',
+                                        'Stimulus group — together',
+                                      ),
+                                    if (noAnswer)
+                                      tr('উত্তর নেই', 'No answer'),
                                     if (questionSourceTag(q).isNotEmpty)
                                       questionSourceTag(q),
                                     if (q.chapter.isNotEmpty) q.chapter,
                                   ].join(' · '),
                                 ),
-                                onChanged: (bool? v) => setD(() {
-                                  if (v == true) {
-                                    picked.add(q.id);
-                                  } else {
-                                    picked.remove(q.id);
-                                  }
-                                }),
+                                onChanged: noAnswer
+                                    ? null
+                                    : (bool? v) => setD(() {
+                                        final List<String> ids =
+                                            groupIdsById[q.id] ??
+                                            <String>[q.id];
+                                        if (v == true) {
+                                          picked.addAll(ids);
+                                        } else {
+                                          picked.removeAll(ids);
+                                        }
+                                      }),
                               );
                             },
                           ),
@@ -17109,10 +17422,14 @@ class _SortScreenState extends State<SortScreen> {
 
   void _swap(int i) {
     // পুরো pool shuffle নয়: এক pass-এ এলোমেলো একটা।
+    // gt: উদ্দীপক group-এর এক সদস্য বদলি নয় — পুরো group
+    // বেরিয়ে একটা সাধারণ প্রশ্ন আসবে; বদলি প্রশ্নও উদ্দীপক
+    // সদস্য নয় (তার group ভাগ হতো)।
     final Random rnd = Random();
     Question? pick;
     int seenCount = 0;
     for (final Question q in _pool(type: _list[i].type, like: _list[i])) {
+      if (isStimulusMcq(q) || !questionHasAnswer(q)) continue;
       seenCount++;
       if (rnd.nextInt(seenCount) == 0) pick = q;
     }
@@ -17130,9 +17447,18 @@ class _SortScreenState extends State<SortScreen> {
       );
       return;
     }
-    final String oldId = _list[i].id;
-    setState(() => _list[i] = pool.first);
-    Store.instance.deselect(oldId);
+    final List<Question> group = stimulusGroupOf(_list, _list[i].id);
+    final List<String> oldIds = group.isEmpty
+        ? <String>[_list[i].id]
+        : group.map((Question q) => q.id).toList();
+    setState(() {
+      final int at = _list.indexWhere(
+        (Question q) => oldIds.contains(q.id),
+      );
+      _list.removeWhere((Question q) => oldIds.contains(q.id));
+      _list.insert(at < 0 ? _list.length : at, pool.first);
+    });
+    Store.instance.deselectAll(oldIds);
     Store.instance.selectAll(
       <String>[pool.first.id],
       classNo: _scopeClass,
@@ -17476,11 +17802,24 @@ class _SortScreenState extends State<SortScreen> {
   }
 
   void _move(int index, int delta) {
-    final int target = index + delta;
-    if (target < 0 || target >= _list.length) return;
+    // gt: উদ্দীপক group পুরো block ধরে নড়বে, এক সদস্য নয়।
+    final List<List<Question>> units = <List<Question>>[
+      for (final Object item in groupStimulusItems(_list))
+        if (item is StimulusMcqGroup)
+          item.questions
+        else
+          <Question>[item as Question],
+    ];
+    final String id = _list[index].id;
+    final int ui = units.indexWhere(
+      (List<Question> u) => u.any((Question q) => q.id == id),
+    );
+    final int target = ui + delta;
+    if (ui < 0 || target < 0 || target >= units.length) return;
     setState(() {
-      final Question q = _list.removeAt(index);
-      _list.insert(target, q);
+      final List<Question> unit = units.removeAt(ui);
+      units.insert(target, unit);
+      _list = <Question>[for (final List<Question> u in units) ...u];
     });
     _syncOrder();
   }
@@ -17917,9 +18256,36 @@ class _SortScreenState extends State<SortScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                     itemCount: _list.length,
                     onReorderItem: (int oldIndex, int newIndex) {
+                      // gt: drag-এও উদ্দীপক group পুরো block ধরে
+                      // নড়বে — এক সদস্য টেনে আলাদা নয়।
                       setState(() {
-                        final Question q = _list.removeAt(oldIndex);
-                        _list.insert(newIndex, q);
+                        final List<Question> group = stimulusGroupOf(
+                          _list,
+                          _list[oldIndex].id,
+                        );
+                        final List<Question> block = group.isEmpty
+                            ? <Question>[_list[oldIndex]]
+                            : group;
+                        final Set<String> blockIds = block
+                            .map((Question q) => q.id)
+                            .toSet();
+                        final List<Question> rest = _list
+                            .where((Question q) => !blockIds.contains(q.id))
+                            .toList();
+                        int at = newIndex.clamp(0, rest.length);
+                        // মাঝখানের group-এর ভেতরে ঢুকবে না:
+                        // লক্ষ্য group-এর শুরু/শেষে সরে যাবে।
+                        if (at > 0 && at < rest.length) {
+                          final List<Question> targetGroup =
+                              stimulusGroupOf(rest, rest[at].id);
+                          if (targetGroup.length > 1) {
+                            at = rest.indexWhere(
+                              (Question q) => q.id == targetGroup.first.id,
+                            );
+                          }
+                        }
+                        rest.insertAll(at, block);
+                        _list = rest;
                       });
                       _syncOrder();
                     },
@@ -21538,83 +21904,126 @@ class QuickActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget big(
-      IconData icon,
-      String label,
-      String sub,
-      Color color,
-      VoidCallback onTap,
-    ) {
-      return Expanded(
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(20),
-            onTap: onTap,
-            child: Ink(
-              padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: color.withValues(alpha: 0.32),
-                    blurRadius: 9,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+    // gt (akter): Home-এ Self Test দুইবার ছিল — mode card
+    // (Practice/Self/Make/সূত্র) আর এখানে। এখন Self Test
+    // শুধু mode card-এ একবারই; এখানে শুধু Auto প্রশ্নের
+    // একটাই চওড়া card। Search AppBar-এ, Live নিচের বড়
+    // card-এ — duplicate নয়।
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 14, 0, 2),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => openAutoQuestion(context),
+          child: Ink(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[Color(0xFF7A5CB0), Color(0xFF5B4396)],
               ),
-              child: Column(
-                children: <Widget>[
-                  Icon(icon, color: Colors.white, size: 34),
-                  const SizedBox(height: 8),
-                  Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: kDarkMode ? const Color(0xFF1F1A14) : Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: const Color(0xFF5B4396).withValues(alpha: 0.35),
+                  blurRadius: 12,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: Stack(
+              children: <Widget>[
+                Positioned(
+                  right: -14,
+                  top: -22,
+                  child: Container(
+                    width: 92,
+                    height: 92,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white.withValues(alpha: 0.10),
                     ),
                   ),
-                  Text(
-                    sub,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.88),
-                      fontSize: 12,
-                    ),
+                ),
+                Positioned(
+                  right: 6,
+                  bottom: 0,
+                  child: Icon(
+                    Icons.auto_awesome,
+                    size: 76,
+                    color: Colors.white.withValues(alpha: 0.14),
                   ),
-                ],
-              ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 14, 16),
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: 54,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.20),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.auto_awesome,
+                          color: Colors.white,
+                          size: 30,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              tr('Auto প্রশ্ন', 'Auto questions'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              tr(
+                                'ক্লাস-বিষয়-অধ্যায় বেছে অটো প্রশ্ন বানাও',
+                                'Pick class, subject & chapter — generated for you',
+                              ),
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.88),
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withValues(alpha: 0.22),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.arrow_forward_rounded,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-      );
-    }
-
-    // eg: search উপরে AppBar-এই, Live বড় card-এই — মাঝে
-    // duplicate নয়। Auto/Self চোখে পড়ার মতো বড়।
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 14, 0, 2),
-      child: Row(
-        children: <Widget>[
-          big(
-            Icons.auto_awesome,
-            tr('Auto প্রশ্ন', 'Auto questions'),
-            tr('অটো প্রশ্ন বানাও', 'Generate automatically'),
-            const Color(0xFF6B4FA1),
-            () => openAutoQuestion(context),
-          ),
-          const SizedBox(width: 12),
-          big(
-            Icons.timer,
-            'Self Test',
-            tr('সময় ধরে পরীক্ষা', 'Timed exam'),
-            const Color(0xFFB34A08),
-            () => openBookshelf(context, ShelfMode.selfTest),
-          ),
-        ],
       ),
     );
   }
@@ -23772,6 +24181,167 @@ String? safeDropdownValue(String value, List<String> items) {
   return items.contains(value) ? value : items.first;
 }
 
+
+/// gt উদ্দীপক group অটুট (akter, ২০২৬-১২-৩১): ২-৩ MCQ-র
+/// group Auto/Make/Live/Self-এ কখনো ভাগ হবে না — select/
+/// remove/swap/move সব পুরো group ধরে, বাছাইয়ে এক সদস্য
+/// এলে বাকিরা একসঙ্গে আসবে।
+List<Question> stimulusGroupOf(List<Question> list, String id) {
+  for (final Object item in groupStimulusItems(list)) {
+    if (item is StimulusMcqGroup &&
+        item.questions.any((Question q) => q.id == id)) {
+      return item.questions;
+    }
+  }
+  return const <Question>[];
+}
+
+bool _hasSingleStimulus(List<Question> list) {
+  final Set<String> grouped = <String>{
+    for (final Object item in groupStimulusItems(list))
+      if (item is StimulusMcqGroup)
+        for (final Question q in item.questions) q.id,
+  };
+  return list.any(
+    (Question q) => isStimulusMcq(q) && !grouped.contains(q.id),
+  );
+}
+
+/// বাছাইয়ের একক উদ্দীপক সদস্যের বাকি সদস্য universe থেকে
+/// টেনে পুরো group একসঙ্গে (উত্তরহীন/চিত্র-ত্রুটিপূর্ণ নয়)।
+List<Question> expandStimulusGroups(
+  List<Question> picked,
+  List<Question> universe,
+) {
+  if (!_hasSingleStimulus(picked)) {
+    return stimulusGroupedQuestions(picked);
+  }
+  final List<Object> items = groupStimulusItems(<Question>[
+    ...picked,
+    for (final Question q in universe)
+      if (questionHasAnswer(q) && !questionHasDefectiveFigure(q)) q,
+  ]);
+  final Map<String, List<Question>> byId = <String, List<Question>>{};
+  for (final Object item in items) {
+    if (item is StimulusMcqGroup) {
+      for (final Question q in item.questions) {
+        byId[q.id] = item.questions;
+      }
+    }
+  }
+  final List<Question> out = <Question>[];
+  final Set<String> added = <String>{};
+  for (final Question q in picked) {
+    final List<Question>? group = byId[q.id];
+    if (group == null) {
+      if (added.add(q.id)) out.add(q);
+    } else {
+      for (final Question gq in group) {
+        if (added.add(gq.id)) out.add(gq);
+      }
+    }
+  }
+  return out;
+}
+
+/// Local-এ বাকি সদস্য না থাকলে server থেকে একই উদ্দীপকের
+/// বাকি MCQ টেনে group সম্পূর্ণ (Live/Self/Auto বাছাইয়ের
+/// শেষ ধাপ)। ব্যর্থ হলে বাছাই যেমন আছে তেমনই ফেরে।
+Future<List<Question>> completeStimulusGroupsRemote(
+  List<Question> picked, {
+  bool Function(Question)? accept,
+}) async {
+  try {
+    if (!_hasSingleStimulus(picked)) {
+      return stimulusGroupedQuestions(picked);
+    }
+    final Set<String> grouped = <String>{
+      for (final Object item in groupStimulusItems(picked))
+        if (item is StimulusMcqGroup)
+          for (final Question q in item.questions) q.id,
+    };
+    final List<Question> singles = picked
+        .where(
+          (Question q) => isStimulusMcq(q) && !grouped.contains(q.id),
+        )
+        .take(10)
+        .toList();
+    if (singles.isEmpty) return stimulusGroupedQuestions(picked);
+    final List<List<Question>> siblingSets =
+        await Future.wait<List<Question>>(<Future<List<Question>>>[
+          for (final Question single in singles)
+            () async {
+              try {
+                final String words = single.stem
+                    .replaceAll(_wsRe, ' ')
+                    .trim()
+                    .split(' ')
+                    .skip(4)
+                    .take(6)
+                    .join(' ');
+                if (words.length < 12) return const <Question>[];
+                final QuestionPageResult found = await AuthController.instance
+                    .fetchQuestionPage(
+                      classNo: single.classNo,
+                      division: single.division,
+                      subject: single.subject,
+                      chapter: single.chapter,
+                      sources: <String>{single.source},
+                      type: 'mcq',
+                      boards: single.board.trim().isEmpty
+                          ? const <String>{}
+                          : <String>{single.board},
+                      year: single.year,
+                      search: words,
+                      page: 1,
+                      limit: 10,
+                      needTotal: false,
+                    );
+                final List<Question> siblings = found.questions
+                    .where(
+                      (Question q) =>
+                          q.id != single.id &&
+                          isStimulusMcq(q) &&
+                          questionHasAnswer(q) &&
+                          !questionHasDefectiveFigure(q) &&
+                          (accept == null || accept(q)),
+                    )
+                    .toList();
+                if (siblings.isEmpty) return const <Question>[];
+                final List<Object> test = groupStimulusItems(<Question>[
+                  single,
+                  ...siblings,
+                ]);
+                for (final Object e in test) {
+                  if (e is StimulusMcqGroup &&
+                      e.questions.any((Question q) => q.id == single.id)) {
+                    return e.questions
+                        .where((Question q) => q.id != single.id)
+                        .toList();
+                  }
+                }
+                return const <Question>[];
+              } catch (_) {
+                return const <Question>[];
+              }
+            }(),
+        ]);
+    final List<Question> out = List<Question>.of(picked);
+    final Set<String> claimed = <String>{for (final Question q in out) q.id};
+    for (int i = singles.length - 1; i >= 0; i--) {
+      final List<Question> fresh = siblingSets[i]
+          .where((Question q) => claimed.add(q.id))
+          .toList();
+      if (fresh.isEmpty) continue;
+      final int at = out.indexWhere((Question q) => q.id == singles[i].id);
+      if (at >= 0) out.insertAll(at + 1, fresh);
+    }
+    return stimulusGroupedQuestions(out);
+  } catch (_) {
+    return stimulusGroupedQuestions(picked);
+  }
+}
+
 /// Auto বাছাই: এক pass-এ reservoir sampling, ধরন ধরে সংখ্যা,
 /// একই লেখা (stem) দুইবার নয়। Pool যত বড়ই হোক (HM2 ~৯
 /// হাজার) শুধু দরকারি কয়টাই থাকে, পুরো pool copy/shuffle নয়।
@@ -24998,7 +25568,7 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
             AuthController.instance.downloadChapter(
               classNo,
               subject,
-              chapter,
+              chapters.first,
               division: division,
             ),
             chapters.first,
@@ -25143,24 +25713,34 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         },
       );
       if (!mounted || token != _genToken) return;
+      // gt: pool-এ group-এর বাকি সদস্য না থাকলে server থেকে
+      // টেনে পুরো group — Auto-তে উদ্দীপক ভাগ নয়।
+      final List<Question> completed = await completeStimulusGroupsRemote(
+        out,
+        accept: (Question q) =>
+            autoSourcesMatch(sources, q.source) &&
+            (chapters.isEmpty ||
+                chapters.any((String c) => chapterMatches(q.chapter, c))),
+      );
+      if (!mounted || token != _genToken) return;
       setState(() {
         _lastPool = pool;
-        _generated = out;
+        _generated = completed;
         _showCount = 15;
       });
-      if (out.isNotEmpty && out.length < totalWant) {
+      if (completed.isNotEmpty && completed.length < totalWant) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               tr(
-                'চেয়েছিলে ${numStr(totalWant)}টি, পাওয়া গেছে ${numStr(out.length)}টি — এই source/অধ্যায়ে আর নেই',
-                'You asked for $totalWant, found ${out.length} — no more in this source/chapter',
+                'চেয়েছিলে ${numStr(totalWant)}টি, পাওয়া গেছে ${numStr(completed.length)}টি — এই source/অধ্যায়ে আর নেই',
+                'You asked for $totalWant, found ${completed.length} — no more in this source/chapter',
               ),
             ),
           ),
         );
       }
-      if (out.isEmpty) {
+      if (completed.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -25400,6 +25980,8 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
         : Store.instance.questionsForSubject(_classNo, _subject);
     for (final Question q in swapPool) {
       if (have.contains(q.id) || q.type != old.type) continue;
+      // gt: বদলি প্রশ্ন উদ্দীপক সদস্য নয় — তার group ভাগ হতো।
+      if (isStimulusMcq(q)) continue;
       if (!questionHasAnswer(q)) continue;
       if (questionHasDefectiveFigure(q)) continue;
       if (!questionMatchesSubject(q, _classNo, _subject)) continue;
@@ -25423,7 +26005,21 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
       );
       return;
     }
-    setState(() => _generated[i] = pick!);
+    // gt: পুরনো প্রশ্ন group-এর সদস্য হলে পুরো group বেরিয়ে
+    // বদলি প্রশ্নটা বসবে — এক সদস্য বদলে group ভাগ নয়।
+    final List<Question> group = stimulusGroupOf(_generated, old.id);
+    setState(() {
+      if (group.isEmpty) {
+        _generated[i] = pick!;
+      } else {
+        final Set<String> ids = group.map((Question q) => q.id).toSet();
+        final int at = _generated.indexWhere(
+          (Question q) => ids.contains(q.id),
+        );
+        _generated.removeWhere((Question q) => ids.contains(q.id));
+        _generated.insert(at < 0 ? _generated.length : at, pick!);
+      }
+    });
   }
 
   @override
@@ -26235,9 +26831,28 @@ class _AutoQuestionScreenState extends State<AutoQuestionScreen> {
                                           label: Text(tr('বদলি', 'Swap')),
                                         ),
                                         TextButton.icon(
-                                          onPressed: () => setState(
-                                            () => _generated.removeAt(i),
-                                          ),
+                                          // gt: বাদ দিলে পুরো উদ্দীপক
+                                          // group একসঙ্গে বাদ।
+                                          onPressed: () => setState(() {
+                                            final List<Question> group =
+                                                stimulusGroupOf(
+                                                  _generated,
+                                                  _generated[i].id,
+                                                );
+                                            if (group.isEmpty) {
+                                              _generated.removeAt(i);
+                                            } else {
+                                              final Set<String> ids = group
+                                                  .map(
+                                                    (Question q) => q.id,
+                                                  )
+                                                  .toSet();
+                                              _generated.removeWhere(
+                                                (Question q) =>
+                                                    ids.contains(q.id),
+                                              );
+                                            }
+                                          }),
                                           icon: const Icon(
                                             Icons.close,
                                             size: 17,
@@ -26827,12 +27442,27 @@ class _SelfTestSetupScreenState extends State<SelfTestSetupScreen> {
         );
         return;
       }
+      // gt: সীমানায় উদ্দীপক group ভাগ নয় — বাকি সদস্য টেনে
+      // পুরো group একসঙ্গে (সংখ্যা ১-২ বাড়তে পারে, পরের
+      // batch-এ বাকি সদস্য আলাদা আসবে না)।
+      final List<Question> completedPool =
+          await completeStimulusGroupsRemote(
+            pool,
+            accept: (Question q) =>
+                !doneIds.contains(q.id) && matchesSnap(q),
+          );
+      if (!mounted) return;
+      pool
+        ..clear()
+        ..addAll(completedPool);
       // ef: কম প্রশ্ন হলে নীরবে একই সময় নয় — default সময়
       // প্রশ্ন অনুযায়ী কমবে (manual সময় অক্ষত) আর জানানো হবে।
       final bool shortPool = pool.length < snapCount;
-      final int effectiveMinutes = shortPool && !snapMinutesManual
-          ? selfTestDefaultMinutes(pool.length)
-          : snapMinutes;
+      final int effectiveMinutes = snapMinutesManual
+          ? snapMinutes
+          : (shortPool || pool.length != snapCount
+                ? selfTestDefaultMinutes(pool.length)
+                : snapMinutes);
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => SelfTestScreen(
@@ -30377,6 +31007,7 @@ class _LiveExamHomeScreenState extends State<LiveExamHomeScreen> {
             () async {
               await Navigator.of(context).push(
                 MaterialPageRoute<void>(
+                  settings: const RouteSettings(name: 'live-create'),
                   builder: (_) => const LiveExamCreateScreen(),
                 ),
               );
@@ -30613,8 +31244,9 @@ class LiveExamCreateScreen extends StatefulWidget {
 class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
   final TextEditingController _title = TextEditingController();
   final TextEditingController _code = TextEditingController();
-  String _source = 'set'; // set | selected | auto
+  String _source = 'set'; // set | selected | auto | customized
   List<Question> _autoQuestions = <Question>[];
+  List<Question> _customQuestions = <Question>[];
   QuestionSet? _set;
   int _minutes = 10;
   bool _minutesManual = false;
@@ -30634,6 +31266,8 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
 
   List<Question> get _rawQuestions => _source == 'auto'
       ? _autoQuestions
+      : _source == 'customized'
+      ? _customQuestions
       : _source == 'selected'
       ? _selectedQuestions
       : (_set == null ? <Question>[] : Store.instance.questionsOfSet(_set!));
@@ -30709,6 +31343,41 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
     });
   }
 
+  /// gt (akter): Live Exam-এর ভেতরেই Make-এর Customized
+  /// system — বই/বিষয়/অধ্যায়/filter ধরে নিজে প্রশ্ন সিলেক্ট,
+  /// শেষে 'Live Exam-এ নাও' চাপলে এখানে ফেরত। একই screen,
+  /// copy নয়; উত্তর নেই/চিত্র-ত্রুটি প্রশ্ন আগের নিয়মেই বাদ।
+  Future<void> _pickCustomized() async {
+    if (isGuest) {
+      await showGuestLoginPrompt(
+        context,
+        reasonBn: 'Live Exam-এর জন্য Customized প্রশ্ন বাছতে লগইন/signup করো।',
+        reasonEn: 'Log in/sign up to pick customized questions for a Live Exam.',
+      );
+      return;
+    }
+    _liveCustomPick = null;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const BookshelfScreen(
+          mode: ShelfMode.make,
+          pickForLiveExam: true,
+        ),
+      ),
+    );
+    final List<Question>? picked = _liveCustomPick;
+    _liveCustomPick = null;
+    if (!mounted || picked == null || picked.isEmpty) return;
+    setState(() {
+      _customQuestions = picked;
+      _source = 'customized';
+      if (_title.text.trim().isEmpty) {
+        _title.text = '${picked.first.subject} ${tr('পরীক্ষা', 'exam')}';
+      }
+      _syncMinutes();
+    });
+  }
+
   Future<void> _checkCode() async {
     final String code = liveExamNormalizeCode(_code.text);
     if (!liveExamCodeValid(code)) {
@@ -30733,7 +31402,17 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
   }
 
   Future<void> _create() async {
-    final List<Question> qs = _questions;
+    if (_busy) return;
+    // gt: Live-এ উদ্দীপক group ভাগ নয় — এক সদস্য থাকলে
+    // server থেকে বাকি সদস্য টেনে পুরো group একসঙ্গে যাবে
+    // (Customized/Auto/set সব source-এই)।
+    setState(() => _busy = true);
+    final List<Question> qs = await completeStimulusGroupsRemote(
+      _questions,
+      accept: (Question q) => q.type == 'mcq',
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
     final String code = liveExamNormalizeCode(_code.text);
     if (qs.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -31045,6 +31724,25 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
                   }
                 },
               ),
+              ChoiceChip(
+                label: Text(
+                  tr(
+                    'Customized প্রশ্ন${_customQuestions.isEmpty ? '' : ' (${numStr(_customQuestions.length)})'}',
+                    'Customized questions${_customQuestions.isEmpty ? '' : ' (${_customQuestions.length})'}',
+                  ),
+                ),
+                selected: _source == 'customized',
+                onSelected: (_) {
+                  if (_customQuestions.isEmpty) {
+                    _pickCustomized();
+                  } else {
+                    setState(() {
+                      _source = 'customized';
+                      _syncMinutes();
+                    });
+                  }
+                },
+              ),
             ],
           ),
           if (_source == 'auto') ...<Widget>[
@@ -31082,6 +31780,50 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
                 ),
               ),
           ],
+          if (_source == 'customized') ...<Widget>[
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _pickCustomized,
+                    icon: const Icon(Icons.tune_rounded),
+                    label: Text(
+                      _customQuestions.isEmpty
+                          ? tr(
+                              'Customized প্রশ্ন বাছো',
+                              'Pick customized questions',
+                            )
+                          : tr(
+                              'আবার Customized বাছো',
+                              'Re-pick customized questions',
+                            ),
+                    ),
+                  ),
+                ),
+                if (_customQuestions.isNotEmpty)
+                  IconButton(
+                    tooltip: tr(
+                      'Customized প্রশ্ন মুছো',
+                      'Clear customized questions',
+                    ),
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => setState(() {
+                      _customQuestions = <Question>[];
+                      _syncMinutes();
+                    }),
+                  ),
+              ],
+            ),
+            if (_customQuestions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '${_customQuestions.first.subject} · ${classLabel(_customQuestions.first.classNo)}',
+                  style: TextStyle(color: kMuted, fontSize: 12.5),
+                ),
+              ),
+          ],
           if (_source == 'set' && sets.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
             DropdownButtonFormField<QuestionSet>(
@@ -31105,13 +31847,16 @@ class _LiveExamCreateScreenState extends State<LiveExamCreateScreen> {
               }),
             ),
           ],
-          if (sets.isEmpty && _selectedQuestions.isEmpty && _source != 'auto')
+          if (sets.isEmpty &&
+              _selectedQuestions.isEmpty &&
+              _source != 'auto' &&
+              _source != 'customized')
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Text(
                 tr(
-                  'এখনো কোনো সেট/সিলেক্ট করা প্রশ্ন নেই। আগে “প্রশ্ন বানানো” থেকে প্রশ্ন সিলেক্ট করে সেট সেভ করো, তারপর এখানে এসো।',
-                  'No saved set or selected questions yet. Select questions in Make questions and save a set first.',
+                  'এখনো কোনো সেট/সিলেক্ট করা প্রশ্ন নেই। ওপরে Auto বা Customized থেকে সরাসরি প্রশ্ন বাছো, অথবা সেট সেভ করে এসো।',
+                  'No saved set or selected questions yet. Pick questions directly with Auto or Customized above, or save a set first.',
                 ),
               ),
             ),
@@ -37871,10 +38616,11 @@ Map<String, dynamic>? _describeNavWidget(Widget w) {
   Map<String, dynamic> d(String name, [Map<String, dynamic>? args]) =>
       <String, dynamic>{'name': name, 'args': args ?? <String, dynamic>{}};
   if (w is BookshelfScreen) {
-    if (w.embedded) return null;
+    if (w.embedded || w.pickForLiveExam) return null;
     return d('bookshelf', <String, dynamic>{'mode': w.mode.index});
   }
   if (w is SubjectScreen) {
+    if (w.pickForLiveExam) return null;
     return d('subject', <String, dynamic>{
       'classNo': w.classNo,
       'division': w.division,
@@ -37892,9 +38638,11 @@ Map<String, dynamic>? _describeNavWidget(Widget w) {
       'count': w.count,
       'englishVersion': w.englishVersion,
       'admissionCategoryId': w.admissionCategoryId,
+      'banglaPart': w.banglaPart,
     });
   }
   if (w is ChapterShelfScreen) {
+    if (w.pickForLiveExam) return null;
     return d('chapter-shelf', <String, dynamic>{
       'classNo': w.classNo,
       'division': w.division,
@@ -37903,6 +38651,7 @@ Map<String, dynamic>? _describeNavWidget(Widget w) {
       'readMode': w.readMode,
       'targetSetId': w.targetSetId,
       'admissionCategoryId': w.admissionCategoryId,
+      'banglaPart': w.banglaPart,
     });
   }
   if (w is ChapterSheetScreen) {
@@ -37913,6 +38662,7 @@ Map<String, dynamic>? _describeNavWidget(Widget w) {
     });
   }
   if (w is QuestionScreen) {
+    if (w.pickForLiveExam) return null;
     return d('question', <String, dynamic>{
       'classNo': w.classNo,
       'division': w.division,
@@ -38194,6 +38944,7 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
           count: i('count'),
           englishVersion: b('englishVersion'),
           admissionCategoryId: s('admissionCategoryId'),
+          banglaPart: s('banglaPart'),
         );
       } else if (name == 'chapter-shelf') {
         if (!_navTargetSetOk(args)) return;
@@ -38205,6 +38956,7 @@ Future<void> restoreExameliaNavStack(NavigatorState nav) async {
           readMode: b('readMode'),
           targetSetId: args['targetSetId'] as String?,
           admissionCategoryId: s('admissionCategoryId'),
+          banglaPart: s('banglaPart'),
         );
       } else if (name == 'chapter-sheet') {
         screen = ChapterSheetScreen(
