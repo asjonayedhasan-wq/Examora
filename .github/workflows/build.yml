@@ -98,7 +98,7 @@ jobs:
             rm -rf tmp_app
           fi
 
-      - name: Set app name Examelia and minSdk 21
+      - name: Set app name Examelia and minSdk 23
         run: |
           python3 - <<'PY'
           import pathlib, re
@@ -363,6 +363,20 @@ jobs:
               '',
               '    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {',
               '        super.configureFlutterEngine(flutterEngine)',
+              '        // gm: push channel age thekei banano — app bondho',
+              '        // thakle FCM ei channel-ei notification tulbe।',
+              '        try {',
+              '            if (Build.VERSION.SDK_INT >= 26) {',
+              '                val nm2 = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager',
+              '                val snd2 = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)',
+              '                val chS = NotificationChannel("examelia_notifications", "Examelia notification", NotificationManager.IMPORTANCE_HIGH)',
+              '                chS.setSound(snd2, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())',
+              '                nm2.createNotificationChannel(chS)',
+              '                val chQ = NotificationChannel("examelia_notifications_silent", "Examelia notification (silent)", NotificationManager.IMPORTANCE_DEFAULT)',
+              '                chQ.setSound(null, null)',
+              '                nm2.createNotificationChannel(chQ)',
+              '            }',
+              '        } catch (_: Exception) {}',
               '        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "examelia/downloads")',
               '            .setMethodCallHandler { call, result ->',
               '                if (call.method == "savePdf") {',
@@ -481,14 +495,64 @@ jobs:
               if not gradle.exists():
                   continue
               text = gradle.read_text(encoding="utf-8")
-              new_text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 21", text)
-              new_text = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 21", new_text)
+              new_text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 23", text)
+              new_text = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 23", new_text)
               if new_text != text:
                   gradle.write_text(new_text, encoding="utf-8")
-                  print(f"minSdk set to 21 in {name}")
+                  print(f"minSdk set to 23 in {name}")
               else:
                   print(f"minSdk pattern not found in {name}, left as default")
               break
+
+          # gm: FCM default channel meta-data (push notification
+          # examelia_notifications channel-e asbe)।
+          if manifest.exists():
+              _mt = manifest.read_text(encoding="utf-8")
+              if "default_notification_channel_id" not in _mt:
+                  _mt = _mt.replace(
+                      "</application>",
+                      '        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="examelia_notifications"/>\n'
+                      '        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@mipmap/ic_launcher"/>\n'
+                      "    </application>", 1)
+                  manifest.write_text(_mt, encoding="utf-8")
+                  print("FCM meta-data added to manifest")
+
+          # gm: google-services.json repo root-e thakle FCM chalu;
+          # na thakle build cholbe, push bondho thakbe (warning)।
+          import shutil
+          _gs = pathlib.Path("google-services.json")
+          if _gs.exists():
+              shutil.copy(_gs, "android/app/google-services.json")
+              _set = pathlib.Path("android/settings.gradle.kts")
+              if _set.exists():
+                  _st = _set.read_text(encoding="utf-8")
+                  if "com.google.gms.google-services" not in _st:
+                      _st = _st.replace(
+                          'id("com.android.application")',
+                          'id("com.google.gms.google-services") version "4.4.2" apply false\n'
+                          '    id("com.android.application")', 1)
+                      _set.write_text(_st, encoding="utf-8")
+              for _gn in ("android/app/build.gradle.kts", "android/app/build.gradle"):
+                  _g = pathlib.Path(_gn)
+                  if not _g.exists():
+                      continue
+                  _gt = _g.read_text(encoding="utf-8")
+                  if "com.google.gms.google-services" not in _gt:
+                      _gt = _gt.replace(
+                          'id("com.android.application")',
+                          'id("com.android.application")\n'
+                          '    id("com.google.gms.google-services")', 1)
+                  if "coreLibraryDesugaring" not in _gt:
+                      _gt = _gt.replace(
+                          "compileOptions {",
+                          "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+                      _gt += ('\ndependencies {\n'
+                              '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n')
+                  _g.write_text(_gt, encoding="utf-8")
+                  break
+              print("google-services.json bosano hoyeche — FCM push chalu")
+          else:
+              print("WARNING: google-services.json nei — FCM push bondho thakbe, build cholbe")
           PY
 
       - name: Copy Examelia icon into android
