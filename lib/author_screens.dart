@@ -180,6 +180,7 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    if (!AuthController.instance.isAuthor) return;
     PackMigration.loadProgress();
     QuestionCopyMigration.loadProgress().then((_) {
       // fp: switch চালু থাকলে পরিচালনা খুললেই আজকের
@@ -1818,6 +1819,22 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // fv: screen নিজেই gate — guest/user/User mode কখনো নয়।
+    if (!AuthController.instance.isAuthor) {
+      return Scaffold(
+        appBar: AppBar(title: Text(tr('পরিচালনা', 'Management'))),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              tr('এই অংশ শুধু author login-এর জন্য।',
+                  'This area is for the author login only.'),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
     // সব কাজ সামনে: প্রথমেই action grid, scroll করে নিচে যেতে হয় না।
     // Web/বড় পর্দায় একাধিক column, মোবাইলে ২ column।
     Widget action(IconData icon, String title, String sub, Color color,

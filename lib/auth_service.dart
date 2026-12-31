@@ -663,8 +663,15 @@ class AuthController extends ChangeNotifier {
   // switch শুধু তখনই দেখায়। Server অধিকার বদলায় না।
   bool _isAuthorReal = false;
   bool authorModeEnabled = true;
-  bool get isRealAuthor => _isAuthorReal;
-  bool get isAuthor => _isAuthorReal && authorModeEnabled;
+  // fv security: cached/stale role কখনো যথেষ্ট নয় — live
+  // session-এর user-এর সঙ্গে মিললেই author। Guest/logout/
+  // session-শেষে Management/mode/red alert/pencil সব বন্ধ।
+  bool get isRealAuthor =>
+      _isAuthorReal &&
+      phase == AuthPhase.signedIn &&
+      user != null &&
+      _authorUid == user!.id;
+  bool get isAuthor => isRealAuthor && authorModeEnabled;
   set isAuthor(bool v) => _isAuthorReal = v;
   static const String _authorModeKey = 'examelia_author_mode_v1';
   Future<void> loadAuthorMode() async {
@@ -1199,9 +1206,7 @@ class AuthController extends ChangeNotifier {
     // একই cached user-এর আগের server-verified role-ও সঙ্গে সঙ্গে
     // load না হলে hamburger-এ পরিচালনা থাকবে না। Server পরে
     // আবার যাচাই করে; সাধারণ user-এর cache false-ই থাকে।
-    if (cachedSignedIn && _cachedUid != null) {
-      await _loadCachedRole(_cachedUid!);
-    }
+    // fv: session যাচাইয়ের আগে cached author role load নয়।
     await loadSavedAccount();
     if (cachedSignedIn || _hasStoredSession) notifyListeners();
   }
@@ -1222,7 +1227,12 @@ class AuthController extends ChangeNotifier {
         } catch (_) {}
       } else if (!value) {
         await prefs.remove(_cachedUidKey);
+        try {
+          await SharedPreferencesAsync().remove(_cachedUidKey);
+        } catch (_) {}
         _cachedUid = null;
+        _isAuthorReal = false;
+        _authorUid = '';
       }
     } catch (_) {}
   }
@@ -1457,6 +1467,8 @@ class AuthController extends ChangeNotifier {
   Future<void> _handleSession(Session? session) async {
     try {
       if (session == null) {
+        _isAuthorReal = false;
+        _authorUid = '';
         // Local প্রমাণ পড়া শেষ হওয়ার আগেই ফাঁকা session event
         // এলে (initialSession) আগে প্রমাণ পড়ে নাও — নইলে
         // login থাকলেও login interface ঝলক দেবে।
@@ -1653,8 +1665,9 @@ class AuthController extends ChangeNotifier {
         cached = await SharedPreferencesAsync().getBool(_roleCacheKey(uid));
       } catch (_) {}
     }
-    final bool sameUser = user?.id == uid || _cachedUid == uid;
-    if (cached != null && sameUser && isRealAuthor != cached) {
+    final bool sameUser = user?.id == uid; // fv: cached uid প্রমাণ নয়
+    if (cached != null && sameUser && _isAuthorReal != cached) {
+      _authorUid = uid;
       isAuthor = cached;
       notifyListeners();
     }
@@ -1731,6 +1744,7 @@ class AuthController extends ChangeNotifier {
       } catch (_) {}
     }
     if (serverAuthor != null && user?.id == uid) {
+      _authorUid = uid;
       isAuthor = serverAuthor;
       notifyListeners();
       await _saveCachedRole(uid, isRealAuthor);

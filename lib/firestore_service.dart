@@ -1046,6 +1046,79 @@ class FirestoreService {
         collection: kFirestoreTranslationsCollection, limit: limit);
   }
 
+  /// fu: এক class-এর stored translation এক page (Settings
+  /// download)। classNo field ধরে EQUAL query, নামের ক্রমে
+  /// offset/limit page — পুরো collection টানা নয়।
+  Future<List<Map<String, dynamic>>> queryTranslationsByClassPage({
+    required int classNo,
+    required int offset,
+    required int limit,
+  }) async {
+    _requireConfigured();
+    if (limit > maxPageSize) limit = maxPageSize;
+    if (offset < 0 || limit <= 0 || classNo <= 0) {
+      throw FirestoreException(
+          'Firestore translation query ঠিক নয় (class $classNo, offset $offset, limit $limit)।',
+          status: 'INVALID_ARGUMENT');
+    }
+    final http.Response res = await _sendWithRetry(() => _client
+        .post(
+          _uri(':runQuery'),
+          headers: _headers,
+          body: jsonEncode(<String, dynamic>{
+            'structuredQuery': <String, dynamic>{
+              'from': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'collectionId': kFirestoreTranslationsCollection,
+                },
+              ],
+              'where': <String, dynamic>{
+                'fieldFilter': <String, dynamic>{
+                  'field': <String, dynamic>{'fieldPath': 'classNo'},
+                  'op': 'EQUAL',
+                  'value': encodeValue(classNo),
+                },
+              },
+              'orderBy': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'field': <String, dynamic>{'fieldPath': '__name__'},
+                  'direction': 'ASCENDING',
+                },
+              ],
+              'offset': offset,
+              'limit': limit,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 60)));
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } on FormatException {
+      throw FirestoreException('Firestore উত্তর পড়া যায়নি (ভাঙা JSON)।',
+          statusCode: res.statusCode, status: 'INTERNAL');
+    }
+    if (decoded is! List) {
+      if (decoded is Map && decoded['error'] != null) {
+        throw _errorFrom(http.Response(jsonEncode(decoded), res.statusCode));
+      }
+      throw FirestoreException('Firestore উত্তর ঠিক আকারে আসেনি।',
+          statusCode: res.statusCode, status: 'INTERNAL');
+    }
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    for (final dynamic row in decoded) {
+      if (row is! Map) continue;
+      if (row['error'] != null) {
+        throw _errorFrom(http.Response(
+            jsonEncode(<String, dynamic>{'error': row['error']}),
+            res.statusCode == 200 ? 400 : res.statusCode));
+      }
+      final Object? doc = row['document'];
+      if (doc is Map) out.add(_decodeDocument(doc));
+    }
+    return out;
+  }
+
   /// সংযোগ পরীক্ষা: questions_new থেকে ১টা document পড়ার চেষ্টা।
   /// সফল হলে ফেরত কয়টা পাওয়া গেল (0 বা 1); ব্যর্থ হলে
   /// FirestoreException (কারণসহ)।

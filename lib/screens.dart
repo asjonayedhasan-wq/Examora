@@ -19089,6 +19089,187 @@ class _SettingsCategoryScreen extends StatelessWidget {
   }
 }
 
+
+/// fu: Settings English Version-এর নিচে translation download।
+/// সব, অথবা শুধু এক class — Customize class থাকলে সেটাই
+/// আগে সাজেস্ট (chip-এ 'তোমার class' চিহ্ন, default বাছাই)।
+class _TranslationDownloadCard extends StatefulWidget {
+  const _TranslationDownloadCard();
+  @override
+  State<_TranslationDownloadCard> createState() =>
+      _TranslationDownloadCardState();
+}
+
+class _TranslationDownloadCardState extends State<_TranslationDownloadCard> {
+  static const List<int> _classes = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
+  int _selected = 0;
+  bool _busy = false;
+  int _saved = 0;
+  String _status = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final Store store = Store.instance;
+    if (store.customizeEnabled && store.customizeClass > 0) {
+      _selected = store.customizeClass;
+    }
+    _loadCounts();
+  }
+
+  Future<void> _loadCounts() async {
+    final int all =
+        await TranslationService.instance.downloadedCount('all');
+    if (!mounted || all <= 0) return;
+    setState(() => _status = tr(
+        'আগে সব download করা আছে: $allটা অনুবাদ ফোনে আছে।',
+        'All downloaded before: $all translations on this phone.'));
+  }
+
+  Future<void> _run(bool all) async {
+    if (isGuest) {
+      showGuestLoginPrompt(context,
+          reasonBn:
+              'English Version via Translate লগইন/signup করলেই পাবে।',
+          reasonEn:
+              'English Version via Translate needs login/sign up.');
+      return;
+    }
+    if (!all && _selected <= 0) {
+      setState(() => _status =
+          tr('আগে একটা class বেছে নাও।', 'Choose a class first.'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _saved = 0;
+      _status = tr('download হচ্ছে…', 'Downloading…');
+    });
+    try {
+      final int n = all
+          ? await TranslationService.instance.downloadAll(
+              onProgress: (int v) {
+                if (mounted) setState(() => _saved = v);
+              })
+          : await TranslationService.instance.downloadClass(_selected,
+              onProgress: (int v) {
+                if (mounted) setState(() => _saved = v);
+              });
+      if (!mounted) return;
+      setState(() => _status = n > 0
+          ? tr('হয়ে গেছে — $nটা অনুবাদ ফোনে নামলো। এখন Translate চাপলেই সঙ্গে সঙ্গে আসবে, offline-এও।',
+              'Done — $n translations downloaded. Translate now opens instantly, even offline.')
+          : tr('এই class-এর stored অনুবাদ এখনো database-এ পাওয়া যায়নি। সব download দিলে যা আছে সব নামবে।',
+              'No stored translations found for this class yet. Download all to get everything available.'));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _status = tr(
+          'download হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো।',
+          'Download failed — check internet and try again.'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Store store = Store.instance;
+    final int suggest =
+        store.customizeEnabled && store.customizeClass > 0
+            ? store.customizeClass
+            : 0;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(children: <Widget>[
+              CircleAvatar(
+                backgroundColor: kSoft,
+                child: Icon(Icons.download_outlined, color: kPrimary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                        tr('অনুবাদ download করে রাখুন',
+                            'Download translations'),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, color: kInk)),
+                    Text(tr(
+                        'প্রথমবার download করুন, দ্রুত load হবে। পরে Translate চাপলেই সঙ্গে সঙ্গে আসবে, offline-এও।',
+                        'Download once for fast loading. After that Translate opens instantly, even offline.')),
+                  ],
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final int c in _classes)
+                  ChoiceChip(
+                    label: Text(c == suggest
+                        ? '${className(c)} · ${tr('তোমার class', 'your class')}'
+                        : className(c)),
+                    selected: _selected == c,
+                    onSelected: _busy
+                        ? null
+                        : (_) => setState(() => _selected = c),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(children: <Widget>[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _run(false),
+                  icon: const Icon(Icons.school_outlined),
+                  label: Text(_selected > 0
+                      ? tr('শুধু ${className(_selected)} download',
+                          'Download ${className(_selected)} only')
+                      : tr('শুধু এক class download',
+                          'Download one class')),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : () => _run(true),
+                  icon: const Icon(Icons.download),
+                  label: Text(tr('সব download', 'Download all')),
+                ),
+              ),
+            ]),
+            if (_busy) ...<Widget>[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+              const SizedBox(height: 6),
+              Row(children: <Widget>[
+                Expanded(
+                    child: Text(tr('নামলো: $_savedটা', 'Downloaded: $_saved'))),
+                TextButton(
+                  onPressed: () =>
+                      TranslationService.instance.stopDownload(),
+                  child: Text(tr('থামাও', 'Stop')),
+                ),
+              ]),
+            ],
+            if (_status.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(_status),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 List<Widget> _generalSettings(BuildContext context, Store store) {
   Widget themeTile(String value, String title, String sub, IconData icon) {
     final bool on = store.themeName == value;
@@ -19166,6 +19347,7 @@ List<Widget> _generalSettings(BuildContext context, Store store) {
         },
       ),
     ),
+    const _TranslationDownloadCard(),
     SectionTitle(tr('Theme (রঙের mode)', 'Theme')),
     themeTile(
         'white',

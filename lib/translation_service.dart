@@ -172,6 +172,7 @@ class TranslationService {
           'explanation_en': t.explanationEn,
           'subject': q.subject,
           'chapter': q.chapter,
+          'classNo': q.classNo,
           'source': 'auto',
         },
       ]);
@@ -202,11 +203,120 @@ class TranslationService {
         'explanation_en': t.explanationEn,
         'subject': q.subject,
         'chapter': q.chapter,
+        'classNo': q.classNo,
         'source': 'auto',
       },
     ]);
     _memory[q.id] = t;
     return true;
+  }
+
+  // ---- fu: Settings translation download ----
+  // Stored অনুবাদ আগেই ফোনে নামিয়ে cache — Translate চাপলে
+  // সঙ্গে সঙ্গে, offline-এও। সব, অথবা শুধু এক class।
+  bool _downloadStop = false;
+  void stopDownload() => _downloadStop = true;
+
+  Future<int> _cacheDocs(List<Map<String, dynamic>> docs) async {
+    int saved = 0;
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    for (final Map<String, dynamic> doc in docs) {
+      final String id = '${doc['id'] ?? doc['_docId'] ?? ''}'.trim();
+      if (id.isEmpty || id == 'null') continue;
+      final QuestionTranslation? t =
+          QuestionTranslation.fromMap(doc, stored: true);
+      if (t == null) continue;
+      await prefs.setString(_cacheKey(id), jsonEncode(t.toCacheJson()));
+      _memory[id] = t;
+      saved++;
+    }
+    return saved;
+  }
+
+  Future<void> _recordDownload(String scope, int count) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('tr_dl_${scope}_count', count);
+      await prefs.setString(
+          'tr_dl_${scope}_at', DateTime.now().toIso8601String());
+    } catch (_) {}
+  }
+
+  /// আগে download করা সংখ্যা (scope: 'all' বা 'class9')।
+  Future<int> downloadedCount(String scope) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      return prefs.getInt('tr_dl_${scope}_count') ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// সব stored translation page ধরে download। ফেরত মোট saved।
+  Future<int> downloadAll({void Function(int saved)? onProgress}) async {
+    _downloadStop = false;
+    int saved = 0;
+    String? pageToken;
+    while (!_downloadStop) {
+      final FirestorePage page = await FirestoreService().fetchDocumentsPage(
+        collection: kFirestoreTranslationsCollection,
+        limit: 300,
+        pageToken: pageToken,
+      );
+      saved += await _cacheDocs(page.documents);
+      onProgress?.call(saved);
+      if (!page.hasMore) break;
+      pageToken = page.nextPageToken;
+    }
+    if (!_downloadStop) await _recordDownload('all', saved);
+    return saved;
+  }
+
+  /// শুধু এক class-এর stored translation। classNo field ধরে
+  /// query; পুরনো import-এ classNo না থাকলে id-র class চিহ্ন
+  /// (c3tb…, -c1math…) মিলিয়ে scan — তবু না পেলে 0।
+  Future<int> downloadClass(int classNo,
+      {void Function(int saved)? onProgress}) async {
+    _downloadStop = false;
+    int saved = 0;
+    int offset = 0;
+    while (!_downloadStop) {
+      final List<Map<String, dynamic>> docs =
+          await FirestoreService().queryTranslationsByClassPage(
+        classNo: classNo,
+        offset: offset,
+        limit: 300,
+      );
+      if (docs.isEmpty) break;
+      saved += await _cacheDocs(docs);
+      onProgress?.call(saved);
+      offset += docs.length;
+      if (docs.length < 300) break;
+    }
+    if (saved == 0 && !_downloadStop) {
+      final RegExp mark = RegExp(
+          '(^|[-_])c$classNo(tb|ex|math|mcq|cq|short|[-_])');
+      String? pageToken;
+      while (!_downloadStop) {
+        final FirestorePage page =
+            await FirestoreService().fetchDocumentsPage(
+          collection: kFirestoreTranslationsCollection,
+          limit: 300,
+          pageToken: pageToken,
+        );
+        saved += await _cacheDocs(<Map<String, dynamic>>[
+          for (final Map<String, dynamic> d in page.documents)
+            if (mark.hasMatch('${d['id'] ?? d['_docId'] ?? ''}')) d,
+        ]);
+        onProgress?.call(saved);
+        if (!page.hasMore) break;
+        pageToken = page.nextPageToken;
+      }
+    }
+    if (!_downloadStop && saved > 0) {
+      await _recordDownload('class$classNo', saved);
+    }
+    return saved;
   }
 
   Future<void> _saveCache(String id, QuestionTranslation t) async {
