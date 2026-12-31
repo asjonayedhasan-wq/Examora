@@ -1199,6 +1199,19 @@ class AuthController extends ChangeNotifier {
   }
 
   SupabaseClient get _db => Supabase.instance.client;
+
+  // fm guest root: browser-এ পুরনো/মেয়াদ-শেষ session থেকে
+  // গেলে মূল client ওই expired JWT-ই পাঠায় — guestRead
+  // bypass থাকলেও shelf/question query 401/0 row দেয়,
+  // তাই তাকে "কোনো বই আসেনি"। Guest read-এর জন্য আলাদা
+  // anon client (session ছোঁয় না, login অপরিবর্তিত)।
+  SupabaseClient? _anonDbCache;
+  SupabaseClient get _anonDb => _anonDbCache ??= SupabaseClient(
+        kSupabaseUrl,
+        kSupabaseAnonKey,
+        accessToken: () async => kSupabaseAnonKey,
+      );
+  SupabaseClient get _readDb => guestRead ? _anonDb : _db;
   User? get user => supabaseConfigured ? _db.auth.currentUser : null;
   bool get signedIn => phase == AuthPhase.signedIn;
 
@@ -3232,7 +3245,7 @@ class AuthController extends ChangeNotifier {
       try {
         rows = await _fetchPage(
           () {
-            dynamic q = _db
+            dynamic q = _readDb
                 .from('questions')
                 .select(_qCols)
                 .eq('is_published', true)
@@ -3545,7 +3558,7 @@ class AuthController extends ChangeNotifier {
       Map<String, int> counts = <String, int>{};
       bool rpcOk = false;
       try {
-        final dynamic res = await _db.rpc<dynamic>(
+        final dynamic res = await _readDb.rpc<dynamic>(
           'examelia_chapter_taxonomy',
           params: <String, dynamic>{
             'p_classes': classNos,
@@ -3580,7 +3593,7 @@ class AuthController extends ChangeNotifier {
         String orValue(String v) =>
             v.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
         while (true) {
-          dynamic q = _db
+          dynamic q = _readDb
               .from('questions')
               .select('chapter,id')
               .eq('is_published', true)
@@ -3678,7 +3691,12 @@ class AuthController extends ChangeNotifier {
         now - _shelfCountsAt < 6 * 60 * 60 * 1000) {
       return;
     }
-    if (!force && now < _shelfCountsRetryAt) return;
+    if (!force &&
+        now < _shelfCountsRetryAt &&
+        !(Store.instance.shelfCountsError.isNotEmpty &&
+            Store.instance.shelfServerCounts.isEmpty)) {
+      return;
+    }
     _shelfCountsJob = true;
     try {
       // আগের সেভ করা হিসাব আগে: তাক সঙ্গে সঙ্গে আসল সংখ্যা
@@ -3721,7 +3739,7 @@ class AuthController extends ChangeNotifier {
       // পড়ে ~160 head-count fallback-এ গেলে হিসাব কখনোই
       // শেষ হতো না, back এলেই আবার Searching (akter 15:05)।
       // এখন 30s, timeout হলে একবার আবার RPC-ই, fallback নয়।
-      Future<dynamic> callShelfRpc() => _db
+      Future<dynamic> callShelfRpc() => _readDb
           .rpc<dynamic>('examelia_shelf_counts')
           .timeout(const Duration(seconds: 30));
       try {
@@ -3838,7 +3856,7 @@ class AuthController extends ChangeNotifier {
           final List<int> classNos = visibleClassNos(j.$1)
               .where((int c) => c != 13 || j.$1 == 13)
               .toList();
-          dynamic q = _db.from('questions').count(CountOption.exact);
+          dynamic q = _readDb.from('questions').count(CountOption.exact);
           q = q
               .eq('is_published', true)
               .eq('is_deleted', false)
@@ -3961,7 +3979,7 @@ class AuthController extends ChangeNotifier {
     final Map<(String, String), int> out = <(String, String), int>{};
     try {
       if (await _ensurePackSession()) {
-        final dynamic res = await _db.rpc<dynamic>('examelia_board_counts',
+        final dynamic res = await _readDb.rpc<dynamic>('examelia_board_counts',
             params: <String, dynamic>{
               'p_class': normalizeClassNo(classNo),
               'p_subjects': _subjectVariants(subject),
@@ -4459,7 +4477,7 @@ class AuthController extends ChangeNotifier {
       // (সেখানে column থাকলে eq, না থাকলে local filter-এর
       // জন্য PackDownloadException('subchapter'))।
       Future<dynamic> callPageRpc({required bool withSubChapter}) {
-        return _db.rpc<dynamic>(
+        return _readDb.rpc<dynamic>(
           'examelia_question_page',
           params: <String, dynamic>{
             'p_classes': classNos,
@@ -4559,8 +4577,8 @@ class AuthController extends ChangeNotifier {
     // Direct fallback: একই filter, range দিয়ে ২৫টা + exact count।
     dynamic buildQuery({required bool countOnly}) {
       dynamic query = countOnly
-          ? _db.from('questions').count(CountOption.exact)
-          : _db.from('questions').select(_qCols);
+          ? _readDb.from('questions').count(CountOption.exact)
+          : _readDb.from('questions').select(_qCols);
       query = query
           .eq('is_published', true)
           .eq('is_deleted', false)
@@ -6226,7 +6244,7 @@ class AuthController extends ChangeNotifier {
     }
     if (_packRpcUsable) {
       Future<dynamic> callPackRpc({required bool withSubChapter}) {
-        return _db.rpc<dynamic>(
+        return _readDb.rpc<dynamic>(
           'examelia_pack_page',
           params: <String, dynamic>{
             'p_classes': classNos,

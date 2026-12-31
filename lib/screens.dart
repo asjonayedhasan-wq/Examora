@@ -7509,7 +7509,9 @@ class _SubjectScreenState extends State<SubjectScreen> {
     unawaited(Store.instance.loadChapterTaxonomyCache());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        unawaited(AuthController.instance.ensureShelfCounts());
+        unawaited(AuthController.instance.ensureShelfCounts(
+            force: Store.instance.shelfCountsError.isNotEmpty &&
+                Store.instance.shelfServerCounts.isEmpty));
       }
     });
   }
@@ -7766,8 +7768,13 @@ class _SubjectScreenState extends State<SubjectScreen> {
       // cs: server হিসাব না আসা পর্যন্ত বই দেখাও (searching
       // row-সহ), হিসাব এলে শুধু প্রশ্ন-থাকা বই — cache
       // খালি বলে সব বই উধাও নয়।
-      if (!Store.instance.shelfCountsLoaded &&
+      if ((!Store.instance.shelfCountsLoaded ||
+              Store.instance.shelfCountsError.isNotEmpty) &&
           Store.instance.shelfServerCounts.isEmpty) {
+        // fm: counts আনতে fail হলে বই লুকানো নয় — সব বই
+        // দেখাও, count পেছনে আবার আসবে। আগে error-এ
+        // loaded=true হয়ে সব বই zero ধরে "কোনো বই
+        // আসেনি" দেখাত (guest Practice, akter fm)।
         return subs;
       }
       return subs.where((String sub) => (_counts[sub] ?? 0) > 0).toList();
@@ -7885,6 +7892,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
       }
     }
     if (Store.instance.shelfCountsLoaded &&
+        Store.instance.shelfCountsError.isEmpty &&
         sections
             .every(((String, List<String>) e) => visibleSubs(e.$2).isEmpty)) {
       itemBuilders.add(() => Padding(
