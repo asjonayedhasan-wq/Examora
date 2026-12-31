@@ -424,7 +424,10 @@ jobs:
               assert "FLAG_SECURE" in _kt_text and "setSecureScreen" in _kt_text, "FLAG_SECURE handler missing in MainActivity"
               assert "requestNotificationPermission" in _kt_text and "showNotification" in _kt_text, "notification handler missing in MainActivity"
               print("FLAG_SECURE handler verified:", kt)
-          else:
+          # ga build fix: age ekhane for-else chilo — python-e for-er
+          # else break na hole sobsomoy chole, tai handler thikmoto
+          # bosleo protibar SystemExit diye build fail hoto (run 256/257).
+          if not manifest.exists():
               raise SystemExit("AndroidManifest not found - MainActivity handler land hobe na")
 
           for name in ("android/app/build.gradle.kts", "android/app/build.gradle"):
