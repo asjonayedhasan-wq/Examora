@@ -4,6 +4,7 @@
 // পরে — Rules খোলা থাকায় personal data এখন সেখানে নয়।
 // Repeat practice-এ পয়েন্ট কমবে না (akter correction):
 // এই round-এ পয়েন্টই নেই, rate পরের round-এ unchanged।
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'auth_service.dart';
 import 'guest.dart';
 import 'i18n.dart';
+import 'points.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -348,6 +350,17 @@ class _WrongNotebookScreenState extends State<WrongNotebookScreen> {
     if (c == null) return;
     setState(() => _picked[e.q.id] = i);
     await WrongNotebook.instance.record(e.q, i == c, 'notebook');
+    if (i == c) {
+      unawaited(
+        PointsService.instance.award(
+          source: 'wrong',
+          correct: 1,
+          total: 1,
+          classNo: e.q.classNo,
+          ref: e.q.id,
+        ),
+      );
+    }
     await _load();
   }
 

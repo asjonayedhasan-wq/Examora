@@ -52,6 +52,8 @@ import 'store.dart';
 import 'theme.dart';
 import 'translation_service.dart';
 import 'wrong_notebook.dart';
+import 'chapter_exam.dart';
+import 'points.dart';
 
 // ff audit ১: server/session data-র type ভুল হলে `as List?`
 // জাতীয় nullable cast-ও TypeError ছোড়ে (?? বাঁচায় না) —
@@ -8278,6 +8280,7 @@ class _HomeTabState extends State<HomeTab> {
           // বড় বাটন: শুধু Auto (Self Test mode card-এই একবার)
           () => const QuickActions(),
           () => const WrongNotebookHomeCard(),
+          () => const PointsHomeCard(),
           // Live Exam — Home-এই সুন্দর বড় card (ভেতরে নয়)
           () => Padding(
             padding: const EdgeInsets.fromLTRB(0, 14, 0, 2),
@@ -14913,6 +14916,13 @@ class _QuestionScreenState extends State<QuestionScreen> {
                               : '';
                           final bool showRearrange =
                               headerInstruction.isNotEmpty;
+                          // gy rollout-2: অধ্যায় খুললেই উপরে
+                          // তৈরি পরীক্ষার কার্ড (Practice মোডে
+                          // শুধু; Make/Live pick-এ নয়)।
+                          final bool showChapterExam =
+                              !widget.makeMode &&
+                              !widget.pickForLiveExam &&
+                              _chapter.isNotEmpty;
                           return ListView.builder(
                             controller: _listScroll,
                             cacheExtent: 300,
@@ -14925,10 +14935,49 @@ class _QuestionScreenState extends State<QuestionScreen> {
                             // (SSC Preposition, akter ২০২৬-১২-২৫)।
                             itemCount:
                                 items.length +
+                                (showChapterExam ? 1 : 0) +
                                 (showGrammar ? 1 : 0) +
                                 (showRearrange ? 1 : 0),
                             itemBuilder: (BuildContext context, int rawI) {
-                              if (showRearrange && rawI == 0) {
+                              if (showChapterExam && rawI == 0) {
+                                return ChapterExamCards(
+                                  key: ValueKey<String>(
+                                    'chapter-exam|$_classNo|$_subject|$_chapter',
+                                  ),
+                                  classNo: _classNo,
+                                  division: _division,
+                                  subject: _subject,
+                                  chapter: _chapter,
+                                  admissionCategoryId:
+                                      widget.admissionCategoryId,
+                                  onMcq:
+                                      (
+                                        List<Question> qs,
+                                        int minutes,
+                                        String title,
+                                        VoidCallback onAgain,
+                                      ) {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) => SelfTestScreen(
+                                              title: title,
+                                              questions: qs,
+                                              minutes: minutes,
+                                              nextCount: qs.length,
+                                              nextLabel: tr(
+                                                'আবার দাও',
+                                                'Try again',
+                                              ),
+                                              wrongSource: 'chapter',
+                                              onNextTest: onAgain,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                );
+                              }
+                              if (showRearrange &&
+                                  rawI == (showChapterExam ? 1 : 0)) {
                                 return instructionHeaderCard(
                                   headerInstruction,
                                   marks:
@@ -14942,7 +14991,9 @@ class _QuestionScreenState extends State<QuestionScreen> {
                                 );
                               }
                               if (showGrammar &&
-                                  rawI == (showRearrange ? 1 : 0)) {
+                                  rawI ==
+                                      (showChapterExam ? 1 : 0) +
+                                          (showRearrange ? 1 : 0)) {
                                 return GrammarRulesCard(
                                   key: ValueKey<String>(
                                     'grammar|$_classNo|$_subject|$_chapter',
@@ -14954,6 +15005,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
                               }
                               final int i =
                                   rawI -
+                                  (showChapterExam ? 1 : 0) -
                                   (showGrammar ? 1 : 0) -
                                   (showRearrange ? 1 : 0);
                               final Object item = items[i];
@@ -16077,6 +16129,7 @@ class _QuestionCardState extends State<QuestionCard> {
                           onTap: selectable
                               ? toggleSelect
                               : () {
+                                  final bool gzFirstPick = _picked == null;
                                   setState(() => _picked = i);
                                   // Practice করলেই progress বাড়বে (আলাদা mark নয়)।
                                   // eh: showAnswer:false হলে reaction-ও নয়।
@@ -16094,6 +16147,17 @@ class _QuestionCardState extends State<QuestionCard> {
                                         'practice',
                                       ),
                                     );
+                                    if (i == c && gzFirstPick) {
+                                      unawaited(
+                                        PointsService.instance.award(
+                                          source: 'practice',
+                                          correct: 1,
+                                          total: 1,
+                                          classNo: q.classNo,
+                                          ref: q.id,
+                                        ),
+                                      );
+                                    }
                                   }
                                 },
                           child: Container(
@@ -28549,6 +28613,8 @@ class SelfTestScreen extends StatefulWidget {
     this.scopeKey = '',
     this.nextCount = 0,
     this.onNextTest,
+    this.nextLabel = '',
+    this.wrongSource = 'self',
   });
   final String title;
   final List<Question> questions;
@@ -28564,6 +28630,9 @@ class SelfTestScreen extends StatefulWidget {
   final String scopeKey;
   final int nextCount;
   final VoidCallback? onNextTest;
+  // gy: অধ্যায় পরীক্ষায় বাটন 'আবার দাও', ভুল খাতায় source 'chapter'।
+  final String nextLabel;
+  final String wrongSource;
   @override
   State<SelfTestScreen> createState() => _SelfTestScreenState();
 }
@@ -28890,6 +28959,22 @@ class _SelfTestScreenState extends State<SelfTestScreen>
 
   void _submit() {
     if (_submitted) return;
+    // gz: পয়েন্ট (Self Test/অধ্যায় পরীক্ষা MCQ; short
+    // self-mark-এ নয়)। Repeat-এ rate একই।
+    {
+      final (int right, int _, int known) = _score;
+      if (right > 0 && _questions.isNotEmpty) {
+        unawaited(
+          PointsService.instance.award(
+            source: widget.wrongSource == 'chapter' ? 'chapter' : 'self',
+            correct: right,
+            total: known,
+            classNo: _questions.first.classNo,
+            ref: 'exam-$_resultAt',
+          ),
+        );
+      }
+    }
     _timer?.cancel();
     _persistTimer?.cancel();
     _persistGen++;
@@ -28927,7 +29012,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
         WrongNotebook.instance.recordBatch(<(Question, bool)>[
           for (final Question q in _questions)
             if (marks.containsKey(q.id)) (q, marks[q.id] == 'got'),
-        ], 'self'),
+        ], widget.wrongSource),
       );
     }
     {
@@ -29039,10 +29124,12 @@ class _SelfTestScreenState extends State<SelfTestScreen>
                     onPressed: widget.onNextTest,
                     icon: const Icon(Icons.skip_next),
                     label: Text(
-                      tr(
-                        'পরের ${numStr(widget.nextCount)}টি প্রশ্ন দাও — একই subject/chapter/source',
-                        'Take the next ${widget.nextCount} — same subject/chapter/source',
-                      ),
+                      widget.nextLabel.isNotEmpty
+                          ? widget.nextLabel
+                          : tr(
+                              'পরের ${numStr(widget.nextCount)}টি প্রশ্ন দাও — একই subject/chapter/source',
+                              'Take the next ${widget.nextCount} — same subject/chapter/source',
+                            ),
                     ),
                   ),
                 ),
@@ -33326,6 +33413,17 @@ class _LiveExamScreenState extends State<LiveExamScreen>
           ));
         }
         await WrongNotebook.instance.recordBatch(items, 'live');
+        // gz: Live পয়েন্ট +২/সঠিক, এক exam-এ একবারই।
+        final int liveRight = items.where(((Question, bool) e) => e.$2).length;
+        if (liveRight > 0 && items.isNotEmpty) {
+          await PointsService.instance.award(
+            source: 'live',
+            correct: liveRight,
+            total: items.length,
+            classNo: items.first.$1.classNo,
+            ref: 'live-$_code',
+          );
+        }
       }());
       if (!mounted) return;
       _timer?.cancel();
@@ -40967,7 +41065,13 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
     // Grammar-এর key 'grammar|' prefix-ওয়ালা বলে সূত্রের
     // quota-য় গোনা হয় না।
     bool recordAfter = false;
-    if (!widget.chapterOnly && !AuthController.instance.isAuthor) {
+    // gz: পয়েন্টে কেনা বই চিরদিন খোলা — quota/অনুমতি নয়।
+    bool gzOwned = false;
+    if (!widget.chapterOnly && !widget.shortcutMode) {
+      final PointsState ps = await PointsService.instance.refresh(force: true);
+      gzOwned = ps.owns(_subjectKey);
+    }
+    if (!widget.chapterOnly && !gzOwned && !AuthController.instance.isAuthor) {
       final (bool allowed, bool record) = await checkWholeDownloadPermission(
         context,
         downloadKey: _subjectKey,
@@ -40976,7 +41080,92 @@ class _FormulaNotePdfButtonState extends State<FormulaNotePdfButton> {
         blockedMessageBn: 'আপনার ২টা subject-এর পুরো সূত্র download শেষ। আরও subject একসঙ্গে download করতে পরিচালনার অনুমতি লাগবে। অধ্যায় অনুযায়ী download সবার জন্যই খোলা আছে। অনুমতি চাইলে Request পাঠাও।',
         blockedMessageEn: 'You have used your 2 whole-subject downloads. More subjects need management permission. Chapter-wise download is open for everyone. Send a request if you want permission.',
       );
-      if (!allowed) return;
+      if (!allowed) {
+        // gz: free/অনুমতি পথে না হলে পয়েন্টে কেনা যাবে।
+        if (widget.shortcutMode || !mounted) return;
+        final int formulaCount = widget.chapters.fold<int>(
+          0,
+          (int a, _FormulaChapter ch) => a + ch.formulas.length,
+        );
+        final int pages = formulaPdfPages(formulaCount);
+        final bool group = isGroupSubject(widget.subject);
+        final int cost = formulaBookCost(pages, group);
+        final PointsState ps = PointsService.instance.state.value;
+        final bool? buy = await showDialog<bool>(
+          context: context,
+          builder: (BuildContext c) => AlertDialog(
+            icon: const Icon(
+              Icons.star_rounded,
+              color: Color(0xFFD98A1F),
+              size: 34,
+            ),
+            title: Text(
+              tr(
+                'পয়েন্ট দিয়ে এই বইয়ের সূত্র কেনো',
+                'Buy this formula book with points',
+              ),
+            ),
+            content: Text(
+              tr(
+                '${widget.subject} · আনুমানিক ${numStr(pages)} পৃষ্ঠা · দাম ★${numStr(cost)}\nতোমার বাকি আছে ★${numStr(ps.balance)}। কেনা বই চিরদিন খোলা থাকবে।',
+                '${widget.subject} · about $pages pages · ★$cost\nYour balance is ★${ps.balance}. Bought books stay open forever.',
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(c).pop(false),
+                child: Text(tr('থাক', 'Not now')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(c).pop(true),
+                child: Text(
+                  tr('★${numStr(cost)} দিয়ে কেনো', 'Buy for ★$cost'),
+                ),
+              ),
+            ],
+          ),
+        );
+        if (buy != true || !mounted) return;
+        final (String status, int _) = await PointsService.instance.buyFormula(
+          bookKey: _subjectKey,
+          pages: pages,
+          isGroup: group,
+        );
+        if (!mounted) return;
+        if (status != 'ok' && status != 'owned') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                status == 'no_balance'
+                    ? tr(
+                        'পয়েন্ট কম আছে — পরীক্ষা/practice করে ★${numStr(cost)} জমাও',
+                        'Not enough points — earn ★$cost first',
+                      )
+                    : status == 'no_category'
+                    ? tr(
+                        'আগে Home-এর পয়েন্ট কার্ড থেকে তোমার ক্লাস বাছো',
+                        'Pick your class from the Home points card first',
+                      )
+                    : tr(
+                        'কেনা হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
+                        'Purchase failed — check internet and retry',
+                      ),
+              ),
+            ),
+          );
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(
+                'হয়ে গেছে — এই বইয়ের সূত্র এখন চিরদিন খোলা',
+                'Done — this formula book is now open forever',
+              ),
+            ),
+          ),
+        );
+      }
       recordAfter = record;
     }
     if (!mounted) return;
