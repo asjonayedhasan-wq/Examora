@@ -51,6 +51,7 @@ import 'speed_meter.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'translation_service.dart';
+import 'wrong_notebook.dart';
 
 // ff audit ১: server/session data-র type ভুল হলে `as List?`
 // জাতীয় nullable cast-ও TypeError ছোড়ে (?? বাঁচায় না) —
@@ -8276,6 +8277,7 @@ class _HomeTabState extends State<HomeTab> {
           () => const ShelfHome(),
           // বড় বাটন: শুধু Auto (Self Test mode card-এই একবার)
           () => const QuickActions(),
+          () => const WrongNotebookHomeCard(),
           // Live Exam — Home-এই সুন্দর বড় card (ভেতরে নয়)
           () => Padding(
             padding: const EdgeInsets.fromLTRB(0, 14, 0, 2),
@@ -9219,9 +9221,7 @@ class _SubjectScreenState extends State<SubjectScreen> {
                 if (g.isNotEmpty) const SizedBox(width: 6),
                 ChoiceChip(
                   label: Text(
-                    g.isEmpty
-                        ? tr('সব বই', 'All books')
-                        : divisionLabel(g),
+                    g.isEmpty ? tr('সব বই', 'All books') : divisionLabel(g),
                   ),
                   selected: _groupFilter == g,
                   selectedColor: kPrimary,
@@ -16085,6 +16085,14 @@ class _QuestionCardState extends State<QuestionCard> {
                                     Store.instance.setReactionValue(
                                       q.id,
                                       i == c ? 'got' : 'wrong',
+                                    );
+                                    // gx: ভুলের খাতা + অগ্রগতি।
+                                    unawaited(
+                                      WrongNotebook.instance.record(
+                                        q,
+                                        i == c,
+                                        'practice',
+                                      ),
                                     );
                                   }
                                 },
@@ -28914,6 +28922,13 @@ class _SelfTestScreenState extends State<SelfTestScreen>
     }
     if (marks.isNotEmpty) {
       Store.instance.setReactionsBatch(marks);
+      // gx: ভুলের খাতা + অগ্রগতি (Self Test)।
+      unawaited(
+        WrongNotebook.instance.recordBatch(<(Question, bool)>[
+          for (final Question q in _questions)
+            if (marks.containsKey(q.id)) (q, marks[q.id] == 'got'),
+        ], 'self'),
+      );
     }
     {
       final (int right, int wrong, int known) = _score;
@@ -33278,6 +33293,40 @@ class _LiveExamScreenState extends State<LiveExamScreen>
         throw StateError('live_submit_not_submitted');
       }
       await _clearLiveSession();
+      // gx: ভুলের খাতা + অগ্রগতি (Live Exam)।
+      unawaited(() async {
+        final Map<int, int> correctByI = <int, int>{
+          for (final dynamic raw in _asList(res['correct']))
+            if (raw is Map && raw['i'] is num && raw['correct_index'] is num)
+              (raw['i'] as num).toInt(): (raw['correct_index'] as num).toInt(),
+        };
+        final List<(Question, bool)> items = <(Question, bool)>[];
+        for (int idx = 0; idx < _questions.length; idx++) {
+          final Map<String, dynamic> q = _questions[idx];
+          final int i = _asNum(q['i'])?.toInt() ?? idx;
+          if ('${q['type'] ?? 'mcq'}' != 'mcq' || !correctByI.containsKey(i)) {
+            continue;
+          }
+          items.add((
+            Question(
+              id: '${q['id'] ?? 'live-${_code}-$i'}',
+              classNo: _asNum(q['classNo'] ?? q['class_no'])?.toInt() ?? 9,
+              division: '${q['division'] ?? ''}',
+              subject: '${q['subject'] ?? widget.data['subject'] ?? ''}',
+              chapter: '${q['chapter'] ?? ''}',
+              source: '${q['source'] ?? 'general'}',
+              type: 'mcq',
+              stem: '${q['stem'] ?? ''}',
+              options: _asList(q['options'])
+                  .map((dynamic e) => e.toString())
+                  .toList(),
+              answer: '${q['answer'] ?? ''}',
+            ),
+            _answers[i] == correctByI[i],
+          ));
+        }
+        await WrongNotebook.instance.recordBatch(items, 'live');
+      }());
       if (!mounted) return;
       _timer?.cancel();
       setState(() {
@@ -34731,8 +34780,7 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
                                     Text(
                                       (raw['student_name'] ?? '')
@@ -34766,9 +34814,7 @@ class _LiveExamResultsScreenState extends State<LiveExamResultsScreen> {
                                   data,
                                   raw as Map<dynamic, dynamic>,
                                 ),
-                                child: Text(
-                                  tr('উত্তরপত্র', 'Answer sheet'),
-                                ),
+                                child: Text(tr('উত্তরপত্র', 'Answer sheet')),
                               ),
                             ],
                           ),
