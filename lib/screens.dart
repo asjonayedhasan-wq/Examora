@@ -3040,6 +3040,8 @@ Widget bookCover({
                               ? 'HSC'
                               : classNo == 13
                               ? 'Admission'
+                              : classNo == kJobClassNo
+                              ? tr('চাকরি', 'Job')
                               : tr(
                                   '${numStr(classNo)}ম শ্রেণি',
                                   'Class $classNo',
@@ -3319,7 +3321,8 @@ class _CustomizeScreenState extends State<CustomizeScreen> {
       ? 'বিজ্ঞান'
       : Store.instance.customizeDivision;
 
-  bool get _needsDivision => _classNo == 9 || _classNo == 11;
+  bool get _needsDivision =>
+      _classNo == 9 || _classNo == 11 || _classNo == kJobClassNo;
   // eg: save/turn-off double-tap guard — দুবার pop/snackbar নয়।
   bool _saving = false;
 
@@ -3413,6 +3416,14 @@ class _CustomizeScreenState extends State<CustomizeScreen> {
                   selected: _classNo == c,
                   onSelected: (_) => setState(() {
                     _classNo = c;
+                    if (c == kJobClassNo &&
+                        !jobDivisions.contains(_division)) {
+                      _division = 'BCS';
+                    }
+                    if (c != kJobClassNo &&
+                        jobDivisions.contains(_division)) {
+                      _division = 'বিজ্ঞান';
+                    }
                     _enabled = true;
                   }),
                 ),
@@ -3425,12 +3436,14 @@ class _CustomizeScreenState extends State<CustomizeScreen> {
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                for (final String d in const <String>[
-                  'বিজ্ঞান',
-                  'মানবিক',
-                  'ব্যবসায় শিক্ষা',
-                  'কারিগরি',
-                ])
+                for (final String d in _classNo == kJobClassNo
+                    ? jobDivisions
+                    : const <String>[
+                        'বিজ্ঞান',
+                        'মানবিক',
+                        'ব্যবসায় শিক্ষা',
+                        'কারিগরি',
+                      ])
                   ChoiceChip(
                     label: Text(divisionLabel(d)),
                     selected: _division == d,
@@ -8822,7 +8835,9 @@ class _SubjectScreenState extends State<SubjectScreen> {
           : division.isNotEmpty
           ? Store.instance.subjectsWithRemote(classNo, division)
           : <String>{
-              for (final String d in divisions)
+              for (final String d in classNo == kJobClassNo
+                  ? jobDivisions
+                  : divisions)
                 ...Store.instance.subjectsWithRemote(classNo, d),
             }.toList(),
       englishVersion: _englishVersion,
@@ -8868,6 +8883,9 @@ class _SubjectScreenState extends State<SubjectScreen> {
         ? baseSubjects
         : baseSubjects.where((String sub) {
             final String b = banglaSubjectForEnglishVersion(sub) ?? sub;
+            if (classNo == kJobClassNo) {
+              return subjectsFor(classNo, _groupFilter).contains(b);
+            }
             return subjectsFor(classNo, 'সাধারণ').contains(b) ||
                 subjectsFor(classNo, _groupFilter).contains(b) ||
                 isCommonDivisionSubject(b, classNo: classNo);
@@ -8944,15 +8962,17 @@ class _SubjectScreenState extends State<SubjectScreen> {
       if (classNo > 8) {
         // akter 13:48: সাধারণ/common আগে, তারপর বিজ্ঞান,
         // ব্যবসায় শিক্ষা, মানবিক — heading লিখে, বই একবারই।
-        const List<String> order = <String>[
-          'সাধারণ',
-          'বিজ্ঞান',
-          'ব্যবসায় শিক্ষা',
-          'মানবিক',
-          // ee: সব-বিভাগ তাকে কারিগরি নিজের heading-এ —
-          // মিশেও নয়, বাদও নয়।
-          'কারিগরি',
-        ];
+        final List<String> order = classNo == kJobClassNo
+            ? const <String>['সাধারণ', ...jobDivisions]
+            : const <String>[
+                'সাধারণ',
+                'বিজ্ঞান',
+                'ব্যবসায় শিক্ষা',
+                'মানবিক',
+                // ee: সব-বিভাগ তাকে কারিগরি নিজের heading-এ —
+                // মিশেও নয়, বাদও নয়।
+                'কারিগরি',
+              ];
         final Set<String> placed = <String>{};
         // eo slow: প্রতি বিষয়ে subjectsFor() তালিকা বানিয়ে
         // linear contains নয় — বিভাগের set একবারই।
@@ -9209,18 +9229,16 @@ class _SubjectScreenState extends State<SubjectScreen> {
     final List<Widget Function()> itemBuilders = <Widget Function()>[
       // gv: SSC/HSC-তে উপরে group filter — সব বই default,
       // group বাছলে common + ওই group শুধু।
-      if ((classNo == 9 || classNo == 11) &&
+      if ((classNo == 9 || classNo == 11 || classNo == kJobClassNo) &&
           division.isEmpty) ...<Widget Function()>[
         () => SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
             children: <Widget>[
-              for (final String g in const <String>[
-                '',
-                'বিজ্ঞান',
-                'মানবিক',
-                'ব্যবসায় শিক্ষা',
-              ]) ...<Widget>[
+              for (final String g in classNo == kJobClassNo
+                  ? const <String>['', ...jobDivisions]
+                  : const <String>['', 'বিজ্ঞান', 'মানবিক', 'ব্যবসায় শিক্ষা'])
+                ...<Widget>[
                 if (g.isNotEmpty) const SizedBox(width: 6),
                 ChoiceChip(
                   label: Text(

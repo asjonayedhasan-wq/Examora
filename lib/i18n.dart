@@ -31,34 +31,6 @@ final RegExp _eoRe17 = RegExp(r'^[\[\(]+|[\]\)]+$');
 final RegExp _eoRe18 =
     RegExp(r'^\(?\s*(i{1,3}|iv|v)\s*[.)]?$', caseSensitive: false);
 final RegExp _eoRe19 = RegExp(r'board', caseSensitive: false);
-// ff M8: cleanSourceLabel-এর RegExp প্রতি call/ধাপে compile নয়।
-final RegExp _ffPaperRe = RegExp(
-    r'^(1st|2nd|3rd|first|second|third|১ম|২য়|৩য়)\s+(paper|পত্র)$',
-    caseSensitive: false);
-final RegExp _ffDigitPrefixRe = RegExp(
-    r'^[0-9\u09E6-\u09EF]+(?:st|nd|rd|th|ম|য়|য়)?[\s._\-]*',
-    caseSensitive: false);
-const String _ffKnownLabel =
-    r'(?:Extra|Textbook|Board|School|College|University|General|Admission|'
-    r'এক্সট্রা|টেক্সটবুক|বোর্ড|স্কুল|কলেজ|বিশ্ববিদ্যালয়|সাধারণ|'
-    r'DB|CTGB|CB|RB|JB|BB|SB|DinB|MB|MadB|TB|NU|DU|CU|RU|JU|KU|BUET|KUET|RUET|CUET|Dhaka|Rajshahi|Cumilla|Jashore|Chattogram|Barishal|Sylhet|Dinajpur|Mymensingh|ঢাকা|রাজশাহী|কুমিল্লা|যশোর|চট্টগ্রাম|বরিশাল|সিলেট|দিনাজপুর|ময়মনসিংহ)';
-final RegExp _ffNumWordGluedRe = RegExp(
-    r'^(?:one|two|three|four|five|six|seven|eight|nine|ten|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ)(?=' +
-        _ffKnownLabel +
-        r'\b|Extra|Textbook|Board|School|College|University|DB|CTGB|NU|DU)',
-    caseSensitive: false);
-final RegExp _ffNumWordSpaceRe = RegExp(
-    r'^(?:one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ|প্রথম|দ্বিতীয়)[\s._\-]+(?=' +
-        _ffKnownLabel +
-        r')',
-    caseSensitive: false);
-final RegExp _ffTrailSpaceRe = RegExp(r'\s+$');
-final RegExp _ffYearTailRe =
-    RegExp(r'[\s\-–—]*(?:19|20)[0-9]{2}\s*$');
-final RegExp _ffBnYearTailRe =
-    RegExp(r'[\s\-–—]*(?:১৯|২০)[০-৯]{2}\s*$');
-final Map<String, String> _ffCleanLabelCache = <String, String>{};
-final RegExp _ffDashHeadRe = RegExp(r'^[\-–—]\s*');
 
 bool get isEn => Store.instance.language == 'en';
 
@@ -74,6 +46,7 @@ String classLabel(int classNo) {
   if (c == 9) return 'SSC';
   if (c == 11) return 'HSC';
   if (c == 13) return 'Admission';
+  if (c == 14) return isEn ? 'Job / BCS / Bank' : 'চাকরি';
   return isEn ? 'Class $c' : 'ক্লাস ${bnNum(c)}';
 }
 
@@ -83,6 +56,7 @@ String classShortLabel(int classNo) {
   if (c == 9) return 'SSC';
   if (c == 11) return 'HSC';
   if (c == 13) return 'Admission';
+  if (c == 14) return isEn ? 'Job' : 'চাকরি';
   return numStr(c);
 }
 
@@ -92,6 +66,10 @@ const Map<String, String> _divisionEn = <String, String>{
   'মানবিক': 'Humanities',
   'ব্যবসায় শিক্ষা': 'Business Studies',
   'কারিগরি': 'Vocational (Technical)',
+  'BCS': 'BCS',
+  'ব্যাংক': 'Bank',
+  'NTRCA': 'NTRCA',
+  'অন্যান্য চাকরি': 'Other jobs',
 };
 
 /// বিভাগের দেখানোর নাম (ভিতরের মান বাংলাতেই থাকে)।
@@ -200,53 +178,60 @@ const Map<String, String> _boardEn = <String, String>{
 /// (akter, 2026-12-29: "1DU" নয়, শুধু "DU") — সব label
 /// একই root থেকে পরিষ্কার হবে।
 String cleanSourceLabel(String label) {
-  // ff M8: memoize — প্রতি card-এ একই label বারবার পরিষ্কার নয়।
-  final String? hit = _ffCleanLabelCache.remove(label);
-  if (hit != null) {
-    _ffCleanLabelCache[label] = hit;
-    return hit;
-  }
   String out = label.trim();
+  // eg audit: '1st Paper'/'2nd Paper' আসল নাম — stray
+  // সংখ্যা ভেবে কেটে শুধু 'Paper' করা যাবে না।
   final String bare = out.replaceAll(_eoRe17, '').trim();
-  if (_ffPaperRe.hasMatch(bare)) {
-    _ffCacheClean(label, bare);
+  if (RegExp(r'^(1st|2nd|3rd|first|second|third|১ম|২য়|৩য়)\s+(paper|পত্র)$',
+          caseSensitive: false)
+      .hasMatch(bare)) {
     return bare;
   }
+  // dc (akter): কোনো source/board/university label-এর
+  // আগে stray সংখ্যা থাকবে না — English/Bangla digit,
+  // ordinal (1st/2nd/১ম/২য়), সংখ্যা-শব্দ (one/two/এক/দুই)
+  // সবই। '2Extra'→'Extra', '1DU'→'DU', '১ঢাকা'→'ঢাকা',
+  // 'oneExtra'→'Extra', 'two Textbook'→'Textbook'।
+  // সংখ্যা-শব্দ শুধু পরিচিত label-শব্দের আগে/জুড়ে থাকলেই
+  // কাটে — আসল নামের অংশ হলে নয়।
+  const String known =
+      r'(?:Extra|Textbook|Board|School|College|University|General|Admission|'
+      r'এক্সট্রা|টেক্সটবুক|বোর্ড|স্কুল|কলেজ|বিশ্ববিদ্যালয়|সাধারণ|'
+      r'DB|CTGB|CB|RB|JB|BB|SB|DinB|MB|MadB|TB|NU|DU|CU|RU|JU|KU|BUET|KUET|RUET|CUET|Dhaka|Rajshahi|Cumilla|Jashore|Chattogram|Barishal|Sylhet|Dinajpur|Mymensingh|ঢাকা|রাজশাহী|কুমিল্লা|যশোর|চট্টগ্রাম|বরিশাল|সিলেট|দিনাজপুর|ময়মনসিংহ)';
   for (int i = 0; i < 5; i++) {
-    String next = out
+    final String next = out
         .replaceFirst(_eoRe16, '')
-        .replaceFirst(_ffDigitPrefixRe, '')
-        .replaceFirst(_ffNumWordGluedRe, '')
-        .replaceFirst(_ffNumWordSpaceRe, '')
+        // digit/ordinal prefix: 2, ১, 1st, 2nd, ১ম, ২য় …
+        .replaceFirst(
+            RegExp(r'^[0-9\u09E6-\u09EF]+(?:st|nd|rd|th|ম|য়|য়)?[\s._\-]*',
+                caseSensitive: false),
+            '')
+        // সংখ্যা-শব্দ জুড়ে: oneExtra, twoTextbook, একExtra
+        .replaceFirst(
+            RegExp(
+                r'^(?:one|two|three|four|five|six|seven|eight|nine|ten|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ)(?=' +
+                    known +
+                    r'\b|Extra|Textbook|Board|School|College|University|DB|CTGB|NU|DU)',
+                caseSensitive: false),
+            '')
+        // সংখ্যা-শব্দ + ফাঁক: two Textbook, এক বোর্ড
+        .replaceFirst(
+            RegExp(
+                r'^(?:one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ|প্রথম|দ্বিতীয়)[\s._\-]+(?=' +
+                    known +
+                    r')',
+                caseSensitive: false),
+            '')
+        // eo: '(Dhaka)'-র শেষ ')'-ও যাবে — আগে '(' থাকলেই
+        // trailing ')' রাখা হতো, label হতো 'Dhaka)'।
+        .replaceFirst(_eoRe3, '')
         .trim();
-    // ff M8: শেষের ) / ] শুধু unmatched হলেই কাটে —
-    // 'Dhaka (North)' আগে 'Dhaka (North' হয়ে যেত।
-    // '(Dhaka)'-র ক্ষেত্রে শুরুর '(' ওপরে কেটেছে, তাই
-    // শেষের ')' তখন unmatched — সেটা কাটবে।
-    while (next.isNotEmpty &&
-        (next.endsWith(')') || next.endsWith(']'))) {
-      final String close = next[next.length - 1];
-      final String open = close == ')' ? '(' : '[';
-      final int opens = open.allMatches(next).length;
-      final int closes = close.allMatches(next).length;
-      if (closes <= opens) break;
-      next = next.substring(0, next.length - 1).trim();
-    }
-    next = next.replaceFirst(_ffTrailSpaceRe, '');
     if (next == out) break;
     out = next;
   }
-  final String result = out.isEmpty ? label.trim() : out;
-  _ffCacheClean(label, result);
-  return result;
-}
-
-void _ffCacheClean(String label, String result) {
-  if (label.length > 200) return;
-  _ffCleanLabelCache[label] = result;
-  while (_ffCleanLabelCache.length > 512) {
-    _ffCleanLabelCache.remove(_ffCleanLabelCache.keys.first);
-  }
+  // eh: শুধু সংখ্যা/code হলে ফাঁকা নয় — আসল লেখাটাই
+  // থাকবে (ফাঁকা label-এ chip/tag ভাঙত)।
+  return out.isEmpty ? label.trim() : out;
 }
 
 String cleanBoardName(String board) => cleanSourceLabel(board);
@@ -283,22 +268,9 @@ String boardLabel(String board) {
   // 'Dhaka Education Board' — suffix বাদ দিয়ে মূল নামের
   // English রূপ, নাহলে পুরো বাংলা নামটাই English UI-তে
   // থেকে যেত।
-  // ff M8: 'ঢাকা বোর্ড ২০২৩' — সাল শেষে থাকলে suffix
-  // strip মিলত না, English UI-তে বাংলা থেকে যেত। সাল
-  // আগে আলাদা করে তারপর strip, সাল ফেরত জুড়ে দেওয়া হয়।
-  String yearTail = '';
-  String core = cleaned;
-  for (final RegExp re in <RegExp>[_ffYearTailRe, _ffBnYearTailRe]) {
-    final RegExpMatch? m = re.firstMatch(core);
-    if (m != null && m.start > 0) {
-      yearTail = ' ${core.substring(m.start).trim().replaceAll(_ffDashHeadRe, '')}';
-      core = core.substring(0, m.start).trim();
-      break;
-    }
-  }
-  String base = core.replaceAll(_eoRe8, '').replaceAll(_eoRe7, '').trim();
-  if (base.isEmpty) base = core;
-  return '${_boardEn[base] ?? _boardEn[core] ?? base}$yearTail';
+  String base = cleaned.replaceAll(_eoRe8, '').replaceAll(_eoRe7, '').trim();
+  if (base.isEmpty) base = cleaned;
+  return _boardEn[base] ?? _boardEn[cleaned] ?? base;
 }
 
 /// Board নাম সব জায়গায় short form-এ (akter, 2026-12-26):
@@ -417,6 +389,7 @@ String boardShortName(String board) {
         'ruet',
         'cuet',
         'sust',
+        'jnU',
         'jnu'
       }.contains(words.first)) {
     return words.first.toUpperCase();
@@ -424,8 +397,7 @@ String boardShortName(String board) {
   if (words.length == 1 && _eoRe14.hasMatch(words.first)) {
     return words.first;
   }
-  // ff L4: প্রথম rune, code unit নয় (astral অক্ষরে ভাঙত)।
-  return '${words.map((String w) => String.fromCharCode(w.runes.first).toUpperCase()).join()}B';
+  return '${words.map((String w) => w[0].toUpperCase()).join()}B';
 }
 
 /// Board-এর দেখানোর নাম এখন short form-ই (DB/CTGB/CB…)।
@@ -594,17 +566,11 @@ final Map<String, String> _subjectLabelCache = <String, String>{};
 String subjectLabel(String subject) {
   if (!isEn) return subject;
   // eo slow: প্রতি card-এ regex+suffix scan নয়, memo।
-  final String? hit = _subjectLabelCache.remove(subject);
-  if (hit != null) {
-    _subjectLabelCache[subject] = hit;
-    return hit;
-  }
+  final String? hit = _subjectLabelCache[subject];
+  if (hit != null) return hit;
   final String result = _subjectLabelEn(subject);
+  if (_subjectLabelCache.length > 512) _subjectLabelCache.clear();
   _subjectLabelCache[subject] = result;
-  // ff L4: পুরো clear নয়, LRU eviction।
-  while (_subjectLabelCache.length > 512) {
-    _subjectLabelCache.remove(_subjectLabelCache.keys.first);
-  }
   return result;
 }
 

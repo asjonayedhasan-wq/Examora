@@ -16,6 +16,18 @@ const List<String> divisions = <String>[
   'কারিগরি'
 ];
 
+/// hb (akter 2027-01-01): চাকরি category — class_no 14,
+/// ভেতরে BCS/ব্যাংক/NTRCA/অন্যান্য চাকরি বিভাগ। নতুন প্রশ্ন
+/// Firestore questions_new-এ (classNo=14, division=এই নাম),
+/// Supabase-এ নয়।
+const int kJobClassNo = 14;
+const List<String> jobDivisions = <String>[
+  'BCS',
+  'ব্যাংক',
+  'NTRCA',
+  'অন্যান্য চাকরি',
+];
+
 /// কারিগরি বিভাগের canonical নাম।
 const String kKarigariDivision = 'কারিগরি';
 
@@ -104,6 +116,14 @@ String canonicalDivision(String division) {
     'বিএম': 'কারিগরি',
     'english version': 'English Version',
     'english medium': 'English Version',
+    'bcs': 'BCS',
+    'বিসিএস': 'BCS',
+    'bank': 'ব্যাংক',
+    'banking': 'ব্যাংক',
+    'ntrca': 'NTRCA',
+    'এনটিআরসিএ': 'NTRCA',
+    'job': 'অন্যান্য চাকরি',
+    'চাকরি': 'অন্যান্য চাকরি',
     'ev': 'English Version',
     'ইংরেজি ভার্সন': 'English Version',
   };
@@ -1557,7 +1577,7 @@ List<String> mergeSubChapterOptions(
   return out.toList()..sort(compareSubChapters);
 }
 
-const List<int> classOptions = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13];
+const List<int> classOptions = <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14];
 
 /// পুরনো ক্লাস ১০ -> SSC (9), ক্লাস ১২ -> HSC (11); বাকি যেমন আছে।
 int normalizeClassNo(int classNo) {
@@ -6039,6 +6059,7 @@ String className(int classNo) {
   if (classNo == 9) return 'SSC';
   if (classNo == 11) return 'HSC';
   if (classNo == 13) return 'Admission';
+  if (classNo == kJobClassNo) return 'চাকরি';
   return 'ক্লাস ${bnNum(classNo)}';
 }
 
@@ -6048,6 +6069,7 @@ String classShortName(int classNo) {
   if (classNo == 9) return 'SSC';
   if (classNo == 11) return 'HSC';
   if (classNo == 13) return 'Admission';
+  if (classNo == kJobClassNo) return 'চাকরি';
   return bnNum(classNo);
 }
 
@@ -6055,6 +6077,41 @@ String classShortName(int classNo) {
 List<String> subjectsFor(int classNo, String division) {
   classNo = normalizeClassNo(classNo);
   division = canonicalDivision(division);
+  if (classNo == kJobClassNo) {
+    // hb চাকরি: common বিষয় সব বিভাগে, তারপর বিভাগের নিজের।
+    // database/Firestore-এর বাড়তি বিষয় dynamic আসবে।
+    const List<String> common = <String>[
+      'বাংলা',
+      'English',
+      'গণিত',
+      'সাধারণ জ্ঞান',
+      'মানসিক দক্ষতা',
+      'কম্পিউটার ও তথ্যপ্রযুক্তি',
+    ];
+    if (division == 'BCS') {
+      return const <String>[
+        ...common,
+        'বাংলাদেশ বিষয়াবলি',
+        'আন্তর্জাতিক বিষয়াবলি',
+        'ভূগোল',
+        'পরিবেশ ও দুর্যোগ ব্যবস্থাপনা',
+        'নৈতিকতা ও সুশাসন',
+        'বিজ্ঞান',
+      ];
+    }
+    if (division == 'ব্যাংক') {
+      return const <String>[...common, 'ব্যাংকিং', 'হিসাববিজ্ঞান', 'ফিন্যান্স'];
+    }
+    if (division == 'NTRCA') {
+      return const <String>[...common, 'শিক্ষা ও শিক্ষকতা', 'বিষয়ভিত্তিক জ্ঞান'];
+    }
+    if (division == 'অন্যান্য চাকরি') return common;
+    if (division == 'সাধারণ') return common;
+    // বিভাগ বাছা নেই: সব বিভাগের union।
+    return <String>{
+      for (final String d in jobDivisions) ...subjectsFor(classNo, d),
+    }.toList();
+  }
   if (classNo <= 2) {
     // ক্লাস ১-২ (NCTB): শুধু বাংলা, English, গণিত।
     // সাধারণ জ্ঞান/ধর্ম শিক্ষা/পরিবেশ পরিচিতি এই ক্লাসে নেই —
