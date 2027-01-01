@@ -10175,6 +10175,10 @@ class _AuthorHiddenCategoryScreenState
     final List<String> options = opts is List
         ? opts.map((dynamic e) => e.toString().trim()).toList()
         : <String>[];
+    // gw: সিলেবাসের বাইরে (2027) — SQL hide_reason চিহ্ন।
+    if ((r['hide_reason'] ?? '').toString() == 'out_of_syllabus_2027') {
+      return 'সিলেবাসের বাইরে (2027)';
+    }
     // gb: চিত্র-ত্রুটিপূর্ণ আলাদা category — SQL-এ unpublished
     // হওয়া প্রশ্নগুলো author এখানেই দেখে ঠিক করবে।
     if (defectiveFigureInText(stem, options)) {

@@ -3216,6 +3216,8 @@ class AuthController extends ChangeNotifier {
 
   // ef: passage_id column এখনো তৈরি হয়নি জানা গেলে true।
   static bool _passageColMissing = false;
+  // gw: hide_reason column SQL-এর আগে missing হতে পারে।
+  static bool _hideReasonColMissing = false;
 
   static bool _isPassageColMissingError(Object e) {
     final String m = e.toString().toLowerCase();
@@ -3260,6 +3262,11 @@ class AuthController extends ChangeNotifier {
         }
         if (!_passageColMissing && _isPassageColMissingError(e)) {
           _passageColMissing = true;
+          continue;
+        }
+        if (!_hideReasonColMissing &&
+            e.toString().toLowerCase().contains('hide_reason')) {
+          _hideReasonColMissing = true;
           continue;
         }
         attempt++;
@@ -7720,7 +7727,7 @@ class AuthController extends ChangeNotifier {
     // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
     // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
     String cols() =>
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted';
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted${_hideReasonColMissing ? '' : ',hide_reason'}';
     final List<dynamic> rows = await _fetchPage(() {
       dynamic q = _db.from('questions').select(cols());
       if (search.trim().isNotEmpty) {
@@ -7776,7 +7783,7 @@ class AuthController extends ChangeNotifier {
     // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
     // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
     String cols() =>
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted';
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted${_hideReasonColMissing ? '' : ',hide_reason'}';
     final List<dynamic> rows = await _fetchPage(() {
       dynamic q = _db.from('questions').select(cols());
       if (classNo != null) {
@@ -7863,7 +7870,7 @@ class AuthController extends ChangeNotifier {
     // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
     // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
     String cols() =>
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted';
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted${_hideReasonColMissing ? '' : ',hide_reason'}';
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
     int from = offset;
     while (true) {
@@ -8066,7 +8073,7 @@ class AuthController extends ChangeNotifier {
     // edit-save-এ ব্যাখ্যা/tag মুছে যেত (questionToRow এখন
     // সবসময় পাঠায়)। Column না থাকলে _fetchPage flag বসায়।
     String cols() =>
-        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted';
+        'id,class_no,division,subject,chapter,source,source_label,type,stem,options,board,year,institution,answer${_explColMissing ? '' : ',explanation'}${_subColMissing ? '' : ',sub_chapter'}${_passageColMissing ? '' : ',passage_id'},is_published,is_deleted${_hideReasonColMissing ? '' : ',hide_reason'}';
     final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
     int from = offset;
     while (true) {
