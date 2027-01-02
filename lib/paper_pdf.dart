@@ -4853,81 +4853,29 @@ double _noteFittedMathHeight(String text, TextStyle style, double width) {
   return natural.height * width / natural.width;
 }
 
-/// he (akter): সূত্র নির্দিষ্ট font size-এই থাকবে — লম্বা
-/// লাইন FittedBox-এ চেপে ছোট হবে না, operator/শব্দের
-/// ফাঁকে ভেঙে ২+ লাইনে যাবে। ভাঙা হয় শুধু bracket-এর
-/// বাইরে (ভগ্নাংশ/root-এর ভেতর নয়)।
-List<String> _formulaWrapLines(String line, TextStyle style, double width) {
-  final String t = line.trim();
-  if (t.isEmpty) return const <String>[];
-  double measure(String x) => _spanSize(
-          TextSpan(
-              style: style,
-              children: mathSpans(x, style, equationContext: true)),
-          style)
-      .width;
-  if (measure(t) <= width) return <String>[t];
-  // Token: শব্দ/অংশ, operator আলাদা token (পরের লাইনের শুরুতে
-  // থাকবে), '=' আগের অংশের শেষে।
-  final List<String> tokens = <String>[];
-  final StringBuffer buf = StringBuffer();
-  int depth = 0;
-  void flush() {
-    final String x = buf.toString().trim();
-    if (x.isNotEmpty) tokens.add(x);
-    buf.clear();
+/// hk (akter): সূত্র এক লাইনেই — double line নয়। দুই
+/// লাইনের data-তে (বাংলা রূপ + চিহ্নের রূপ) চিহ্নের
+/// লাইনটাই একমাত্র লাইন।
+String _formulaOneLinePdf(String raw, String title) {
+  final List<String> lines = raw
+      .split('\n')
+      .map((String e) => e.trim())
+      .where((String e) => e.isNotEmpty)
+      .toList();
+  if (lines.isEmpty) return '';
+  if (lines.length == 1) return lines.first;
+  int bangla(String x) =>
+      x.runes.where((int r) => r >= 0x0980 && r <= 0x09FE).length;
+  String best = lines.last;
+  for (final String l in lines) {
+    if (bangla(l) <= bangla(best)) best = l;
   }
-
-  final List<int> runes = t.runes.toList();
-  for (int i = 0; i < runes.length; i++) {
-    final String ch = String.fromCharCode(runes[i]);
-    if (ch == '(' || ch == '[' || ch == '{') depth++;
-    if (ch == ')' || ch == ']' || ch == '}') depth--;
-    if (depth == 0 && ch == ' ') {
-      flush();
-      continue;
-    }
-    if (depth == 0 && ch == '=') {
-      buf.write(' =');
-      flush();
-      continue;
-    }
-    if (depth == 0 &&
-        (ch == '+' || ch == '×' || ch == '÷' || ch == '∪' || ch == '∩')) {
-      flush();
-      buf.write('$ch ');
-      continue;
-    }
-    if (depth == 0 && (ch == '-' || ch == '−')) {
-      // বাংলা শব্দের hyphen (A-এর) ভাঙা নয়।
-      final bool banglaBefore =
-          i > 0 && runes[i - 1] >= 0x0980 && runes[i - 1] <= 0x09FE;
-      final bool banglaAfter = i + 1 < runes.length &&
-          runes[i + 1] >= 0x0980 &&
-          runes[i + 1] <= 0x09FE;
-      if (!banglaBefore && !banglaAfter) {
-        flush();
-        buf.write('$ch ');
-        continue;
-      }
-    }
-    buf.write(ch);
+  if (best.startsWith('=') && title.trim().isEmpty) {
+    final String first = lines.first;
+    final int eq = first.indexOf('=');
+    if (eq > 0) return '${first.substring(0, eq).trim()} $best';
   }
-  flush();
-  if (tokens.length <= 1) return <String>[t];
-  final List<String> lines = <String>[];
-  String cur = '';
-  for (final String tok in tokens) {
-    final String cand = cur.isEmpty ? tok : '$cur $tok';
-    if (cur.isNotEmpty && measure(cand) > width) {
-      lines.add(cur);
-      cur = tok;
-    } else {
-      cur = cand;
-    }
-  }
-  if (cur.isNotEmpty) lines.add(cur);
-  return lines;
+  return best;
 }
 
 const TextStyle _noteBody = TextStyle(
@@ -5292,11 +5240,9 @@ List<NotePdfItem> formulaNoteItems(
       final int no = serial;
       final String formula0 = '${f['formula'] ?? ''}'.trim();
       final String title = formulaDisplayTitle('${f['title'] ?? ''}', formula0);
-      final List<String> formulaLines = formula0
-          .split('\n')
-          .map((String e) => e.trim())
-          .where((String e) => e.isNotEmpty)
-          .toList();
+      // hk (akter): সূত্র এক লাইনেই — double line নয়।
+      // Data-তে দুই লাইন থাকলে চিহ্নের লাইনটাই থাকবে।
+      final String formulaOneLine = _formulaOneLinePdf(formula0, title);
       final List<dynamic> symbols =
           f['symbols'] is List ? f['symbols'] as List<dynamic> : <dynamic>[];
       final List<Map<dynamic, dynamic>> validSymbols =
@@ -5306,21 +5252,24 @@ List<NotePdfItem> formulaNoteItems(
       ];
       final String note = '${f['note'] ?? f['example'] ?? ''}'.trim();
       const double leftW = formulaCellW - 24 - 38;
-      // he: নির্দিষ্ট 25 — লম্বা সূত্র ছোট হবে না, লাইনে ভাঙবে।
-      const TextStyle formulaStyle = TextStyle(
-          fontSize: 25,
+      // hk: এক লাইন, base 25। hl auto-shrink ধাপ: লম্বা
+      // সূত্রে base font আগেই কমে, FittedBox বাকিটা করে।
+      final int formulaLen = formulaOneLine.runes.length;
+      final double formulaBase = formulaLen > 95
+          ? 16
+          : formulaLen > 75
+              ? 18
+              : formulaLen > 55
+                  ? 20
+                  : 25;
+      final TextStyle formulaStyle = TextStyle(
+          fontSize: formulaBase,
           fontWeight: FontWeight.w700,
           height: 1.25,
           color: Color(0xFF1F1A14),
           fontFamily: 'LiberationSerif');
-      final List<String> wrappedLines = <String>[
-        for (final String line in formulaLines)
-          ..._formulaWrapLines(line, formulaStyle, leftW),
-      ];
-      double formulaH = 0;
-      for (final String line in wrappedLines) {
-        formulaH += _noteMathHeight(line, formulaStyle, leftW, formula: true);
-      }
+      double formulaH =
+          _noteFittedMathHeight(formulaOneLine, formulaStyle, leftW);
       if (formulaH < 38) formulaH = 38;
       final double titleH = title.isEmpty
           ? 0
@@ -5415,12 +5364,17 @@ List<NotePdfItem> formulaNoteItems(
                                       fontFamily: 'SolaimanLipi')),
                               const SizedBox(height: 5),
                             ],
-                            for (final String line in wrappedLines)
-                              MathText(line,
-                                  formula: true,
-                                  exactStyle: true,
-                                  textAlign: TextAlign.center,
-                                  style: formulaStyle),
+                            if (formulaOneLine.isNotEmpty)
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.center,
+                                child: MathText(formulaOneLine,
+                                    formula: true,
+                                    exactStyle: true,
+                                    maxLines: 1,
+                                    textAlign: TextAlign.center,
+                                    style: formulaStyle),
+                              ),
                             if (note.isNotEmpty)
                               Padding(
                                   padding: const EdgeInsets.only(top: 4),

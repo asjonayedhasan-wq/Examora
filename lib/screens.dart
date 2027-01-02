@@ -16579,7 +16579,11 @@ class QuestionMarks extends StatelessWidget {
       builder: (BuildContext context, int _, Widget? child) {
         final Store store = Store.instance;
         final int rating = store.ratings[question.id] ?? 0;
-        return Row(
+        // hl: ছোট screen / বড় font-এও ভাঙবে না — Wrap।
+        return Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          runSpacing: 4,
           children: <Widget>[
             PopupMenuButton<int>(
               tooltip: tr('Star rating (তারকা)', 'Star rating'),
@@ -16617,11 +16621,22 @@ class QuestionMarks extends StatelessWidget {
                 ),
               ],
             ),
-            IconButton(
-              tooltip: tr('Comment', 'Comment'),
-              visualDensity: VisualDensity.compact,
-              icon: Icon(Icons.mode_comment_outlined, size: 20, color: kMuted),
-              onPressed: () => showQuestionComments(context, question),
+            // hk: comment আর report আলাদা icon। hl: শুধু
+            // icon নয় — পাশে label, tap target কমপক্ষে
+            // 48dp উঁচু, যাতে বুঝতে ও চাপতে দুটোই সহজ হয়।
+            _QuestionActionChip(
+              icon: Icons.mode_comment_outlined,
+              label: tr('Comment', 'Comment'),
+              tooltip: tr('সবার comment', 'Public comments'),
+              onPressed: () =>
+                  showQuestionComments(context, question, initialTab: 0),
+            ),
+            _QuestionActionChip(
+              icon: Icons.flag_outlined,
+              label: tr('ভুল জানাও', 'Report'),
+              tooltip: tr('ভুল জানাও (Author-কে)', 'Report to author'),
+              onPressed: () =>
+                  showQuestionComments(context, question, initialTab: 1),
             ),
           ],
         );
@@ -16630,37 +16645,115 @@ class QuestionMarks extends StatelessWidget {
   }
 }
 
-/// Comment sheet: সবার comment (public) | Author-কে (private)।
+/// hl: label-সহ action chip — কমপক্ষে 48dp tap target,
+/// রঙ palette (kSoft/kBorder/kInk) থেকে, তাই dark/light
+/// দুটোতেই পড়া যায়। বড় font-এ label ellipsis হবে,
+/// chip ভাঙবে না।
+class _QuestionActionChip extends StatelessWidget {
+  const _QuestionActionChip({
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.onPressed,
+  });
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: Material(
+          color: kSoft,
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: onPressed,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: kBorder),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(icon, size: 20, color: kMuted),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: kInk,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// hk: আলাদা icon থেকে আলাদা sheet — initialTab 0 =
+/// সবার comment (public), 1 = ভুল জানাও / Author-কে
+/// (private)। Sheet-এর ভেতরে tab বদলানো যাবে না।
 Future<void> showQuestionComments(
   BuildContext context,
-  Question question,
-) async {
+  Question question, {
+  int initialTab = 0,
+}) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
+    useSafeArea: true,
     builder: (BuildContext context) =>
-        _QuestionCommentsSheet(question: question),
+        _QuestionCommentsSheet(question: question, initialTab: initialTab),
   );
 }
 
 class _QuestionCommentsSheet extends StatefulWidget {
-  const _QuestionCommentsSheet({required this.question});
+  const _QuestionCommentsSheet(
+      {required this.question, required this.initialTab});
   final Question question;
+  final int initialTab;
 
   @override
   State<_QuestionCommentsSheet> createState() => _QuestionCommentsSheetState();
 }
 
 class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
-  // 0 = সবার comment (public), 1 = Author-কে (private)
-  int _tab = 0;
+  // 0 = সবার comment (public), 1 = Author-কে (private);
+  // কোন icon থেকে খুলেছে সেটাই স্থির (hk)।
+  late final int _tab = widget.initialTab;
   bool _loading = true;
   bool _sending = false;
   String _error = '';
   List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
   final TextEditingController _text = TextEditingController();
+  final FocusNode _focus = FocusNode();
+  final ScrollController _scroll = ScrollController();
   Map<String, dynamic>? _replyTo;
+  // hl: একই report বারবার পাঠানো আটকানো — এই sheet-এ
+  // পাঠানো লেখাগুলো মনে রাখা হয়।
+  final Set<String> _sentReportKeys = <String>{};
+
+  static String _normalize(String x) =>
+      x.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
   bool get _signedIn =>
       AuthController.instance.signedIn && AuthController.instance.user != null;
 
@@ -16669,13 +16762,32 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
   @override
   void initState() {
     super.initState();
+    // hl: লেখা থাকলেই Send চালু — খালি ঘরে ভুল চাপ নয়।
+    _text.addListener(_onTextChanged);
     _load();
+  }
+
+  void _onTextChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _text.removeListener(_onTextChanged);
     _text.dispose();
+    _focus.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  // hk keyboard fix: list-এর শেষে নামা, যাতে নতুন comment
+  // আর লেখার ঘর দুটোই keyboard-এর ওপরে দেখা যায়।
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
   }
 
   Future<void> _load() async {
@@ -16702,6 +16814,7 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
           _rows = rows;
           _loading = false;
         });
+        _scrollToEnd();
         return;
       }
       // RLS: author-visibility শুধু নিজের + author/পরিচালকের —
@@ -16721,6 +16834,7 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
             .toList();
         _loading = false;
       });
+      _scrollToEnd();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -16749,6 +16863,58 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
         ),
       );
       return;
+    }
+    // hl: report পাঠানোর আগে confirmation + duplicate
+    // check। Public comment-এ confirmation নয় (ঝামেলা),
+    // শুধু Author-কে report-এ।
+    if (_tab == 1) {
+      final String key = _normalize(body);
+      final bool duplicate = _sentReportKeys.contains(key) ||
+          _rows.any((Map<String, dynamic> r) =>
+              _normalize((r['body'] ?? '').toString()) == key);
+      if (duplicate) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr(
+              'একই report আগেই পাঠানো হয়েছে — আবার পাঠাতে হবে না।',
+              'This report was already sent — no need to send again.',
+            )),
+          ),
+        );
+        return;
+      }
+      final bool? confirmed = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext context) => AlertDialog(
+          title: Text(tr('Report পাঠাবে?', 'Send this report?')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(body, maxLines: 6, overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 10),
+              Text(
+                tr(
+                  'শুধু author/পরিচালক দেখবে, public হবে না।',
+                  'Only the author/manager will see it, never public.',
+                ),
+                style: TextStyle(fontSize: 13, color: kMuted),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(tr('বাতিল', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(tr('পাঠাও', 'Send')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
     }
     setState(() => _sending = true);
     try {
@@ -16800,6 +16966,7 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
           'author_name': name,
         },
       );
+      _sentReportKeys.add(_normalize(body));
       _text.clear();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -16836,51 +17003,68 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final double bottom = MediaQuery.of(context).viewInsets.bottom;
+    // hk keyboard bug fix: আগে height ছিল screen-এর 72%
+    // স্থির, তার ওপর keyboard-এর padding যোগ হতো — মোট
+    // screen ছাড়িয়ে লেখার ঘর keyboard-এর নিচে ঢাকা পড়ত /
+    // sheet উপচে যেত। এখন keyboard উঠলে sheet-এর height
+    // সেই অনুযায়ী কমে, লেখার ঘর সবসময় keyboard-এর ঠিক
+    // ওপরে থাকে, list ছোট হয়ে যায়।
+    final MediaQueryData mq = MediaQuery.of(context);
+    final double bottom = mq.viewInsets.bottom;
+    final double available = mq.size.height - bottom - mq.padding.top - 24;
+    // hl: আগের 280 floor ছোট screen / landscape-এ keyboard
+    // উঠলে available ছাড়িয়ে যেত, লেখার ঘর ঢাকা পড়ত।
+    // এখন height কখনো available-এর বেশি নয়; AnimatedPadding
+    // বাদ — padding keyboard-এর সঙ্গে frame-by-frame উঠবে,
+    // পিছিয়ে থাকবে না। লেখার ঘর সবসময় keyboard-এর ওপরে।
+    final double sheetHeight = min(mq.size.height * 0.72, max(available, 160.0));
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 4, 16, 16 + bottom),
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 12 + bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.72,
+        height: sheetHeight,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(
-              tr('Comment', 'Comments'),
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 10),
-            SegmentedButton<int>(
-              segments: <ButtonSegment<int>>[
-                ButtonSegment<int>(
-                  value: 0,
-                  icon: const Icon(Icons.public, size: 18),
-                  label: Text(tr('সবার comment', 'Public')),
+            Row(
+              children: <Widget>[
+                Icon(
+                  _tab == 0
+                      ? Icons.mode_comment_outlined
+                      : Icons.flag_outlined,
+                  size: 20,
+                  color: kMuted,
                 ),
-                ButtonSegment<int>(
-                  value: 1,
-                  icon: const Icon(Icons.lock_outline, size: 18),
-                  label: Text(tr('Author-কে', 'To author')),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _tab == 0
+                        ? tr('সবার comment', 'Public comments')
+                        : tr('ভুল জানাও — Author-কে', 'Report to author'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
                 ),
               ],
-              selected: <int>{_tab},
-              onSelectionChanged: (Set<int> s) {
-                setState(() => _tab = s.first);
-                _load();
-              },
             ),
-            const SizedBox(height: 8),
-            Text(
-              _tab == 0
-                  ? tr(
-                      'Account খোলা সবাই এই comment দেখতে পারবে। Reply ও react (♥) করা যাবে।',
-                      'All signed-in users can see these. Reply and react (♥) included.',
-                    )
-                  : tr(
-                      'প্রশ্নে ভুল থাকলে বা কিছু জানতে চাইলে এখানে লেখো — শুধু author/পরিচালক দেখবে, public হবে না।',
-                      'Report a mistake or ask here — only the author/manager sees it, never public.',
-                    ),
-              style: TextStyle(fontSize: 13, color: kMuted),
-            ),
+            // hl: keyboard উঠলে বিবরণ লুকিয়ে list ও লেখার
+            // ঘরকে জায়গা দেওয়া হয়।
+            if (bottom == 0) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                _tab == 0
+                    ? tr(
+                        'Account খোলা সবাই এই comment দেখতে পারবে। Reply ও react (♥) করা যাবে।',
+                        'All signed-in users can see these. Reply and react (♥) included.',
+                      )
+                    : tr(
+                        'প্রশ্নে ভুল থাকলে বা কিছু জানতে চাইলে এখানে লেখো — শুধু author/পরিচালক দেখবে, public হবে না।',
+                        'Report a mistake or ask here — only the author/manager sees it, never public.',
+                      ),
+                style: TextStyle(fontSize: 13, color: kMuted),
+              ),
+            ],
             const SizedBox(height: 10),
             Expanded(
               child: _loading
@@ -16912,6 +17096,7 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
                       ),
                     )
                   : ListView.separated(
+                      controller: _scroll,
                       itemCount: _rows.length,
                       separatorBuilder: (BuildContext c, int i) =>
                           const Divider(height: 1),
@@ -16980,8 +17165,10 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
                                         label: Text('${liked.length}'),
                                       ),
                                       TextButton.icon(
-                                        onPressed: () =>
-                                            setState(() => _replyTo = r),
+                                        onPressed: () {
+                                          setState(() => _replyTo = r);
+                                          _focus.requestFocus();
+                                        },
                                         icon: const Icon(Icons.reply, size: 16),
                                         label: Text(tr('Reply', 'Reply')),
                                       ),
@@ -17021,6 +17208,9 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
                 Expanded(
                   child: TextField(
                     controller: _text,
+                    focusNode: _focus,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
                     minLines: 1,
                     maxLines: 4,
                     maxLength: 2000,
@@ -17038,7 +17228,12 @@ class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
                 ),
                 const SizedBox(width: 8),
                 FilledButton.icon(
-                  onPressed: _sending ? null : _send,
+                  // hl: খালি ঘরে Send বন্ধ, tap target 48dp।
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed:
+                      (_sending || _text.text.trim().isEmpty) ? null : _send,
                   icon: _sending
                       ? const SizedBox(
                           width: 16,
@@ -43796,61 +43991,32 @@ Widget _formulaTopicHeading(String topic, int colorIndex) {
   );
 }
 
-/// he (akter): app-এর সূত্রও নির্দিষ্ট font size-এ — লম্বা
-/// গণিত লাইন FittedBox-এ চেপে ছোট হবে না, bracket-এর
-/// বাইরের operator-এ ভেঙে ২+ লাইনে যাবে।
-List<String> _formulaWrapApp(String line, double width) {
-  final String t = line.trim();
-  // fontSize 30-এ গড় অক্ষর-প্রস্থের নিরাপদ হিসাব।
-  final int budget = (width / 15.5).floor().clamp(14, 60);
-  if (t.length <= budget) return <String>[t];
-  final List<String> tokens = <String>[];
-  final StringBuffer buf = StringBuffer();
-  int depth = 0;
-  void flush() {
-    final String x = buf.toString().trim();
-    if (x.isNotEmpty) tokens.add(x);
-    buf.clear();
+/// hk (akter): সূত্র এক লাইনেই — double line নয়। Data-তে
+/// দুই লাইন থাকলে (বাংলা শব্দের রূপ + চিহ্নের রূপ) চিহ্নের
+/// লাইনটাই একমাত্র লাইন; লম্বা হলেও ভেঙে দ্বিতীয় লাইনে
+/// যাবে না, FittedBox-এ অনুপাতে ছোট হয়ে এক লাইনে থাকবে।
+String _formulaOneLine(String raw, String title) {
+  final List<String> lines = raw
+      .split('\n')
+      .map((String e) => e.trim())
+      .where((String e) => e.isNotEmpty)
+      .toList();
+  if (lines.isEmpty) return '';
+  if (lines.length == 1) return lines.first;
+  int bangla(String x) =>
+      x.runes.where((int r) => r >= 0x0980 && r <= 0x09FE).length;
+  String best = lines.last;
+  for (final String l in lines) {
+    if (bangla(l) <= bangla(best)) best = l;
   }
-
-  final List<int> runes = t.runes.toList();
-  for (int i = 0; i < runes.length; i++) {
-    final String ch = String.fromCharCode(runes[i]);
-    if (ch == '(' || ch == '[' || ch == '{') depth++;
-    if (ch == ')' || ch == ']' || ch == '}') depth--;
-    if (depth == 0 && ch == ' ') {
-      flush();
-      continue;
-    }
-    if (depth == 0 && ch == '=') {
-      buf.write(' =');
-      flush();
-      continue;
-    }
-    if (depth == 0 &&
-        (ch == '+' || ch == '×' || ch == '÷' || ch == '∪' || ch == '∩' ||
-            ch == '-' || ch == '−')) {
-      flush();
-      buf.write('$ch ');
-      continue;
-    }
-    buf.write(ch);
+  // চিহ্নের লাইন '=' দিয়ে শুরু আর ওপরে নামও নেই — প্রথম
+  // লাইনের বাঁ দিকটা জুড়ে দেওয়া, নইলে সূত্র অসম্পূর্ণ।
+  if (best.startsWith('=') && title.trim().isEmpty) {
+    final String first = lines.first;
+    final int eq = first.indexOf('=');
+    if (eq > 0) return '${first.substring(0, eq).trim()} $best';
   }
-  flush();
-  if (tokens.length <= 1) return <String>[t];
-  final List<String> lines = <String>[];
-  String cur = '';
-  for (final String tok in tokens) {
-    final String cand = cur.isEmpty ? tok : '$cur $tok';
-    if (cur.isNotEmpty && cand.length > budget) {
-      lines.add(cur);
-      cur = tok;
-    } else {
-      cur = cand;
-    }
-  }
-  if (cur.isNotEmpty) lines.add(cur);
-  return lines;
+  return best;
 }
 
 Widget _formulaCard(
@@ -44001,52 +44167,48 @@ Widget _formulaCard(
         // দুই লাইনের সূত্র (শব্দের রূপ / = চিহ্নের রূপ) প্রতি
         // লাইন আলাদা centred বড় করে — এক FittedBox-এ দুই
         // লাইন জুড়ে ছোট হয়ে যাবে না, বামে run-on-ও নয়।
-        for (final String line
-            in '${f['formula'] ?? ''}'
-                .split('\n')
-                .map((String e) => e.trim())
-                .where((String e) => e.isNotEmpty)) ...<Widget>[
-          // ej: বাংলা শব্দ থাকা লাইন (যেমন "সংযোগ সেটের উপাদান
-          // সংখ্যা = …") FittedBox-এ পুরো লাইন চেপে বাংলা লেখা
-          // অনেক ছোট হয়ে যেত। বাংলা লাইনে FittedBox নয় —
-          // বড় font-এ wrap হয়ে একাধিক লাইন হবে। খাঁটি গণিতের
-          // লাইন আগের মতোই 36-এ scaleDown।
-          if (_eoRe5.hasMatch(line))
-            MathText(
-              line,
-              formula: true,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: kInk,
-                fontSize: 27,
-                fontWeight: FontWeight.w700,
-                height: 1.35,
+        // hk: সূত্র এক লাইনেই (double line নয়) — লম্বা হলে
+        // FittedBox অনুপাতে ছোট করে, ভেঙে নিচের লাইনে নয়।
+        Builder(
+          builder: (BuildContext context) {
+            final String oneLine =
+                _formulaOneLine('${f['formula'] ?? ''}', title);
+            if (oneLine.isEmpty) return const SizedBox.shrink();
+            // hl auto-shrink: লম্বা সূত্রে ধাপে ধাপে base font
+            // কমে, তারপর FittedBox বাকিটা সামলায় — একবারে
+            // অতিরিক্ত ছোট হয়ে পড়া-অযোগ্য হয় না। Alignment
+            // সব card-এ একই: পুরো প্রস্থ জুড়ে ঠিক মাঝখানে।
+            final int len = oneLine.runes.length;
+            double base = _eoRe5.hasMatch(oneLine) ? 27 : 30;
+            if (len > 95) {
+              base = 19;
+            } else if (len > 75) {
+              base = 21;
+            } else if (len > 55) {
+              base = 24;
+            }
+            return SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: MathText(
+                  oneLine,
+                  formula: true,
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: kInk,
+                    fontSize: base,
+                    fontWeight: FontWeight.w700,
+                    height: 1.3,
+                  ),
+                ),
               ),
-            )
-          else
-            // he: নির্দিষ্ট 30, লম্বা হলে operator-এ ভেঙে
-            // পরের লাইন — কখনো চেপে ছোট নয়।
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints c) => Column(
-                children: <Widget>[
-                  for (final String part
-                      in _formulaWrapApp(line, c.maxWidth))
-                    MathText(
-                      part,
-                      formula: true,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: kInk,
-                        fontSize: 30,
-                        fontWeight: FontWeight.w700,
-                        height: 1.3,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 4),
-        ],
+            );
+          },
+        ),
+        const SizedBox(height: 4),
         if (symbols.isNotEmpty) ...<Widget>[
           const SizedBox(height: 14),
           for (final dynamic sym in symbols)
@@ -44063,14 +44225,23 @@ Widget _formulaCard(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    MathText(
-                      '${sym['symbol'] ?? ''}',
-                      formula: true,
-                      style: TextStyle(
-                        color: kInk,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        height: 1.35,
+                    // hl: প্রতীক ডানদিকে সাজানো নির্দিষ্ট প্রস্থে,
+                    // তাই সব সারির '=' একই কলামে পড়ে।
+                    SizedBox(
+                      width: 88,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: MathText(
+                          '${sym['symbol'] ?? ''}',
+                          formula: true,
+                          style: TextStyle(
+                            color: kInk,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            height: 1.35,
+                          ),
+                        ),
                       ),
                     ),
                     Text(
