@@ -1010,7 +1010,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
     }
     setState(() => _busy = true);
     try {
-      await AuthController.instance.signInSavedAccount();
+      await AuthController.instance
+          .signInSavedAccount()
+          .timeout(const Duration(seconds: 45));
       if (mounted) setState(() => _success = true);
     } catch (e) {
       if (!mounted) return;
@@ -1167,7 +1169,9 @@ class _AuthScreenState extends State<AuthScreen> with WidgetsBindingObserver {
         }
       } else {
         // Login-এ কোনো verification নেই
-        await auth.signIn(email, _password.text);
+        await auth
+            .signIn(email, _password.text)
+            .timeout(const Duration(seconds: 45));
         if (mounted) setState(() => _success = true);
       }
     } catch (e) {

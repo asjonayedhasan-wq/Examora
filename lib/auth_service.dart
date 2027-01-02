@@ -2048,6 +2048,15 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// hj: login-এর local ধাপ ঝুললে timeout-এ ছেড়ে দাও —
+  /// spinner চিরকাল নয়। Error-ও গেলা হয় (ধাপগুলো
+  /// best-effort; session listener পরে ধরবে)।
+  Future<void> _guardLoginStep(Future<void> job, int seconds) async {
+    try {
+      await job.timeout(Duration(seconds: seconds));
+    } catch (_) {}
+  }
+
   Future<void> signIn(String email, String password) async {
     await init();
     signupHold = false;
@@ -2061,20 +2070,29 @@ class AuthController extends ChangeNotifier {
           password: password,
         )
         .timeout(const Duration(seconds: 25));
-    await _persistSessionNow(r.session ?? _db.auth.currentSession);
+    // hj login hang fix: password ঠিক হওয়ার পরের local
+    // ধাপ (session লেখা/secure storage/prefs) web-এ ঝুলে
+    // গেলে spinner চিরকাল ঘুরত, error-ও আসত না। এখন
+    // প্রতিটা non-critical ধাপে timeout — ঝুললে এগিয়ে
+    // যাবে, login আটকাবে না। Author gate আগের মতোই
+    // কড়া (security, timeout-এ bypass নয়)।
+    await _guardLoginStep(
+        _persistSessionNow(r.session ?? _db.auth.currentSession), 5);
     // eh: author হলে Gmail code ছাড়া ঢুকবে না (throw করে)।
     await _authorGateAfterLogin(email);
-    await _onSession(r.session ?? _db.auth.currentSession);
+    await _guardLoginStep(
+        _onSession(r.session ?? _db.auth.currentSession), 10);
     // eg: save করা পুরনো password থাকলে প্রমাণিত নতুনটাই বসবে।
     final SavedAccount? prevSaved = savedAccount;
     if (prevSaved != null &&
         prevSaved.hasSavedPassword &&
         prevSaved.email.toLowerCase() == normalizeAuthEmail(email)) {
-      try {
-        await _secureStorage.write(key: _savedPasswordKey, value: password);
-      } catch (_) {}
+      await _guardLoginStep(
+          _secureStorage.write(key: _savedPasswordKey, value: password), 3);
     }
-    await _rememberAccountIdentity(normalizeAuthEmail(email), google: false);
+    await _guardLoginStep(
+        _rememberAccountIdentity(normalizeAuthEmail(email), google: false),
+        5);
   }
 
   /// Login হওয়া account-টাই saved account হিসেবে থাকবে, যাতে
@@ -2672,7 +2690,11 @@ class AuthController extends ChangeNotifier {
     }
     String? password;
     try {
-      password = await _secureStorage.read(key: _savedPasswordKey);
+      // hj: secure storage read web-এ ঝুললে one-click
+      // login চিরকাল spinner — timeout-এ password চাইবে।
+      password = await _secureStorage
+          .read(key: _savedPasswordKey)
+          .timeout(const Duration(seconds: 5));
     } catch (_) {}
     if (password == null || password.isEmpty) {
       throw StateError('no-saved-password');
@@ -4223,12 +4245,86 @@ class AuthController extends ChangeNotifier {
     }
     final Map<String, dynamic> raw = Map<String, dynamic>.from(doc)
       ..remove('_docId');
+    // hj: guide/Firestore record-এ প্রশ্ন 'question' field-এ
+    // থাকে, Question.fromJson চায় 'stem' — map না করলে
+    // stem ফাঁকা ধরে প্রশ্নই বাদ যেত (guide দেখা যেত না)।
+    if ('${raw['stem'] ?? ''}'.trim().isEmpty &&
+        '${raw['question'] ?? ''}'.trim().isNotEmpty) {
+      raw['stem'] = raw['question'];
+    }
     if ('${raw['id'] ?? ''}'.trim().isEmpty) {
       raw['id'] = '${doc['_docId'] ?? ''}';
     }
     final Question q = Question.fromJson(raw);
     if (q.id.isEmpty || q.stem.trim().isEmpty) return null;
     return q;
+  }
+
+  /// hj guide manifest cache (১০ মিনিট)।
+  List<Map<String, dynamic>>? _guideManifestCache;
+  DateTime? _guideManifestCacheAt;
+
+  /// File storage guide pack থেকে এই scope-এর প্রশ্ন।
+  /// Manifest: packs/guide-manifest.json (Firestore-first,
+  /// না পেলে file storage)। Pack-ও একই পথে; subject
+  /// canonical মিলিয়ে, class মিললেই নামে।
+  Future<List<Question>> _guidePackQuestions(
+      List<int> classNos, List<String> subjects) async {
+    if (!supabaseConfigured) return <Question>[];
+    List<Map<String, dynamic>> packs;
+    final DateTime? at = _guideManifestCacheAt;
+    if (_guideManifestCache != null &&
+        at != null &&
+        DateTime.now().difference(at) < const Duration(minutes: 10)) {
+      packs = _guideManifestCache!;
+    } else {
+      final String? raw =
+          await _downloadPackStreaming('packs/guide-manifest.json');
+      if (raw == null || raw.isEmpty) return <Question>[];
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is! Map || decoded['packs'] is! List) {
+        return <Question>[];
+      }
+      packs = (decoded['packs'] as List<dynamic>)
+          .whereType<Map>()
+          .map((Map e) => Map<String, dynamic>.from(e))
+          .toList();
+      _guideManifestCache = packs;
+      _guideManifestCacheAt = DateTime.now();
+    }
+    final Set<int> classSet = classNos.map(normalizeClassNo).toSet();
+    final Set<String> subjectSet =
+        subjects.map(canonicalSubject).toSet();
+    final List<Question> out = <Question>[];
+    for (final Map<String, dynamic> pack in packs) {
+      final int c = normalizeClassNo(
+          (pack['classNo'] as num?)?.toInt() ??
+              int.tryParse('${pack['classNo']}') ??
+              0);
+      if (!classSet.contains(c)) continue;
+      if (subjectSet.isNotEmpty &&
+          !subjectSet
+              .contains(canonicalSubject('${pack['subject'] ?? ''}'))) {
+        continue;
+      }
+      final String path = '${pack['path'] ?? ''}'.trim();
+      if (path.isEmpty) continue;
+      try {
+        final String? raw = await _downloadPackStreaming(path);
+        if (raw == null || raw.isEmpty) continue;
+        final dynamic decoded = jsonDecode(raw);
+        if (decoded is! Map || decoded['questions'] is! List) continue;
+        for (final dynamic e in decoded['questions'] as List<dynamic>) {
+          if (e is! Map) continue;
+          final Question? q = _questionFromFirestoreDoc(
+              Map<String, dynamic>.from(e));
+          if (q != null) out.add(q);
+        }
+      } catch (_) {
+        // এক pack ব্যর্থ হলে বাকিগুলো চলবে।
+      }
+    }
+    return out;
   }
 
   /// এক class-scope + subject-variant গুলোর Firestore প্রশ্ন
@@ -4271,6 +4367,17 @@ class AuthController extends ChangeNotifier {
           final Question? q = _questionFromFirestoreDoc(doc);
           if (q != null) byId[q.id] = q; // শেষটা থাকে।
         }
+        // hj guide pack: file storage-এর guide প্রশ্নও এই
+        // scope-এ মেশে (Firestore-এরটা জেতে, id-dedupe)।
+        // Pack ছোট (অধ্যায়ভিত্তিক), cache-এর পর instant;
+        // ব্যর্থ হলে Firestore/Supabase ফলই থাকে।
+        try {
+          final List<Question> guideQs =
+              await _guidePackQuestions(classNos, subjects);
+          for (final Question q in guideQs) {
+            byId.putIfAbsent(q.id, () => q);
+          }
+        } catch (_) {}
         final List<Question> questions = byId.values.toList()
           ..sort((Question a, Question b) => a.id.compareTo(b.id));
         // Overlap: কোন id Supabase-এও প্রকাশিত আছে —
@@ -9195,6 +9302,109 @@ class AuthController extends ChangeNotifier {
           'পরিচালনা থেকে আপলোড করো।');
     }
     final List<String> lines = <String>[];
+    // ── hj guide pack: type guide_questions / guide_pack_manifest
+    // পরিচালনা → File storage থেকে pack + manifest উঠবে
+    // packs/<class>/guide-*.json + packs/guide-manifest.json-এ
+    // (Merge OFF = একই path replace)। এই screen শুধু
+    // author/manager-ই পায়; guest/ordinary নয়। Pack-এর
+    // প্রশ্ন Practice-এ file storage থেকেই দেখাবে, পরে
+    // PackMigration budget-এর মধ্যে Firestore questions_new-এ
+    // serially তুলবে (pack মোছা নয়, fallback থাকবে)।
+    // hj combined: এক ফাইলে manifest + সব pack
+    // {type:guide_questions_multi, manifest:{...}, packs:[...]}
+    if (decoded is Map &&
+        '${decoded['type'] ?? ''}'.trim().toLowerCase() ==
+            'guide_questions_multi') {
+      final List<dynamic> packs = decoded['packs'] is List
+          ? decoded['packs'] as List<dynamic>
+          : <dynamic>[];
+      if (packs.isEmpty) {
+        throw StateError('Guide combined ফাইলে packs[] নেই।');
+      }
+      final List<String> out = <String>[];
+      int done = 0;
+      for (final dynamic pack in packs) {
+        out.addAll(await authorUploadFileStorageJson(pack,
+            origin: origin, merge: merge));
+        done++;
+        onProgress?.call(done, packs.length + 1, 'guide pack');
+      }
+      if (decoded['manifest'] is Map) {
+        out.addAll(await authorUploadFileStorageJson(decoded['manifest'],
+            origin: origin, merge: merge));
+      }
+      onProgress?.call(packs.length + 1, packs.length + 1, 'guide');
+      return <String>[
+        'Guide combined: ${packs.length}টা pack file storage-এ উঠেছে ✓',
+        ...out,
+      ];
+    }
+    if (decoded is Map &&
+        const <String>['guide_questions', 'guide_pack_manifest']
+            .contains('${decoded['type'] ?? ''}'.trim().toLowerCase())) {
+      final bool isManifest =
+          '${decoded['type']}'.trim().toLowerCase() ==
+              'guide_pack_manifest';
+      String path;
+      int count = 0;
+      if (isManifest) {
+        if (decoded['packs'] is! List ||
+            (decoded['packs'] as List<dynamic>).isEmpty) {
+          throw StateError(
+              'Guide manifest চেনা গেল না (packs[] তালিকা লাগবে)।');
+        }
+        path = 'packs/guide-manifest.json';
+        count = (decoded['packs'] as List<dynamic>).length;
+      } else {
+        final int c = normalizeClassNo(
+            (decoded['classNo'] as num?)?.toInt() ??
+                int.tryParse('${decoded['classNo']}') ??
+                0);
+        final String sub = canonicalSubject('${decoded['subject'] ?? ''}');
+        final List<dynamic> qs = decoded['questions'] is List
+            ? decoded['questions'] as List<dynamic>
+            : <dynamic>[];
+        if (c == 0 || sub.isEmpty || qs.isEmpty) {
+          throw StateError('Guide pack চেনা গেল না '
+              '(classNo + subject + questions[] লাগবে)।');
+        }
+        // সব প্রশ্নে id+question থাকতেই হবে — অর্ধেক pack নয়।
+        for (final dynamic q in qs) {
+          if (q is! Map ||
+              '${q['id'] ?? ''}'.trim().isEmpty ||
+              '${q['question'] ?? q['stem'] ?? ''}'.trim().isEmpty) {
+            throw StateError(
+                'Guide pack-এর কোনো প্রশ্নে id/question নেই — '
+                'পুরো pack বাদ, আগে ঠিক করো।');
+          }
+        }
+        count = qs.length;
+        String file = '${decoded['sourceFile'] ?? ''}'.trim();
+        if (!file.endsWith('.json') || file.contains('/')) {
+          file =
+              'guide-$c-${sub.hashCode.abs()}-${'${decoded['chapter'] ?? ''}'.hashCode.abs()}.json';
+        }
+        if (!file.startsWith('guide-')) file = 'guide-$file';
+        path = 'packs/$c/$file';
+      }
+      onProgress?.call(0, 1, path);
+      await _db.storage.from(formulasBucket).uploadBinary(
+            path,
+            Uint8List.fromList(utf8.encode(jsonEncode(decoded))),
+            fileOptions: const FileOptions(
+                upsert: true, contentType: 'application/json'),
+          );
+      _guideManifestCache = null;
+      _guideManifestCacheAt = null;
+      _fsScopeCache.clear();
+      onProgress?.call(1, 1, path);
+      return <String>[
+        isManifest
+            ? 'Guide manifest ($countটা pack) → file storage $path ✓'
+            : 'Guide pack $countটা প্রশ্ন → file storage $path ✓ '
+                '(Practice-এ দেখাবে; Firestore-এ পরে নিজে উঠবে)',
+      ];
+    }
     // ── CQ উত্তর pack: শুধু সৃজনশীলের পূর্ণ উত্তর file storage-এ
     // (akter, ২০২৬-১২-২২)। MCQ উত্তর database-এই থাকে।
     // এক ফাইলে অনেক বিষয়ও চলবে (akter, ২০২৬-১২-২৩): ছোট ছোট

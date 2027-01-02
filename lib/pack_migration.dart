@@ -226,14 +226,10 @@ class PackMigration {
       if (nowMs - last < const Duration(minutes: 30).inMilliseconds) {
         return;
       }
-      final String? allDoneDay = prefs.getString(_autoAllDoneDayKey);
-      if (allDoneDay != null) {
-        final DateTime? d = DateTime.tryParse(allDoneDay);
-        if (d != null &&
-            DateTime.now().difference(d) < const Duration(days: 7)) {
-          return; // সব শেষ, নতুন pack সপ্তাহে একবার দেখলেই চলবে
-        }
-      }
+      // hj: আগের ৭-দিনের skip বাদ — নতুন guide pack উঠলে
+      // ৭ দিন আটকে থাকত। এখন ৩০ মিনিট throttle-ই যথেষ্ট;
+      // সব done থাকলে run শুধু তালিকা দেখে, Firestore
+      // write হয় না (quota খরচ নেই)।
       await prefs.setInt(_autoAttemptKey, nowMs);
       final PackMigrationResult r = await PackMigration(
         supabaseUrl: supabaseUrl,
@@ -492,11 +488,42 @@ class PackMigration {
         continue;
       }
       consecutiveDownloadFails = 0;
+      // hj guide pack: chunk migration-এর পাশাপাশি প্রশ্নগুলো
+      // Firestore questions_new-এও serially উঠবে (id একই,
+      // replace-safe; pack file storage-এ fallback থাকবে)।
+      // Budget-এ না ধরলে পুরো pack-টাই কাল যাবে — অর্ধেক নয়।
+      List<Map<String, dynamic>> guideQuestions =
+          <Map<String, dynamic>>[];
+      if (path.contains('/guide-') && path.endsWith('.json')) {
+        try {
+          final dynamic decoded = jsonDecode(json);
+          if (decoded is Map &&
+              '${decoded['type'] ?? ''}' == 'guide_questions' &&
+              decoded['questions'] is List) {
+            guideQuestions = <Map<String, dynamic>>[
+              for (final dynamic e in decoded['questions'] as List<dynamic>)
+                if (e is Map)
+                  <String, dynamic>{
+                    ...Map<String, dynamic>.from(e),
+                    if ('${e['stem'] ?? ''}'.trim().isEmpty &&
+                        '${e['question'] ?? ''}'.trim().isNotEmpty)
+                      'stem': e['question'],
+                  },
+            ];
+          }
+        } catch (_) {
+          guideQuestions = <Map<String, dynamic>>[];
+        }
+      }
       final List<String> chunks = _chunk(json);
       final int oldChunks = done[path]?.$2 ?? 0;
       final int extraDeletes =
           oldChunks > chunks.length ? oldChunks - chunks.length : 0;
-      if (writesToday + chunks.length + extraDeletes > dailyBudget) {
+      if (writesToday +
+              chunks.length +
+              extraDeletes +
+              guideQuestions.length >
+          dailyBudget) {
         stopped = 'আজকের বাজেটে $path ধরবে না, কাল যাবে';
         break;
       }
@@ -538,6 +565,27 @@ class PackMigration {
           stoppedIsError = true;
           await persistDone();
           break;
+        }
+        // hj: guide প্রশ্ন questions_new-এ (একই budget হিসাব)।
+        if (guideQuestions.isNotEmpty) {
+          int countedGuide = 0;
+          final FirestoreImportResult gr =
+              await _firestore.importQuestions(
+            guideQuestions,
+            onProgress: (int doneCount, int totalCount) {
+              writesToday += doneCount - countedGuide;
+              countedGuide = doneCount;
+              prefs.setString(_dayKey, _today());
+              prefs.setInt(_writesKey, writesToday);
+            },
+          );
+          if (gr.written != guideQuestions.length) {
+            stopped =
+                '$path guide প্রশ্ন পুরো ওঠেনি (${gr.written}/${guideQuestions.length})';
+            stoppedIsError = true;
+            await persistDone();
+            break;
+          }
         }
         // ff #2: নতুন version ছোট হলে পুরনো বাড়তি chunk
         // মুছো — নাহলে storage/quota অপচয় + মিশ্র pack ঝুঁকি।
