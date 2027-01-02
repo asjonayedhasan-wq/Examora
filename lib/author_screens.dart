@@ -4952,6 +4952,7 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                             itemBuilder: (BuildContext context, int i) {
                               final Map<String, dynamic> u = visible[i];
                               final bool isAuthor = u['is_author'] == true;
+                              final bool isOwnerRow = u['is_owner'] == true;
                               final bool isPremium = u['is_premium'] == true;
                               final bool isMe = u['id'].toString() == myId;
                               final String who =
@@ -4992,8 +4993,8 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                                                 Text(
                                                   '${u['email']}'
                                                   '${(u['username'] ?? '').toString().isEmpty ? '' : ' • @${u['username']}'}'
-                                                  '${isAuthor ? tr(' • পরিচালক', ' • Manager') : ''}'
-                                                  '${isPremium ? tr(' • Premium', ' • Premium') : ''}'
+                                                  '${isOwnerRow ? tr(' • মালিক', ' • Owner') : isAuthor ? tr(' • পরিচালক', ' • Manager') : ''}'
+                                                  '${isPremium ? (isAuthor ? tr(' • Premium (auto ON)', ' • Premium (auto ON)') : tr(' • Premium', ' • Premium')) : ''}'
                                                   '${isMe ? tr(' • তুমি', ' • You') : ''}',
                                                   style: TextStyle(
                                                       color: kMuted,
@@ -5046,7 +5047,11 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                                             Switch(
                                               value:
                                                   u['premium_$feature'] == true,
-                                              onChanged: !_premiumReady ||
+                                              // hd: পরিচালক/মালিকের
+                                              // Premium auto-ON, বন্ধ
+                                              // করা যাবে না।
+                                              onChanged: isAuthor ||
+                                                      !_premiumReady ||
                                                       _premiumToggling.contains(
                                                           '${u['id']}|$feature')
                                                   ? null
@@ -5055,7 +5060,13 @@ class _AuthorUsersScreenState extends State<AuthorUsersScreen> {
                                             ),
                                           ],
                                         ),
-                                      if (!isMe)
+                                      // hd: শুধু মালিকই পরিচালক
+                                      // বানাতে/সরাতে পারবে;
+                                      // পরিচালক এই বোতাম দেখবেই
+                                      // না (server-এও একই বাধা)।
+                                      if (!isMe &&
+                                          !isOwnerRow &&
+                                          AuthController.instance.isOwner)
                                         Align(
                                           alignment: Alignment.centerRight,
                                           child: TextButton(

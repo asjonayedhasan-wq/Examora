@@ -682,7 +682,24 @@ class AuthController extends ChangeNotifier {
       user != null &&
       _authorUid == user!.id;
   bool get isAuthor => isRealAuthor && authorModeEnabled;
-  set isAuthor(bool v) => _isAuthorReal = v;
+  set isAuthor(bool v) {
+    _isAuthorReal = v;
+    if (!v) _isOwnerReal = false;
+  }
+  // hd: মূল মালিক (owner) বনাম পরিচালক (manager) — শুধু
+  // মালিকই আরেকজনকে পরিচালক বানাতে/সরাতে পারবে (server-এও
+  // set_author RPC-তে is_owner যাচাই, hd.sql)। পরিচালকের
+  // বাকি সব পরিচালনা ক্ষমতা আগের মতোই। SQL চালানোর আগে
+  // is_owner RPC নেই বলে false — তখন পরিচালক বানানোর
+  // বোতাম কারো কাছেই দেখাবে না, বাকি সব চলবে।
+  bool _isOwnerReal = false;
+  String _ownerUid = '';
+  bool get isOwner =>
+      _isOwnerReal &&
+      phase == AuthPhase.signedIn &&
+      user != null &&
+      _ownerUid == user!.id;
+  bool get isManager => isRealAuthor && !isOwner;
   static const String _authorModeKey = 'examelia_author_mode_v1';
   Future<void> loadAuthorMode() async {
     try {
@@ -1802,13 +1819,34 @@ class AuthController extends ChangeNotifier {
       notifyListeners();
       await _saveCachedRole(uid, isRealAuthor);
     }
+    // hd: মালিক কিনা (best-effort; hd.sql না চালালে false)।
+    try {
+      final dynamic ow = await _db
+          .rpc<dynamic>('is_owner')
+          .timeout(const Duration(seconds: 10));
+      if (user?.id == uid) {
+        _ownerUid = uid;
+        _isOwnerReal = ow == true;
+        notifyListeners();
+      }
+    } catch (_) {
+      if (user?.id == uid) {
+        _isOwnerReal = false;
+      }
+    }
     // fi: screenshot access (best-effort; SQL না চালালে false)।
+    // hd: পরিচালক/মালিকের Premium সবসময় auto-ON।
+    if (isRealAuthor) {
+      screenshotAllowed = true;
+      notifyListeners();
+    }
     try {
       final dynamic st = await _db
           .rpc<dynamic>('examelia_premium_status')
           .timeout(const Duration(seconds: 10));
       if (user?.id == uid && st is Map) {
-        screenshotAllowed = st['premium_screenshot'] == true;
+        screenshotAllowed =
+            isRealAuthor || st['premium_screenshot'] == true;
         notifyListeners();
       }
     } catch (_) {}
@@ -10180,18 +10218,40 @@ class AuthController extends ChangeNotifier {
       if (page.length < 500) break;
     }
     final List<dynamic> authorRows = <dynamic>[];
-    for (int from = 0;; from += 500) {
-      final List<dynamic> page = await _db
-          .from('authors')
-          .select('user_id')
-          .order('user_id')
-          .range(from, from + 499)
-          .timeout(const Duration(seconds: 20));
-      authorRows.addAll(page);
-      if (page.length < 500) break;
+    // hd: is_owner column hd.sql-এর পর আসে; তার আগে select
+    // ব্যর্থ হলে পুরনো select-এই ফিরে যাওয়া (তালিকা ভাঙবে না)।
+    bool ownerReady = true;
+    try {
+      for (int from = 0;; from += 500) {
+        final List<dynamic> page = await _db
+            .from('authors')
+            .select('user_id,is_owner')
+            .order('user_id')
+            .range(from, from + 499)
+            .timeout(const Duration(seconds: 20));
+        authorRows.addAll(page);
+        if (page.length < 500) break;
+      }
+    } catch (_) {
+      ownerReady = false;
+      authorRows.clear();
+      for (int from = 0;; from += 500) {
+        final List<dynamic> page = await _db
+            .from('authors')
+            .select('user_id')
+            .order('user_id')
+            .range(from, from + 499)
+            .timeout(const Duration(seconds: 20));
+        authorRows.addAll(page);
+        if (page.length < 500) break;
+      }
     }
     final Set<String> authorIds =
         authorRows.map((dynamic r) => (r as Map)['user_id'].toString()).toSet();
+    final Set<String> ownerIds = <String>{
+      for (final dynamic r in authorRows)
+        if ((r as Map)['is_owner'] == true) r['user_id'].toString(),
+    };
     // er: Premium অবস্থা (পরিচালনার user তালিকার toggle)।
     // Premium SQL চালানো না থাকলে তালিকা ভাঙবে না — premium
     // সবাই false + premium_ready false, UI তখন SQL-এর কথা বলবে।
@@ -10228,12 +10288,17 @@ class AuthController extends ChangeNotifier {
     }
     return rows.map((dynamic r) {
       final Map<String, dynamic> m = Map<String, dynamic>.from(r as Map);
-      m['is_author'] = authorIds.contains(m['id'].toString());
-      m['premium_formula'] =
+      final bool isAuthorRow = authorIds.contains(m['id'].toString());
+      m['is_author'] = isAuthorRow;
+      m['is_owner'] = ownerIds.contains(m['id'].toString());
+      m['owner_ready'] = ownerReady;
+      // hd: পরিচালক/মালিকের Premium auto-ON — তালিকায় সব
+      // toggle ON দেখাবে, server-এও hd.sql একই নিয়ম রাখে।
+      m['premium_formula'] = isAuthorRow ||
           premiumFormulaIds.contains(m['id'].toString());
-      m['premium_grammar'] =
+      m['premium_grammar'] = isAuthorRow ||
           premiumGrammarIds.contains(m['id'].toString());
-      m['premium_screenshot'] =
+      m['premium_screenshot'] = isAuthorRow ||
           premiumScreenshotIds.contains(m['id'].toString());
       m['is_premium'] =
           m['premium_formula'] == true || m['premium_grammar'] == true;

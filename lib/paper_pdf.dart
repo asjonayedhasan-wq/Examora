@@ -16,6 +16,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:barcode/barcode.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -84,6 +85,8 @@ Future<Uint8List> _saveImagePdfIsolate(Map<String, dynamic> args) async {
       (args['pages'] as List<dynamic>).cast<Uint8List>();
   final double width = (args['width'] as num).toDouble();
   final double height = (args['height'] as num).toDouble();
+  final List<dynamic> links =
+      (args['links'] as List<dynamic>?) ?? <dynamic>[];
   final pw.Document doc = pw.Document(title: '${args['title'] ?? ''}');
   int _pi = 0;
   for (final Uint8List png in pages) {
@@ -92,11 +95,27 @@ Future<Uint8List> _saveImagePdfIsolate(Map<String, dynamic> args) async {
     if (++_pi % 3 == 0) {
       await Future<void>.delayed(const Duration(milliseconds: 1));
     }
+    final List<dynamic> pageLinks =
+        _pi - 1 < links.length ? links[_pi - 1] as List<dynamic> : <dynamic>[];
     doc.addPage(pw.Page(
       pageFormat: PdfPageFormat(width, height),
       margin: pw.EdgeInsets.zero,
-      build: (pw.Context context) => pw.Image(pw.MemoryImage(png),
-          width: width, height: height, fit: pw.BoxFit.contain),
+      build: (pw.Context context) => pw.Stack(children: <pw.Widget>[
+        pw.Image(pw.MemoryImage(png),
+            width: width, height: height, fit: pw.BoxFit.contain),
+        // hd: ছবি-পৃষ্ঠার ওপরে আসল clickable link (QR ও web link)।
+        for (final dynamic l in pageLinks)
+          pw.Positioned(
+            left: ((l as Map)['x'] as num).toDouble(),
+            top: (l['y'] as num).toDouble(),
+            child: pw.UrlLink(
+              destination: '${l['url']}',
+              child: pw.SizedBox(
+                  width: (l['w'] as num).toDouble(),
+                  height: (l['h'] as num).toDouble()),
+            ),
+          ),
+      ]),
     ));
   }
   return doc.save();
@@ -108,12 +127,15 @@ Future<Uint8List> buildImagePdfBytes({
   required double width,
   required double height,
   Duration timeout = const Duration(seconds: 60),
+  List<List<Map<String, dynamic>>> links =
+      const <List<Map<String, dynamic>>>[],
 }) async {
   final Map<String, dynamic> args = <String, dynamic>{
     'title': title,
     'pages': pages,
     'width': width,
     'height': height,
+    'links': links,
   };
   if (kIsWeb || pages.length <= 2) {
     return _saveImagePdfIsolate(args).timeout(timeout);
@@ -4768,9 +4790,29 @@ String notePdfCleanText(String raw) {
 /// Note PDF-এর একটা অংশ (topic/অধ্যায়ের heading বা একটা
 /// নিয়ম/সূত্র) — আনুমানিক উচ্চতাসহ, পৃষ্ঠা ভাগের জন্য।
 class NotePdfItem {
-  const NotePdfItem(this.estimatedHeight, this.builder);
+  const NotePdfItem(this.estimatedHeight, this.builder,
+      {this.linkUrl,
+      this.linkTop = 0,
+      this.linkHeight = 0,
+      this.qrUrl,
+      this.qrTop = 0,
+      this.qrHeight = 0,
+      this.groupId,
+      this.repeatHeaderHeight = 0,
+      this.repeatHeaderBuilder});
   final double estimatedHeight;
   final Widget Function() builder;
+  // hd: PDF-এ clickable link/QR-এর জায়গা (item-এর ভেতরে)।
+  final String? linkUrl;
+  final double linkTop;
+  final double linkHeight;
+  final String? qrUrl;
+  final double qrTop;
+  final double qrHeight;
+  // hd: table পৃষ্ঠা ভেঙে গেলে header আবার দেখানো।
+  final int? groupId;
+  final double repeatHeaderHeight;
+  final Widget Function()? repeatHeaderBuilder;
 }
 
 /// Note পৃষ্ঠার content প্রস্থ: 794 − দুই পাশের 48 padding।
@@ -4902,20 +4944,127 @@ List<NotePdfItem> grammarNoteItems(List<dynamic> topics) {
   return out;
 }
 
-/// সূত্র note-এর অংশগুলো: অধ্যায় heading + প্রতিটা সূত্র
-/// (নাম, মাঝখানে বড় সূত্র MathText-এ, প্রতীকের অর্থ)।
+/// hd: সূত্র PDF table v3 (akter confirm 2027-01-02) —
+/// প্রতি chapter-এর আলাদা table, প্রতি সূত্রের আলাদা cell/row,
+/// দুই column: সূত্র | পরিচয় ও একক (heading center)। Topic
+/// লেখা থাকবে, এক topic-এর cell এক রঙ, অন্য topic অন্য রঙ
+/// (৩টা muted রঙ — লাল/হলুদ highlight নয়)। পরিচয় নিচে
+/// নিচে আলাদা লাইনে। বাংলা SolaimanLipi, সূত্র/English
+/// LiberationSerif (Times New Roman ধাঁচ)। প্রতি chapter-এর
+/// শেষে QR (scan -> get.html: APK + web দুটোই) আর নিচে
+/// web version-এর clickable link লেখা।
+const String kExameliaGetUrl = 'https://examelia.web.app/get.html';
+const String kExameliaWebUrl = 'https://examelia.web.app/';
+
+class _FormulaQrPainter extends CustomPainter {
+  _FormulaQrPainter(this.data);
+  final String data;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    final Paint black = Paint()..color = Colors.black;
+    try {
+      for (final BarcodeElement e in Barcode.qrCode()
+          .make(data, width: size.width, height: size.height)) {
+        if (e is BarcodeBar && e.black) {
+          canvas.drawRect(
+              Rect.fromLTWH(e.left, e.top, e.width + 0.5, e.height + 0.5),
+              black);
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  bool shouldRepaint(_FormulaQrPainter old) => old.data != data;
+}
+
+Widget _formulaQrBlock() => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: const Color(0xFF0B4F45), width: 1.5),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: CustomPaint(
+              size: const Size(132, 132),
+              painter: _FormulaQrPainter(kExameliaGetUrl)),
+        ),
+        const SizedBox(height: 8),
+        const Text('QR scan করে Examelia app (APK) download করো',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF0B4F45),
+                fontFamily: 'SolaimanLipi')),
+        const SizedBox(height: 2),
+        const Text('examelia.web.app',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1565C0),
+                decoration: TextDecoration.underline,
+                fontFamily: 'LiberationSerif')),
+        const SizedBox(height: 12),
+      ],
+    );
+
 List<NotePdfItem> formulaNoteItems(
     List<(String, List<Map<dynamic, dynamic>>)> chapters) {
   final List<NotePdfItem> out = <NotePdfItem>[];
+  // ৩টা muted রঙ: (সূত্র cell, পরিচয় cell হালকা, accent, topic band)
+  const List<(Color, Color, Color, Color)> palette =
+      <(Color, Color, Color, Color)>[
+    (Color(0xFFE7F0EC), Color(0xFFF3F8F5), Color(0xFF1A7565),
+        Color(0xFFCDE2D8)),
+    (Color(0xFFE8EEF4), Color(0xFFF4F7FB), Color(0xFF3E6486),
+        Color(0xFFCEDBE8)),
+    (Color(0xFFF5EFE3), Color(0xFFFBF7EE), Color(0xFF96762E),
+        Color(0xFFE9DCC2)),
+  ];
+  const double tableW = _noteContentWidth;
+  const double accentW = 6;
+  const double formulaCellW = 380;
+  const double introCellW = tableW - accentW - formulaCellW - 2;
+  const TextStyle headingStyle = TextStyle(
+      fontSize: 17,
+      fontWeight: FontWeight.w900,
+      color: Colors.white,
+      fontFamily: 'SolaimanLipi');
+
+  Widget tableHeader() => Container(
+        height: 38,
+        decoration: const BoxDecoration(color: Color(0xFF0B4F45)),
+        child: const Row(
+          children: <Widget>[
+            SizedBox(width: accentW),
+            SizedBox(
+              width: formulaCellW,
+              child: Text('সূত্র',
+                  textAlign: TextAlign.center, style: headingStyle),
+            ),
+            SizedBox(
+              width: introCellW,
+              child: Text('পরিচয় ও একক',
+                  textAlign: TextAlign.center, style: headingStyle),
+            ),
+          ],
+        ),
+      );
+
+  int chapterIndex = -1;
   for (final (String chapter, List<Map<dynamic, dynamic>> chapterFormulas)
       in chapters) {
     if (chapterFormulas.isEmpty) continue;
-    // নম্বর প্রতি অধ্যায়ে ১ থেকে শুরু (akter, ২০২৬-১২-২৯);
-    // সূত্র আগে, অনুসিদ্ধান্ত আলাদা section-এ পরে।
+    chapterIndex++;
+    final int groupId = chapterIndex;
     int serial = 0;
-    // em: derived topic ধরে group (গড়/মধ্যক/প্রচুরক আলাদা
-    // heading, এলোমেলো pack order-এও এক topic একসঙ্গে) —
-    // সূত্র/অনুসিদ্ধান্ত section-এর ভেতরেই, section মেশে না।
     final List<Map<dynamic, dynamic>> formulas = <Map<dynamic, dynamic>>[
       ...groupFormulasByTopic(<Map<dynamic, dynamic>>[
         for (final Map<dynamic, dynamic> f in chapterFormulas)
@@ -4926,47 +5075,63 @@ List<NotePdfItem> formulaNoteItems(
           if ('${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary') f,
       ]),
     ];
-    out.add(NotePdfItem(
-        14 +
-            4 +
-            _noteTextHeight(
-                chapter,
-                const TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0B4F45),
-                    fontFamily: 'HindSiliguri'),
-                _noteContentWidth),
-        () => Padding(
-              padding: const EdgeInsets.only(top: 14, bottom: 4),
-              child: Text(chapter,
-                  style: const TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF0B4F45),
-                      fontFamily: 'HindSiliguri')),
-            )));
-    String lastTopic = '\u0000';
-    bool? lastCorollary;
-    // dl: app-এর মতোই topic অনুযায়ী রঙ — topic প্রথম দেখা
-    // দেওয়ার ক্রমে একই pastel palette (বৃত্ত এক রঙ, ত্রিভুজ আরেক)।
     final Map<String, int> topicOrder = <String, int>{};
+    final Map<String, int> topicCount = <String, int>{};
     for (final Map<dynamic, dynamic> f in formulas) {
       final String t = formulaTopicOf(f);
-      if (t.isNotEmpty && !topicOrder.containsKey(t)) {
-        topicOrder[t] = topicOrder.length;
+      if (t.isNotEmpty && !formulaTopicIsFragment(t)) {
+        if (!topicOrder.containsKey(t)) topicOrder[t] = topicOrder.length;
+        topicCount[t] = (topicCount[t] ?? 0) + 1;
       }
     }
-    const List<Color> topicPalette = <Color>[
-      Color(0xFFDFF3DC),
-      Color(0xFFFFF3C4),
-      Color(0xFFFBE3E8),
-      Color(0xFFD8F4F8),
-      Color(0xFFFFE9D2),
-      Color(0xFFE9E7E4),
-      Color(0xFFE4F0D8),
-      Color(0xFFFDEBD0),
-    ];
+    // Chapter heading + amber underline + table header একসঙ্গে।
+    final double chapterTitleH = _noteTextHeight(
+        chapter,
+        const TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFF0B4F45),
+            fontFamily: 'SolaimanLipi'),
+        tableW - 150);
+    out.add(NotePdfItem(
+      16 + chapterTitleH + 6 + 3 + 10 + 38,
+      () => Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Expanded(
+                  child: Text(chapter,
+                      style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0B4F45),
+                          fontFamily: 'SolaimanLipi')),
+                ),
+                Text('মোট ${formulas.length}টি সূত্র',
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF5B6B66),
+                        fontFamily: 'SolaimanLipi')),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(height: 3, color: const Color(0xFFF5A400)),
+            const SizedBox(height: 10),
+            tableHeader(),
+          ],
+        ),
+      ),
+      groupId: groupId,
+      repeatHeaderHeight: 38,
+      repeatHeaderBuilder: tableHeader,
+    ));
+    String lastTopic = '\u0000';
+    bool? lastCorollary;
     final bool hasCorollary = formulas.any((Map<dynamic, dynamic> f) =>
         '${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary');
     final bool hasFormula = formulas.any((Map<dynamic, dynamic> f) =>
@@ -4977,298 +5142,272 @@ List<NotePdfItem> formulaNoteItems(
       if (hasCorollary && hasFormula && corollary != lastCorollary) {
         final String label = corollary ? 'অনুসিদ্ধান্ত' : 'সূত্র';
         out.add(NotePdfItem(
-            12 +
-                6 +
-                14 +
-                _noteTextHeight(
-                    label,
-                    const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        color: Colors.white,
-                        fontFamily: 'HindSiliguri'),
-                    _noteContentWidth - 24),
-            () => Padding(
-                  padding: const EdgeInsets.only(top: 12, bottom: 6),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0B4F45),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(label,
-                        style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            fontFamily: 'HindSiliguri')),
-                  ),
-                )));
+          40,
+          () => Container(
+            height: 40,
+            alignment: Alignment.centerLeft,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            color: const Color(0xFF0B4F45),
+            child: Text(label,
+                style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    fontFamily: 'SolaimanLipi')),
+          ),
+          groupId: groupId,
+          repeatHeaderHeight: 38,
+          repeatHeaderBuilder: tableHeader,
+        ));
         lastTopic = '\u0000';
       }
       lastCorollary = corollary;
       final String topic = formulaTopicOf(f);
-      if (topic.isNotEmpty &&
-          !formulaTopicIsFragment(topic) &&
-          topic != lastTopic) {
+      final bool hasTopic = topic.isNotEmpty && !formulaTopicIsFragment(topic);
+      final int colorIndex =
+          (hasTopic ? (topicOrder[topic] ?? 0) : serial) % palette.length;
+      final (Color cellBg, Color introBg, Color accent, Color bandBg) =
+          palette[colorIndex];
+      if (hasTopic && topic != lastTopic) {
+        final int count = topicCount[topic] ?? 0;
         out.add(NotePdfItem(
-            10 +
-                5 +
-                _noteTextHeight(
-                    topic,
-                    const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF0B4F45),
-                        fontFamily: 'HindSiliguri'),
-                    _noteContentWidth - 26),
-            () => Padding(
-                  padding: const EdgeInsets.only(top: 10, bottom: 5),
-                  child: Row(
-                    children: <Widget>[
-                      const Icon(Icons.bookmark,
-                          size: 19, color: Color(0xFF0E7569)),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(topic,
-                            style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF0B4F45),
-                                fontFamily: 'HindSiliguri')),
-                      ),
-                    ],
-                  ),
-                )));
+          36,
+          () => Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: bandBg,
+              border: Border(
+                left: BorderSide(color: accent, width: accentW),
+                bottom: const BorderSide(color: Color(0xFFCDD8D2)),
+              ),
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text('টপিক: $topic',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0B4F45),
+                          fontFamily: 'SolaimanLipi')),
+                ),
+                Text('$countটি',
+                    style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF5B6B66),
+                        fontFamily: 'SolaimanLipi')),
+              ],
+            ),
+          ),
+          groupId: groupId,
+          repeatHeaderHeight: 38,
+          repeatHeaderBuilder: tableHeader,
+        ));
       }
       lastTopic = topic;
       serial++;
       final int no = serial;
       final String formula0 = '${f['formula'] ?? ''}'.trim();
       final String title = formulaDisplayTitle('${f['title'] ?? ''}', formula0);
-      final String formula = '${f['formula'] ?? ''}'.trim();
-      final List<dynamic> symbols =
-          f['symbols'] is List ? f['symbols'] as List<dynamic> : <dynamic>[];
-      final String note = '${f['note'] ?? f['example'] ?? ''}'.trim();
-      // দুই লাইনের সূত্র (শব্দের রূপ / = চিহ্নের রূপ) ও stacked
-      // ভগ্নাংশের উচ্চতা pagination-এ ধরতে হবে, নইলে পৃষ্ঠা
-      // উপচে কেটে যাবে।
-      final List<String> formulaLines = formula
+      final List<String> formulaLines = formula0
           .split('\n')
           .map((String e) => e.trim())
           .where((String e) => e.isNotEmpty)
           .toList();
-      final List<Map<dynamic, dynamic>> validSymbols = <Map<dynamic, dynamic>>[
+      final List<dynamic> symbols =
+          f['symbols'] is List ? f['symbols'] as List<dynamic> : <dynamic>[];
+      final List<Map<dynamic, dynamic>> validSymbols =
+          <Map<dynamic, dynamic>>[
         for (final dynamic sym in symbols)
           if (sym is Map && '${sym['meaning'] ?? ''}'.trim().isNotEmpty) sym,
       ];
-      final bool hasIntro = validSymbols.isNotEmpty;
-      // কার্ডের আসল ভেতরের প্রস্থ: content − card padding 32
-      // − নম্বর 30 − ফাঁক 12 − (পরিচয় কলাম 14+1.5+14+218
-      // অথবা ডানের ফাঁকা 42)।
-      final double leftW =
-          _noteContentWidth - 32 - 42 - (hasIntro ? 247.5 : 42);
+      final String note = '${f['note'] ?? f['example'] ?? ''}'.trim();
+      const double leftW = formulaCellW - 24 - 38;
       const TextStyle formulaStyle = TextStyle(
-          fontSize: 31,
+          fontSize: 29,
           fontWeight: FontWeight.w700,
           height: 1.25,
           color: Color(0xFF1F1A14),
-          fontFamily: 'HindSiliguri');
+          fontFamily: 'LiberationSerif');
       double formulaH = 0;
       for (final String line in formulaLines) {
         formulaH += _noteFittedMathHeight(line, formulaStyle, leftW);
       }
-      if (formulaH < 40) formulaH = 40;
-      double symbolsH = _noteTextHeight(
-              'পরিচয়',
-              const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF0B4F45),
-                  fontFamily: 'HindSiliguri'),
-              218) +
-          3;
-      for (final Map<dynamic, dynamic> sym in validSymbols) {
-        symbolsH += 3 +
-            _noteMathHeight(
-                '${sym['symbol'] ?? ''} = ${sym['meaning']}',
-                const TextStyle(
-                    fontSize: 17.5,
-                    height: 1.35,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF26332E),
-                    fontFamily: 'HindSiliguri'),
-                218,
-                formula: true);
-      }
-      // dn (akter): পরিচয় ডানদিকে আলাদা কলামে divider
-      // টেনে, সূত্র বাম/মাঝের জায়গায় সবচেয়ে বড়; পরিচয়
-      // দূর থেকে পড়া যায় এমন বড়। পরিচয় না থাকলে সূত্র
-      // কার্ডের ঠিক মাঝখানে। উচ্চতা দুই কলামের বড়টা,
-      // যোগ নয় — পৃষ্ঠা compact থাকে।
+      if (formulaH < 38) formulaH = 38;
       final double titleH = title.isEmpty
           ? 0
           : _noteMathHeight(
                   title,
                   const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
                       color: Color(0xFF5B6B66),
-                      fontFamily: 'HindSiliguri'),
+                      fontFamily: 'SolaimanLipi'),
                   leftW) +
-              6;
+              5;
       final double noteH = note.isEmpty
           ? 0
           : 4 +
               _noteMathHeight(
                   note,
                   const TextStyle(
-                      fontSize: 15,
+                      fontSize: 14.5,
                       height: 1.4,
                       color: Colors.black54,
-                      fontFamily: 'HindSiliguri'),
+                      fontFamily: 'SolaimanLipi'),
                   leftW);
-      final double leftH = titleH + formulaH + noteH;
-      // কার্ড padding 12+12 + নিচের ফাঁক 10; নম্বর বৃত্ত 30।
-      final double h =
-          math.max(math.max(leftH, hasIntro ? symbolsH : 0), 30) + 34;
+      double symbolsH = 0;
+      for (final Map<dynamic, dynamic> sym in validSymbols) {
+        final String unit = '${sym['unit'] ?? ''}'.trim();
+        symbolsH += 4 +
+            _noteMathHeight(
+                '${sym['symbol'] ?? ''} = ${sym['meaning']}'
+                '${unit.isEmpty ? '' : ' ($unit)'}',
+                const TextStyle(
+                    fontSize: 16.5,
+                    height: 1.35,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF26332E),
+                    fontFamily: 'SolaimanLipi'),
+                introCellW - 24,
+                formula: true);
+      }
+      final double rowH =
+          math.max(math.max(titleH + formulaH + noteH, symbolsH), 34) + 30;
       out.add(NotePdfItem(
-          h,
-          () => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                  decoration: BoxDecoration(
-                    // em: serial নয়, no — closure চলার সময়
-                    // serial শেষ মান হয়ে সব কার্ড এক রঙ হতো।
-                    color: topicPalette[
-                        (topicOrder[topic] ?? no) % topicPalette.length],
-                    border: Border.all(
-                        color: const Color(0xFF0F766E).withValues(alpha: 0.18)),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        Align(
-                          alignment: Alignment.topLeft,
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.08),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text('$no',
-                                style: const TextStyle(
-                                    color: Color(0xFF5B6B66),
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w900,
-                                    fontFamily: 'HindSiliguri')),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: <Widget>[
-                              if (title.isNotEmpty) ...<Widget>[
-                                MathText(title,
+        rowH,
+        () => Container(
+          height: rowH,
+          decoration: const BoxDecoration(
+            border: Border(
+              left: BorderSide(color: Color(0xFFCDD8D2)),
+              right: BorderSide(color: Color(0xFFCDD8D2)),
+              bottom: BorderSide(color: Color(0xFFCDD8D2)),
+            ),
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Container(width: accentW, color: accent),
+                Container(
+                  width: formulaCellW,
+                  color: cellBg,
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      Container(
+                        width: 28,
+                        height: 28,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                            color: accent, shape: BoxShape.circle),
+                        child: Text('$no',
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w900,
+                                fontFamily: 'LiberationSerif')),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            if (title.isNotEmpty) ...<Widget>[
+                              MathText(title,
+                                  exactStyle: true,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF5B6B66),
+                                      fontFamily: 'SolaimanLipi')),
+                              const SizedBox(height: 5),
+                            ],
+                            for (final String line in formulaLines)
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: MathText(line,
+                                    formula: true,
                                     exactStyle: true,
                                     textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF5B6B66),
-                                        fontFamily: 'HindSiliguri')),
-                                const SizedBox(height: 6),
-                              ],
-                              for (final String line in formulaLines)
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: MathText(line,
-                                      formula: true,
+                                    style: formulaStyle),
+                              ),
+                            if (note.isNotEmpty)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: MathText(note,
                                       exactStyle: true,
                                       textAlign: TextAlign.center,
                                       style: const TextStyle(
-                                          fontSize: 31,
-                                          fontWeight: FontWeight.w700,
-                                          height: 1.25,
-                                          color: Color(0xFF1F1A14),
-                                          fontFamily: 'HindSiliguri')),
-                                ),
-                              if (note.isNotEmpty)
-                                Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: MathText(note,
-                                        exactStyle: true,
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                            fontSize: 15,
-                                            height: 1.4,
-                                            color: Colors.black54,
-                                            fontFamily: 'HindSiliguri'))),
-                            ],
-                          ),
+                                          fontSize: 14.5,
+                                          height: 1.4,
+                                          color: Colors.black54,
+                                          fontFamily: 'SolaimanLipi'))),
+                          ],
                         ),
-                        if (hasIntro) ...<Widget>[
-                          const SizedBox(width: 14),
-                          Container(
-                            width: 1.5,
-                            margin: const EdgeInsets.symmetric(vertical: 4),
-                            color:
-                                const Color(0xFF0F766E).withValues(alpha: 0.35),
-                          ),
-                          const SizedBox(width: 14),
-                          SizedBox(
-                            width: 218,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                const Text('পরিচয়',
-                                    style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w900,
-                                        color: Color(0xFF0B4F45),
-                                        fontFamily: 'HindSiliguri')),
-                                const SizedBox(height: 3),
-                                for (final Map<dynamic, dynamic> sym
-                                    in validSymbols)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 3),
-                                    child: MathText(
-                                        '${sym['symbol'] ?? ''} = ${sym['meaning']}',
-                                        formula: true,
-                                        exactStyle: true,
-                                        textAlign: TextAlign.left,
-                                        style: const TextStyle(
-                                            fontSize: 17.5,
-                                            height: 1.35,
-                                            fontWeight: FontWeight.w600,
-                                            color: Color(0xFF26332E),
-                                            fontFamily: 'HindSiliguri')),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ] else
-                          // নম্বর+ফাঁকের সমান জায়গা ডানেও, যাতে
-                          // পরিচয়হীন সূত্র ঠিক মাঝখানে থাকে।
-                          const SizedBox(width: 42),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-              )));
+                Container(
+                  width: introCellW,
+                  color: introBg,
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      for (final Map<dynamic, dynamic> sym in validSymbols)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: MathText(
+                              '${sym['symbol'] ?? ''} = ${sym['meaning']}'
+                              '${'${sym['unit'] ?? ''}'.trim().isEmpty ? '' : ' (${'${sym['unit']}'.trim()})'}',
+                              formula: true,
+                              exactStyle: true,
+                              textAlign: TextAlign.left,
+                              style: const TextStyle(
+                                  fontSize: 16.5,
+                                  height: 1.35,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF26332E),
+                                  fontFamily: 'SolaimanLipi')),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        groupId: groupId,
+        repeatHeaderHeight: 38,
+        repeatHeaderBuilder: tableHeader,
+      ));
     }
+    // প্রতি chapter-এর শেষে QR + web clickable link।
+    out.add(NotePdfItem(
+      238,
+      () => Center(child: _formulaQrBlock()),
+      linkUrl: kExameliaWebUrl,
+      linkTop: 196,
+      linkHeight: 30,
+      qrUrl: kExameliaGetUrl,
+      qrTop: 14,
+      qrHeight: 154,
+    ));
   }
   return out;
 }
+
 
 /// অংশগুলোকে A4 পৃষ্ঠায় ভাগ (আনুমানিক উচ্চতায়)।
 List<List<NotePdfItem>> paginateNoteItems(List<NotePdfItem> items,
@@ -5278,15 +5417,26 @@ List<List<NotePdfItem>> paginateNoteItems(List<NotePdfItem> items,
   final List<List<NotePdfItem>> pages = <List<NotePdfItem>>[];
   List<NotePdfItem> page = <NotePdfItem>[];
   double used = 0;
+  int? lastGroup;
   for (final NotePdfItem item in items) {
     final double limit = pages.isEmpty ? firstUsable : usable;
     if (page.isNotEmpty && used + item.estimatedHeight > limit) {
       pages.add(page);
       page = <NotePdfItem>[];
       used = 0;
+      // hd: একই chapter-এর table পরের পৃষ্ঠায় চললে
+      // সূত্র | পরিচয় ও একক header আবার।
+      if (item.groupId != null &&
+          item.groupId == lastGroup &&
+          item.repeatHeaderBuilder != null) {
+        page.add(NotePdfItem(
+            item.repeatHeaderHeight, item.repeatHeaderBuilder!));
+        used += item.repeatHeaderHeight;
+      }
     }
     page.add(item);
     used += item.estimatedHeight;
+    if (item.groupId != null) lastGroup = item.groupId;
   }
   if (page.isNotEmpty) pages.add(page);
   return pages;
@@ -5530,12 +5680,51 @@ class _NotePdfScreenState extends State<_NotePdfScreen> {
       }
       await Future<void>.delayed(const Duration(milliseconds: 16));
       // ed: save isolate-এ — বড় সূত্র PDF-এ screen জমবে না।
+      // hd: প্রতি পৃষ্ঠায় QR/web link-এর clickable জায়গা।
+      final List<List<Map<String, dynamic>>> pdfLinks =
+          <List<Map<String, dynamic>>>[];
+      for (int pi = 0; pi < _pages.length; pi++) {
+        final List<Map<String, dynamic>> pageLinks =
+            <Map<String, dynamic>>[];
+        final double headerH = pi == 0
+            ? (widget.formulaBranding ? 172 : 90)
+            : 0;
+        final double footerH = widget.formulaBranding ? 54 : 24;
+        final double expandedH = 1123 - 88 - headerH - footerH;
+        double contentH = 0;
+        for (final NotePdfItem it in _pages[pi]) {
+          contentH += it.estimatedHeight;
+        }
+        final double scale =
+            contentH <= 0 ? 1 : math.min(1, expandedH / contentH);
+        double offset = 0;
+        for (final NotePdfItem it in _pages[pi]) {
+          void addLink(String? url, double top, double h) {
+            if (url == null || h <= 0) return;
+            pageLinks.add(<String, dynamic>{
+              'url': url,
+              'x': 48 * PdfPageFormat.a4.width / 794,
+              'y': (44 + headerH + (offset + top) * scale) *
+                  PdfPageFormat.a4.height /
+                  1123,
+              'w': 698 * scale * PdfPageFormat.a4.width / 794,
+              'h': h * scale * PdfPageFormat.a4.height / 1123,
+            });
+          }
+
+          addLink(it.qrUrl, it.qrTop, it.qrHeight);
+          addLink(it.linkUrl, it.linkTop, it.linkHeight);
+          offset += it.estimatedHeight;
+        }
+        pdfLinks.add(pageLinks);
+      }
       final Uint8List bytes = await buildImagePdfBytes(
         title: widget.title,
         pages: pagePngs,
         width: PdfPageFormat.a4.width,
         height: PdfPageFormat.a4.height,
         timeout: const Duration(seconds: 120),
+        links: pdfLinks,
       );
       pagePngs.clear(); // ff H4: PNG আর ধরে রাখা নয়
       if (!mounted || _cancelled) return;

@@ -11,6 +11,9 @@ dependencies:
   flutter:
     sdk: flutter
   pdf: ^3.13.1
+  # hd: সূত্র PDF-এ QR (pdf-এর transitive হিসেবে আগেই ছিল,
+  # একই version — নতুন download/resolution বদল নেই)।
+  barcode: ^2.2.9
   printing: ^5.15.1
   shared_preferences: ^2.3.2
   supabase_flutter: ^2.18.5
