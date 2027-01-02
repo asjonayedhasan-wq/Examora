@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1622,6 +1623,14 @@ class _AuthorDashboardScreenState extends State<AuthorDashboardScreen> {
                         modeColor(
                             const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
                         () => push(const AuthorHiddenScreen())),
+                    action(
+                        Icons.lock_outline,
+                        tr('Author-কে private comment',
+                            'Private comments to author'),
+                        tr('ছাত্রের ভুল/জিজ্ঞাসা — শুধু author/পরিচালক',
+                            'Student mistakes/questions — author/manager only'),
+                        kAmber,
+                        () => push(const AuthorPrivateCommentsScreen())),
                     action(
                         Icons.download_rounded,
                         tr('ডাউনলোড', 'Download'),
@@ -6379,6 +6388,143 @@ class _AuthorDatabaseMoveScreenState extends State<AuthorDatabaseMoveScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// hg: ছাত্রদের private comment (Author-কে) — শুধু
+/// author/পরিচালক। Server RLS-এও আটকানো; এই screen শুধু
+/// পরিচালনা থেকে খোলে।
+class AuthorPrivateCommentsScreen extends StatefulWidget {
+  const AuthorPrivateCommentsScreen({super.key});
+
+  @override
+  State<AuthorPrivateCommentsScreen> createState() =>
+      _AuthorPrivateCommentsScreenState();
+}
+
+class _AuthorPrivateCommentsScreenState
+    extends State<AuthorPrivateCommentsScreen> {
+  bool _loading = true;
+  String _error = '';
+  List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final List<dynamic> rows = await Supabase.instance.client
+          .from('question_comments')
+          .select(
+              'id,question_id,class_no,subject,chapter,stem_snapshot,body,author_name,created_at,status')
+          .eq('visibility', 'author')
+          .order('created_at', ascending: false)
+          .limit(300);
+      if (!mounted) return;
+      setState(() {
+        _rows = rows
+            .whereType<Map<dynamic, dynamic>>()
+            .map((Map<dynamic, dynamic> r) => Map<String, dynamic>.from(r))
+            .toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = tr(
+          'Private comment লোড হয়নি — hg.sql চালানো হয়েছে কিনা দেখো।',
+          'Private comments could not load — check hg.sql was run.',
+        );
+      });
+    }
+  }
+
+  Future<void> _resolve(Map<String, dynamic> r) async {
+    try {
+      await Supabase.instance.client
+          .from('question_comments')
+          .update(<String, dynamic>{'status': 'resolved'})
+          .eq('id', r['id']);
+      await _load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(tr('হয়নি — আবার চেষ্টা করো।', 'Failed — retry.'))));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr('Author-কে private comment', 'Private comments to author')),
+        actions: <Widget>[
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error.isNotEmpty
+              ? Center(child: Text(_error))
+              : _rows.isEmpty
+                  ? Center(
+                      child: Text(tr('এখনো কোনো private comment আসেনি।',
+                          'No private comments yet.')))
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(12),
+                      itemCount: _rows.length,
+                      separatorBuilder: (BuildContext c, int i) =>
+                          const SizedBox(height: 10),
+                      itemBuilder: (BuildContext context, int i) {
+                        final Map<String, dynamic> r = _rows[i];
+                        final bool done = r['status'] == 'resolved';
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  '${r['author_name'] ?? ''} · ${(r['created_at'] ?? '').toString().split('T').first} · ${tr('ক্লাস', 'Class')} ${r['class_no'] ?? ''} · ${r['subject'] ?? ''} · ${r['chapter'] ?? ''}',
+                                  style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: kMuted,
+                                      fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 6),
+                                Text((r['stem_snapshot'] ?? '').toString(),
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis),
+                                const SizedBox(height: 8),
+                                Text((r['body'] ?? '').toString(),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 8),
+                                if (done)
+                                  Text(tr('✓ সমাধান হয়েছে', '✓ Resolved'),
+                                      style: TextStyle(color: kGood))
+                                else
+                                  FilledButton.icon(
+                                    onPressed: () => _resolve(r),
+                                    icon: const Icon(Icons.check, size: 18),
+                                    label: Text(tr('সমাধান হয়েছে', 'Resolved')),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
     );
   }
 }

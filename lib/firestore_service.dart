@@ -887,6 +887,65 @@ class FirestoreService {
 
   // eo: reserved ('__x__')/'.'/'..' collection নামও নয় —
   // server error-এর বদলে আগেই স্পষ্ট বার্তা।
+
+  // ── hg: সবার comment (public) — Firestore question_comments ──
+  // শুধু account খোলা (login করা) user দেখবে/লিখবে — এই gate
+  // app-এ (screens.dart); Firestore-এ Firebase Auth token নেই
+  // বলে server-side account যাচাই এখন সম্ভব নয় (Rules খোলা)।
+  static const String commentsCollection = 'question_comments';
+
+  Future<List<Map<String, dynamic>>> fetchQuestionComments(
+      String questionId) async {
+    _requireConfigured();
+    final List<Map<String, dynamic>> rows =
+        await _runQueryDocs(<String, dynamic>{
+      'from': <Map<String, dynamic>>[
+        <String, dynamic>{'collectionId': commentsCollection},
+      ],
+      'where': <String, dynamic>{
+        'fieldFilter': <String, dynamic>{
+          'field': <String, dynamic>{'fieldPath': 'questionId'},
+          'op': 'EQUAL',
+          'value': <String, dynamic>{'stringValue': questionId},
+        },
+      },
+      'limit': 300,
+    });
+    rows.sort((Map<String, dynamic> a, Map<String, dynamic> b) =>
+        ((a['createdAtMs'] as num?)?.toInt() ?? 0)
+            .compareTo((b['createdAtMs'] as num?)?.toInt() ?? 0));
+    return rows;
+  }
+
+  Future<void> addQuestionComment(Map<String, dynamic> doc) async {
+    final FirestoreImportResult r = await importDocuments(
+      collection: commentsCollection,
+      documents: <Map<String, dynamic>>[doc],
+      idOf: (Map<String, dynamic> d) => '${d['id'] ?? ''}',
+    );
+    if (r.written < 1) {
+      throw FirestoreException('Comment লেখা যায়নি।');
+    }
+  }
+
+  /// React (♥) toggle: likedBy তালিকায় নিজের id যোগ/বাদ,
+  /// পুরো document আবার লেখা হয় (একই id)।
+  Future<void> toggleCommentReaction(
+      Map<String, dynamic> doc, String userId) async {
+    final List<String> liked = <String>[
+      for (final Object? v in (doc['likedBy'] as List<dynamic>? ?? <dynamic>[]))
+        v.toString(),
+    ];
+    if (liked.contains(userId)) {
+      liked.remove(userId);
+    } else {
+      liked.add(userId);
+    }
+    final Map<String, dynamic> next = Map<String, dynamic>.of(doc)
+      ..['likedBy'] = liked;
+    await addQuestionComment(next);
+  }
+
   static bool _validCollection(String collection) {
     final String c = collection.trim();
     return c.isNotEmpty &&
