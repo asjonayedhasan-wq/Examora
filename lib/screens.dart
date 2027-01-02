@@ -6538,7 +6538,7 @@ class ClassPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 980),
+        constraints: const BoxConstraints(maxWidth: 1200),
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: <Widget>[
@@ -7972,7 +7972,13 @@ class _HomeTabState extends State<HomeTab> {
         );
         if (recentKey != _recentMemoKey) {
           _recentMemoKey = recentKey;
-          _recentMemo = List<QuestionSet>.of(store.visibleSets)
+          // hh: test/audit set সাধারণ user-এর Home-এ নয়।
+          _recentMemo = List<QuestionSet>.of(store.visibleSets.where(
+              (QuestionSet r) =>
+                  AuthController.instance.isAuthor ||
+                  !RegExp(r'(audit|test|bx-|demo|sample-set)',
+                          caseSensitive: false)
+                      .hasMatch(r.name)))
             ..sort(
               (QuestionSet a, QuestionSet b) =>
                   b.createdAt.compareTo(a.createdAt),
@@ -8123,40 +8129,6 @@ class _HomeTabState extends State<HomeTab> {
           // fo (akter): notice-এর জায়গাতেই cartoon feature
           // কার্ড ঘুরবে — ছোট আকার, লেখা কম ও বড়, ভিড় নয়।
           // Notice এলে ওপরে notice, তার নিচেই কার্ড।
-          () => FeatureCardCarousel(
-            cards: kHomeFeatureCards,
-            compact: true,
-            homeTabOnly: true,
-            onTapCard: (FeatureCard c) {
-              switch (c.keyName) {
-                case 'translate':
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _SettingsCategoryScreen(
-                        title: tr('সাধারণ', 'General'),
-                        children: _generalSettings,
-                      ),
-                    ),
-                  );
-                case 'auto':
-                  exameliaTab.value = 3;
-                case 'live':
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const LiveExamHomeScreen(),
-                    ),
-                  );
-                case 'formula':
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const FormulaHomeScreen(),
-                    ),
-                  );
-                case 'omr':
-                  showOmrGenerate(context);
-              }
-            },
-          ),
           () => const SizedBox(height: 12),
           // স্বাগতম কার্ড (cr): amber top-rule, গভীর teal,
           // বইয়ের badge — Home প্রথম দেখাতেই নতুন।
@@ -8300,10 +8272,63 @@ class _HomeTabState extends State<HomeTab> {
               ),
             ],
           ),
+          // hh continue-first: শেষ সেট সবার আগে।
+          if (recent.isNotEmpty)
+            () => Card(
+                  child: ListTile(
+                    leading: Icon(Icons.play_circle_fill_rounded,
+                        color: kPrimary, size: 34),
+                    title: Text(
+                        tr('যেখানে ছিলে সেখান থেকে শুরু',
+                            'Continue where you left off'),
+                        style: const TextStyle(fontWeight: FontWeight.w900)),
+                    subtitle: Text(recent.first.name),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => SetViewScreen(set: recent.first),
+                      ),
+                    ),
+                  ),
+                ),
           // বড় 3D কার্ড: প্র্যাকটিস / প্রশ্ন বানানো / সূত্র
           () => const ShelfHome(),
           // বড় বাটন: শুধু Auto (Self Test mode card-এই একবার)
           () => const QuickActions(),
+          () => FeatureCardCarousel(
+            cards: kHomeFeatureCards,
+            compact: true,
+            homeTabOnly: true,
+            onTapCard: (FeatureCard c) {
+              switch (c.keyName) {
+                case 'translate':
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => _SettingsCategoryScreen(
+                        title: tr('সাধারণ', 'General'),
+                        children: _generalSettings,
+                      ),
+                    ),
+                  );
+                case 'auto':
+                  exameliaTab.value = 3;
+                case 'live':
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const LiveExamHomeScreen(),
+                    ),
+                  );
+                case 'formula':
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const FormulaHomeScreen(),
+                    ),
+                  );
+                case 'omr':
+                  showOmrGenerate(context);
+              }
+            },
+          ),
           () => const WrongNotebookHomeCard(),
           () => const PointsHomeCard(),
           // Live Exam — Home-এই সুন্দর বড় card (ভেতরে নয়)
@@ -8526,7 +8551,7 @@ class _HomeTabState extends State<HomeTab> {
         return _homeCached = DottedPaper(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 980),
+              constraints: const BoxConstraints(maxWidth: 1200),
               child: RefreshIndicator(
                 onRefresh: _refresh,
                 child: ListView.builder(
@@ -8650,14 +8675,41 @@ bool isModelTestChapter(String chapter) {
   ).hasMatch(t);
 }
 
-List<String> realChaptersOnly(List<String> chapters) => <String>[
-  for (final String ch in chapters)
-    if (!isModelTestChapter(ch) &&
-        ch.trim() != 'সকল অধ্যায়' &&
-        ch.trim() != 'সব অধ্যায়' &&
-        ch.trim().toLowerCase() != 'all chapters')
-      ch,
-];
+List<String> realChaptersOnly(List<String> chapters) {
+  // hh: একই অধ্যায় দুই নামে (অধ্যায় ৭: X / ৭. X) দুইবার
+  // আসত, আলাদা count নিয়ে — normalized নামে একবারই,
+  // লম্বা (পূর্ণ) নামটা থাকে।
+  String key(String ch) {
+    String t = ch.trim().toLowerCase();
+    const Map<String, String> bn = <String, String>{
+      '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+      '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+    };
+    bn.forEach((String k, String v) => t = t.replaceAll(k, v));
+    t = t.replaceAll(RegExp(r'^(অধ্যায়|chapter)\s*'), '');
+    t = t.replaceAll(RegExp(r'[^a-z0-9\u0980-\u09FF]+'), ' ').trim();
+    return t;
+  }
+
+  final Map<String, String> byKey = <String, String>{};
+  final List<String> order = <String>[];
+  for (final String ch in chapters) {
+    if (isModelTestChapter(ch) ||
+        ch.trim() == 'সকল অধ্যায়' ||
+        ch.trim() == 'সব অধ্যায়' ||
+        ch.trim().toLowerCase() == 'all chapters') {
+      continue;
+    }
+    final String k = key(ch);
+    if (!byKey.containsKey(k)) {
+      byKey[k] = ch;
+      order.add(k);
+    } else if (ch.length > byKey[k]!.length) {
+      byKey[k] = ch;
+    }
+  }
+  return <String>[for (final String k in order) byKey[k]!];
+}
 
 /// gu (akter): অধ্যায়ের দেখানো নাম 'গদ্য: নাম' / 'পদ্য: নাম'
 /// / 'উপন্যাস: নাম' / 'নাটক: নাম' — সাহিত্য/সহপাঠ prefix আর
@@ -9532,7 +9584,7 @@ class MakeQuestionSwitch extends StatelessWidget {
         ];
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 980),
+        constraints: const BoxConstraints(maxWidth: 1200),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           child: Container(
@@ -11217,7 +11269,7 @@ class _ChapterShelfScreenState extends State<ChapterShelfScreen> {
           Expanded(
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 980),
+                constraints: const BoxConstraints(maxWidth: 1200),
                 child: ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   itemCount: items.length,
@@ -15250,7 +15302,7 @@ class _QuestionScreenState extends State<QuestionScreen> {
           // icon-এ tap করলেই panel আসবে, বাছা শেষে বন্ধ।
           body: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 980),
+              constraints: const BoxConstraints(maxWidth: 1200),
               child: mainColumn,
             ),
           ),
@@ -16510,7 +16562,12 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 }
 
-/// প্রতি প্রশ্নে reaction / priority / star — daricomma ধাঁচে, ফোনেই সেভ থাকে।
+/// hg (akter 2027-01-02): প্রশ্নের নিচে শুধু স্টার (save) আর
+/// comment। টিক/ক্রস/ডাউট/ফ্ল্যাগ বাদ — পারলে তো পারলই,
+/// না পারলে ভুলের খাতায় এমনিতেই জমা হয়।
+/// Comment দুই রকম: (১) সবার comment — public, সবাই দেখবে;
+/// (২) Author-কে — private, শুধু author/পরিচালক দেখবে
+/// (server RLS-এ আটকানো, public হবে না)।
 class QuestionMarks extends StatelessWidget {
   const QuestionMarks({super.key, required this.question});
   final Question question;
@@ -16521,62 +16578,9 @@ class QuestionMarks extends StatelessWidget {
       valueListenable: Store.instance.marksVersion,
       builder: (BuildContext context, int _, Widget? child) {
         final Store store = Store.instance;
-        final String reaction = store.reactions[question.id] ?? '';
-        final String priority = store.priorities[question.id] ?? '';
         final int rating = store.ratings[question.id] ?? 0;
-        Widget react(String value, IconData icon, String tip, Color color) {
-          final bool on = reaction == value;
-          return IconButton(
-            tooltip: tip,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(icon, size: 20, color: on ? color : kMuted),
-            onPressed: () => store.setReaction(question.id, value),
-          );
-        }
-
         return Row(
           children: <Widget>[
-            react('got', Icons.check_circle, tr('পেরেছি', 'Got it'), kGood),
-            react('wrong', Icons.cancel, tr('ভুল হয়েছে', 'Wrong'), kBad),
-            react(
-              'doubt',
-              Icons.help,
-              tr('সন্দেহ আছে', 'Doubt'),
-              modeColor(const Color(0xFF9A5B72), const Color(0xFFE8B7C8)),
-            ),
-            PopupMenuButton<String>(
-              tooltip: tr('গুরুত্ব (priority)', 'Priority'),
-              icon: Icon(
-                Icons.flag,
-                size: 20,
-                color: priority == 'high'
-                    ? kBad
-                    : priority == 'medium'
-                    ? kAmber
-                    : priority == 'low'
-                    ? kSky
-                    : kMuted,
-              ),
-              onSelected: (String v) => store.setPriority(question.id, v),
-              itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-                PopupMenuItem<String>(
-                  value: 'high',
-                  child: Text(tr('🔴 বেশি গুরুত্ব', '🔴 High priority')),
-                ),
-                PopupMenuItem<String>(
-                  value: 'medium',
-                  child: Text(tr('🟡 মাঝারি গুরুত্ব', '🟡 Medium priority')),
-                ),
-                PopupMenuItem<String>(
-                  value: 'low',
-                  child: Text(tr('🔵 কম গুরুত্ব', '🔵 Low priority')),
-                ),
-                PopupMenuItem<String>(
-                  value: '',
-                  child: Text(tr('গুরুত্ব নেই', 'No priority')),
-                ),
-              ],
-            ),
             PopupMenuButton<int>(
               tooltip: tr('Star rating (তারকা)', 'Star rating'),
               icon: Row(
@@ -16613,9 +16617,442 @@ class QuestionMarks extends StatelessWidget {
                 ),
               ],
             ),
+            IconButton(
+              tooltip: tr('Comment', 'Comment'),
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.mode_comment_outlined, size: 20, color: kMuted),
+              onPressed: () => showQuestionComments(context, question),
+            ),
           ],
         );
       },
+    );
+  }
+}
+
+/// Comment sheet: সবার comment (public) | Author-কে (private)।
+Future<void> showQuestionComments(
+  BuildContext context,
+  Question question,
+) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (BuildContext context) =>
+        _QuestionCommentsSheet(question: question),
+  );
+}
+
+class _QuestionCommentsSheet extends StatefulWidget {
+  const _QuestionCommentsSheet({required this.question});
+  final Question question;
+
+  @override
+  State<_QuestionCommentsSheet> createState() => _QuestionCommentsSheetState();
+}
+
+class _QuestionCommentsSheetState extends State<_QuestionCommentsSheet> {
+  // 0 = সবার comment (public), 1 = Author-কে (private)
+  int _tab = 0;
+  bool _loading = true;
+  bool _sending = false;
+  String _error = '';
+  List<Map<String, dynamic>> _rows = <Map<String, dynamic>>[];
+  final TextEditingController _text = TextEditingController();
+  Map<String, dynamic>? _replyTo;
+  bool get _signedIn =>
+      AuthController.instance.signedIn && AuthController.instance.user != null;
+
+  String get _visibility => _tab == 0 ? 'public' : 'author';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    // সবার comment শুধু account খোলা user দেখবে — guest-কে
+    // fetch-ই করা হবে না, login করতে বলা হবে।
+    if (_tab == 0 && !_signedIn) {
+      setState(() {
+        _loading = false;
+        _rows = <Map<String, dynamic>>[];
+        _error = '';
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      if (_tab == 0) {
+        final List<Map<String, dynamic>> rows =
+            await FirestoreService().fetchQuestionComments(widget.question.id);
+        if (!mounted) return;
+        setState(() {
+          _rows = rows;
+          _loading = false;
+        });
+        return;
+      }
+      // RLS: author-visibility শুধু নিজের + author/পরিচালকের —
+      // অন্যের private এখানে আসবেই না।
+      final List<dynamic> rows = await Supabase.instance.client
+          .from('question_comments')
+          .select('id,body,author_name,created_at,visibility')
+          .eq('question_id', widget.question.id)
+          .eq('visibility', _visibility)
+          .order('created_at', ascending: true)
+          .limit(200);
+      if (!mounted) return;
+      setState(() {
+        _rows = rows
+            .whereType<Map<dynamic, dynamic>>()
+            .map((Map<dynamic, dynamic> r) => Map<String, dynamic>.from(r))
+            .toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = tr(
+          'Comment লোড হয়নি — internet দেখে আবার চেষ্টা করো।',
+          'Comments could not load — check internet and retry.',
+        );
+      });
+    }
+  }
+
+  Future<void> _send() async {
+    final String body = _text.text.trim();
+    if (body.isEmpty || _sending) return;
+    final User? user = AuthController.instance.user;
+    if (user == null || !AuthController.instance.signedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr(
+              'Comment করতে আগে login/signup করো।',
+              'Log in/sign up first to comment.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      final Map<String, dynamic> meta =
+          user.userMetadata ?? <String, dynamic>{};
+      String name = (meta['name'] ?? meta['full_name'] ?? '').toString().trim();
+      if (name.isEmpty) name = tr('ছাত্র', 'Student');
+      final Question q = widget.question;
+      if (_tab == 0) {
+        // সবার comment → Firestore (reply হলে parentId)।
+        final int nowMs = DateTime.now().millisecondsSinceEpoch;
+        await FirestoreService().addQuestionComment(<String, dynamic>{
+          'id': 'qc_${nowMs}_${user.id.substring(0, 8)}',
+          'questionId': q.id,
+          'parentId': (_replyTo?['id'] ?? '').toString(),
+          'classNo': q.classNo,
+          'subject': q.subject,
+          'chapter': q.chapter,
+          'body': body.length > 2000 ? body.substring(0, 2000) : body,
+          'authorId': user.id,
+          'authorName': name,
+          'createdAtMs': nowMs,
+          'likedBy': <String>[],
+        });
+        _text.clear();
+        _replyTo = null;
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(tr('Comment পাঠানো হয়েছে ✓', 'Comment posted ✓')),
+            ),
+          );
+        }
+        await _load();
+        return;
+      }
+      await Supabase.instance.client.from('question_comments').insert(
+        <String, dynamic>{
+          'question_id': q.id,
+          'class_no': q.classNo,
+          'subject': q.subject,
+          'chapter': q.chapter,
+          'stem_snapshot': q.stem.length > 500
+              ? q.stem.substring(0, 500)
+              : q.stem,
+          'visibility': _visibility,
+          'body': body.length > 2000 ? body.substring(0, 2000) : body,
+          'author_id': user.id,
+          'author_name': name,
+        },
+      );
+      _text.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _tab == 0
+                  ? tr('Comment পাঠানো হয়েছে ✓', 'Comment posted ✓')
+                  : tr(
+                      'Author-এর কাছে পাঠানো হয়েছে ✓ শুধু author/পরিচালক দেখবে।',
+                      'Sent to the author ✓ Only author/manager will see it.',
+                    ),
+            ),
+          ),
+        );
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(
+                'Comment পাঠানো যায়নি — আবার চেষ্টা করো।',
+                'Could not post — please retry.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double bottom = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 16 + bottom),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.72,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              tr('Comment', 'Comments'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            SegmentedButton<int>(
+              segments: <ButtonSegment<int>>[
+                ButtonSegment<int>(
+                  value: 0,
+                  icon: const Icon(Icons.public, size: 18),
+                  label: Text(tr('সবার comment', 'Public')),
+                ),
+                ButtonSegment<int>(
+                  value: 1,
+                  icon: const Icon(Icons.lock_outline, size: 18),
+                  label: Text(tr('Author-কে', 'To author')),
+                ),
+              ],
+              selected: <int>{_tab},
+              onSelectionChanged: (Set<int> s) {
+                setState(() => _tab = s.first);
+                _load();
+              },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _tab == 0
+                  ? tr(
+                      'Account খোলা সবাই এই comment দেখতে পারবে। Reply ও react (♥) করা যাবে।',
+                      'All signed-in users can see these. Reply and react (♥) included.',
+                    )
+                  : tr(
+                      'প্রশ্নে ভুল থাকলে বা কিছু জানতে চাইলে এখানে লেখো — শুধু author/পরিচালক দেখবে, public হবে না।',
+                      'Report a mistake or ask here — only the author/manager sees it, never public.',
+                    ),
+              style: TextStyle(fontSize: 13, color: kMuted),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error.isNotEmpty
+                  ? Center(child: Text(_error))
+                  : (_tab == 0 && !_signedIn)
+                  ? Center(
+                      child: Text(
+                        tr(
+                          'সবার comment দেখতে ও লিখতে আগে login/signup করো।',
+                          'Log in/sign up to see and write public comments.',
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    )
+                  : _rows.isEmpty
+                  ? Center(
+                      child: Text(
+                        _tab == 0
+                            ? tr(
+                                'এখনো কোনো comment নেই — প্রথমটা তুমিই লেখো।',
+                                'No comments yet — write the first one.',
+                              )
+                            : tr(
+                                'Author-কে এখনো কিছু পাঠাওনি।',
+                                'You have not sent anything to the author yet.',
+                              ),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: _rows.length,
+                      separatorBuilder: (BuildContext c, int i) =>
+                          const Divider(height: 1),
+                      itemBuilder: (BuildContext context, int i) {
+                        final Map<String, dynamic> r = _rows[i];
+                        final bool isReply =
+                            (r['parentId'] ?? '').toString().isNotEmpty;
+                        final List<dynamic> liked =
+                            r['likedBy'] as List<dynamic>? ?? <dynamic>[];
+                        final String myId =
+                            AuthController.instance.user?.id ?? '';
+                        final bool iLiked =
+                            liked.map((dynamic e) => e.toString()).contains(myId);
+                        final String when = _tab == 0
+                            ? DateTime.fromMillisecondsSinceEpoch(
+                                    (r['createdAtMs'] as num?)?.toInt() ?? 0)
+                                .toIso8601String()
+                                .split('T')
+                                .first
+                            : (r['created_at'] ?? '')
+                                .toString()
+                                .split('T')
+                                .first;
+                        return Padding(
+                          padding: EdgeInsets.only(left: isReply ? 36 : 0),
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              child: Icon(
+                                _tab == 0
+                                    ? Icons.person_outline
+                                    : Icons.lock_outline,
+                                size: 18,
+                              ),
+                            ),
+                            title: Text(
+                              '${_tab == 0 ? (r['authorName'] ?? '') : (r['author_name'] ?? '')}  ·  $when',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text((r['body'] ?? '').toString()),
+                                if (_tab == 0)
+                                  Row(
+                                    children: <Widget>[
+                                      TextButton.icon(
+                                        onPressed: () async {
+                                          if (!_signedIn) return;
+                                          try {
+                                            await FirestoreService()
+                                                .toggleCommentReaction(r, myId);
+                                            await _load();
+                                          } catch (_) {}
+                                        },
+                                        icon: Icon(
+                                          iLiked
+                                              ? Icons.favorite
+                                              : Icons.favorite_border,
+                                          size: 16,
+                                          color: iLiked ? kBad : kMuted,
+                                        ),
+                                        label: Text('${liked.length}'),
+                                      ),
+                                      TextButton.icon(
+                                        onPressed: () =>
+                                            setState(() => _replyTo = r),
+                                        icon: const Icon(Icons.reply, size: 16),
+                                        label: Text(tr('Reply', 'Reply')),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            if (_tab == 0 && _replyTo != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      tr(
+                        'Reply দিচ্ছো: ${_replyTo!['authorName'] ?? ''}',
+                        'Replying to: ${_replyTo!['authorName'] ?? ''}',
+                      ),
+                      style: TextStyle(fontSize: 13, color: kMuted),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => setState(() => _replyTo = null),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: _text,
+                    minLines: 1,
+                    maxLines: 4,
+                    maxLength: 2000,
+                    decoration: InputDecoration(
+                      hintText: _tab == 0
+                          ? tr('সবার জন্য comment লেখো…', 'Write a public comment…')
+                          : tr(
+                              'Author-কে লেখো (ভুল/জিজ্ঞাসা)…',
+                              'Write to the author (mistake/question)…',
+                            ),
+                      border: const OutlineInputBorder(),
+                      counterText: '',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: _sending ? null : _send,
+                  icon: _sending
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send, size: 18),
+                  label: Text(tr('পাঠাও', 'Send')),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -19826,6 +20263,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
   // eh: restart epoch — AnswerToggle-এর খোলা উত্তরও বন্ধ
   // হবে (key বদলে নতুন state)।
   int _epoch = 0;
+  // hh study mode: সব উত্তর একসঙ্গে লুকানো/দেখানো।
+  bool _showAllAnswers = false;
   // সঠিক উত্তরের index একবার হিসাব (প্রতি answer/build-এ নয়)।
   late final Map<String, int?> _correct = <String, int?>{
     for (final Question q in _qs) q.id: correctOptionIndex(q),
@@ -19941,6 +20380,24 @@ class _PracticeScreenState extends State<PracticeScreen> {
                       color: kOnPrimary,
                       fontWeight: FontWeight.w700,
                     ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    _showAllAnswers = !_showAllAnswers;
+                    _epoch++;
+                  }),
+                  icon: Icon(
+                      _showAllAnswers
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 18,
+                      color: kAmber),
+                  label: Text(
+                    _showAllAnswers
+                        ? tr('উত্তর লুকাও', 'Hide answers')
+                        : tr('সব উত্তর', 'All answers'),
+                    style: TextStyle(color: kAmber),
                   ),
                 ),
                 TextButton(
@@ -20207,6 +20664,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                   answer: q.answer,
                                   explanation: q.explanation,
                                   question: q,
+                                  forceShow: _showAllAnswers,
                                 ),
                             ],
                           ),
@@ -20276,7 +20734,9 @@ class AnswerToggle extends StatefulWidget {
     required this.answer,
     this.explanation = '',
     this.question,
+    this.forceShow = false,
   });
+  final bool forceShow;
   final String answer;
   final String explanation;
   final Question? question;
@@ -20285,7 +20745,7 @@ class AnswerToggle extends StatefulWidget {
 }
 
 class _AnswerToggleState extends State<AnswerToggle> {
-  bool _show = false;
+  late bool _show = widget.forceShow;
   bool _loading = false;
   String _loaded = '';
 
@@ -23922,6 +24382,7 @@ class _SearchScreenState extends State<SearchScreen> {
   bool _englishVersion = false;
   final Set<String> _types = <String>{}; // খালি = সব ধরন
   int _visibleCount = 30;
+  bool _filtersOpen = false; // hh: filter আগে বন্ধ
   Timer? _searchTimer;
   Timer? _localSearchTimer;
   List<Question>? _cachedResults;
@@ -24156,7 +24617,7 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           body: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 980),
+              constraints: const BoxConstraints(maxWidth: 1200),
               child: Column(
                 children: <Widget>[
                   Padding(
@@ -24188,6 +24649,21 @@ class _SearchScreenState extends State<SearchScreen> {
                       },
                     ),
                   ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            setState(() => _filtersOpen = !_filtersOpen),
+                        icon: Icon(_filtersOpen
+                            ? Icons.expand_less
+                            : Icons.tune_rounded),
+                        label: Text(tr('Filter', 'Filters')),
+                      ),
+                    ),
+                  ),
+                  if (_filtersOpen) ...<Widget>[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                     child: Align(
@@ -24299,6 +24775,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       },
                     ),
                   ),
+                  ],
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                     child: Align(
@@ -29087,7 +29564,7 @@ class _SelfTestScreenState extends State<SelfTestScreen>
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 980),
+          constraints: const BoxConstraints(maxWidth: 1200),
           child: Column(
             children: <Widget>[
               // শুধু এই বারটা timer-এ rebuild হয়, তালিকা নয়।

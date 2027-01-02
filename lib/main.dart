@@ -18,6 +18,7 @@ import 'notification_service.dart';
 import 'push_service.dart';
 import 'auth_service.dart';
 import 'author_screens.dart';
+import 'periodic_table.dart';
 import 'screens.dart';
 import 'speed_meter.dart';
 import 'store.dart';
@@ -1223,10 +1224,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   Future<void> _restoreNav() async {
-    // eo web check: browser reload = নতুন শুরু (Home) —
-    // আগের Board tab-এ ফিরে যাওয়া বিভ্রান্তিকর। Mobile-এ
-    // background থেকে ফেরার restore আগের মতোই।
-    if (kIsWeb) return;
+    // hh: web reload-এও যেখানে ছিল সেখানেই ফিরবে
+    // (audit: reload-এ জায়গা হারাত)।
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final String? raw = prefs.getString(_navKey);
@@ -1309,7 +1308,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     // পর, login shell তৈরি হলে।
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final NavigatorState? nav = exameliaNavKey.currentState;
-      if (nav != null && !kIsWeb) {
+      if (nav != null) {
         unawaited(restoreExameliaNavStack(nav));
       }
     });
@@ -1389,6 +1388,53 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     }());
   }
 
+  Widget _sideGroup(String title) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+        child: Text(title,
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.6,
+                color: kMuted)),
+      );
+
+  Widget _sideItem(IconData icon, String label, bool on, VoidCallback tap) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Material(
+          color: on ? kAmberFill : Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: tap,
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(children: <Widget>[
+                Icon(icon, size: 22, color: on ? kOnAmber : kPrimary),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w900,
+                            color: on ? kOnAmber : kInk))),
+              ]),
+            ),
+          ),
+        ),
+      );
+
+  Widget _sideTab(int i, List<String> labels, List<IconData> icons) =>
+      _sideItem(icons[i], labels[i], _tab == i, () => _selectTab(i));
+
+  Widget _sidePush(IconData icon, String label, Widget Function() page) =>
+      _sideItem(icon, label, false,
+          () => Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => page())));
+
   @override
   Widget build(BuildContext context) {
     final bool wide = MediaQuery.sizeOf(context).width >= 900;
@@ -1426,7 +1472,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           if (_drawerOpen != open) setState(() => _drawerOpen = open);
         },
         // Hamburger/drawer শুধু Home-এ; Practice/Make/সূত্রের ভেতরে নয়।
-        drawer: _tab != 0
+        drawer: _tab != 0 || wide
             ? null
             : AnimatedBuilder(
                 animation: AuthController.instance,
@@ -1451,6 +1497,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   icon: const Icon(Icons.arrow_back),
                   onPressed: _handleBack,
                 )
+              : wide
+              ? const SizedBox.shrink()
               : Builder(
                   builder: (BuildContext context) => IconButton(
                     tooltip: tr('মেনু', 'Menu'),
@@ -1519,7 +1567,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOut,
-                width: 216,
+                width: 240,
                 // de (akter): hamburger drawer (288) যেন tab sidebar
                 // ঢেকে না ফেলে — tab ভেতরের দিকে, drawer-এর পাশে।
                 // ef: margin শুধু drawer খোলা থাকলেই — আগে স্থায়ী
@@ -1540,44 +1588,33 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   borderRadius: BorderRadius.circular(22),
                   border: Border.all(color: kBorder),
                 ),
-                child: Column(
+                child: SingleChildScrollView(
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    for (final int i in const <int>[0, 2, 3, 4, 5])
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Material(
-                          color: _tab == i ? kAmberFill : Colors.transparent,
-                          borderRadius: BorderRadius.circular(16),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: () => _selectTab(i),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 13),
-                              child: Row(
-                                children: <Widget>[
-                                  Icon(icons[i],
-                                      size: 22,
-                                      color: _tab == i ? kOnAmber : kPrimary),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Text(labels[i],
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w900,
-                                            color:
-                                                _tab == i ? kOnAmber : kInk)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                    // hh: একটাই grouped sidebar — পড়াশোনা /
+                    // আমার কাজ / Tools। Wide-এ drawer নেই।
+                    _sideGroup(tr('পড়াশোনা', 'Study')),
+                    _sideTab(0, labels, icons),
+                    _sidePush(Icons.auto_stories, labels[1],
+                        () => const BookshelfScreen()),
+                    _sideTab(2, labels, icons),
+                    _sidePush(Icons.live_tv_rounded,
+                        tr('Live Exam', 'Live Exam'),
+                        () => const LiveExamHomeScreen()),
+                    _sideGroup(tr('আমার কাজ', 'My work')),
+                    _sideTab(3, labels, icons),
+                    _sideTab(4, labels, icons),
+                    _sideGroup('Tools'),
+                    _sidePush(Icons.functions_rounded,
+                        tr('সূত্র', 'Formulas'),
+                        () => const FormulaHomeScreen()),
+                    _sidePush(Icons.grid_view_rounded,
+                        tr('পর্যায় সারণী', 'Periodic table'),
+                        () => const PeriodicTableScreen()),
+                    _sideTab(5, labels, icons),
                   ],
+                  ),
                 ),
               ),
             Expanded(

@@ -158,7 +158,12 @@ class _ChapterExamCardsState extends State<ChapterExamCards> {
 
     int offset = 0;
     while (found.length < 100 && offset < 300) {
-      final QuestionPageResult r = await AuthController.instance
+      // hh: server fail মানেই পরীক্ষা বন্ধ নয় — local cache
+      // দিয়ে চলবে; আগে exception-এ 'internet দেখো' আসত
+      // অথচ প্রশ্ন load হয়েছিল।
+      QuestionPageResult r;
+      try {
+        r = await AuthController.instance
           .fetchQuestionPage(
             classNo: widget.classNo,
             division: widget.division,
@@ -174,6 +179,9 @@ class _ChapterExamCardsState extends State<ChapterExamCards> {
             offsetOverride: offset,
             needTotal: false,
           );
+      } catch (_) {
+        break;
+      }
       if (r.questions.isEmpty) break;
       for (final Question q in r.questions) {
         take(q);
@@ -357,11 +365,16 @@ class _ChapterExamCardsState extends State<ChapterExamCards> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
+            duration: const Duration(seconds: 8),
             content: Text(
               tr(
-                'পরীক্ষা শুরু করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করো',
-                'Could not start — check internet and retry',
+                'পরীক্ষা শুরু হয়নি — প্রশ্ন সাজাতে সমস্যা হয়েছে। তোমার বাছাই ঠিক আছে, আবার চেষ্টা করো।',
+                'Exam did not start — preparing questions failed. Your choices are kept, please retry.',
               ),
+            ),
+            action: SnackBarAction(
+              label: tr('আবার চেষ্টা', 'Retry'),
+              onPressed: () => unawaited(_start(kind)),
             ),
           ),
         );
