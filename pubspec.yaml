@@ -56,5 +56,3 @@ flutter:
         - asset: assets/fonts/LiberationSerif-Regular.ttf
         - asset: assets/fonts/LiberationSerif-Bold.ttf
           weight: 700
-        - asset: assets/fonts/LiberationSerif-Italic.ttf
-          style: italic

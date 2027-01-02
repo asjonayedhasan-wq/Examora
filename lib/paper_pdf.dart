@@ -4853,6 +4853,83 @@ double _noteFittedMathHeight(String text, TextStyle style, double width) {
   return natural.height * width / natural.width;
 }
 
+/// he (akter): সূত্র নির্দিষ্ট font size-এই থাকবে — লম্বা
+/// লাইন FittedBox-এ চেপে ছোট হবে না, operator/শব্দের
+/// ফাঁকে ভেঙে ২+ লাইনে যাবে। ভাঙা হয় শুধু bracket-এর
+/// বাইরে (ভগ্নাংশ/root-এর ভেতর নয়)।
+List<String> _formulaWrapLines(String line, TextStyle style, double width) {
+  final String t = line.trim();
+  if (t.isEmpty) return const <String>[];
+  double measure(String x) => _spanSize(
+          TextSpan(
+              style: style,
+              children: mathSpans(x, style, equationContext: true)),
+          style)
+      .width;
+  if (measure(t) <= width) return <String>[t];
+  // Token: শব্দ/অংশ, operator আলাদা token (পরের লাইনের শুরুতে
+  // থাকবে), '=' আগের অংশের শেষে।
+  final List<String> tokens = <String>[];
+  final StringBuffer buf = StringBuffer();
+  int depth = 0;
+  void flush() {
+    final String x = buf.toString().trim();
+    if (x.isNotEmpty) tokens.add(x);
+    buf.clear();
+  }
+
+  final List<int> runes = t.runes.toList();
+  for (int i = 0; i < runes.length; i++) {
+    final String ch = String.fromCharCode(runes[i]);
+    if (ch == '(' || ch == '[' || ch == '{') depth++;
+    if (ch == ')' || ch == ']' || ch == '}') depth--;
+    if (depth == 0 && ch == ' ') {
+      flush();
+      continue;
+    }
+    if (depth == 0 && ch == '=') {
+      buf.write(' =');
+      flush();
+      continue;
+    }
+    if (depth == 0 &&
+        (ch == '+' || ch == '×' || ch == '÷' || ch == '∪' || ch == '∩')) {
+      flush();
+      buf.write('$ch ');
+      continue;
+    }
+    if (depth == 0 && (ch == '-' || ch == '−')) {
+      // বাংলা শব্দের hyphen (A-এর) ভাঙা নয়।
+      final bool banglaBefore =
+          i > 0 && runes[i - 1] >= 0x0980 && runes[i - 1] <= 0x09FE;
+      final bool banglaAfter = i + 1 < runes.length &&
+          runes[i + 1] >= 0x0980 &&
+          runes[i + 1] <= 0x09FE;
+      if (!banglaBefore && !banglaAfter) {
+        flush();
+        buf.write('$ch ');
+        continue;
+      }
+    }
+    buf.write(ch);
+  }
+  flush();
+  if (tokens.length <= 1) return <String>[t];
+  final List<String> lines = <String>[];
+  String cur = '';
+  for (final String tok in tokens) {
+    final String cand = cur.isEmpty ? tok : '$cur $tok';
+    if (cur.isNotEmpty && measure(cand) > width) {
+      lines.add(cur);
+      cur = tok;
+    } else {
+      cur = cand;
+    }
+  }
+  if (cur.isNotEmpty) lines.add(cur);
+  return lines;
+}
+
 const TextStyle _noteBody = TextStyle(
     fontSize: 15,
     height: 1.45,
@@ -5033,13 +5110,13 @@ List<NotePdfItem> formulaNoteItems(
   const double formulaCellW = 380;
   const double introCellW = tableW - accentW - formulaCellW - 2;
   const TextStyle headingStyle = TextStyle(
-      fontSize: 17,
+      fontSize: 20,
       fontWeight: FontWeight.w900,
       color: Colors.white,
       fontFamily: 'SolaimanLipi');
 
   Widget tableHeader() => Container(
-        height: 38,
+        height: 44,
         decoration: const BoxDecoration(color: Color(0xFF0B4F45)),
         child: const Row(
           children: <Widget>[
@@ -5051,7 +5128,7 @@ List<NotePdfItem> formulaNoteItems(
             ),
             SizedBox(
               width: introCellW,
-              child: Text('পরিচয় ও একক',
+              child: Text('পরিচয়/একক',
                   textAlign: TextAlign.center, style: headingStyle),
             ),
           ],
@@ -5094,7 +5171,7 @@ List<NotePdfItem> formulaNoteItems(
             fontFamily: 'SolaimanLipi'),
         tableW - 150);
     out.add(NotePdfItem(
-      16 + chapterTitleH + 6 + 3 + 10 + 38,
+      16 + chapterTitleH + 6 + 3 + 10 + 44,
       () => Padding(
         padding: const EdgeInsets.only(top: 16),
         child: Column(
@@ -5127,7 +5204,7 @@ List<NotePdfItem> formulaNoteItems(
         ),
       ),
       groupId: groupId,
-      repeatHeaderHeight: 38,
+      repeatHeaderHeight: 44,
       repeatHeaderBuilder: tableHeader,
     ));
     String lastTopic = '\u0000';
@@ -5139,8 +5216,10 @@ List<NotePdfItem> formulaNoteItems(
     for (final Map<dynamic, dynamic> f in formulas) {
       final bool corollary =
           '${f['kind'] ?? ''}'.trim().toLowerCase() == 'corollary';
-      if (hasCorollary && hasFormula && corollary != lastCorollary) {
-        final String label = corollary ? 'অনুসিদ্ধান্ত' : 'সূত্র';
+      // he: 'সূত্র' band নয় — table heading-এই সূত্র আছে,
+      // দুইবার দেখাত (akter screenshot)। শুধু অনুসিদ্ধান্ত band।
+      if (hasCorollary && hasFormula && corollary != lastCorollary && corollary) {
+        final String label = 'অনুসিদ্ধান্ত';
         out.add(NotePdfItem(
           40,
           () => Container(
@@ -5156,7 +5235,7 @@ List<NotePdfItem> formulaNoteItems(
                     fontFamily: 'SolaimanLipi')),
           ),
           groupId: groupId,
-          repeatHeaderHeight: 38,
+          repeatHeaderHeight: 44,
           repeatHeaderBuilder: tableHeader,
         ));
         lastTopic = '\u0000';
@@ -5204,7 +5283,7 @@ List<NotePdfItem> formulaNoteItems(
             ),
           ),
           groupId: groupId,
-          repeatHeaderHeight: 38,
+          repeatHeaderHeight: 44,
           repeatHeaderBuilder: tableHeader,
         ));
       }
@@ -5227,15 +5306,20 @@ List<NotePdfItem> formulaNoteItems(
       ];
       final String note = '${f['note'] ?? f['example'] ?? ''}'.trim();
       const double leftW = formulaCellW - 24 - 38;
+      // he: নির্দিষ্ট 25 — লম্বা সূত্র ছোট হবে না, লাইনে ভাঙবে।
       const TextStyle formulaStyle = TextStyle(
-          fontSize: 29,
+          fontSize: 25,
           fontWeight: FontWeight.w700,
           height: 1.25,
           color: Color(0xFF1F1A14),
           fontFamily: 'LiberationSerif');
+      final List<String> wrappedLines = <String>[
+        for (final String line in formulaLines)
+          ..._formulaWrapLines(line, formulaStyle, leftW),
+      ];
       double formulaH = 0;
-      for (final String line in formulaLines) {
-        formulaH += _noteFittedMathHeight(line, formulaStyle, leftW);
+      for (final String line in wrappedLines) {
+        formulaH += _noteMathHeight(line, formulaStyle, leftW, formula: true);
       }
       if (formulaH < 38) formulaH = 38;
       final double titleH = title.isEmpty
@@ -5331,15 +5415,12 @@ List<NotePdfItem> formulaNoteItems(
                                       fontFamily: 'SolaimanLipi')),
                               const SizedBox(height: 5),
                             ],
-                            for (final String line in formulaLines)
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: MathText(line,
-                                    formula: true,
-                                    exactStyle: true,
-                                    textAlign: TextAlign.center,
-                                    style: formulaStyle),
-                              ),
+                            for (final String line in wrappedLines)
+                              MathText(line,
+                                  formula: true,
+                                  exactStyle: true,
+                                  textAlign: TextAlign.center,
+                                  style: formulaStyle),
                             if (note.isNotEmpty)
                               Padding(
                                   padding: const EdgeInsets.only(top: 4),
@@ -5389,7 +5470,7 @@ List<NotePdfItem> formulaNoteItems(
           ),
         ),
         groupId: groupId,
-        repeatHeaderHeight: 38,
+        repeatHeaderHeight: 44,
         repeatHeaderBuilder: tableHeader,
       ));
     }

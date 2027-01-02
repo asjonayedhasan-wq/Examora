@@ -43319,6 +43319,63 @@ Widget _formulaTopicHeading(String topic, int colorIndex) {
   );
 }
 
+/// he (akter): app-এর সূত্রও নির্দিষ্ট font size-এ — লম্বা
+/// গণিত লাইন FittedBox-এ চেপে ছোট হবে না, bracket-এর
+/// বাইরের operator-এ ভেঙে ২+ লাইনে যাবে।
+List<String> _formulaWrapApp(String line, double width) {
+  final String t = line.trim();
+  // fontSize 30-এ গড় অক্ষর-প্রস্থের নিরাপদ হিসাব।
+  final int budget = (width / 15.5).floor().clamp(14, 60);
+  if (t.length <= budget) return <String>[t];
+  final List<String> tokens = <String>[];
+  final StringBuffer buf = StringBuffer();
+  int depth = 0;
+  void flush() {
+    final String x = buf.toString().trim();
+    if (x.isNotEmpty) tokens.add(x);
+    buf.clear();
+  }
+
+  final List<int> runes = t.runes.toList();
+  for (int i = 0; i < runes.length; i++) {
+    final String ch = String.fromCharCode(runes[i]);
+    if (ch == '(' || ch == '[' || ch == '{') depth++;
+    if (ch == ')' || ch == ']' || ch == '}') depth--;
+    if (depth == 0 && ch == ' ') {
+      flush();
+      continue;
+    }
+    if (depth == 0 && ch == '=') {
+      buf.write(' =');
+      flush();
+      continue;
+    }
+    if (depth == 0 &&
+        (ch == '+' || ch == '×' || ch == '÷' || ch == '∪' || ch == '∩' ||
+            ch == '-' || ch == '−')) {
+      flush();
+      buf.write('$ch ');
+      continue;
+    }
+    buf.write(ch);
+  }
+  flush();
+  if (tokens.length <= 1) return <String>[t];
+  final List<String> lines = <String>[];
+  String cur = '';
+  for (final String tok in tokens) {
+    final String cand = cur.isEmpty ? tok : '$cur $tok';
+    if (cur.isNotEmpty && cand.length > budget) {
+      lines.add(cur);
+      cur = tok;
+    } else {
+      cur = cand;
+    }
+  }
+  if (cur.isNotEmpty) lines.add(cur);
+  return lines;
+}
+
 Widget _formulaCard(
   BuildContext context,
   Map<dynamic, dynamic> f, {
@@ -43490,18 +43547,25 @@ Widget _formulaCard(
               ),
             )
           else
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: MathText(
-                line,
-                formula: true,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: kInk,
-                  fontSize: 36,
-                  fontWeight: FontWeight.w700,
-                  height: 1.25,
-                ),
+            // he: নির্দিষ্ট 30, লম্বা হলে operator-এ ভেঙে
+            // পরের লাইন — কখনো চেপে ছোট নয়।
+            LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints c) => Column(
+                children: <Widget>[
+                  for (final String part
+                      in _formulaWrapApp(line, c.maxWidth))
+                    MathText(
+                      part,
+                      formula: true,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: kInk,
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
+                      ),
+                    ),
+                ],
               ),
             ),
           const SizedBox(height: 4),
